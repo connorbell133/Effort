@@ -1,0 +1,190 @@
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, join, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
+import { MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
+import type { BridgeEvent } from "../shared/effort.ts";
+
+/** The bridge's methods, by name: the same table IPC registers. */
+export type Handlers = Record<string, (...args: any[]) => Promise<unknown>>;
+/** What a handler answers for "nothing loaded yet; a change event follows": 202 with a null body. */
+export const PENDING = Symbol("pending");
+
+/** localhost, or a tailnet name: anything else is a page on another site reaching us through DNS rebinding. */
+export function allowedHost(host: string | undefined): boolean {
+  const name = (host ?? "").replace(/:\d+$/, "").toLowerCase();
+  return ["localhost", "127.0.0.1", "[::1]"].includes(name) || name.endsWith(".ts.net");
+}
+
+/**
+ * A browser page's Origin, when it sends one: the app's own pages only (the dev server the main process loads,
+ * `devUrl` = ELECTRON_RENDERER_URL, or a tailnet name through `tailscale serve`). Anything else is another site's
+ * page making a cross-origin request (CSRF), including any other dev server on this Mac.
+ */
+export function allowedOrigin(origin: string | undefined, devUrl = process.env.ELECTRON_RENDERER_URL, host?: string): boolean {
+  if (origin === undefined) return true; // not a browser, or a same-origin GET
+  try {
+    const u = new URL(origin);
+    if (u.protocol === "https:") return u.hostname.endsWith(".ts.net");
+    // The built app this server serves itself, opened at http://localhost:PORT: same origin as the request's Host.
+    if (u.protocol === "http:" && host && u.host === host.toLowerCase() && allowedHost(host)) return true;
+    if (u.protocol !== "http:" || !devUrl || !["localhost", "127.0.0.1"].includes(u.hostname)) return false;
+    const dev = new URL(devUrl);
+    return dev.protocol === "http:" && ["localhost", "127.0.0.1"].includes(dev.hostname) && u.port === dev.port;
+  } catch {
+    return false; // "null" (sandboxed iframe, file://) and garbage
+  }
+}
+
+/** The largest POST body: one upload's base64 (4/3 of its bytes) plus room for its other arguments. */
+export const MAX_BODY_BYTES = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 64 * 1024;
+class TooLarge extends Error {}
+
+async function body(req: IncomingMessage, limit: number): Promise<unknown[]> {
+  if (Number(req.headers["content-length"]) > limit) throw new TooLarge();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new TooLarge();
+    chunks.push(chunk);
+  }
+  const s = Buffer.concat(chunks).toString("utf8");
+  const args = s ? JSON.parse(s) : [];
+  if (!Array.isArray(args)) throw new Error("body must be a JSON array of arguments");
+  return args;
+}
+
+/** The smallest body worth compressing; SSE is never compressed (a compressor buffers it). */
+export const COMPRESS_MIN = 1024;
+/** brotli when the client takes it, else gzip, else none. Level 4 / quality 4: 2.5 MB of JSON in about 30 ms. */
+export function encoding(accept: string | string[] | undefined): "br" | "gzip" | undefined {
+  const a = String(accept ?? "");
+  return /\bbr\b/.test(a) ? "br" : /\bgzip\b/.test(a) ? "gzip" : undefined;
+}
+const ZOPTS = { br: { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }, gzip: { level: 4 } };
+const compress = { br: promisify(brotliCompress), gzip: promisify(gzip) };
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
+};
+
+/**
+ * The file under `root` a GET for `path` serves: the file itself, index.html for an app route (no extension, like
+ * /local/<Effort>/<block>), or null (404): a missing asset, a traversal out of root, a dotfile.
+ */
+export async function staticFile(root: string, path: string): Promise<string | null> {
+  let p: string;
+  try {
+    p = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  if (p.includes("\0") || p.split(/[\\/]/).some((s) => s === ".." || s.startsWith("."))) return null;
+  const base = resolve(root);
+  const file = resolve(base, "." + p);
+  if (file !== base && !file.startsWith(base + sep)) return null;
+  if (await stat(file).then((s) => s.isFile(), () => false)) return file;
+  return extname(p) ? null : join(base, "index.html");
+}
+
+/**
+ * The bridge over HTTP, for a browser with no preload (the user's other devices, through `tailscale serve`):
+ * GET /bridge lists the methods, POST /bridge/NAME takes the arguments as a JSON array and answers the result,
+ * GET /bridge/events streams changes as Server-Sent Events. Any other GET serves the built renderer from `root`
+ * (out/renderer), so a browser loads a small, compressed app instead of the Vite dev server. Listens on 127.0.0.1
+ * only; no auth beyond these checks, which the static files get too: the Host (DNS rebinding), the Origin when sent, and a JSON content type on POST, which a page on another site can
+ * only send after a CORS preflight that fails (we send no CORS headers): so it cannot type into blocks (CSRF).
+ */
+export function serveBridge(
+  handlers: Handlers,
+  subscribe: (cb: (c: BridgeEvent) => void) => () => void,
+  maxBody = MAX_BODY_BYTES,
+  root?: string,
+): Server {
+  return createServer(async (req, res) => {
+    const enc = encoding(req.headers["accept-encoding"]);
+    const send = async (status: number, data: unknown) => {
+      let out: Buffer = Buffer.from(JSON.stringify(data ?? null));
+      const headers: Record<string, string> = { "content-type": "application/json", vary: "accept-encoding" };
+      if (enc && out.length > COMPRESS_MIN) (out = await compress[enc](out, ZOPTS[enc])), (headers["content-encoding"] = enc);
+      res.writeHead(status, headers);
+      res.end(out);
+    };
+    if (!allowedHost(req.headers.host)) return send(403, { error: "host not allowed" });
+    if (!allowedOrigin(req.headers.origin, undefined, req.headers.host)) return send(403, { error: "origin not allowed" });
+    const path = (req.url ?? "").split("?")[0];
+    if (req.method === "GET" && path === "/bridge") return send(200, Object.keys(handlers));
+    if (req.method === "GET" && path === "/bridge/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.write(": hi\n\n");
+      const off = subscribe((c) => res.write(`data: ${JSON.stringify(c)}\n\n`));
+      const ping = setInterval(() => res.write(": ping\n\n"), 25_000); // proxies close idle streams
+      req.on("close", () => {
+        off();
+        clearInterval(ping);
+      });
+      return;
+    }
+    if (root && (req.method === "GET" || req.method === "HEAD") && path !== "/bridge" && !path.startsWith("/bridge/"))
+      return serveStatic(res, root, path, enc, req.method === "HEAD");
+    const name = path.startsWith("/bridge/") ? path.slice("/bridge/".length) : "";
+    const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
+    if (req.method !== "POST" || !handler) return send(404, { error: `no ${req.method} ${path}` });
+    if (!/^application\/json\b/i.test(req.headers["content-type"] ?? ""))
+      return send(415, { error: "content-type must be application/json" });
+    try {
+      const out = await handler(...(await body(req, maxBody)));
+      send(out === PENDING ? 202 : 200, out === PENDING ? null : out);
+    } catch (e: any) {
+      if (e instanceof TooLarge) {
+        res.setHeader("connection", "close"); // the rest of the body is not read
+        return send(413, { error: `request body over ${maxBody} bytes` });
+      }
+      send(500, { error: e?.message ?? String(e) });
+    }
+  });
+}
+
+async function serveStatic(res: ServerResponse, root: string, path: string, enc: "br" | "gzip" | undefined, head: boolean) {
+  const file = await staticFile(root, path);
+  const size = file ? await stat(file).then((s) => s.size, () => -1) : -1;
+  if (!file || size < 0) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    return res.end("not found");
+  }
+  const type = TYPES[extname(file)] ?? "application/octet-stream";
+  const html = file.endsWith(".html");
+  const headers: Record<string, string> = {
+    "content-type": type,
+    vary: "accept-encoding",
+    // Vite names assets by content hash: they never change. Anything else (index.html) is checked every load.
+    "cache-control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+    "x-content-type-options": "nosniff",
+  };
+  // The build's URLs are relative (./assets/..., for Electron's file://); at /local/<Effort>/<block> they must
+  // resolve from the root.
+  const body = html ? Buffer.from((await readFile(file, "utf8")).replace("<head>", '<head>\n    <base href="/" />')) : null;
+  const length = body ? body.length : size;
+  const zip = enc && length > COMPRESS_MIN && /^(text\/|application\/(json|wasm)|image\/svg)/.test(type) ? enc : undefined;
+  if (zip) headers["content-encoding"] = zip;
+  else headers["content-length"] = String(length);
+  res.writeHead(200, headers);
+  if (head) return res.end();
+  const z = zip === "br" ? createBrotliCompress(ZOPTS.br) : zip === "gzip" ? createGzip(ZOPTS.gzip) : undefined;
+  if (body) return z ? (z.pipe(res), z.end(body)) : res.end(body);
+  const src = createReadStream(file);
+  src.on("error", () => res.destroy());
+  (z ? src.pipe(z) : src).pipe(res);
+}

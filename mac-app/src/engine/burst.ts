@@ -1,0 +1,423 @@
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { defaults, effortHome, root, type Bag } from "./core.ts";
+import { selectSkills, type Skill } from "./skills.ts";
+
+const starterDir = join(root, "starter");
+export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
+export const kinds = ["claude", "codex", "opencode"];
+const options = ["model", "effort", "plugin", "skills", "tools"];
+const notFlags = ["cmd", "prompt", "dialogs", "kind", "models", "default_model", "thread", "resume"];
+export const expand = (p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
+const file = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile();
+const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
+const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
+const read = (p: string): Bag => JSON.parse(readFileSync(p, "utf8"));
+const own = (o: Bag, k: string) => Object.hasOwn(o, k);
+export const fill = (text: string, values: Bag) =>
+  Object.entries(values).reduce((s, [k, v]) => s.replaceAll("{" + k + "}", () => String(v)), text);
+
+export function merge(a: Bag, b: Bag): Bag {
+  const out = structuredClone(a);
+  for (const [k, v] of Object.entries(b)) {
+    const value = object(v) && own(out, k) && object(out[k]) ? merge(out[k], v) : structuredClone(v);
+    Object.defineProperty(out, k, { value, writable: true, configurable: true, enumerable: true });
+  }
+  return out;
+}
+
+export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag {
+  const home = dirname(path);
+  if (!existsSync(path)) {
+    mkdirSync(home, { recursive: true });
+    const temp = mkdtempSync(join(home, ".burst-")),
+      fresh = join(temp, "burst.json");
+    try {
+      writeFileSync(fresh, "{}\n", { mode: 0o600 });
+      try {
+        linkSync(fresh, path);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }
+  return { ...merge(merge(starter, read(path)), cfg.burst || {}), _home: home };
+}
+
+export function resolveProfile(
+  conf: Bag,
+  profile?: string,
+  skills: string[] = [],
+  flags: Bag = {},
+  without: string[] = [],
+): Bag {
+  const name = profile || conf.default;
+  if (name && !own(conf.profiles, name))
+    throw Error(`no profile '${name}'; profiles: ${Object.keys(conf.profiles).join(", ")}`);
+  const p: Bag = { until: "report", place: "worktree", ...conf.profiles[name], profile: name || "" };
+  for (const [k, v] of Object.entries(flags)) if (v != null && v !== false) p[k] = v;
+  p.skills = [...(p.skills || []), ...skills];
+  // A run-only omission: this run's copy of the profile, never the saved one.
+  for (const w of without)
+    if (!p.skills.some((s: string) => s === w || basename(s) === w))
+      throw Error(`--without-skill ${w}: no skill named ${w} in this run (${p.skills.join(", ") || "none"})`);
+  p.skills = p.skills.filter((s: string) => !without.some((w) => s === w || basename(s) === w));
+  if (!own(conf.finish, p.until))
+    throw Error(`no finish mode '${p.until}'; finish modes: ${Object.keys(conf.finish).join(", ")}`);
+  return p;
+}
+
+/** POSIX shlex.split: parse quoting, without expansion or a shell. */
+export function splitArgs(s: string): string[] {
+  const out: string[] = [];
+  let word = "",
+    quote = "",
+    begun = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if ((!quote || quote === '"') && c === "\\") {
+      if (++i >= s.length) throw Error("No escaped character");
+      if (quote && !['"', "\\"].includes(s[i]!)) word += "\\";
+      word += s[i];
+      begun = true;
+    } else if (quote) {
+      if (c === quote) quote = "";
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      begun = true;
+    } else if (/^[ \t\r\n]$/.test(c)) {
+      if (begun) out.push(word);
+      begun = false;
+      word = "";
+    } else {
+      word += c;
+      begun = true;
+    }
+  }
+  if (quote) throw Error("No closing quotation");
+  if (begun) out.push(word);
+  return out;
+}
+export const shellJoin = (args: string[]) =>
+  args.map((s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\"'\"'") + "'")).join(" ");
+
+export function harness(conf: Bag, p: Bag, fallback = "claude"): Bag {
+  const name = p.agent || fallback;
+  return own(conf.agents, name) ? conf.agents[name] : { cmd: name };
+}
+export const kind = (c: Bag, p: Bag, f = "claude"): string | null => {
+  const k = harness(c, p, f).kind;
+  return kinds.includes(k) ? k : null;
+};
+const starts = (pattern: string, value: string) => new RegExp("^(?:" + pattern + ")").test(value);
+export function modelOf(conf: Bag, p: Bag, fallback = "claude"): [string | null, string] {
+  const h = harness(conf, p, fallback),
+    m = p.model;
+  if (
+    !m ||
+    (h.models && starts(h.models, m)) ||
+    !Object.values<Bag>(conf.agents).some((o) => o.kind !== h.kind && o.models && starts(o.models, m))
+  )
+    return [m || null, ""];
+  return [
+    h.default_model || null,
+    `model ${m} is not one harness ${p.agent || fallback} runs: it runs ${h.default_model || "its own default model"}`,
+  ];
+}
+/** The model a block runs and where it came from: a run's --model, the profile's, or the harness's own default. */
+export function modelChoice(conf: Bag, p: Bag, override: string | undefined, fallback = "claude") {
+  const model = modelOf(conf, p, fallback)[0];
+  return { model, model_source: !model ? "default" : override && model === override ? "override" : model === p.model ? "profile" : "default" };
+}
+export function ignored(conf: Bag, p: Bag, fallback = "claude") {
+  const h = harness(conf, p, fallback);
+  return ["model", "effort", "tools"].filter((k) => p[k] && !h[k]);
+}
+
+export function pluginDir(conf: Bag, p: Bag) {
+  if (!p.plugin) return null;
+  let path = expand(p.plugin);
+  if (!directory(path)) path = resolve(conf._home, "plugins", p.plugin);
+  if (!directory(path)) throw Error(`plugin '${p.plugin}': no folder ${path}`);
+  return realpathSync(path);
+}
+export function bundle(found: readonly (readonly [string, string])[], dest: string) {
+  // A new bundle keeps files used by a concurrently starting harness intact.
+  mkdirSync(dirname(dest), { recursive: true });
+  const dir = mkdtempSync(dest + "-");
+  mkdirSync(join(dir, ".claude-plugin"));
+  mkdirSync(join(dir, "skills"));
+  writeFileSync(
+    join(dir, ".claude-plugin/plugin.json"),
+    JSON.stringify({ name: "burst", description: "skills for one rex-effort burst", version: "0.1.0" }),
+  );
+  for (const [name, path] of found) symlinkSync(path, join(dir, "skills", name));
+  return dir;
+}
+export function command(conf: Bag, p: Bag, first?: string, fallback = "claude", skillsDir?: string): string[] {
+  const h = harness(conf, p, fallback);
+  const values: Bag = { ...p, plugin: pluginDir(conf, p), skills: skillsDir, model: modelOf(conf, p, fallback)[0] };
+  const argv = splitArgs(h.cmd);
+  for (const k of [...options, ...Object.keys(h).filter((k) => !options.includes(k) && !notFlags.includes(k))])
+    if (values[k] && h[k]) argv.push(...splitArgs(h[k]).map((t) => fill(t, { [k]: values[k] })));
+  if (first !== undefined) argv.push(...splitArgs(h.prompt ?? "{prompt}").map((t) => (t === "{prompt}" ? first : t)));
+  if (!argv[0]) throw Error("empty harness command");
+  return argv;
+}
+function promptPaths(conf: Bag, name: string) {
+  const path = expand(name);
+  return isAbsolute(path) ? [path] : [join(conf._home, "prompts", name), join(starterDir, "prompts", name)];
+}
+export function promptFile(conf: Bag, name: string) {
+  const tried = promptPaths(conf, name),
+    path = tried.find(file);
+  if (!path) throw Error(`prompt '${name}': no file at ${tried.join(" or ")}`);
+  return readFileSync(path, "utf8").trim();
+}
+export function promptInfo(conf: Bag, name: string) {
+  if (
+    (!name || name.includes("/") || /^[.~-]/.test(name)) &&
+    !Object.values<Bag>(conf.profiles).some((p) => p.prompt === name)
+  )
+    throw Error(`prompt '${name}': not a file name (ui.md) or the prompt of a profile; refused`);
+  const paths = promptPaths(conf, name),
+    selected = paths.find(file),
+    builtin = paths.length === 2 && file(paths[1]!);
+  return {
+    name,
+    path: selected || paths[0]!,
+    text: selected ? promptFile(conf, name) : "",
+    source: selected === paths[1] && builtin ? "built-in" : "global",
+    builtin: !!builtin,
+  };
+}
+export function writePrompt(conf: Bag, name: string, text: string | null) {
+  const info = promptInfo(conf, name),
+    path = promptPaths(conf, name)[0]!;
+  if (text === null) {
+    if (!info.builtin) throw Error(`prompt '${name}': no built-in to go back to; edit it instead`);
+    if (file(path)) unlinkSync(path);
+    return `${path}: removed, the built-in ${name} is read again`;
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text.replace(/\n+$/, "") + "\n");
+  return `${path}: written`;
+}
+export function firstMessage(
+  c: Bag,
+  p: Bag,
+  name: string,
+  session: string,
+  checkout: string,
+  brief: string,
+  report: string,
+  fallback = "claude",
+  marks: Bag = {},
+  selected?: Skill[],
+) {
+  const parts: string[] = [];
+  if (p.prompt) parts.push(fill(promptFile(c, p.prompt), marks));
+  const found = (selected ?? selectSkills(c, p, checkout, fallback)).map((s) => [s.name, s.path] as const),
+    texts = c.texts;
+  if (found.length) {
+    if (harness(c, p, fallback).skills)
+      parts.push(fill(texts.skills_loaded, { skills: found.map(([n]) => n).join(", ") }));
+    else
+      parts.push(
+        fill(texts.skills_listed, {
+          skills: found
+            .map(([n, d]) => {
+              const path = join(d, "SKILL.md"),
+                desc =
+                  readFileSync(path, "utf8")
+                    .match(/^description:\s*(.+)$/m)?.[1]
+                    ?.trim()
+                    .slice(0, 200) || "no description";
+              return `- ${n}: ${desc} (${path})`;
+            })
+            .join("\n"),
+        }),
+      );
+  }
+  if (parts.length) parts.push(fill(texts.where, { name, session, checkout, report }));
+  return [...parts, fill(texts.read, { brief })].join("\n\n");
+}
+export function burstChecks(c: Bag, p: Bag): string[] {
+  const checks: string[] = [...(c.checks?.[p.until] || [])];
+  if (p.proof && !checks.includes("proof")) checks.push("proof");
+  return checks;
+}
+export function nextName(st: Bag, taken: Iterable<string> = []) {
+  const used = new Set(taken);
+  let n = Number(st.burst_n || 0) + 1;
+  while (used.has("BURST-" + n)) n++;
+  st.burst_n = n;
+  return "BURST-" + n;
+}
+function flat(d: Bag, pre = "", out: Bag = Object.create(null)): Bag {
+  for (const [k, v] of Object.entries(d)) {
+    if (k.startsWith("_")) continue;
+    if (object(v) && Object.keys(v).length) flat(v, pre + k + ".", out);
+    else out[pre + k] = v;
+  }
+  return out;
+}
+export function problems(c: Bag): Bag {
+  const out: Bag = Object.create(null);
+  if (c.default && !own(c.profiles, c.default)) out.default = "no such profile";
+  for (const [n, h] of Object.entries<Bag>(c.agents))
+    if (h.kind && !kinds.includes(h.kind)) out[`agents.${n}.kind`] = `no kind '${h.kind}'; kinds: ${kinds.join(", ")}`;
+  for (const n of Object.keys(c.profiles)) {
+    const key = "profiles." + n + ".";
+    let p: Bag;
+    try {
+      p = resolveProfile(c, n);
+    } catch (e) {
+      out[key + "until"] = (e as Error).message;
+      continue;
+    }
+    for (const [k, fn] of Object.entries({
+      prompt: () => p.prompt && promptFile(c, p.prompt),
+      plugin: () => pluginDir(c, p),
+      skills: () => {
+        // Profiles are app-wide: judged with no checkout, so only user and global folders count here; a checkout's
+        // own .agents/skills is looked at when a burst starts in it.
+        const bad = selectSkills(c, { ...p, skills: p.skills.filter((s: string) => !s.startsWith(".")) }, null)
+          .filter((s) => !s.available)
+          .map((s) => s.reason);
+        if (bad.length) throw Error(bad.join("\n"));
+      },
+    }))
+      try {
+        fn();
+      } catch (e) {
+        out[key + k] = (e as Error).message;
+      }
+    const warning = modelOf(c, p)[1];
+    if (warning) out[key + "model"] = warning;
+    for (const k of ignored(c, p))
+      out[key + k] = `ignored: harness ${p.agent || "claude"} has no ${k} flag, so it runs on its own ${k}`;
+    if (p.proof && !p.skills.length && !p.plugin)
+      out[key + "proof"] = "proof is required but no skill says how: add your proof skill to skills";
+  }
+  for (const [n, list] of Object.entries<string[]>(c.checks || {})) {
+    const bad = list.filter((s) => !["pr", "proof", "green", "report"].includes(s) && !own(c.check_commands || {}, s));
+    if (bad.length) out["checks." + n] = "no check named " + bad.join(", ") + ": it never passes";
+  }
+  try {
+    promptFile(c, c.conventions);
+  } catch (e) {
+    out.conventions = (e as Error).message;
+  }
+  return out;
+}
+export function settings(cfg: Bag): Bag[] {
+  const c = loadBurst(cfg),
+    raw = cfg._path ? read(cfg._path) : {},
+    glob = flat(read(join(effortHome, "burst.json"))),
+    mine = flat(cfg.burst || {}),
+    bad = problems(c);
+  const rows = Object.keys(defaults)
+    .filter((k) => k !== "burst")
+    .map((k) => {
+      const invalid =
+        k === "merge_ready"
+          ? cfg[k].filter(
+              (s: string) => !["ready", "green", "approved", "proof"].includes(s) && !own(c.check_commands || {}, s),
+            )
+          : [];
+      return {
+        area: "Effort",
+        key: k,
+        value: cfg[k],
+        source: own(raw, k) ? "effort" : "built-in",
+        problem: invalid.length ? `no check named ${invalid.join(", ")}: never merge-ready` : "",
+      };
+    });
+  function area(k: string) {
+    const [top, sub] = k.split(".");
+    if (sub && ["profiles", "agents"].includes(top!)) return (top === "profiles" ? "Profile " : "Harness ") + sub;
+    return ["finish", "checks", "check_commands", "nudges"].includes(top!)
+      ? "Finishing"
+      : top === "texts"
+        ? "Wording"
+        : "Burst";
+  }
+  const burstRows = Object.entries(flat(c)).map(([k, v]) => {
+    const problem = bad[k] || "";
+    delete bad[k];
+    return {
+      key: "burst." + k,
+      value: v,
+      source: own(mine, k) ? "effort" : own(glob, k) ? "global" : "built-in",
+      problem,
+      area: area(k),
+    };
+  });
+  for (const [k, v] of Object.entries(bad))
+    burstRows.push({ key: "burst." + k, value: "", source: "", problem: v, area: area(k) });
+  const order = [...new Set(burstRows.map((r) => r.area).filter((s) => s.startsWith("Profile")))];
+  burstRows.sort((a, b) => {
+    const i = order.indexOf(a.area),
+      j = order.indexOf(b.area);
+    return i >= 0 && j >= 0 ? i - j : i >= 0 ? -1 : j >= 0 ? 1 : a.area < b.area ? -1 : a.area > b.area ? 1 : 0;
+  });
+  return [...rows, ...burstRows];
+}
+export function profiles(cfg: Bag): Bag[] {
+  const c = loadBurst(cfg),
+    glob = read(join(effortHome, "burst.json")),
+    mine = cfg.burst || {},
+    fallback = cfg.agent_cmd || "claude";
+  return Object.entries<Bag>(c.profiles).map(([n, raw]) => {
+    const p: Bag = { until: "report", place: "worktree", ...raw, skills: raw.skills || [] };
+    const source: Bag = {};
+    for (const k of Object.keys({ ...glob.profiles?.[n], ...mine.profiles?.[n] }))
+      source[k] = own(mine.profiles?.[n] || {}, k) ? "effort" : "global";
+    if (own(mine, "default") || own(glob, "default")) source.default = own(mine, "default") ? "effort" : "global";
+    let cmd: string;
+    try {
+      cmd = shellJoin(command(c, p, undefined, fallback));
+    } catch (e) {
+      cmd = (e as Error).message;
+    }
+    const h = harness(c, p, fallback);
+    const warning =
+      p.model && !(h.model || "").includes("{model}") && !(h.resume && h.thread)
+        ? `${p.agent || fallback} ignores ${p.model} because it does not take a profile model`
+        : modelOf(c, p, fallback)[1];
+    return {
+      model_warning: warning,
+      name: n,
+      default: n === c.default,
+      agent: p.agent || fallback,
+      kind: kind(c, p, fallback),
+      command: cmd,
+      model: p.model || null,
+      effort: p.effort || null,
+      until: p.until,
+      place: p.place,
+      dir: p.dir || null,
+      shared: !!p.shared,
+      skills: p.skills,
+      prompt: p.prompt || null,
+      source,
+    };
+  });
+}

@@ -1,0 +1,98 @@
+import { readFileSync } from "node:fs";
+import { help, parse, schema } from "./args.ts";
+import {
+  api,
+  defaults,
+  initConfig,
+  loadConfig,
+  rawBlocks,
+  recordTranscript,
+  scope,
+  sessionId,
+  sessionLabel,
+  type Bag,
+} from "./core.ts";
+import { blockCommand, config, note, signal } from "./localCommands.ts";
+
+export async function main(argv: string[]) {
+  let effort = "";
+  if (argv[0]?.startsWith("--effort=")) argv = ["-e", argv[0].slice(9), ...argv.slice(1)];
+  if (argv[0]?.startsWith("-e") && !argv[0].startsWith("--") && argv[0].length > 2)
+    argv = ["-e", argv[0].slice(2), ...argv.slice(1)];
+  if (argv[0] === "-e" || argv[0] === "--effort") {
+    if (!argv[1]) throw Error("-e needs an effort name or config path");
+    effort = argv[1];
+    argv = argv.slice(2);
+  }
+  const [cmd, ...raw] = argv;
+  if (!cmd || cmd === "-h" || cmd === "--help") return console.log(help());
+  if (!Object.hasOwn(schema, cmd)) throw Error("unknown command: " + cmd);
+  const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
+  if ((cmd === "supervise" ? raw.length === 1 : true) && before.some((s) => s === "--help" || s === "-h"))
+    return console.log(help(cmd));
+  const a = parse(cmd, raw);
+  if (cmd === "transcript") {
+    try {
+      const bid = process.env.REX_BLOCK;
+      if (bid) {
+        const hook = JSON.parse(readFileSync(0, "utf8")),
+          cfg = loadConfig(effort);
+        if (cfg._path && hook.session_id)
+          recordTranscript(cfg, bid, hook, undefined, process.env.REX_EFFORT_GENERATION);
+      }
+    } catch {
+      /* A SessionStart hook must stay silent even outside Rex. */
+    }
+    return;
+  }
+  if (cmd === "live") return (await import("../main/readCli.ts")).readMain(a.args);
+  if (cmd === "serve") return (await import("./serve.ts")).serveCommand(raw);
+  if (cmd === "init")
+    return console.log(
+      initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort))),
+    );
+  const global = { ...structuredClone(defaults), session: "", name: "" };
+  const independent = ["portfolio", "new", "supervise"].includes(cmd) || (a.glob && cmd === "settings");
+  let cfg: Bag = global;
+  if (!independent) {
+    try {
+      cfg = loadConfig(effort);
+    } catch (err) {
+      const unavailable =
+        ((err as NodeJS.ErrnoException).code === "ENOENT" &&
+          (err as NodeJS.ErrnoException).syscall?.startsWith("spawnSync rex")) ||
+        (err instanceof Error && /^(rex:|not in a Rex session)/.test(err.message));
+      if (!unavailable || effort || !(["profiles", "settings", "burst"].includes(cmd) || (cmd === "config" && a.glob)))
+        throw err;
+    }
+  }
+  if (cmd === "done" || cmd === "ask") return console.log(signal(cfg, cmd, a.text.join(" ")));
+  if (cmd === "note") return console.log(note(cfg, a));
+  if (cmd === "config") return console.log(config(cfg, a));
+  if (cfg.session && !["settings", "profiles", "prompt"].includes(cmd)) {
+    try {
+      scope(cfg);
+    } catch {
+      /* Offline effort commands can read state and archives. */
+    }
+  }
+  if (["open", "new", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
+    return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
+  if (cmd === "tui") return (await import("./boardTui.ts")).tuiCommand(cfg);
+  if (cmd === "detach") {
+    const sid = sessionId(cfg.session),
+      { roles } = await import("./model.ts");
+    const moved = [];
+    for (const b of roles(cfg, rawBlocks(sid, cfg))) {
+      if (!b.placed || b.wlabel === "Block" || ["cockpit", "orchestrator"].includes(b.role)) continue;
+      const label = b.folder + "/" + b.name;
+      api(sid, "session.set_block_label", { block_id: b.id, label });
+      api(sid, "session.detach_block", { block_id: b.id });
+      moved.push(label);
+    }
+    return console.log(moved.join("\n") || "nothing to detach");
+  }
+  if (["hold", "release", "holds", "capture", "place", "send"].includes(cmd))
+    return console.log(await blockCommand(cmd, cfg, a));
+  return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
+}

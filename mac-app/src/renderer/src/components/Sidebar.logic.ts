@@ -1,0 +1,116 @@
+// Ported from t3code apps/web/src/components/Sidebar.logic.ts: only the tree order, filter and sort rex-effort needs.
+import type { Block, InboxItem } from "../../../shared/effort";
+
+import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
+
+export type GroupKey = "services" | "shells" | "recorders";
+export type SidebarGroupRows = { key: GroupKey; label: string; blocks: Block[] };
+
+const GROUPS: ReadonlyArray<{ key: GroupKey; label: string; roles: readonly Block["role"][] }> = [
+  { key: "services", label: "Services", roles: ["service"] },
+  { key: "shells", label: "Shells", roles: ["shell"] },
+  { key: "recorders", label: "Recorders", roles: ["recorder"] },
+];
+
+/**
+ * An effort's sidebar: one Agents section (bursts and agents started by hand, every block with a chat or a profile)
+ * and the other blocks by role. The orchestrator is no row (the effort row stands for it), nor is the cockpit (the
+ * dashboard is the Board).
+ */
+export function sidebarTree(
+  blocks: readonly Block[],
+  orchestratorId: string | null,
+): { agents: Block[]; groups: SidebarGroupRows[] } {
+  const orch = blocks.find((b) => b.id === orchestratorId);
+  const rest = blocks
+    .filter((b) => b.id !== orchestratorId)
+    .map((b) => {
+      const name = blockTitle(b, orch);
+      return name === b.name ? b : { ...b, name };
+    });
+  const agents = rest.filter((b) => hasChat(b) || isBurst(b));
+  const groups = GROUPS.map(({ key, label, roles }) => ({
+    key,
+    label,
+    blocks: rest.filter((b) => !agents.includes(b) && roles.includes(b.role)),
+  })).filter((g) => g.blocks.length > 0);
+  return { agents, groups };
+}
+
+/** A block needs you: it asks or is blocked, said DONE with checks unmet, or has an inbox item (ask, DONE, merge). */
+export const needsYou = (b: Block, inbox: readonly InboxItem[]) =>
+  b.state === "blocked" || b.state === "asking" || !!b.unfinished || inbox.some((i) => i.block === b.id);
+
+export type AgentShow = "active" | "needs-you" | "all";
+export type AgentSort = "status" | "recent" | "name";
+export type AgentRow = { block: Block; depth: number; receded: boolean };
+
+/** Status order: needs you, working, other (idle, unknown), done, exited. */
+const statusRank = (b: Block, ny: boolean) =>
+  ny ? 0 : b.state === "working" ? 1 : b.state === "done" ? 3 : b.state === "exited" ? 4 : 2;
+const time = (iso: string | null) => (iso ? Date.parse(iso) : 0);
+
+/**
+ * The Agents section's rows: filtered by the Show preset (or the search, which turns it off), nested by `parent`,
+ * siblings sorted. Never hidden: the route's block, a block that needs you, and an ancestor of a shown block (kept,
+ * receded, not counted). `rest`: the blocks the preset leaves out (Active: the finished ones), flat and sorted, for the
+ * section's Completed fold; `hidden` is their count.
+ */
+export function agentRows(
+  agents: readonly Block[],
+  opts: {
+    inbox: readonly InboxItem[];
+    show: AgentShow;
+    sort: AgentSort;
+    query: string;
+    activeId: string | null;
+    /** Finished since you last opened it (lib/blockSeen): stays under Active until read. */
+    unread?: (b: Block) => boolean;
+  },
+): { rows: AgentRow[]; hidden: number; rest: Block[] } {
+  const { parentOf, childrenOf } = blockHierarchy(agents);
+  const ny = new Map(agents.map((b) => [b.id, needsYou(b, opts.inbox)]));
+  const active = (b: Block) => !!opts.unread?.(b) || !finished(b);
+  const selfShown = (b: Block, show: AgentShow) =>
+    opts.query
+      ? b.name.toLowerCase().includes(opts.query)
+      : show === "all" || b.id === opts.activeId || ny.get(b.id)! || (show === "active" && active(b));
+  const visible = (show: AgentShow) => {
+    const self = new Set(agents.filter((b) => selfShown(b, show)).map((b) => b.id));
+    const kept = new Set(self);
+    for (const id of self) for (let p = parentOf.get(id); p && !kept.has(p); p = parentOf.get(p)) kept.add(p);
+    return { self, kept };
+  };
+  const { self, kept } = visible(opts.show);
+  const compare: (a: Block, b: Block) => number =
+    opts.sort === "name"
+      ? (a, b) => a.name.localeCompare(b.name)
+      : opts.sort === "recent"
+        ? (a, b) => time(b.since) - time(a.since)
+        : (a, b) => statusRank(a, ny.get(a.id)!) - statusRank(b, ny.get(b.id)!);
+  const rows: AgentRow[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    const kids = childrenOf(parent).filter((b) => kept.has(b.id)).sort(compare);
+    for (const b of kids) {
+      rows.push({ block: b, depth, receded: !self.has(b.id) });
+      walk(b.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  const rest = opts.query ? [] : agents.filter((b) => !kept.has(b.id)).sort(compare);
+  return { rows, hidden: rest.length, rest };
+}
+
+/** What closing a block is called: an agent or recorder is retired, a service or shell stopped; null = not closable here. */
+export const closeVerb = (b: Pick<Block, "role">): "Retire" | "Stop" | null =>
+  b.role === "agent" || b.role === "recorder" ? "Retire" : b.role === "service" || b.role === "shell" ? "Stop" : null;
+
+/** Agents that finished and have nothing left for you: done (Rex's state or a DONE line), no open PR, no unmet check. */
+export const finishedAgents = (agents: readonly Block[], inbox: readonly InboxItem[]) =>
+  agents.filter(
+    (b) =>
+      b.role === "agent" &&
+      (b.state === "done" || inbox.some((i) => i.kind === "done" && i.block === b.id)) &&
+      !b.unfinished &&
+      !b.prs.some((p) => p.state === "open"),
+  );

@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { SettingRow } from "../../../../shared/effort";
+import {
+  agentsFrom,
+  copyName,
+  copyOf,
+  dialogsAt,
+  executable,
+  finishModes,
+  nameProblem,
+  parseDraft,
+  profileFields,
+  removable,
+  flagKeys,
+  flagNameProblem,
+  flagRemoval,
+  takesValue,
+  prefillFor,
+  type Agent,
+  type Valued,
+} from "./agentSettings.logic.ts";
+
+const row = (key: string, value: unknown, source: SettingRow["source"] = "built-in"): SettingRow => ({
+  area: "",
+  key,
+  value,
+  source,
+  problem: "",
+});
+
+const ROWS: SettingRow[] = [
+  row("burst.profiles.ui.agent", "claude"),
+  row("burst.profiles.ui.skills", ["pr-proof"], "global"),
+  row("burst.agents.claude.cmd", "claude --dangerously-skip-permissions"),
+  row("burst.agents.claude.model", "--model {model}"),
+  row("burst.agents.claude-lean.dialogs.Allow external CLAUDE.md file imports?", "enter"),
+  row("burst.agents.claude-lean.dialogs.Mine", "y", "global"),
+  row("burst.agents.codex.cmd", "codex --yolo", "global"),
+  row("burst.agents.empty.dialogs", {}, "effort"),
+  row("burst.finish.report", "…"),
+  row("burst.finish.green", "…"),
+];
+
+test("harnesses keep dotted dialog text whole and skip an empty dialogs object", () => {
+  const agents = agentsFrom(ROWS);
+  assert.deepEqual(
+    agents.map((a) => a.name),
+    ["claude", "claude-lean", "codex", "empty"],
+  );
+  assert.equal(agents[0]!.fields.cmd!.value, "claude --dangerously-skip-permissions");
+  assert.deepEqual(
+    agents[1]!.dialogs.map((d) => d.text),
+    ["Allow external CLAUDE.md file imports?", "Mine"],
+  );
+  assert.deepEqual(agents[3]!.dialogs, []);
+  assert.deepEqual(dialogsAt(agents[1]!, "global"), { Mine: "y" });
+  assert.deepEqual(dialogsAt(agents[1]!, "effort"), {});
+});
+
+test("profile fields, finish modes and the executable", () => {
+  assert.deepEqual(Object.keys(profileFields(ROWS, "ui")), ["agent", "skills"]);
+  assert.equal(profileFields(ROWS, "ui").skills!.source, "global");
+  assert.deepEqual(finishModes(ROWS), ["report", "green"]);
+  assert.equal(executable("  claude --x"), "claude");
+  assert.equal(executable(""), null);
+  assert.equal(executable(undefined), null);
+});
+
+test("removable only where it is set and nothing is built in", () => {
+  assert.equal(removable(["global", "global"], "global"), true);
+  assert.equal(removable(["global"], "effort"), false);
+  assert.equal(removable(["built-in", "global"], "global"), false);
+  assert.equal(removable([], "global"), false);
+});
+
+test("copies, names and drafts", () => {
+  const [, lean] = agentsFrom(ROWS);
+  assert.deepEqual(copyOf({ cmd: { value: "c", source: "built-in", problem: "" } }, lean!.dialogs), {
+    cmd: "c",
+    dialogs: { "Allow external CLAUDE.md file imports?": "enter", Mine: "y" },
+  });
+  assert.equal(copyName("ui", ["ui", "ui-copy"]), "ui-copy-2");
+  assert.equal(nameProblem("a.b", []), "Letters, digits, - and _ only.");
+  assert.equal(nameProblem("ui", ["ui"]), "ui already exists.");
+  assert.equal(nameProblem("ok_1", ["ui"]), null);
+  assert.deepEqual(parseDraft("skills", " a, b ,,"), ["a", "b"]);
+  assert.equal(parseDraft("model", "  "), undefined);
+  assert.equal(parseDraft("model", " m "), "m");
+});
+
+test("flags: built-in ones first, then the harness's own; − unsets its own, switches the rest off", () => {
+  const v = (value: unknown, source: Valued["source"]): Valued => ({ value, source, problem: "" });
+  const agent: Agent = { name: "claude", fields: { cmd: v("claude", "built-in"), model: v("--model {model}", "built-in"), chrome: v("--chrome", "global"), dialogs: v({}, "built-in") }, dialogs: [] };
+  assert.deepEqual(flagKeys(agent), ["model", "effort", "plugin", "skills", "tools", "chrome"]);
+  assert.equal(flagRemoval("chrome", agent.fields.chrome, "global"), undefined);
+  assert.equal(flagRemoval("chrome", agent.fields.chrome, "effort"), "");
+  assert.equal(flagRemoval("model", agent.fields.model, "global"), "");
+  assert.equal(flagRemoval("model", v("", "global"), "global"), null);
+  assert.equal(flagNameProblem("chrome", agent), "chrome is taken.");
+  assert.equal(flagNameProblem("mcp", agent), null);
+  assert.equal(flagNameProblem("cmd", agent), "cmd is taken.");
+  assert.ok(takesValue("mcp", "--mcp-config {mcp}"));
+  assert.ok(!takesValue("chrome", "--chrome"));
+});
+
+test("a new harness of a kind starts from the built-in one of that kind, only its built-in values", () => {
+  const agents = agentsFrom([
+    row("burst.agents.claude.kind", "claude"),
+    row("burst.agents.claude.cmd", "claude --yolo"),
+    row("burst.agents.claude.model", "--model {model}", "global"), // the user's override: not copied
+    row("burst.agents.claude.dialogs.Yes, I trust this folder", "enter"),
+    row("burst.agents.claude-lean.kind", "claude"),
+    row("burst.agents.claude-lean.cmd", "claude --lean"),
+    row("burst.agents.oc.kind", "opencode", "global"), // the user's own: not the built-in opencode
+    row("burst.agents.oc.cmd", "oc"),
+    row("burst.agents.opencode.kind", "opencode"),
+    row("burst.agents.opencode.cmd", "opencode --auto"),
+    row("burst.agents.opencode.prompt", "--prompt {prompt}"),
+  ]);
+  assert.deepEqual(prefillFor(agents, "claude"), { kind: "claude", cmd: "claude --yolo", dialogs: { "Yes, I trust this folder": "enter" } });
+  assert.deepEqual(prefillFor(agents, "opencode"), { kind: "opencode", cmd: "opencode --auto", prompt: "--prompt {prompt}" });
+  assert.deepEqual(prefillFor(agents, "codex"), { kind: "codex" }); // none built in: only the kind
+});
+
+test("kind is not a flag", () => {
+  const agent = agentsFrom([row("burst.agents.x.cmd", "x"), row("burst.agents.x.kind", "codex")])[0]!;
+  assert.deepEqual(flagKeys(agent), ["model", "effort", "plugin", "skills", "tools"]);
+  assert.equal(flagNameProblem("kind", agent), "kind is taken.");
+});

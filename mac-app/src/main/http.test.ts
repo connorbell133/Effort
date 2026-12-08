@@ -1,0 +1,251 @@
+import type { BridgeEvent } from "../shared/effort.ts";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
+import { allowedHost, allowedOrigin, encoding, MAX_BODY_BYTES, PENDING, serveBridge, staticFile } from "./http.ts";
+
+test("only localhost and tailnet names may call the bridge", () => {
+  for (const h of ["localhost", "localhost:5190", "127.0.0.1:5199", "[::1]:5199", "example-device.example-tailnet.ts.net", "x.ts.net:8447"])
+    assert.ok(allowedHost(h), h);
+  for (const h of [undefined, "", "evil.com", "ts.net.evil.com", "localhost.evil.com", "192.168.1.5:5199"])
+    assert.ok(!allowedHost(h), String(h));
+});
+
+test("only the app's own pages may call it from a browser: its dev server, or a tailnet name", () => {
+  const dev = "http://localhost:5190/";
+  for (const o of [undefined, "http://localhost:5190", "http://127.0.0.1:5190", "https://example-device.example-tailnet.ts.net:8445", "https://m.example-tailnet.ts.net"])
+    assert.ok(allowedOrigin(o, dev), String(o));
+  for (const o of ["http://localhost:5173", "http://127.0.0.1:5196", "http://localhost", "https://evil.com", "http://evil.ts.net", "https://localhost:5190", "http://localhost.evil.com", "https://ts.net.evil.com", "null", ""])
+    assert.ok(!allowedOrigin(o, dev), o);
+  // Packaged (no dev server): no http origin at all; tailnet pages still may.
+  assert.ok(!allowedOrigin("http://localhost:5190", undefined));
+  assert.ok(allowedOrigin("https://m.example-tailnet.ts.net", undefined));
+  // The built app served by the bridge itself: same origin as the Host it calls.
+  assert.ok(allowedOrigin("http://localhost:5199", undefined, "localhost:5199"));
+  assert.ok(allowedOrigin("http://127.0.0.1:5199", undefined, "127.0.0.1:5199"));
+  assert.ok(!allowedOrigin("http://localhost:5173", undefined, "localhost:5199"));
+  assert.ok(!allowedOrigin("http://evil.com:5199", undefined, "evil.com:5199"));
+});
+
+test("brotli when accepted, else gzip, else none", () => {
+  assert.equal(encoding("gzip, deflate, br, zstd"), "br");
+  assert.equal(encoding("gzip"), "gzip");
+  assert.equal(encoding("deflate"), undefined);
+  assert.equal(encoding(undefined), undefined);
+});
+
+/** One raw HTTP call (fetch would not let us set Host). */
+function call(port: number, method: string, path: string, opts: { host?: string; body?: string; headers?: Record<string, string> } = {}) {
+  return callRaw(port, method, path, opts).then(({ status, body }) => ({ status, body }));
+}
+/** The same, with headers, decoding a compressed body. */
+function callRaw(port: number, method: string, path: string, opts: { host?: string; body?: string; headers?: Record<string, string> } = {}) {
+  const headers = { host: opts.host ?? "localhost", ...(method === "POST" ? { "content-type": "application/json" } : {}), ...opts.headers };
+  return new Promise<{ status: number; body: string; headers: Record<string, any>; wire: number }>((resolve, reject) => {
+    const req = request({ port, method, path, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks);
+        const enc = res.headers["content-encoding"];
+        const body = (enc === "br" ? brotliDecompressSync(raw) : enc === "gzip" ? gunzipSync(raw) : raw).toString("utf8");
+        resolve({ status: res.statusCode!, body, headers: res.headers, wire: raw.length });
+      });
+    });
+    req.on("error", reject);
+    req.end(opts.body);
+  });
+}
+
+test("serves the method table: list, call with JSON args, errors, unknown names, bad hosts, events", async (t) => {
+  const subs = new Set<(c: BridgeEvent) => void>();
+  const server = serveBridge(
+    {
+      board: async (effort: string) => (effort === "cold" ? PENDING : { name: effort }),
+      send: async () => undefined,
+      fail: async () => {
+        throw new Error("rex-effort -e x: no Rex session named x");
+      },
+    },
+    (cb) => {
+      subs.add(cb);
+      return () => subs.delete(cb);
+    },
+  );
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge")).body), ["board", "send", "fail"]);
+  assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["Mac app"]' }), { status: 200, body: '{"name":"Mac app"}' });
+  // Nothing loaded yet: answered at once, never held open for the slow CLI run (a change event follows).
+  assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["cold"]' }), { status: 202, body: "null" });
+  assert.deepEqual(await call(port, "POST", "/bridge/send", { body: '["e","block:1","hi"]', host: "m.example-tailnet.ts.net" }), { status: 200, body: "null" });
+  const failed = await call(port, "POST", "/bridge/fail");
+  assert.equal(failed.status, 500);
+  assert.match(JSON.parse(failed.body).error, /no Rex session named x/);
+  assert.equal((await call(port, "POST", "/bridge/toString")).status, 404); // own methods only, not the prototype's
+  assert.equal((await call(port, "GET", "/bridge/board")).status, 404);
+  assert.equal((await call(port, "POST", "/bridge/board", { body: '{"a":1}' })).status, 500);
+  assert.equal((await call(port, "POST", "/bridge/board", { body: "[]", host: "evil.com" })).status, 403);
+  assert.equal((await call(port, "GET", "/bridge/events", { host: "evil.com" })).status, 403);
+
+  // CSRF: a page on another site can send a "simple" request (text/plain, no preflight) with a Host that passes.
+  const csrf = { body: '["e","block:1","rm -rf"]', host: "127.0.0.1:5199" };
+  assert.equal((await call(port, "POST", "/bridge/board", { ...csrf, headers: { "content-type": "text/plain" } })).status, 415);
+  assert.equal((await call(port, "POST", "/bridge/board", { ...csrf, headers: { "content-type": "" } })).status, 415);
+  assert.equal((await call(port, "POST", "/bridge/board", { ...csrf, headers: { origin: "https://evil.com" } })).status, 403);
+  assert.equal((await call(port, "GET", "/bridge/events", { headers: { origin: "https://evil.com" } })).status, 403);
+  assert.equal((await call(port, "GET", "/bridge", { headers: { origin: "https://evil.com" } })).status, 403);
+  // The app's own page on the tailnet, through `tailscale serve`: Origin and Host are the ts.net name.
+  const tailnet = { host: "example-device.example-tailnet.ts.net:8445", headers: { origin: "https://example-device.example-tailnet.ts.net:8445", "content-type": "application/json; charset=utf-8" } };
+  assert.deepEqual(await call(port, "POST", "/bridge/board", { ...tailnet, body: '["Mac app"]' }), { status: 200, body: '{"name":"Mac app"}' });
+
+  // Events: a change pushed to subscribers arrives as an SSE data line.
+  const got = await new Promise<string>((resolve, reject) => {
+    const req = request({ port, path: "/bridge/events", headers: { host: "localhost" } }, (res) => {
+      assert.equal(res.headers["content-type"], "text/event-stream");
+      let buf = "";
+      res.on("data", (c) => {
+        buf += c;
+        const m = buf.match(/^data: (.*)$/m);
+        if (m) {
+          req.destroy();
+          resolve(m[1]);
+        }
+      });
+      setImmediate(() => subs.forEach((s) => s({ block: "block:1" })));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.deepEqual(JSON.parse(got), { block: "block:1" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(subs.size, 0); // a closed stream unsubscribes
+});
+
+test("a POST body over the limit is refused with 413; the limit fits one largest upload", async (t) => {
+  const json = JSON.stringify(["effort", "block:00000003-e94c", "x".repeat(200), "A".repeat(Math.ceil(MAX_UPLOAD_BYTES / 3) * 4)]);
+  assert.ok(Buffer.byteLength(json) <= MAX_BODY_BYTES);
+  const server = serveBridge({ upload: async (...a: string[]) => a.join("").length }, () => () => {}, 100);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  assert.deepEqual(await call(port, "POST", "/bridge/upload", { body: '["a","b"]' }), { status: 200, body: "2" });
+  const big = JSON.stringify(["x".repeat(200)]);
+  assert.equal((await call(port, "POST", "/bridge/upload", { body: big })).status, 413); // by content-length
+  const chunked = await call(port, "POST", "/bridge/upload", { body: big, headers: { "transfer-encoding": "chunked" } });
+  assert.equal(chunked.status, 413); // counted while read
+  assert.match(JSON.parse(chunked.body).error, /over 100 bytes/);
+});
+
+test("JSON over 1 KB is compressed when the client accepts it; small answers and SSE are not", async (t) => {
+  const big = { text: "word ".repeat(2000) };
+  const subs = new Set<(c: BridgeEvent) => void>();
+  const server = serveBridge({ big: async () => big, small: async () => ({ a: 1 }) }, (cb) => (subs.add(cb), () => subs.delete(cb)));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  for (const enc of ["br", "gzip"]) {
+    const r = await callRaw(port, "POST", "/bridge/big", { headers: { "accept-encoding": enc } });
+    assert.equal(r.headers["content-encoding"], enc);
+    assert.ok(r.wire < 1000, `${enc}: ${r.wire} bytes on the wire`);
+    assert.deepEqual(JSON.parse(r.body), big);
+  }
+  const plain = await callRaw(port, "POST", "/bridge/big");
+  assert.equal(plain.headers["content-encoding"], undefined);
+  assert.deepEqual(JSON.parse(plain.body), big);
+  const small = await callRaw(port, "POST", "/bridge/small", { headers: { "accept-encoding": "br" } });
+  assert.equal(small.headers["content-encoding"], undefined);
+  assert.equal(small.body, '{"a":1}');
+  // SSE: never compressed (a compressor would hold events back).
+  const sse = await new Promise<Record<string, any>>((resolve, reject) => {
+    const req = request({ port, path: "/bridge/events", headers: { host: "localhost", "accept-encoding": "br, gzip" } }, (res) => {
+      resolve(res.headers);
+      req.destroy();
+    });
+    req.on("error", () => {});
+    req.end();
+    setTimeout(() => reject(new Error("no headers")), 2000);
+  });
+  assert.equal(sse["content-encoding"], undefined);
+});
+
+function renderer() {
+  const root = mkdtempSync(join(tmpdir(), "renderer-"));
+  mkdirSync(join(root, "assets"));
+  writeFileSync(join(root, "index.html"), '<!doctype html><html><head><script src="./assets/index-abc.js"></script></head></html>');
+  writeFileSync(join(root, "assets/index-abc.js"), "console.log(1);".repeat(200));
+  writeFileSync(join(root, "assets/index-abc.css"), "a{}");
+  writeFileSync(join(root, ".secret"), "x");
+  writeFileSync(join(root, "manifest.webmanifest"), '{"start_url":"/"}');
+  writeFileSync(join(root, "apple-touch-icon.png"), "png");
+  return root;
+}
+
+test("staticFile: files, app routes to index.html, traversal and dotfiles refused", async () => {
+  const root = renderer();
+  assert.equal(await staticFile(root, "/assets/index-abc.js"), join(root, "assets/index-abc.js"));
+  assert.equal(await staticFile(root, "/"), join(root, "index.html"));
+  assert.equal(await staticFile(root, "/local/Demo/block:0001"), join(root, "index.html"));
+  assert.equal(await staticFile(root, "/assets/gone-123.js"), null); // a missing asset is a 404, not the HTML
+  for (const p of ["/../etc/passwd", "/assets/../../x", "/%2e%2e/%2e%2e/etc/passwd", "/..%2fpackage.json", "/assets/..%5c..%5cx", "/.secret", "/%00", "/%E0%A4%A"])
+    assert.equal(await staticFile(root, p), null, p);
+});
+
+test("serves the built renderer: types, cache headers, SPA fallback, compression, same checks as /bridge", async (t) => {
+  const root = renderer();
+  const server = serveBridge({ board: async () => ({}) }, () => () => {}, undefined, root);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+
+  const index = await callRaw(port, "GET", "/local/Mac-app/block:1");
+  assert.equal(index.status, 200);
+  assert.match(index.headers["content-type"], /^text\/html/);
+  assert.equal(index.headers["cache-control"], "no-cache");
+  assert.match(index.body, /<head>\s*<base href="\/" \/>/); // relative asset URLs resolve from the root
+  const js = await callRaw(port, "GET", "/assets/index-abc.js", { headers: { "accept-encoding": "gzip" } });
+  assert.equal(js.status, 200);
+  assert.match(js.headers["content-type"], /^text\/javascript/);
+  assert.match(js.headers["cache-control"], /immutable/);
+  assert.equal(js.headers["content-encoding"], "gzip");
+  assert.equal(js.body, "console.log(1);".repeat(200));
+  const css = await callRaw(port, "GET", "/assets/index-abc.css", { headers: { "accept-encoding": "br" } });
+  assert.equal(css.headers["content-encoding"], undefined); // under 1 KB
+  assert.equal(css.headers["content-length"], "3");
+  const head = await callRaw(port, "HEAD", "/assets/index-abc.js");
+  assert.equal(head.status, 200);
+  assert.equal(head.body, "");
+
+  // Add to Home Screen: the manifest and its icons at the root, by their real types (a browser ignores a manifest
+  // served as octet-stream), and a missing icon is a 404, not the HTML.
+  const manifest = await callRaw(port, "GET", "/manifest.webmanifest");
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers["content-type"], "application/manifest+json");
+  assert.equal(manifest.headers["cache-control"], "no-cache");
+  assert.equal((await callRaw(port, "GET", "/apple-touch-icon.png")).headers["content-type"], "image/png");
+  assert.equal((await call(port, "GET", "/icon-1024.png")).status, 404);
+  assert.equal((await call(port, "GET", "/assets/gone-1.js")).status, 404);
+  assert.equal((await call(port, "GET", "/.secret")).status, 404);
+  assert.equal((await call(port, "GET", "/%2e%2e/%2e%2e/etc/passwd")).status, 404);
+  assert.equal((await call(port, "GET", "/", { host: "evil.com" })).status, 403);
+  assert.equal((await call(port, "GET", "/assets/index-abc.js", { host: "evil.com" })).status, 403);
+  assert.equal((await call(port, "GET", "/", { headers: { origin: "https://evil.com" } })).status, 403);
+  assert.equal((await call(port, "POST", "/", { body: "[]" })).status, 404); // GET and HEAD only
+  // The page it serves may call the bridge: its Origin is the Host it called.
+  assert.equal((await call(port, "POST", "/bridge/board", { host: `localhost:${port}`, body: "[]", headers: { origin: `http://localhost:${port}` } })).status, 200);
+});
+
+test("without a root, only the bridge answers", async (t) => {
+  const server = serveBridge({}, () => () => {});
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  assert.equal((await call((server.address() as AddressInfo).port, "GET", "/")).status, 404);
+});

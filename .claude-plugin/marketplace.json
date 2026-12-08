@@ -1,0 +1,14 @@
+{
+  "name": "rex-effort",
+  "description": "rex-effort: run a multi-agent effort in one Rex session.",
+  "owner": {
+    "name": "Effort maintainers"
+  },
+  "plugins": [
+    {
+      "name": "re",
+      "source": "./",
+      "description": "Orchestrator skills for rex-effort: burst, status, sweep, unstick, handoff, doctor, close, and the rex-effort conventions."
+    }
+  ]
+}

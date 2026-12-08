@@ -1,0 +1,647 @@
+// The effort's own page: the Board (rex_effort/tui.py) laid out as a t3code workspace page (UsagePage's header,
+// breadcrumb and metrics row; settings sections and rows for the groups). Everything comes from `board --json`;
+// a block row opens that block's chat.
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  BotIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CheckCircle2Icon,
+  FileDiffIcon,
+  GitMergeIcon,
+  LayoutDashboardIcon,
+  MessageCircleQuestionIcon,
+  SendHorizontalIcon,
+  ServerIcon,
+  SquareArrowOutUpRightIcon,
+  TerminalIcon,
+  TicketIcon,
+  VideoIcon,
+  ZapIcon,
+} from "lucide-react";
+import { useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
+
+import { usePageTitle } from "~/hooks/usePageTitle";
+
+import type { Block, EffortHome, InboxItem, PR } from "../../../../shared/effort";
+import { api, useEffortHomeState, useEfforts } from "~/lib/api";
+import { FileLinksContext, FilePathText } from "~/lib/fileLinks";
+import { LoadError } from "../LoadError";
+import { cn } from "~/lib/utils";
+import { isElectron } from "../../env";
+import { PrStatusIcon } from "../PrStatusIcon";
+import { NoActiveThreadState } from "../NoActiveThreadState";
+import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
+import { HarnessIcon } from "../HarnessIcon";
+import { TopStatusIcon, useBlockTopStatus } from "../sidebar/SidebarThreadRow";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarInset } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { EffortViewToggle } from "../EffortViewToggle";
+import { HeaderActions } from "./DashboardActions";
+import { useProfiles } from "~/hooks/useProfiles";
+import { DashboardSetup } from "./DashboardSetup";
+import { HandoffSection } from "./HandoffSection";
+import { agentRows, effortKpis, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { type Stage, type WorkParent, workTree } from "~/lib/effortWork";
+
+export const ROLE_ICON: Record<Block["role"], ComponentType<{ className?: string }>> = {
+  orchestrator: BotIcon,
+  agent: ZapIcon,
+  service: ServerIcon,
+  recorder: VideoIcon,
+  shell: TerminalIcon,
+  cockpit: LayoutDashboardIcon,
+};
+
+/** "4m ago", from an ISO time. */
+function ago(iso: string | null, now = Date.now()) {
+  if (!iso) return "—";
+  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86_400)}d ago`;
+}
+
+/** t3code UsagePage's Metric. */
+function Metric({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className={cn("text-base font-medium text-foreground tabular-nums", tone)}>{value}</dd>
+    </div>
+  );
+}
+
+function Kpis({ home, lastActivity }: { home: EffortHome; lastActivity: string | null }) {
+  const k = effortKpis(home);
+  return (
+    <section aria-label="At a glance">
+      <dl className="grid grid-cols-3 gap-x-6 gap-y-4 px-3 py-1 sm:px-4 md:grid-cols-4 xl:grid-cols-8">
+        <Metric label="Working" value={k.working} tone={k.working ? "text-info-foreground" : undefined} />
+        <Metric label="Needs you" value={k.needsYou} tone={k.needsYou ? "text-warning-foreground" : undefined} />
+        <Metric label="Done" value={k.done} tone={k.done ? "text-success-foreground" : undefined} />
+        <Metric label="Ready to merge" value={k.mergeReady} tone={k.mergeReady ? "text-success-foreground" : undefined} />
+        <Metric label="Live bursts" value={k.liveBursts} />
+        <Metric label="Last activity" value={ago(lastActivity)} />
+        {home.prs_at !== undefined && <Metric label="PRs checked" value={ago(home.prs_at)} />}
+        {home.engine !== undefined && (
+          <Metric
+            label="Engine"
+            value={home.engine === "serve" ? "Running" : home.engine === "board" ? "Board" : "Stopped"}
+            tone={home.engine ? undefined : "text-warning-foreground"}
+          />
+        )}
+      </dl>
+    </section>
+  );
+}
+
+export function StatePill({ block }: { block: Block }) {
+  const status = useBlockTopStatus(block);
+  if (!status) return <span className="text-xs text-muted-foreground capitalize">{block.state}</span>;
+  return (
+    <span className={cn("inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap", status.className)}>
+      <TopStatusIcon
+        icon={status.icon}
+        className={cn("size-3", status.icon === "working" && "animate-[spin_3s_linear_infinite]")}
+      />
+      {status.label}
+    </span>
+  );
+}
+
+function OpenInRexButton({ id, name }: { id: string; name: string }) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={`Open ${name} in Rex`}
+          onClick={(e) => {
+            e.stopPropagation();
+            void api.openInRex(id);
+          }}
+        />
+      }
+      label="Open in Rex"
+    >
+      <SquareArrowOutUpRightIcon />
+    </SharedTooltipTrigger>
+  );
+}
+
+function PrChip({ pr }: { pr: PR }) {
+  return (
+    <a
+      href={pr.url}
+      target="_blank"
+      rel="noreferrer"
+      title={`${pr.title}${pr.review ? ` · ${pr.review}` : ""}`}
+      onClick={(e) => e.stopPropagation()}
+      className="inline-flex shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground"
+    >
+      <PrStatusIcon pr={pr} className="size-3.5" />#{pr.n}
+    </a>
+  );
+}
+
+const blockParams = (home: EffortHome, id: string) => ({ host: home.host, effort: home.name, block: id });
+
+// ---------- Needs you ----------
+
+const INBOX_ICON: Record<InboxItem["kind"], ReactNode> = {
+  ask: <MessageCircleQuestionIcon className="size-4 shrink-0 text-warning" />,
+  done: <CheckCircle2Icon className="size-4 shrink-0 text-success" />,
+  merge: <GitMergeIcon className="size-4 shrink-0 text-violet-500" />,
+};
+
+function ReplyBox({ home, block }: { home: EffortHome; block: Block }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    const t = text.trim();
+    if (!t) return;
+    setSending(true);
+    try {
+      await api.send(home.name, block.id, t);
+      setText("");
+      toastManager.add({ type: "success", title: `Sent to ${block.name}` });
+    } catch (e) {
+      toastManager.add({ type: "error", title: `Could not send to ${block.name}`, description: String(e) });
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <form
+      className="w-full sm:max-w-xl"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+    >
+      <InputGroup>
+        <InputGroupInput
+          size="sm"
+          value={text}
+          disabled={sending}
+          onChange={(e) => setText(e.currentTarget.value)}
+          placeholder={`Reply to ${block.name}…`}
+          aria-label={`Reply to ${block.name}`}
+        />
+        <InputGroupAddon align="inline-end">
+          <Button type="submit" size="icon-xs" variant="ghost" aria-label="Send" disabled={!text.trim() || sending}>
+            <SendHorizontalIcon />
+          </Button>
+        </InputGroupAddon>
+      </InputGroup>
+    </form>
+  );
+}
+
+function NeedsYouSection({ home }: { home: EffortHome }) {
+  const navigate = useNavigate();
+  const items = needsYou(home);
+  const byId = new Map(home.blocks.map((b) => [b.id, b]));
+  return (
+    <SettingsSection
+      title="Needs you"
+      titleAction={items.length ? <Badge variant="warning">{items.length}</Badge> : null}
+    >
+      {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
+      {items.map((item) => {
+        const block = item.block ? byId.get(item.block) : undefined;
+        const pr =
+          item.kind === "merge" ? home.prs.find((p) => p.merge_ready && (p.block === item.block || item.title.includes(`#${p.n}`))) : undefined;
+        return (
+          <div key={item.id} data-slot="settings-row" className="flex gap-3 px-3 py-3 sm:px-4">
+            <span className="flex h-5 items-center">{INBOX_ICON[item.kind]}</span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{item.title}</h3>
+                {block ? (
+                  <Link
+                    to="/$host/$effort/$block"
+                    params={blockParams(home, block.id)}
+                    className="shrink-0 text-xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    Open chat
+                  </Link>
+                ) : null}
+                <span className="flex-1" />
+                {item.kind === "merge" && item.block ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    render={<Link to="/$host/$effort/$block" params={blockParams(home, item.block)} search={{ panel: "changes" }} />}
+                  >
+                    <FileDiffIcon />
+                    Changes
+                  </Button>
+                ) : null}
+                {pr ? (
+                  <Button size="xs" variant="outline" render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
+                    <GitMergeIcon />
+                    Open #{pr.n}
+                  </Button>
+                ) : null}
+              </div>
+              <p className="max-w-3xl text-xs leading-normal text-pretty text-muted-foreground">
+                {/* A file it names opens in that block's chat, in the panel's File tab. */}
+                <FileLinksContext.Provider
+                  value={{
+                    open: (file) => void navigate({ to: "/$host/$effort/$block", params: blockParams(home, item.block!), search: { file } }),
+                  }}
+                >
+                  <FilePathText effort={home.name} blockId={item.block} text={item.text} />
+                </FileLinksContext.Provider>
+              </p>
+              {block && item.kind !== "merge" ? <ReplyBox home={home} block={block} /> : null}
+            </div>
+          </div>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+// ---------- Blocks ----------
+
+function BlocksSection({ home }: { home: EffortHome }) {
+  const navigate = useNavigate();
+  const rows = agentRows(home);
+  const open = (id: string) => void navigate({ to: "/$host/$effort/$block", params: blockParams(home, id) });
+  return (
+    <SettingsSection
+      title="Blocks"
+      description="The orchestrator and every burst, nested under whoever started it. A row opens its chat."
+    >
+      {rows.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">No orchestrator or bursts.</p> : null}
+      {rows.map(({ block: b, depth }) => {
+        const Icon = ROLE_ICON[b.role];
+        const pr = b.prs[0];
+        const holds = [...b.ports.map((p) => `:${p}`), ...b.holds.filter((h) => !b.ports.some((p) => h === `:${p}`))];
+        const now = b.unfinished ? `Unfinished: ${b.unfinished}` : b.now || b.task;
+        return (
+          <div
+            key={b.id}
+            data-slot="settings-row"
+            onClick={() => open(b.id)}
+            style={{ "--depth": `${depth * 16}px` } as CSSProperties}
+            className="group/block grid cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 px-3 py-2 hover:bg-black/[0.035] sm:grid-cols-[minmax(0,13rem)_6.5rem_minmax(0,1fr)_auto] sm:gap-x-4 sm:px-4 dark:hover:bg-white/[0.04]"
+          >
+            <div className="flex min-w-0 items-center gap-2 ps-(--depth)">
+              {/* the harness it runs, as the sidebar marks it; a block whose harness is unknown keeps its role's icon */}
+              {b.harness ? (
+                <HarnessIcon harness={b.harness} className="size-4 text-muted-foreground" />
+              ) : (
+                <Icon className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <Link
+                to="/$host/$effort/$block"
+                params={blockParams(home, b.id)}
+                onClick={(e) => e.stopPropagation()}
+                className="min-w-0 truncate text-sm font-medium text-foreground outline-none focus-visible:underline"
+              >
+                {b.name}
+              </Link>
+              {b.profile ? <span className="shrink-0 text-xs text-muted-foreground">{b.profile}</span> : null}
+            </div>
+            <StatePill block={b} />
+            {/* Phones: name, state and PR on the first line; what it is doing below, under the name. */}
+            <div className="col-span-full row-start-2 min-w-0 space-y-0.5 ps-[calc(var(--depth)+1.5rem)] sm:col-span-1 sm:row-start-auto sm:ps-0">
+              <p className={cn("truncate text-xs", b.unfinished ? "text-warning-foreground" : "text-foreground/80")} title={now}>
+                {now || "—"}
+              </p>
+              {b.ticket || holds.length ? (
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  {b.ticket ? (
+                    <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                      <TicketIcon className="size-3 shrink-0" />
+                      {b.ticket}
+                    </span>
+                  ) : null}
+                  {holds.map((h) => (
+                    <Badge key={h} size="sm" variant={h.startsWith(":") ? "info" : "outline"} className="font-mono">
+                      {h}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              {pr ? <PrChip pr={pr} /> : null}
+              <OpenInRexButton id={b.id} name={b.name} />
+            </div>
+          </div>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+// ---------- Work ----------
+
+const STAGE_CLASS: Record<Stage, string> = {
+  done: "bg-success",
+  review: "bg-info",
+  doing: "bg-info/45",
+  todo: "bg-muted-foreground/25",
+};
+
+function Progress({ counts }: { counts: Record<Stage, number> }) {
+  const total = counts.done + counts.review + counts.doing + counts.todo;
+  if (!total) return null;
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex h-1.5 w-24 overflow-hidden rounded-full bg-muted" aria-hidden>
+        {(["done", "review", "doing", "todo"] as const).map((s) =>
+          counts[s] ? <span key={s} className={STAGE_CLASS[s]} style={{ width: `${(counts[s] / total) * 100}%` }} /> : null,
+        )}
+      </div>
+      <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+        {counts.done} done · {counts.review + counts.doing} review · {counts.todo} todo
+      </span>
+    </div>
+  );
+}
+
+function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent?: boolean }) {
+  return (
+    <div className={cn("flex min-w-0 items-center gap-2 py-0.5 text-xs", indent && "ps-6")}>
+      <a href={pr.url} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2 hover:text-foreground">
+        <PrStatusIcon pr={pr} className="size-3.5" />
+        <span className="shrink-0 font-mono text-muted-foreground tabular-nums">#{pr.n}</span>
+        <span className="min-w-0 truncate text-foreground/80">{pr.title}</span>
+        {pr.review ? <span className="shrink-0 text-muted-foreground">{pr.review}</span> : null}
+        {pr.merge_ready ? (
+          <Badge size="sm" variant="success">
+            ready
+          </Badge>
+        ) : null}
+      </a>
+      {pr.block ? (
+        <Link
+          to="/$host/$effort/$block"
+          params={blockParams(home, pr.block)}
+          search={{ panel: "changes" }}
+          className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+        >
+          <FileDiffIcon className="size-3" />
+          Changes
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+/** Previous / Next under a paged list, with where it is; nothing when everything fits on one page. */
+function Pager({ label, page, pages, onPage }: { label: string; page: number; pages: number; onPage: (page: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <nav aria-label={`${label} pages`} data-slot="settings-row" className="flex items-center justify-end gap-2 px-3 py-2 sm:px-4">
+      <span className="me-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
+        Page {page + 1} of {pages}
+      </span>
+      <Button size="xs" variant="outline" disabled={page === 0} aria-label={`Previous page of ${label}`} onClick={() => onPage(page - 1)}>
+        <ChevronLeftIcon />
+        Previous
+      </Button>
+      <Button size="xs" variant="outline" disabled={page >= pages - 1} aria-label={`Next page of ${label}`} onClick={() => onPage(page + 1)}>
+        Next
+        <ChevronRightIcon />
+      </Button>
+    </nav>
+  );
+}
+
+/** Top-level Work items a page holds: a parent ticket (with its children and PRs) or a PR no ticket names. */
+const WORK_PAGE = 5;
+const OTHER_PRS_PAGE = 10;
+
+function WorkSection({ home }: { home: EffortHome }) {
+  const { parents, loosePrs, otherPrs } = workTree(home);
+  const [page, setPage] = useState(0);
+  const [otherPage, setOtherPage] = useState(0);
+  const prsByUrl = new Map(home.prs.map((p) => [p.url, p]));
+  const prsOf = (urls: string[]) => urls.flatMap((u) => prsByUrl.get(u) ?? []);
+  const items: Array<WorkParent | PR> = [...parents, ...loosePrs];
+  const shown = pageOf(items, page, WORK_PAGE);
+  const shownParents = shown.items.filter((i): i is WorkParent => "ticket" in i);
+  const shownLoose = shown.items.filter((i): i is PR => !("ticket" in i));
+  const others = pageOf(otherPrs, otherPage, OTHER_PRS_PAGE);
+  return (
+    <SettingsSection title="Work" description="Parent tickets and their children's progress; PRs with CI and review.">
+      {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">No tickets or PRs yet.</p> : null}
+      {shownParents.map(({ ticket, children, counts }) => (
+        <div key={ticket.id} data-slot="settings-row" className="space-y-1.5 px-3 py-3 sm:px-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <TicketIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">{ticket.id}</span>
+            <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{ticket.title}</h3>
+            <Progress counts={counts} />
+          </div>
+          {prsOf(ticket.prs).map((pr) => (
+            <PrLine key={pr.url} pr={pr} home={home} indent />
+          ))}
+          {children.map(({ ticket: c, stage }) => (
+            <div key={c.id} className="ms-2 space-y-0.5 border-s border-border/65 ps-4">
+              <div className="flex min-w-0 items-center gap-2 text-xs">
+                <span className={cn("size-1.5 shrink-0 rounded-full", STAGE_CLASS[stage])} title={stage} />
+                <span className="shrink-0 font-mono text-muted-foreground">{c.id}</span>
+                <span className="min-w-0 flex-1 truncate text-foreground/80">{c.title}</span>
+                <span className="shrink-0 text-muted-foreground">{c.state}</span>
+              </div>
+              {prsOf(c.prs).map((pr) => (
+                <PrLine key={pr.url} pr={pr} home={home} indent />
+              ))}
+            </div>
+          ))}
+        </div>
+      ))}
+      {shownLoose.length ? (
+        <div data-slot="settings-row" className="space-y-1 px-3 py-3 sm:px-4">
+          <h3 className="text-xs font-medium text-muted-foreground">Pull requests without a ticket</h3>
+          {shownLoose.map((pr) => (
+            <PrLine key={pr.url} pr={pr} home={home} />
+          ))}
+        </div>
+      ) : null}
+      <Pager label="work" page={shown.page} pages={shown.pages} onPage={setPage} />
+      {otherPrs.length ? (
+        // Yours in these repos, naming a ticket this effort does not work on: folded, never a MERGE item.
+        <details data-slot="settings-row" className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-3 text-xs font-medium text-muted-foreground hover:text-foreground sm:px-4">
+            <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
+            Other PRs in these repos
+            <span className="font-normal tabular-nums">{otherPrs.length}</span>
+          </summary>
+          <div className="space-y-1 px-3 pb-3 sm:px-4">
+            {others.items.map((pr) => (
+              <PrLine key={pr.url} pr={pr} home={home} />
+            ))}
+          </div>
+          <Pager label="other PRs" page={others.page} pages={others.pages} onPage={setOtherPage} />
+        </details>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+// ---------- Services, recorders, shells ----------
+
+function ServicesSection({ home }: { home: EffortHome }) {
+  const blocks = otherBlocks(home);
+  return (
+    <SettingsSection title="Services and recorders">
+      {blocks.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">No services, recorders or shells.</p> : null}
+      {blocks.map((b) => {
+        const Icon = ROLE_ICON[b.role];
+        const holds = b.holds.filter((h) => !b.ports.some((p) => h === `:${p}`));
+        return (
+          <div key={b.id} data-slot="settings-row" className="flex min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4">
+            <Icon className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <Link
+                  to="/$host/$effort/$block"
+                  params={blockParams(home, b.id)}
+                  className="min-w-0 truncate text-sm font-medium text-foreground hover:underline"
+                >
+                  {b.name}
+                </Link>
+                <StatePill block={b} />
+              </div>
+              {b.now ? (
+                <p className="truncate text-xs text-muted-foreground" title={b.now}>
+                  {b.now}
+                </p>
+              ) : null}
+            </div>
+            {b.ports.map((p) => (
+              <Badge key={p} size="sm" variant="info" className="font-mono">
+                :{p}
+              </Badge>
+            ))}
+            {holds.map((h) => (
+              <Badge key={h} size="sm" variant="outline" className="font-mono">
+                {h}
+              </Badge>
+            ))}
+            <OpenInRexButton id={b.id} name={b.name} />
+          </div>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+// ---------- Page ----------
+
+export function EffortDashboard({ host, effort }: { host: string; effort: string }) {
+  const { value: home, error, retry } = useEffortHomeState(effort);
+  const summary = useEfforts()?.find((e) => e.name === effort && e.host === host);
+  const [stamp, setStamp] = useState(0);
+  const profiles = useProfiles(effort, stamp);
+  // The Rex session label is what the user reads; the route keeps the config name.
+  const label = home?.session ?? summary?.session ?? effort;
+  const orchestrator = home?.blocks.find((b) => b.id === home.orchestrator) ?? null;
+  usePageTitle(label);
+
+  if (summary?.archived)
+    return (
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+          <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+            <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">
+              <WorkspaceBreadcrumbItem className="shrink">
+                <WorkspaceBreadcrumbText title={host === "local" ? "This Mac" : host}>{label}</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbSeparator />
+              <WorkspaceBreadcrumbItem current>
+                <h1>
+                  <WorkspaceBreadcrumbText>Archived</WorkspaceBreadcrumbText>
+                </h1>
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+          </WorkspacePageHeader>
+          <SettingsPageContainer width="expanded">
+            <p className="px-3 text-sm text-muted-foreground sm:px-4">
+              Archived {new Date(summary.archived).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Its chats stay
+              readable under the effort in the sidebar.
+            </p>
+            <HandoffSection effort={effort} archived />
+          </SettingsPageContainer>
+        </div>
+      </SidebarInset>
+    );
+  // Gone from the portfolio too (a plain session that ended): closed as well.
+  if (home && home.blocks.length === 0 && !summary?.live)
+    return <NoActiveThreadState title="Effort closed" description="This effort's Rex session is gone." />;
+
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+          <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">
+            {/* Phones keep the toggle whole: the effort's name is in the sidebar and the page title. */}
+            <WorkspaceBreadcrumbItem className={cn("shrink", orchestrator && "max-sm:hidden")}>
+              <WorkspaceBreadcrumbText title={host === "local" ? "This Mac" : host}>{label}</WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbItem>
+            {orchestrator ? (
+              <WorkspaceBreadcrumbItem current>
+                <h1 className="sr-only">Dashboard</h1>
+                <EffortViewToggle host={host} effort={effort} tab="dashboard" orchestrator={orchestrator} inbox={home!.inbox} />
+              </WorkspaceBreadcrumbItem>
+            ) : (
+              <>
+                <WorkspaceBreadcrumbSeparator />
+                <WorkspaceBreadcrumbItem current>
+                  <h1>
+                    <WorkspaceBreadcrumbText>Dashboard</WorkspaceBreadcrumbText>
+                  </h1>
+                </WorkspaceBreadcrumbItem>
+              </>
+            )}
+          </WorkspaceBreadcrumb>
+          {home ? <HeaderActions home={home} profiles={profiles} /> : null}
+        </WorkspacePageHeader>
+        {home ? (
+          <SettingsPageContainer width="expanded">
+            <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} />
+            <NeedsYouSection home={home} />
+            <BlocksSection home={home} />
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              {/* A new effort starts on the first page. */}
+              <WorkSection key={`${home.host}/${home.name}`} home={home} />
+              <ServicesSection home={home} />
+            </div>
+            <DashboardSetup home={home} profiles={profiles} onEdited={() => setStamp((n) => n + 1)} />
+            <HandoffSection effort={effort} />
+          </SettingsPageContainer>
+        ) : (
+          <SettingsPageContainer width="expanded">
+            {error ? (
+              <LoadError className="mx-3 sm:mx-4" title={`Could not load ${label}`} error={error} retry={retry} />
+            ) : (
+              <p className="px-3 text-sm text-muted-foreground sm:px-4">Loading…</p>
+            )}
+          </SettingsPageContainer>
+        )}
+      </div>
+    </SidebarInset>
+  );
+}

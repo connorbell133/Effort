@@ -1,0 +1,727 @@
+# rex-effort
+
+A cockpit for running a multi-agent effort in a [Rex](https://www.superlogical.com/rex) session, for any repo.
+
+Rex terms used throughout: a **session** holds **windows** (tabs); a window shows **blocks** (terminal
+panes). A block is **placed** in a window or **detached** (still running, in no window). Every block
+has a **block id** (`block:…`) and a **label**; rex-effort labels detached blocks `Folder/name`.
+rex-effort uses Rex's names wherever Rex has the thing (session, window, block, label, placed / detached,
+host, client) and its own only where Rex has none: effort, orchestrator, burst, profile, finish mode, hold,
+and **folder**, which is a label prefix, not a Rex primitive.
+
+- **Inbox** — PRs ready to merge (green CI, approved, proof current), questions agents ask you,
+  pending approvals and agents that say they are done (`rex-effort done`; see Signals). An ask leaves once it no longer
+  stands (a reply, the block working again, a later signal); a DONE leaves once every PR of its block is merged or closed. Enter opens the block; `e` replies in place;
+  `d` dismisses an ask or DONE; `m` opens the PR's merge page (the tool never merges).
+- **Status** — counts, progress per parent ticket, then two tables:
+  - **Blocks**: every block in this Rex session, by folder (the agent's repo, Recorders, Services,
+    Shells), with its block id, ticket (or the task it was burst with), PR, what it holds (listening
+    ports, declared holds, `shared` checkout), age and what it is doing now. Enter places it in the
+    single `Block` window; `v` previews its screen in place of the PR table; right-click or `y`
+    copies its block id.
+  - **Pull requests**: CI, review, proof, Linear state and owning block.
+  `k` kicks off a parent ticket on the orchestrator; `b` starts a burst (`[-p PROFILE] [--repo|--dir PATH] task`;
+  no place = the orchestrator's checkout); `c` sets a key of the effort config (`KEY VALUE`, or `KEY` to remove it);
+  `S` opens Settings;
+  `s` detaches all agent, service and recorder blocks.
+- **Settings** (`S`) — every setting as this effort resolves it, where each value comes from (this effort's
+  config, `~/.rex-effort/burst.json`, or the built-in starter) and what is broken: a prompt or skill that can't be
+  found, a check that doesn't exist. Settings are grouped (the effort, each profile, finishing, each harness, wording). `p` shows only problems;
+  `c` opens the config box on the selected key for this effort, `g` for every effort.
+  `rex-effort settings [FILTER] [--problems]` prints the same.
+- **Recorders** (`Q`) — what recorder blocks do, which PRs are due for proof and why not yet, every
+  request and result. `R` records the selected PR (on the selected recorder if it is idle), `A`
+  toggles auto-record in the effort config, `o` opens the proof or PR, `j` opens the recorder block.
+  `recorder.setup` decides how: `"self"` (default) recorders boot
+  each PR's worktree on their own isolated server, so `R` and auto-record send `RECORD` straight to them;
+  `"orchestrator"` recorders film a shared dev server, so `R` asks the orchestrator to point it first and
+  auto-record stays off. `rex-effort recorder-add` starts a recorder: a burst of the `recorder` profile (`-p` picks another), so its
+  harness, prompt (`prompts/recorder.md`), proof skill and folder are yours to change.
+
+Everything is inferred from the session: roles from processes and Rex program status, folders and
+repos from each block's git checkout. A config is optional.
+
+## Use
+
+Claude Code: the orchestrator skills (`/re:effort-burst`, `effort-status`, `effort-sweep`, `effort-unstick`,
+`effort-handoff`, `effort-doctor`, `effort-close`) and the `rex-effort` conventions skill install as a plugin, which also puts
+`bin/rex-effort` on the PATH and adds a `SessionStart` hook (`hooks/hooks.json`): in a Rex block of an effort it records the
+block's Claude session id and transcript path in the effort's state (`transcripts`), which `board --json` gives as `transcript`:
+
+    /plugin marketplace add /absolute/path/to/Effort
+    /plugin install re@rex-effort
+
+For a Codex orchestrator, link the effort skills from a persistent checkout into the user skills directory.
+From the root of that checkout:
+
+    mkdir -p ~/.agents/skills
+    for s in "$PWD"/skills/effort-*; do
+      [ -e "$HOME/.agents/skills/${s##*/}" ] || ln -s "$s" "$HOME/.agents/skills/"
+    done
+
+In Claude Code invoke `/re:effort-handoff`. In Codex type `$` and select the handoff skill from the list
+(`$re:effort-handoff` on a Mac with the `re` plugin namespace). Status, burst, sweep, unstick, doctor and close
+use the same convention. The switched orchestrator also receives the absolute path to these skills.
+
+Codex: no hook. Codex runs hooks in its shared app-server daemon, where `$REX_BLOCK` is not the block's. A Codex burst
+starts its thread in that daemon instead (`mac-app/src/engine/codex.ts`: `thread/start` with the harness's `thread`
+settings, the profile's model and effort, then a first turn on the brief, since Codex writes no rollout before one) and
+the block runs `codex resume <thread>` (the harness's `resume` line), so the record is exact (`transcripts`, with
+`kind: "codex"`) and the TUI is a client of the daemon: the Mac app can then send to it without typing (below). The
+daemon's socket is used only when it is this user's own, in a folder no one else can write. A `-c` flag (how effort
+was set) would take the TUI out of the daemon; `-m` and the bypass flag keep it in. When the daemon is not there, the
+block starts on `cmd` as before, and rex-effort finds its thread itself: the rollout file
+(`~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl`, read only) whose folder is the burst's, started after
+the burst, and whose first message names the burst's brief (`effort.find_rollout`). The board records it the first
+time it sees one; `codex resume` appends to the same file, so the record holds. A Codex block not started by `burst`
+(no brief to match) has no record and shows its terminal. Nothing is written to `~/.codex` by rex-effort; a thread
+started with `approvalPolicy: never` and full access makes Codex trust its folder in `~/.codex/config.toml`, as
+answering its trust dialog does.
+
+    rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L]   # session + config + Orchestrator
+                               # (+ Board with board_window); the orchestrator runs that burst.json harness (default
+                               # claude) with its flags, as a burst would; a raw command also works as --agent
+    rex-effort serve --install # a launchd agent keeps the engine (serve --daemon) running with the Mac app closed
+    rex-effort init            # starter config for the current session → ~/.rex-effort/efforts/<name>.json
+    rex-effort open            # Board window running the cockpit (⌥⌘S also reopens it; q needs two presses); optional:
+                               # serve is the engine, a Board acts only while no serve runs
+    rex-effort detach          # agent/service/recorder blocks into folders; the orchestrator stays placed
+    rex-effort place           # undo: each detached block back in a window of its own
+    rex-effort board           # plain text; also inbox (JSON), portfolio, retire [--yes], config
+    rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator, stale state,
+                               # efforts whose session is gone
+    rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches, update checkouts
+    rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree path or burst alone (repeatable; the app's Sweep checklist)
+    rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
+    rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
+    rex-effort archive [--yes] # archive the effort (alias: close): final handoff, archive every block, kill its Rex session;
+                               # the app files it under Archived
+
+JSON for the Mac app (`mac-app/`; the shapes are `mac-app/src/shared/effort.ts`, every one with `host`, `"local"` for now):
+
+    rex-effort portfolio --json      # EffortSummary[]: every config in ~/.rex-effort/efforts, live or not, with doctor's problems
+                                     # and needs_you (its inbox: asks, merge-ready PRs, DONEs) with the items in `inbox`
+                                     # (null when not collected), which the app's notifications read,
+                                     # then every live Rex session without one (effort: false; -e LABEL init makes it an effort)
+    rex-effort -e NAME board --json  # EffortHome: blocks, inbox (ask / done / merge), PRs, tickets; never acts (no nudges, no notices);
+                                     # NAME may be a plain session's label: its blocks, roles inferred
+    rex-effort doctor --json         # {"problems": [...]}, exit 0
+    rex-effort -e NAME settings --json   # SettingRow[]: what `settings` prints, one row per key; outside Rex with no -e,
+                                         # the global settings alone (as `config set --global` then works there too)
+    rex-effort -e NAME profiles --json   # Profile[]: each profile resolved, with `source` naming the fields the effort or burst.json set
+    rex-effort -e NAME prompt FILE --json  # PromptFile: a profile's prompt file, its text, and whether it is yours or built in
+    rex-effort -e NAME sweep --json [--yes]    # the lines sweep prints, as a list (dry without --yes); retire and close --json the same
+    rex-effort -e NAME retire BLOCK --json     # closes the block, archives it: ["retired NAME → screen path"]
+    rex-effort -e NAME archived --json         # ArchivedBlock[], newest first
+    rex-effort -e NAME handoff --json          # Handoff: written fresh while live; once its session is gone, the last one (final)
+    rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT
+    rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
+                               # label (letters, digits, spaces, _ . -), an existing effort or session, or a missing directory
+
+### Action log
+
+Every action an acting command takes is appended, as one line of JSON, to the effort's action log
+(`<state>/actions.jsonl`); nothing is printed for it, so filtering, redirecting or wrapping a command never loses one.
+The Mac app's chat cards come from this log (`board --json`'s `actions`, which serve pushes as they are appended). A
+preview (no `--yes`) and a read are no action and are not recorded; `--json` runs are. Every line has `action`, `effort`
+(the effort's name; for `new`, the new one), `at` (ISO, UTC) and `by`: the block that ran it (`$REX_BLOCK`), `app` (the
+Mac app sets `REX_EFFORT_BY=app`), `board` (the Board's retire), or null (a plain shell, or a block of another session).
+A line is under 2 KB: long text and lists are cut, and `"cut": true` says so. The shapes are `EffortAction` in
+`mac-app/src/shared/effort.ts`.
+
+Bounded, not a cache: once `actions.jsonl` passes 128 KB it is renamed `actions.1.jsonl` (replacing the one before), so
+at most about 256 KB is kept per effort; an EffortHome carries the last 200 actions. Several writers (CLI, Board,
+another block) append under one `flock` on `actions.jsonl.lock`. `new` is recorded in the effort it was run from (its
+card belongs in that chat), or in the new effort's own log when run from outside an effort (the app).
+
+| `action` | recorded by | fields |
+|---|---|---|
+| `burst` | `burst`, `recorder-add` | `block` (id), `name`, `profile`, `harness` (its harness `kind`, else the harness name or command), `branch`, `dir`, `brief`, `report`, `task` |
+| `send` | `send` | `block`, `name`, `text` |
+| `retire` | `retire BLOCK`; `retire --yes`, one per block; the Board's retire | `block`, `name`, `screen` (the saved scrollback) |
+| `sweep` | `sweep --yes` | `retired` [{`block`, `name`}], `removed` [{`path`, `branch`, `pr`}], `kept` [{`path`, `reason`}], `forgotten` [{`block`, `name`}] |
+| `archive` | `archive` / `close --yes` | `session`, `closed` [{`block`, `name`}] |
+| `note` | `note TEXT`, `note --clear N` | `text`, or `cleared` (N) |
+| `new` | `new NAME` | `session`, `path` (its config), `repo` |
+| `done` / `ask` | `done [TEXT]` / `ask QUESTION`, run by an agent in its block; the engine, for a printed marker (below) | `block`, `name`, `text` (report path or one line; the question), `via` (`"screen"`: read off its screen) |
+
+### Signals: DONE and NEEDS YOU
+
+An agent says it is finished with `rex-effort done [REPORT-or-line]` and asks the human with `rex-effort ask "QUESTION"`,
+run in its own block (`$REX_BLOCK`; its name from its burst, else from Rex, which also checks it is a block of the
+effort's session). Each records a `done` / `ask` action, and that record is what makes the block done or asking in
+`collect`, the inbox, `board --json`, the dashboard and the sidebar: the same for every harness, with no screen read.
+A block's signal is its last `done` / `ask`. It stops standing when:
+
+- the block signals again (an ask replaced by a done, or the reverse);
+- a `send` to the block is recorded after it (`rex-effort send`, the Board's reply);
+- the block works again after it waited on it: the engine notes in `state.json` `waited` when the block went idle
+  after the signal (Rex's status time), and once it sees it working after that the signal is over for good. This is
+  how a reply typed in the terminal or the app's chat answers an ask, and review findings sent after a DONE end it;
+- for one read off a screen, an ask the screen no longer shows open.
+
+The Board's `d` takes an ask or a DONE out of the inbox only (`answered` / `done_seen`, keyed by the signal's time, so
+the same words said again are news); the app's Done (unread) is the chat not visited since the block's last activity.
+The engine (serve, or a Board while no serve runs) acts on the log append it already watches: it types each standing
+signal into the orchestrator once (`texts.notice_done` / `notice_ask`; a DONE only once its finish checks pass), with the
+signal's time in `state.json` `pushed` under the state lock, so exactly once across serve restarts and a Board engine,
+and asks GitHub at once after a DONE.
+
+Fallback: a block that has never run the command (an old session, a harness that ignored the convention) still has
+its printed marker (`done_marker` / `ask_marker`, read from its screen as before) taken as its signal. The engine
+records it once per text with `via: "screen"` and says so on stderr (`a printed DONE: instead of running rex-effort
+done`); a view with no engine shows it without recording it. Once a block has run the command, its screen is not
+read for that kind again. A question a harness asks through its own UI (a permission prompt) is Rex status `blocked`,
+as before.
+
+### Runtime
+
+The CLI, Mac app bridge, background service, hooks and terminal Board share the TypeScript engine in
+`mac-app/src/engine/`. The CLI runs from a source checkout with Node 24 and Rex on PATH. The Mac app
+uses Electron's own Node runtime. The terminal Board presents its inbox, status and settings as a keyboard-
+and mouse-navigable list. POSIX job control and advisory locking use the system Perl on macOS.
+Python, Textual and uv are needed only to run the legacy reference tests.
+After building the Mac app, `node mac-app/scripts/check-runtime.mjs` checks the app and CLI against a private Rex server.
+
+The app connects with `rex-effort serve --connect`. The first connection starts a detached service and
+later connections reuse it, including after the app quits. Existing effort configs, state, action logs,
+transcripts and locks keep their paths and formats. If the previous service owns the socket, restart it
+using the new CLI. For a launchd installation run `rex-effort serve --install` from the new checkout.
+
+For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
+`live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
+has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
+observer you started with `rex-effort live serve`.
+
+### `rex-effort serve`: the engine, and one long-lived link to Rex
+
+`rex-effort serve` holds every effort in memory and acts for it; the Board is optional. It is:
+
+- **The model.** For each live session that has an effort config: its blocks (status, process, ports, screen facts),
+  its bursts and holds (`state.json`, watched), its worktrees, PRs and tickets. It starts with one snapshot per session,
+  then changes on events: a status, title, port or notification event asks Rex for that one block (`snap.lua` with
+  `only`) and recomputes its `ask`, `done` and `now` without git or GitHub (and an appended action, a signal among
+  them, recomputes `ask` and `done` from the log with no Rex call at all);
+  a process or folder change, a block or window made, closed or renamed, a state or config file change, a PR poll, and
+  every `interval` seconds recompute the effort (a `collect` from the model). A line appended to the action log (by
+  anyone) pushes `{effort, fields: {actions}}` within a tick, with no Rex, git or GitHub call. Every read (`board`, `portfolio`,
+  `archived`) uses the shared model. Plain sessions (no effort config) are not modelled:
+  their board takes the process path, and Rex answers the link one call at a time.
+- **The engine.** What only the Board used to do, now from the model and on events: type each new signal (DONE /
+  NEEDS YOU, see Signals) into the orchestrator once, nudge unfinished bursts, request proof recordings (recorder `auto`), and detach new
+  agent / service / recorder blocks. Exactly one process acts per effort: whoever holds `<state>/engine.lock`
+  (`holdEngine` in `acting.ts`). Serve takes it when it can; a Board takes it only while no serve holds it, and is a viewer
+  otherwise, so a Board and serve never both act. A Board that took over while serve restarted gives the lock back as soon as
+  a serve runs again (serve holds `serve.lock`), so a Board left open on older code never acts in its place. `board --json` says who acts (`engine`: `serve`, `board` or null),
+  and `doctor` reports an effort nothing acts for.
+- **The one GitHub poller.** The open PRs every `pr_poll_seconds` (default 45), the full lean list every 10 minutes or
+  at once when the set of open PRs changed, and at once after a burst says DONE, on new burst branches, and when asked
+  (`poll`: the app asks on window focus, so a PR merged on GitHub shows as you come back). `board --json` carries the PR data's age (`prs_at`). Linear states and
+  check-command results are kept in the same process, with their own age (5 minutes, 30 seconds).
+- **One serve per Mac.** The first serve listens on `~/.local/state/rex-effort/serve.sock` (`serve.lock` decides who);
+  a `rex-effort serve` started while one listens only relays its stdin / stdout to it, so every app instance shares
+  one model, one engine and one poller. `rex-effort serve --daemon` serves the socket with no stdin until it is
+  killed, and `rex-effort serve --install` writes a launchd agent (`~/Library/LaunchAgents/com.rex-effort.serve.plist`,
+  `KeepAlive`, log in `serve.log`, under `dev-env --` when `~/.rex-effort/.env.onepass` exists) that keeps one running
+  from login, so efforts are nudged and notified with the app closed; `--uninstall` removes it. The Mac app starts the daemon on demand with `--connect` and leaves it running after quit.
+- **The Mac app keeps no cache of its own.** Its main process asks serve's model for the portfolio and each board
+  and passes serve's `{"patch": …}` lines straight to every window (IPC `rexEffort:patch`, and the
+  HTTP bridge's event stream as `{"patch": P}`). One renderer store applies them to the portfolio and the boards on
+  screen (`patchHome` / `patchSummaries` in `mac-app/src/shared/effort.ts`); a patch for a block the store does not
+  have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
+  checked) and the engine (Running = serve, Board, or Stopped). An effort whose session is gone gets an empty board from
+  the model, which the app shows as closed. While serve is down the app takes the process path, slowly and uncached.
+
+It holds ONE Rex connection, a `rex do --all rex_effort/link.lua` child, so requests share a live connection, and its events never include the client join / leave lines `rex events --all` is full of.
+Writes that happen once (send, send-key, burst, sweep, open in Rex) stay `rex` / `rex-effort` processes. When serve is
+not running or dies, the app starts it again (0.5 s later) and takes the process path meanwhile, so it is never blank.
+
+It speaks JSON lines on stdin / stdout (and on each socket connection), and exits when its stdin closes (its parent
+went away), taking the link child with it. Requests carry an `id` of the caller's choosing, answered in any order:
+
+| request | answer `result` |
+| --- | --- |
+| `{"id", "op": "ping"}` | `{"link": true}` while the Rex link is up, and `engine` lists the efforts this serve acts for. `runtime` identifies TypeScript and `pid` identifies the owner |
+| `{"id", "op": "call", "method", "args"}` | any Rex API call (`session.list`, `session.list_blocks`, ...), as `rex api call` answers it |
+| `{"id", "op": "block", "block", "method", "args"}` | a block's own method by block id alone (`process`, `format`, ...) |
+| `{"id", "op": "snap", "args"}` | what `rex do rex_effort/snap.lua --args ARGS` returns: a session's view and every terminal's status, process, screen, ports (`only`: one block); or `{sid, here}` for `{"name"}` |
+| `{"id", "op": "screen", "block", "bytes"}` | the last `bytes` (default 65536) of the block's screen and scrollback, trimmed and unwrapped |
+| `{"id", "op": "board", "effort"}` | `board --json` (EffortHome) from the model; a plain session's is collected |
+| `{"id", "op": "portfolio"}` | `portfolio --json` from the model |
+| `{"id", "op": "handoff", "effort"}` / `{"id", "op": "archived", "effort"}` | `handoff --json`, `archived --json` |
+| `{"id", "op": "poll", "effort"?}` | ask GitHub now, for one effort or all |
+
+A failed request answers `{"id", "error": TEXT}`; one failure never stops serve. Pushed without a request:
+`{"link": "up" | "down"}` (down: requests fail at once until the link is back, which serve retries every 0.5 s; back,
+the model resyncs), `{"event": {"event": NAME, "session": ID, "block": ID}}` for each real Rex event, and
+`{"patch": P}` when the model changed: `{effort, block, fields}` (a block's changed fields), `{effort, prs}` (the PR
+list), `{effort, fields}` (the rest of the EffortHome; a new `at` alone is not sent), `{effort, home}` (blocks came or
+went: the whole EffortHome) and `{summary}` (an EffortSummary). The service drops slow clients once their write buffer exceeds 16 MiB. Reconnecting resyncs the model.
+
+The service requests session snapshots over the link and passes them to the same `collect()` the CLI runs. A `rex do` script can't read its stdin while it listens for events, so the link
+reads requests from a FIFO through `rex.exec.start({"cat", FIFO})`; when serve goes, the FIFO closes, `cat` ends and
+the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve), and a write
+that changes nothing is not made, so serve's file watch wakes only for real changes.
+
+Whenever rex-effort closes a block (`retire`, `sweep`, `close`), and when `sweep` forgets a burst whose block is gone,
+it keeps the block in the effort's state (`archived`, by block id): name, role, profile, task, cwd, transcript path,
+the scrollback it saved under `archive/`, report and PRs, and when. Transcripts are never deleted, so a closed block's
+chat stays readable. `close` also marks the effort closed: doctor then takes its missing session as meant, and the
+config stays, so the app lists the effort as closed with its archive.
+
+The effort dashboard ends with its Handoff: the notes (newest first, add one inline) and the handoff as markdown, with
+its time and a copy button. It is written when the page opens, on Regenerate and after a note, not on every Rex event (it
+runs a collect); an archived effort shows its last handoff and notes, read only. The sidebar's + beside the search starts
+a new effort (`new`): a name, a working directory (suggestions: where the live efforts' orchestrators, shells and services
+work) and the orchestrator's harness and model, from the same list as the model picker (its marks and favourites; only
+harnesses that are installed and ready, from the global settings), with an Effort where the harness has levels; nothing
+picked is Claude Code on its default model. The new effort's dashboard opens.
+
+The app runs every command without `$REX_BLOCK`, so a burst it starts records the parent it passes (`--parent`), none
+by default.
+
+The app's main process also serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199):
+`GET /bridge` lists the methods, `POST /bridge/NAME` takes the arguments as a JSON array, `GET /bridge/events` streams
+changes (Server-Sent Events). Only a localhost or `*.ts.net` Host is answered (DNS rebinding), a browser's Origin
+must be the app's own page (`http://localhost`, `http://127.0.0.1` or `https://*.ts.net`), and a POST must be
+`application/json`, which another site's page cannot send without a CORS preflight that fails (CSRF). No other auth. The dev server
+proxies `/bridge` to it, so a browser on another device (through `tailscale serve`) shows real data, and writes work.
+A browser with no bridge shows fixtures, badged "Sample data".
+
+The same server also serves the built renderer (`mac-app/out/renderer`, from `pnpm build`; its own page's Origin
+`http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
+`/local/<Effort>/<block>`; `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
+revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
+not. For another device, prefer it to the dev server (about 16 requests and 420 KB on first load, not 290 and 18.5 MB):
+run `pnpm live` in `mac-app` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload
+the page) and restarted when main-process code changed (`pnpm build:watch` only rebuilds, beside an app you run
+yourself), then point
+`tailscale serve` at the bridge port instead of the dev port, for example `tailscale serve --bg --https=8445
+http://127.0.0.1:5199`. The dev server and its `/bridge` proxy stay for development (live reload).
+
+Added to the Home Screen (iPhone: Share → Add to Home Screen; Android: Install), that URL opens as its own app: the
+page links `manifest.webmanifest` (scope and start `/`, standalone) and the Effort icons (`mac-app/src/renderer/public`).
+A chat link to the app's own origin (a block, `?file=` included) opens in place; GitHub and other sites still open in
+the browser. No service worker: offline, it shows nothing.
+
+Files attached in a block's chat (attach button, paste, drop) are saved by the bridge's `upload` under
+`~/.local/state/rex-effort/<effort>/uploads/<block-short>/<time>-<name>` (name sanitized, 25 MB each, never
+overwritten; a POST body over the limit gets 413), and the message carries their absolute paths, one per line, after
+the text: agents read them by path, and Claude Code attaches an image whose path is in the message. The chat shows
+those lines as thumbnails (`file`, which serves only images under an `uploads` dir) and file cards.
+
+**Dictation.** A mic button in the composer (and in the burst task box and the prompt editor) turns speech into text
+with Whisper `small.en` on this Mac, through `transcribe-cpp` (pinned) in the app's main process. Tap to start and stop,
+or hold to talk; while recording, Enter stops (it does not send) and Esc discards. The page records 16 kHz mono PCM,
+cuts it at pauses (0.6 s of quiet after 2 s of speech, or at 28 s) and sends each segment to the bridge's `dictate`, so
+text lands at the caret about half a second after each pause; recording stops by itself after 10 s of quiet or 5
+minutes. The model is biased by a glossary the main process builds from the effort: its name, block names, branches
+and repos, the `dictation_vocabulary` setting, and the files the block changed (never sent by the page). `dictate`
+takes only base64 of 0.3 to 30 s of 16-bit PCM (checked before and after decoding), runs one transcription at a time
+with at most 3 waiting (more: "this Mac is busy"), answers silence with nothing, and writes nothing to disk. Nothing
+of the library is loaded until the first dictation (about 135 MB then), and the model is freed after 10 minutes idle.
+The model file (257 MB) is downloaded once, when the button is first pressed ("Download speech model"), from a pinned
+Hugging Face revision, checked against its SHA-256, to `~/.local/state/rex-effort/models/whisper-small.en-Q8_0.gguf`;
+delete that file to free the space (the button then offers the download again). The button shows only where
+recording can work (a secure context, so `https://*.ts.net` or localhost, with `getUserMedia`, and a bridge with
+`dictate`), and says when the microphone is denied or missing, the download failed, or the Mac is busy. The Electron
+window grants the microphone to its own page only, and no camera or screen capture. The operating system's own
+dictation still works in every box.
+
+A file an agent names in its chat (an absolute, `~/` or cwd-relative path, in text, `inline code` or a markdown link)
+is a link when it is there: the bridge's `findFiles` checks a chat's paths in one batch. A click opens it in the right
+panel's File tab (a sheet on a phone; `?file=PATH` in the block's URL): markdown rendered, with a rendered / source
+toggle, its relative links and images read the same way; any other text file as highlighted source. The report in a
+DONE inbox item (right panel or dashboard) and an archived block's report (its read-only chat, Settings → Archived) open
+there too. The bridge's `readFile` serves only real paths (symlinks resolved) inside the block's cwd or its git
+checkout (never the home folder itself), the effort's state dir and the configured prompts directory (`$REX_EFFORT_HOME/prompts`, default `~/.rex-effort/prompts`); text up to 1 MiB (cut
+there, `truncated`), images as data URLs; never `.env*`, `*.pem`, `*.key`, `id_*` keys, `credentials*`, `.netrc` or
+anything under `.ssh`, `.aws`, `.gnupg` or `.git` (`mac-app/src/main/files.ts`).
+
+What the chat reads of a block's agent depends on its harness `kind` (the board's `harness`): one module per kind in
+`mac-app/src/main/harness/` (`claude.ts`, `codex.ts`, `opencode.ts`, looked up in `index.ts`) says how that kind's
+transcript is read into chat rows, its slash commands and its models; a function a kind does not have yet is `null`
+and the block is treated as a shell there. Which kind wrote a transcript comes from its session record in effort
+state (`kind`; a record without one is Claude Code's SessionStart hook's). Claude Code and Codex have a chat; opencode
+has none yet.
+
+A Codex chat is its thread's items as Codex records each one when it completes (`mac-app/src/main/harness/rollout.ts`):
+your messages, its messages, reasoning summaries (when Codex keeps one), commands with their output and exit code, file
+changes (a row per file, with its diff), MCP calls, web searches, image views (the image itself, from the rollout),
+subagents started and ended, compactions, errors and interrupted turns; an exec script that ran nothing of these
+(interrupted, or JavaScript only) is a row of its own. The rollout's tool-call lines repeat these for the model and are
+skipped; a line or item it does not know shows raw. Not shown yet: a command while it runs (Codex writes it when it
+ends), plan updates, approvals. The slash commands that open the Terminal peek are per kind too
+(`TERMINAL_COMMANDS` in `mac-app/src/shared/effort.ts`; Codex and opencode use Claude Code's list for now).
+
+Typing `/` at the start of a block's chat opens its harness's slash commands (arrows or tap to pick, Enter or Tab
+inserts, Enter again sends; `send` types it into the block). The bridge's `commands` reads the block's foreground
+process (`rex block call process`) for the folder, and for the harness when the board names none (a burst's harness
+`kind`, else Rex's status, comes first). Claude Code: the built-ins that work typed in
+(`mac-app/src/main/harnessCommands.ts`), then the skills and commands it loads: `~/.claude/{skills,commands}`,
+`.claude/{skills,commands}` in the block's folder and its parents, and the enabled plugins (`installed_plugins.json`
+and `enabledPlugins`, synced plugins, and any `--plugin-dir` on its command line) as `plugin:name`, each with its
+SKILL.md `description`; `user-invocable: false` is left out. Codex: its 0.174.0 built-ins, then its skills as `$name`
+(typed `$` opens the menu on them alone): `.agents/skills` and `.codex/skills` in the block's folder and its parents,
+`~/.agents/skills`, `~/.codex/skills` and its bundled `.system` skills (`~/.codex/prompts` is gone from Codex and not
+read). A shell gets none. A message you send shows in the chat the moment you press Enter, marked Sending,
+then Queued until the transcript records it (mid-turn, when Claude Code takes it from its queue), and the block's row
+reads Working at once; a send that fails stays with its error and Retry. Text typed into a block (a send from the app, and the engine's nudges, notices and
+answers) gets its Enter at once, except in Codex: there Enter waits 300 ms, since Codex reads an Enter that follows input within
+about 120 ms as a newline. A Codex block whose TUI is a client of Codex's app-server daemon (a burst started on its own
+thread, above) is not typed into: a send is a `turn/start` on its recorded thread over the daemon's socket
+(`mac-app/src/main/harness/appserver.ts`, `codexLive.ts`), which starts a turn, or joins the running one (a steer); the
+TUI shows it as if typed. A slash command is still typed (it is the TUI's). The bridge's `models` says which way a block
+goes (`channel`: `send` `"server"` or `"typed"`, `steer`, `approvals`, `live`; the UI reads these, never the kind), and the composer's placeholder says "to
+its thread, not typed" when it is the server. The daemon not there, the thread not loaded in it (a block started the old
+way, its TUI gone) or a request refused: typed, as before. A send that got no answer in time fails with an error
+instead, so it is never typed a second time. Only a thread recorded for a block of one of your efforts is ever asked.
+Such a block also gets, above the composer, its approval questions as cards (a command to run, or a file change, from a
+burst in an approval mode: a harness whose `thread` has `approvalPolicy: untrusted` or `on-request`; the starter's
+bypass bursts never ask) with Yes / Yes, don't ask again / No, answered over the daemon (bridge `approve`); the same
+question stays in its terminal, and an answer in either place closes both. And the message it is writing, as it
+streams (`item/agentMessage/delta`); the settled row still comes from the rollout, and the streamed text goes when it
+lands. Both are the bridge's `live` (`BlockLive`): what the daemon says now, not history; the app subscribes to a
+block's thread (`thread/resume` without turns) only when the daemon already holds it, and the daemon replays a question
+asked before then. A question for any thread the app did not subscribe to is never read or answered. A chat opens on its last 100 messages (the
+bridge's `transcriptSlice`); scrolling up, or Earlier messages, loads the page before, and each change sends only the
+messages appended or changed since. A picker or prompt the harness shows in its terminal (`/model`, a permission question) is not in
+the transcript: the chat's Terminal peek shows the block's screen with the keys that work it (arrows, Enter, Esc, Tab,
+1-5; the bridge's `key` runs `rex send-key`), and opens by itself after a bare slash command.
+
+The effort's recorded actions (Action log above) show as cards. In the chat of the block that ran one (`by`), its card
+attaches to the tool call whose run holds the action's time (from the call to its result; a call still running holds
+everything after it; of parallel calls, a command before a Read), with the call itself (command and output, one click to open) under it, whatever the command
+printed. An action with no such call, and in the orchestrator's chat one no block ran (the app, the Board, a plain
+shell), is a card of its own at its time. One action, one card; a closed block's chat keeps its cards while the action
+is among the effort's last 200. Cards: Burst started (the harness mark, name, profile, branch, and the block's
+state, PR and CI as the board has them now; a click opens its chat, a closed one's from the archive; brief and report
+as file links), Sent (to whom, the text clamped, a click expands it), Swept (retired / removed / kept with the reason /
+forgotten), Retired, Effort archived, Note added, New effort, Done and Needs you (a block's signal: the block, its
+report as a file link or its question). A signal is a card on the `rex-effort done` / `ask` call in the block's own
+chat, and a card at its time in the orchestrator's; the line the engine typed there for it (exactly
+`texts.notice_done` / `notice_ask` filled, `board --json`'s `notices`) is not shown again, so one signal is one card.
+Any other message shows as before.
+
+A tool result that carries an image (a Read of a .png / .jpg / .gif / .webp, an MCP screenshot) shows the file name and
+size with an image mark; opened, the image itself, fit to the column, and a click shows it full size. Only a
+reference comes with the transcript (`ToolImage`: tool_use id, index, media type, size): the bridge's `toolImage(block,
+tool, index)` reads that one image out of the block's transcript (a closed block's too, and after the file is gone),
+for a valid block id and tool id, image media types only, up to 10 MB, as a data URL.
+
+A chat block running Claude Code or Codex has a model picker at the composer's bottom right: a chip with the current
+model and effort ("Opus 5.5 · High", a bolt in fast mode) beside the harness's mark, that opens a searchable model
+list (⌘1-⌘9 pick a row; each row has its harness's mark and a star), an Effort column and a Standard / Fast toggle; on a
+phone it is a bottom sheet. A star makes a model a favourite (it does not pick it): once there is one, the favourites of
+every harness, and the current model, are the list, and the rest folds under "All models" (closed, grouped by harness);
+a search lists every match. Favourites are the global `model_favorites` setting (burst.json), so the Mac and the phone
+show the same; the bridge's `favorites` reads them and `favorite(kind, model, on)` toggles one (a plain kind and model
+id only). A bare `/model` or `/effort` typed in the
+composer opens it instead of being sent; `/model opus` is sent as typed. A pick sends one command line through `send`:
+Claude Code `/model <id>`, `/effort <level>`, `/fast on|off` (each applies without Claude Code's own picker, and Claude
+Code also saves it as the default for new sessions); Codex `/model <model>`, and an effort as `/model <current model>
+--reasoning=<level>` (the bridge's `effortLine`; Codex has no fast from the line). A Codex `/model` line in a TUI that is
+the daemon's client changes its thread's model for the next turn, whoever sends it; there is no request that changes it
+outside a turn, so a pick stays typed. The bridge's `models` answers the block's list and current choice: Claude Code's
+aliases and older models (`mac-app/src/main/harnessModels.ts`), Codex's from the daemon's `model/list` with the
+thread's model and effort now (`thread/read`) when it is the daemon's client, else from `~/.codex/models_cache.json`
+and the rollout, plus the model on the block's command
+line (its profile's) when the list lacks it. The current model and effort come from the transcript (Claude Code: an
+assistant turn's model, what `/model`, `/effort` and `/fast` printed; Codex: the rollout's last `turn_context`), else the block's `--model` / `--effort`, else the harness's saved
+defaults (`~/.claude/settings.json`, `~/.codex/config.toml`). The chip shows a pick at once and settles on what the
+transcript records.
+
+Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): an effort row has Open in Rex, Sweep
+finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by
+file; the bridge's `closeEffort` runs `archive`; it works on an effort whose session is already gone too). Archived
+efforts move to an Archived section at the bottom of the sidebar. A block row has Open in Rex, Mark read / unread, Copy block id, and
+Retire (agents, recorders) or Stop (services, shells), which runs `retire BLOCK` through `closeBlock`; never on the
+orchestrator. Cmd-click and shift-click select rows (Select in the Bursts menu does it on touch) for Retire and Mark
+read in bulk; the Bursts menu also has Retire finished (done, no open PR) and Mark all read. The right panel's
+Bursts tab shows the open burst's Config (its profile's harness command, model, finish mode, skills and prompt, its
+folder, branch, brief and report; the brief and report open in the File tab) and lists the running bursts, then a Completed fold: finished ones and closed ones, a closed one opening
+read-only (its transcript or saved screen and its PRs; `archived`, after which `transcript` and `capture` serve the
+saved chat and screen). Settings → Archived lists every effort's closed blocks. A burst whose block was closed outside
+rex-effort is listed at once. The sidebar's Bursts section folds what its Show preset leaves out under Completed
+(Active) or Other (Needs you).
+
+The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
+records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).
+It shows the model, the context in use (with the window when the harness gives it: Codex always, Claude Code once
+`/context` has printed it) and the compactions; the tokens the session spent (Claude Code: input, cache read, cache
+write, output; Codex: input with cached, output with reasoning); the account's limits, labelled as the whole account's
+and shared with every session of that harness, with when and which session reported them (Codex: its newest
+same-account rollout; a window whose reset has passed shows as reset, not stale; Claude Code writes its limits to no file,
+so the tab says "Not recorded" and shows a rate-limit message until a turn runs again); and the subagents the session
+started (Claude Code's `subagents/*.meta.json`, running until `finished`; Codex's `SubAgentActivity` items), running
+first, finished ones folded. A value the harness did not record shows as not recorded, never 0. The tab the human picks
+becomes that effort's default (a block's Changes does not); a closed block still opens on Changes.
+
+The right panel's Changes tab (when the open block's folder is a git checkout) lists what the block changed, with +/-
+counts and the number of files on the tab: its branch against the merge-base with the default branch's remote
+(`origin/HEAD`, else `origin/main` or `master`), plus uncommitted and untracked files. A file's row opens its diff in
+place in t3code's diff viewer (Pierre), unified or split, with a wrap toggle; one button expands or collapses every
+file; the filter takes files to include and to exclude as VS Code's search does (comma-separated; plain text found
+anywhere in the path, or globs: `*.ts`, `src/**`, `*.{md,py}`; exclude wins; kept across blocks and reloads). It
+refreshes on the block's change events. The bridge's `diff`
+takes only an effort and a block id and runs read-only git (`GIT_OPTIONAL_LOCKS=0`) in the block's folder as collected;
+a file's patch is cut at 3000 lines and the whole diff at 3 MiB, the counts stay complete. A closed burst whose
+worktree is gone shows its PR's diff (`gh pr diff`, cached). A PR row and a MERGE item have a Changes action that opens
+the owning block's chat on that tab (`?panel=changes`); a closed block's chat now has the right panel too.
+
+Notifications (Settings → Notifications, this device): when an inbox item appears that was not there before, the app
+shows a system notification: ASK (the block's name, the question), DONE (its name, the done line), MERGE (the PR's
+number, its title). A click brings the window up and opens the block's chat, or the effort's dashboard for MERGE.
+Never for items already there when the app starts (nor for an effort's first loaded inbox), once per item (id and
+text, so a block asking a new question notifies again), and not for the chat (or, for MERGE, the dashboard) on screen
+in the focused window. Each kind can be turned off, and Send a test shows one. The input is the portfolio the sidebar
+already holds (`inbox` per effort, kept current by serve's `{summary}` patches): no polling of its own, so an item
+shows as soon as serve sees it. The dock badge
+(desktop) and the tab title (`(3) …`) count Needs you across efforts. The desktop app shows native notifications from
+its main process, which say why when macOS refuses (Send a test prints it: allow the app, Electron in development, in
+System Settings → Notifications); a browser uses the Web Notifications API, asking for permission only from the
+Settings switch, never on load. iOS Safari notifies only from a web app added to the Home Screen (Share → Add to Home
+Screen) and opened from there; there is no push, so only while the app is open.
+
+For agents (the orchestrator):
+
+    rex-effort burst "the task" [-p PROFILE] [--repo PATH | --dir PATH]         # who x where x what; block BURST-n
+    rex-effort burst --name DEMO-123 -p backend --repo PATH --brief FILE          # named after its ticket
+    rex-effort burst DEMO-123 --repo PATH --base origin/main                      # a ticket id alone: its text is the brief
+    rex-effort burst "the task" --parent BLOCK                                   # who started it; default the caller's $REX_BLOCK
+    rex-effort settings        # every setting, where its value comes from, and what is broken
+    rex-effort profiles        # profiles, harnesses and finish modes as this effort resolves them
+    rex-effort prompt ui.md [--set TEXT | --unset]   # a prompt's text; --set writes your copy in ~/.rex-effort/prompts,
+                                                    # --unset removes it so the built-in one is read again;
+                                                    # only a bare file name or a path a profile's prompt names
+    rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT
+    rex-effort hold BLOCK ITEM… | release BLOCK [ITEM…] | holds
+    rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
+    rex-effort note "text"     # dated note in the handoff; note --clear N removes one
+
+`burst` makes an agent block from three independent choices:
+
+- **Who, a profile** (`-p`, default the config's `default`): a harness (`agent`), `model`, `effort`, a `prompt`,
+  `skills`, `tools`, and a finish mode (`until`). `--agent`, `--model`, `--effort-level`, `--until` and `--shared`
+  override it for one run; `--skill` (repeatable) adds a skill to the profile's and `--without-skill NAME` (repeatable)
+  leaves one out, for this run only: neither edits the profile. `--agent` takes a harness name or a raw command.
+  `--check` starts nothing and prints, as JSON, the harness, model and skills the burst would run with, judged for
+  that harness, plus the other skills it could add (the Mac app's burst dialog shows this).
+- **Where, a place**: `--repo PATH` makes the worktree `<worktrees>/<repo>-<name>` (`worktrees` in `burst.json`) on a new branch
+  (`--branch`, `--base`); `--dir PATH` starts in any existing directory as it is. With neither, the current
+  directory is used the way the profile's `place` says (`worktree` or `dir`), or the profile's own `dir`. `--dir` refuses a checkout another
+  agent or orchestrator already works in (one writer per checkout) unless the profile or `--shared` allows it.
+- **What, a task**: the prompt and/or `--brief FILE`, or a ticket id alone (the brief is then the ticket's markdown brief
+  in `tickets_dir`, else its Linear title and description with its images saved beside it; the block takes the ticket's name), copied to `<state>/briefs/NAME.md` with a conventions footer
+  (NEEDS YOU, the finish mode's paragraph, report path `<state>/reports/NAME.md`, the shared-checkout rule, what
+  other blocks hold).
+
+The block lands in this effort's session, or in the standing `Burst` session (made with a Board on first use) when
+the current session is not an effort. It is detached into its folder and recorded in state; `--holds db:x,…`
+declares what it holds. Its `parent` is recorded too: the block that ran `burst` (`$REX_BLOCK`), or `--parent BLOCK`;
+none when that is the orchestrator or a block outside the effort. The first message is plain text, the same for every harness: the profile's prompt, its
+skills, the block, session, checkout and report path, then `Read <brief> and carry it out.` Without a prompt or
+skills it is just the last sentence.
+
+The block's state records what it runs with: `agent`, `kind`, `model` and `model_source` (`override` from
+`--model`, `profile`, or `default`: the harness's own), and `skills`, each with its name, how it was named (`spec`),
+its real path, the folder it was found in (`source`, `scope`) and its `delivery`. A switch keeps that skill set.
+
+### Switch an agent harness
+
+Use the model picker beside Send, or run:
+
+    rex-effort switch BLOCK --agent codex --model MODEL_ID [--effort-level high]
+
+The picker groups models by harness kind, with the running kind first. Picking another kind asks for confirmation.
+The new agent gets a fresh context: an orchestrator reads the effort handoff, and a burst gets its brief, report,
+branch and PRs. The chat keeps earlier recorded sessions and marks the switch. A working agent requires an explicit
+`--interrupt` on the CLI. A switch to Codex requires its app-server daemon so the new thread is identified exactly.
+
+A switch keeps the skills the block was launched with (its state record), even when the profile has changed since,
+and the new harness must be able to use every one of them (see `skills` under Burst config). If it cannot, the switch
+is refused before anything happens: the running agent is not interrupted, and its terminal, transcript, record and
+generation stay as they were. The error names each skill, the harness and the choices: make the same folder
+available where that harness looks (for Codex, `ln -s <skill> ~/.agents/skills/<name>`), leave it out of this switch
+with `--without-skill NAME`, or switch to a harness that is handed skills (Claude). `switch --check` prints the same
+judgement as JSON and changes nothing; the picker's confirmation shows it and offers the run-only leave-out. A block
+started before rex-effort recorded skills gets its profile's current skills, and the switch says so; if a name there
+means two different folders it refuses rather than guess.
+
+New bursts, recorders and orchestrators run under `rex-effort supervise`. The harness owns the foreground terminal.
+If it exits, press Enter to restart it or run `switch` from another terminal. A supervised switch keeps the Rex block
+ID. The supervisor suspends the old process while the replacement starts and resumes it if startup fails.
+
+The first switch of a legacy direct-command block starts a supervised successor, checks startup, transfers its
+label, placement, holds and parent, records the predecessor, and closes the old block. Old full IDs still open the chat
+and resolve in rex-effort commands. Raw Rex commands use the successor ID. Earlier chat comes from the session
+files recorded for those blocks. A harness for which the app has no reader can still run through the CLI.
+
+### Burst config
+
+`~/.rex-effort/burst.json` is global and holds only what you changed: it starts empty, and everything else comes
+from the built-in starter, so a better built-in default is never hidden by a stale copy. An effort overrides any part of it under
+its config's `burst` key (only the differences; the rest is read from global each run). The built-in starter stays
+underneath the global file, so new built-in harnesses, keys and finish modes still arrive; a profile can't be deleted
+that way, only overridden. Change one key from the orchestrator with `rex-effort config set burst.profiles.ui.model
+opus` (`config unset KEY`, which also drops the objects it leaves empty; `--global` edits `burst.json` itself; there the
+`burst.` prefix is optional), from the Board with `c`, or in the Mac app's Settings → Agents (harnesses and profiles, each
+value marked with where it comes from, edited for every effort or this one). A harness there shows ready only when its
+command is on PATH and its `--version` answers within 5 seconds (a quarantined binary or a stale shim sits on PATH and never
+starts). Each harness there has a Kind dropdown
+(Claude Code, Codex, opencode); changing it writes only `kind`. Add harness starts from a kind, which fills in the
+built-in harness of that kind's command, flags and dialogs for you to edit, or from a copy of one you have.
+
+In Profiles or the dashboard’s Setup section, choose a harness and pick a model from its kind’s catalog.
+Save applies the choice to future bursts at the selected scope. Harness default omits the model override at launch.
+The editor saves a harness change and its model together with `config patch KEY OBJECT`, which updates just those fields.
+Reset removes a field from the selected scope and restores its inherited value. A warning names any model the CLI would substitute.
+
+While it starts, `burst` answers the harness's known startup dialogs (`dialogs`) and fails, removing a worktree it
+made, if the agent exits within a few seconds; it prints the command to run by hand. Both Claude harnesses answer
+Claude's folder-trust question ("Yes, I trust this folder"), so a `--dir` burst into a new folder starts working:
+you chose that folder when you started it.
+
+| key | meaning |
+| --- | --- |
+| `agents` | harness name → `cmd`, option fragments `model`, `effort`, `plugin`, `skills`, `tools`, each with its `{placeholder}` (any other key is your own flag, added when the profile sets that key, e.g. `"chrome": "--chrome"` with the profile's `"chrome": true`; a fragment set to `""` is off), `prompt`, how the first message is passed (Claude: `-- {prompt}`), `dialogs`, `{screen text: key}` answered once at start (starter: Claude's folder trust, claude-lean's external CLAUDE.md imports, Codex's "Trust this folder?", shown in a git folder Codex has not trusted), `models`, a regex of its kind's model names, and `default_model`: a profile model that is another kind's (it matches another harness's `models`, not this one's, as `sonnet` with `--agent codex`) is never passed; the harness runs its `default_model`, or the CLI's own default without one, and `burst` and Settings say so (a name no kind claims, a proxy's or a gateway's, is passed as it is). Starter: Claude's names on `claude` and `claude-lean`, `gpt-`, `o<n>` and `codex` on `codex`, no `default_model` (Codex's own config picks). And `kind`, which agent CLI it is: `claude`, `codex` or `opencode` (the block's sidebar mark, slash commands and model picker follow it; without one they are guessed from the running process). Starter: `claude` (your normal setup, bypass on), `claude-lean` (no user settings, plugins, hooks or MCP servers; only what the profile's skills and `tools` give it), `codex` (`--dangerously-bypass-approvals-and-sandbox`, `--model`, effort as `-c model_reasoning_effort=`; and `thread`, the `thread/start` settings a burst starts its thread with in Codex's app-server daemon, starter `approvalPolicy: never`, `sandbox: danger-full-access`, with `resume`, the line the block then runs, `codex resume {thread}`; without both, or with the daemon down, `cmd` and the flags as before) and `opencode` (`--auto`, the first message as `--prompt`; its TUI takes no model or effort flag, so those come from opencode's own config; a profile that sets them anyway is a problem in `rex-effort settings` and Settings, and `burst` warns that they are ignored). Codex and opencode get the profile's skills listed in the first message |
+| `finish` | finish mode → the brief's finish paragraph (`{report}`, `{done}` the printed fallback marker). The starter's tell the agent to run `rex-effort done`. Starter: `report`, `pr`, `green` (PR with passing checks), `standing` (no finish line). Add your own and name it in `until` |
+| `checks` | finish mode → what the Board verifies before it believes the block finished: `report` (file written), `pr` (it owns a PR), `green` (the PR's checks pass; no checks counts as passing), `proof` (a proof comment whose commit has no changes since). A mode without checks is finished when the block says DONE |
+| `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
+| `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
+| `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
+| `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
+| `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
+| `model_favorites` | the Mac app's model favourites, `"kind/model id"` (`["claude/opus"]`): starred in the model picker, shown first there and in the new-effort dialog. Starter: none |
+| `profiles` | name → `agent`, `model`, `effort`, `prompt`, `skills`, `plugin`, `tools`, `until`, `place`, `dir` (the folder it runs in when the burst names none; made if missing), `shared`, `proof` (adds the proof check and makes current proof a merge gate). Starter: `ui`, `backend`, `researcher`, `recorder` (standing, lean, in `~/.rex-effort/proofs`). No starter profile names a skill or requires proof: how you prove a change is yours to add, as `skills` and `proof` on `ui` and `skills` on `recorder` |
+| `default` | the profile used without `-p` |
+
+A profile is harness-neutral: change `agent` and `model` and the rest still applies.
+
+- `prompt`: a markdown file that opens the first message (`{request}`, `{done}` and `{blocked}` in it are the
+  effort's recorder markers); a bare name is in `~/.rex-effort/prompts`, else the
+  starter's file of that name.
+- `skills`: folders with a `SKILL.md`, wherever they live. A bare name is looked up, in order, in the checkout's
+  `.agents/skills` (the folder and each one above it up to the git top; for a new worktree, the repo it is made
+  from), `~/.agents/skills` (where `npx skills` installs), `~/.rex-effort/skills` (skills that only make sense in
+  Rex), `skill_paths`, then the harness's own folders; the first folder that has it is the skill, and other folders
+  with the same name are reported, never swapped in. `~/…` or `/…` is that folder; `./…` is inside the checkout. A
+  name found nowhere stops the burst. An effort's override replaces the list. A skill is its real path: two links to
+  one folder are one skill; two different folders with one name in one run stop the burst. Profiles are app-wide, so
+  `rex-effort settings` (and Settings in the app) judge them with no checkout: only `~/.agents/skills`,
+  `~/.rex-effort/skills`, `skill_paths` and the harness's user folders count, wherever the CLI runs. The same goes
+  for standalone `burst --check` with no `--repo`, `--dir` or profile `dir`. A checkout's own `.agents/skills` is looked at
+  when a burst starts in it. The Mac burst dialog checks skills and resolves relative paths from the selected
+  effort’s orchestrator checkout. With both location fields blank, it uses the profile directory, runs in the
+  checkout for a directory profile, or creates a worktree from the checkout’s HEAD. If the orchestrator has no
+  usable location, enter an absolute Repo or Directory.
+
+  Finding a skill is not the same as the harness being able to use it. A harness with a `skills` fragment (Claude)
+  is handed them: a folder of links made per burst (`<state>/skills/NAME`), loaded as a plugin; they show up as
+  `burst:<skill>`. Any other harness must find that same folder by itself, so `burst` and `switch` check where it
+  looks: Codex reads `.agents/skills` from the checkout up to the git top, `~/.agents/skills`, `/etc/codex/skills`
+  and the deprecated `.codex/skills` and `~/.codex/skills` (`$CODEX_HOME`), listing every folder (a link under any
+  name counts); OpenCode reads `.opencode/skills`, `~/.config/opencode/skills`, `.agents/skills`, `~/.agents/skills`,
+  `.claude/skills` and `~/.claude/skills` (project folders from the checkout up to `/`), and loads one skill per name,
+  the nearest, so a different folder with that name there shadows yours. A skill the harness would not find stops the
+  burst with the skill, the harness and the choices (`ln -s` it into `~/.agents/skills`, `--without-skill`, or a
+  Claude harness); rex-effort never links, copies or installs it for you, and a path in the first message is not
+  taken as proof. A harness with no `kind` cannot be checked, so a skill on it is refused. Those harnesses still get
+  the skills' names, descriptions and `SKILL.md` paths in their first message. The normal `claude` harness also loads
+  your `~/.claude/skills`; `claude-lean` loads only what is listed, and needs `Skill` in `tools` when `tools` is set.
+- `plugin`: a Claude Code plugin folder (a bare name is in `~/.rex-effort/plugins`), for hooks, MCP servers or
+  subagents. Only harnesses with a `plugin` fragment use it.
+
+`claude-lean` asks once per directory whether to allow external CLAUDE.md imports; `burst` answers no.
+
+### Finishing
+
+A burst is finished when its checks pass, not when it says so. A block that prints DONE with checks unmet shows
+`unfinished: …` (`LEFT` in `blocks`) and stays out of the Inbox. While serve (or a Board) runs, an unfinished burst that has
+sat idle for `nudge_after` seconds (default 60) is told what is left ("fix the failing checks on #12 …"), once per
+state and at most `nudge_max` times (default 3); pending checks are waited for. After that it becomes an ask in the
+Inbox. The nudge texts are yours (`nudges`), and so are the checks: a finish mode can name a `check_commands`
+entry, for example `"check_commands": {"preview": "gh pr checks $REX_EFFORT_PR | grep -q 'preview.*pass'"}` with
+`"checks": {"green": ["pr", "green", "preview", "report"]}`. A check name that is neither built in nor in
+`check_commands` never passes. A PR from a block's own branch shows on the Board even without a ticket id in its title.
+
+BLOCK is a block label, a block id, or its last 6+ characters.
+
+`-e NAME|PATH` picks an effort; the default is the one whose `session` is the current Rex session.
+
+Which PRs are an effort's: one from a burst's branch (recorded when the burst starts, so it still links to the burst's
+chat after sweep or archive), from the orchestrator's branch, or naming a ticket the effort works on (`tickets`, and the
+tickets its bursts are named for). Other PRs of yours in the same repos only fold under Work as "Other PRs in these
+repos": never a MERGE item, never linked to a chat. A PR can be in more than one effort.
+
+GitHub is asked for every PR of yours in the repos updated within `since_days` (paged, so none are cut), lean: CI and
+review only for open PRs, and comments (the proof) only for open PRs the effort owns. A ticket id is read from a PR's
+title and branch, and from the body of an open PR only: a closed PR that names its ticket only in its body no longer
+links to it and drops off the list.
+
+## Config (all keys optional)
+
+| key | meaning |
+| --- | --- |
+| `session` | Rex session label |
+| `orchestrator` | label of the effort's one orchestrator block: it stays placed and receives kickoffs and DONE / NEEDS YOU notices. An old `orchestrators` list still loads (its first entry) |
+| `kickoff` | message for `k`, default `Work through {ticket} and all its subtickets.` |
+| `ask_marker` | the printed line read off a screen as the fallback for `rex-effort ask` (Signals), default `NEEDS YOU:` |
+| `ticket` | ticket id regex, default `[A-Z][A-Z0-9]+-\d+` |
+| `repos` | extra `owner/name` repos beyond the blocks' own |
+| `tickets` | tickets this effort owns besides its bursts' (a burst's own ticket counts already); a PR naming one is the effort's |
+| `tickets_dir` | markdown briefs (`# ID — Title`, `Parent: ID`, `Status: X`) for progress, and for `burst ID` |
+| `folders` | `[{"name", "match"}]` regex overrides of the default folder |
+| `recorder` | proof-recording plugin, see `mac-app/src/engine/recorder.ts` |
+| `theme` | terminal Board theme |
+| `proof_marker` | a PR comment is proof when it contains this and its first line names a commit; default `user-attachments/assets` (a GitHub upload) |
+| `roles` | optional `[{"match", "role"}]` by block name (`agent`, `service`, `recorder`, `shell`, `orchestrator`), before the role is guessed from the block's process |
+| `role_folders` | the folder for blocks that are not agents, default `{"recorder": "Recorders", "service": "Services", "shell": "Shells"}` |
+| `merge_ready` | what makes an open PR merge-ready, default `["ready", "green", "approved", "proof"]` (not a draft, checks pass, review approved, proof current). Drop one, or add a `check_commands` name: it runs in the PR's worktree and is unmet without one |
+| `nudge_max`, `nudge_after` | how often and after how long the engine (serve, or a Board) tells an idle, unfinished burst what is left, see Finishing |
+| `pr_poll_seconds` | default `45`: serve asks GitHub for the open PRs this often (the full list every 10 minutes); without serve, Boards and the CLI reuse an answer this young (kept in `~/.local/state/rex-effort/.pr-cache`); `0` always asks. When `gh` fails, an older answer is used and `portfolio` lists its age as a problem. Was `pr_cache_seconds`, still read |
+| `board_window` | default `false`: `rex-effort new` also opens a Board window. Serve is the engine either way; `open` adds one any time |
+| `dictation_vocabulary` | default `[]`: words the Mac app's dictation should write as spelled here (`["kubectl", "DEMO-123"]`), added to the glossary it builds from the effort (see Dictation) |
+| `auto_detach` | default `true`: a new agent/service/recorder block in a window of its own is detached into its folder once by the engine (watched for 10 minutes while its agent starts); `burst` detaches by itself |
+| `agent_cmd` | agent command for `new` without `--agent`, and for a burst whose profile names no agent, e.g. `"claude --model opus"` (`new --agent` saves it) |
+| `burst` | this effort's overrides of `~/.rex-effort/burst.json`, see Burst config |
+| `done_marker` | the printed line read off a screen as the fallback for `rex-effort done` (Signals), default `DONE:` |
+| `notify_orchestrator` | default `true`: each new signal of an agent (Signals) is typed into the orchestrator once by the engine (serve, or a Board), as `texts.notice_done` / `notice_ask` (default `DONE {name}: {what}` / `ASK {name}: {what}`; `board --json` gives both as `notices`, so the app's chat shows that line as the signal's card). The engine waits while someone has typed, unsent text in that prompt, and the same goes for nudges |
+| `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty |
+
+Linear status appears when `LINEAR_API_KEY` is set: `open` runs every Board under `dev-env --` when
+`~/.rex-effort/.env.onepass` exists (one reference pair for all efforts).
+
+## Agent conventions
+
+- Run `rex-effort ask "<question>"` when you need the human, and `rex-effort done <report path or one line>` when
+  finished (Signals). Each reaches the Inbox and, once, the orchestrator. A printed `NEEDS YOU:` / `DONE:` line still
+  works as a fallback.
+- One writer per checkout: a block burst `--shared` into another block's checkout never commits, switches
+  branch, stashes or resets there; it leaves changes uncommitted and lists the paths in its report.
+- Recorder plugin: `RECORD #<pr> <worktree> <tickets>` → `RECORDED #<pr> <url>` or `RECORDER BLOCKED …`;
+  the proof comment's first line carries the recorded commit SHA.
+
+## Where things live
+
+This repo is the source of truth; everything else links to it.
+
+| in the repo | linked from |
+| --- | --- |
+| `bin/rex-effort` | your shell’s PATH |
+| `rex/effort.lua` (actions, hotkeys) | `~/.config/rex/init.lua` (`dofile`); it runs the `bin/rex-effort` beside it, or `REX_EFFORT_BIN` |
+| `starter/burst.json` | the built-in defaults (harnesses, profiles, finish modes, checks, nudges, wording): read every run underneath your `~/.rex-effort/burst.json`, never copied into it |
+| `starter/prompts/*.md` | used as they are; put a file of the same name in `~/.rex-effort/prompts` to replace one |
+| `skills/rex-effort` | the skills directory for your harness |
+
+Not in git: your settings in `~/.rex-effort` (`burst.json`, `efforts/*.json`, `prompts/`, `skills/`, and the Linear
+reference pair `.env.*`; `REX_EFFORT_HOME` moves it), runtime state
+(`~/.local/state/rex-effort/`), proof files (the `recorder` profile's `dir`), and Rex's own sessions.
+
+## Layout
+
+The engine lives in `mac-app/src/engine/`, with Rex-hosted Lua in `rex_effort/`.
+Run `pnpm --dir mac-app typecheck` and `pnpm --dir mac-app test`. The Python reference suite runs separately
+with `uv run --with 'textual>=8,<9' python -m unittest discover tests`.

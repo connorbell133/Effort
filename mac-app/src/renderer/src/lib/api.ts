@@ -1,0 +1,211 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../../../shared/effort";
+import { everything, patchHome, patchSummaries } from "../../../shared/effort";
+import * as fixtures from "../../../shared/fixtures";
+import { serial } from "../../../shared/serial";
+import { favoriteKey } from "../../../shared/favorites";
+import { keyedLoad, sharedLoad } from "../../../shared/sharedLoad";
+import { api } from "./bridge";
+
+export { api, sampleData } from "./bridge";
+export { everything } from "../../../shared/effort";
+
+export interface Live<T> {
+  value: T | null; // the last value loaded under this key; kept when a later load fails
+  error: string | null; // the last load's error, null once one succeeds
+  retry: () => void;
+}
+
+/**
+ * Loads `load()` under `key` (null = nothing to load) and reloads it when `refresh` says: on a bridge change that
+ * `onChange` accepts, every `everyMs`, and on window focus. Loads never overlap (see `serial`); the last value stays
+ * on screen while the next one runs, and when it fails (with the error beside it).
+ */
+export function useLiveState<T>(
+  key: string | null,
+  load: () => Promise<T>,
+  refresh: { onChange?: (c: Change) => boolean; everyMs?: number; onFocus?: boolean },
+): Live<T> {
+  const [data, setData] = useState<{ key: string; value: T | null; error: string | null } | null>(null);
+  const runRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (key === null) return;
+    let live = true;
+    const run = serial(async () => {
+      if (!live) return;
+      try {
+        const value = await load();
+        // The same text again (a screen asked every 250 ms): no new state, no re-render.
+        if (live) setData((d) => (d?.key === key && d.error === null && d.value === value ? d : { key, value, error: null }));
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e);
+        if (live) setData((d) => ({ key, value: d?.key === key ? d.value : null, error }));
+      }
+    });
+    runRef.current = run;
+    void run();
+    const offs: (() => void)[] = [];
+    if (refresh.onChange) offs.push(api.onChange((c) => void (refresh.onChange!(c) && run())));
+    if (refresh.everyMs) {
+      const t = setInterval(() => void run(), refresh.everyMs);
+      offs.push(() => clearInterval(t));
+    }
+    if (refresh.onFocus) {
+      const f = () => void run();
+      window.addEventListener("focus", f);
+      offs.push(() => window.removeEventListener("focus", f));
+    }
+    return () => {
+      live = false;
+      for (const off of offs) off();
+    };
+    // load and refresh are rebuilt each render; key names what they read.
+  }, [key]);
+  const mine = data && data.key === key ? data : null;
+  return { value: mine?.value ?? null, error: mine?.error ?? null, retry: () => void runRef.current() };
+}
+
+/** useLiveState's value alone, for screens that show nothing different on an error. */
+export function useLive<T>(...args: Parameters<typeof useLiveState<T>>): T | null {
+  return useLiveState(...args).value;
+}
+
+// The hooks screens read. Each names what it loads and when it reloads.
+
+/**
+ * The portfolio, one value shared by every screen: loaded from serve's model when first shown, and on a change that
+ * names it or a resync ({}); in between, serve's {summary} patches keep it current.
+ */
+const portfolio = sharedLoad(() => api.portfolio(), 0);
+api.onChange((c) => void ((c.portfolio || everything(c)) && portfolio.refresh()));
+/** The shared portfolio outside React (notifications): subscribing keeps it loading, as a screen showing it does. */
+export const effortsStore = { subscribe: portfolio.subscribe, get: portfolio.get };
+/** After an action that changes the list (init): load it now. */
+export const refreshEfforts = () => portfolio.refresh();
+export function useEffortsState(): Live<EffortSummary[]> {
+  const s = useSyncExternalStore(portfolio.subscribe, portfolio.get);
+  return { ...s, retry: () => void portfolio.refresh() };
+}
+export const useEfforts = () => useEffortsState().value;
+
+/**
+ * One board per effort, shared by every screen showing it (sidebar row, dashboard, chat): one load, and one reload on
+ * each change of that effort. A transcript write ({block}) or another effort's change does not reload it.
+ */
+const boardOf = keyedLoad(
+  (effort) => api.board(effort),
+  (effort, reload) => api.onChange((c) => void ((c.effort === effort || everything(c)) && reload())),
+);
+const NO_BOARD = { value: null, error: null };
+const noBoard = { subscribe: () => () => {}, get: () => NO_BOARD, refresh: async () => {} };
+export function useEffortHomeState(effort: string | null): Live<EffortHome> {
+  const store = effort === null ? noBoard : boardOf(effort);
+  const s = useSyncExternalStore(store.subscribe, store.get);
+  return { ...s, retry: () => void store.refresh() };
+}
+export const useEffortHome = (effort: string | null) => useEffortHomeState(effort).value;
+
+/** The one store serve's patches apply to: a board shown, or the portfolio. A patch it can not apply loads again. */
+api.onPatch?.((p) =>
+  "summary" in p
+    ? portfolio.patch((l) => l && patchSummaries(l, p.summary)) // null: none over HTTP yet, load it
+    : boardOf.patch(p.effort, (h) => h && patchHome(h, p)),
+);
+/** GitHub now: when the window comes back (a PR may have moved while away), as after a merge. */
+window.addEventListener("focus", () => void api.poll?.().catch(() => {}));
+
+/** The slash commands a block's harness takes, for the composer's menu; null while loading or without the bridge method. */
+export const useCommands = (blockId: string | null, harness: string | null = null) =>
+  useLive<SlashCommand[]>(api.commands && blockId ? `${blockId}#${harness}` : null, () => api.commands!(blockId!, harness), { onFocus: true });
+
+/** A chat block's models and current choice, for the composer's picker: on the block's changes (its transcript). */
+export const useModels = (blockId: string | null, harness: string | null = null) =>
+  useLive<BlockModels | null>(api.models && blockId ? `${blockId}#${harness}` : null, () => api.models!(blockId!, harness), {
+    onChange: (c) => !c.block || c.block === blockId,
+    onFocus: true,
+  });
+
+/** What a block asks (approvals) and writes (streamed text) now, when its channel has them: on its own changes. */
+export const useBlockLive = (blockId: string | null) =>
+  useLive<BlockLive>(api.live && blockId ? blockId : null, () => api.live!(blockId!), {
+    onChange: (c) => c.block === blockId || everything(c),
+    onFocus: true,
+  });
+
+/**
+ * The block's current harness session, for the Session tab: on its own changes (a write to its transcript), and every
+ * 30 s so "resets in" and "ago" stay true. Keyed by block, so another block's session never shows under this one.
+ */
+export const useBlockSessionState = (blockId: string | null) =>
+  // false: loaded, and the block has none (null stays "not loaded yet").
+  useLiveState<BlockSession | false>(api.session && blockId ? blockId : null, async () => (await api.session!(blockId!)) ?? false, {
+    onChange: (c) => c.block === blockId || everything(c),
+    everyMs: 30_000,
+    onFocus: true,
+  });
+
+/**
+ * A block's screen: on its own change events, and every 250 ms while it is shown, since output is no Rex event (one
+ * request on the main process's Rex link, under a millisecond in Rex). null blockId, or no capture: nothing to load.
+ */
+export const useScreenState = (blockId: string | null) =>
+  useLiveState(api.capture ? blockId : null, () => api.capture!(blockId!), {
+    onChange: (c) => c.block === blockId || everything(c),
+    everyMs: 250,
+    onFocus: true,
+  });
+
+/**
+ * What a block changed, for the Changes tab: on its own change events (a transcript append is one) and on window focus.
+ * null blockId, or a bridge without diff: nothing to load.
+ */
+export const useDiffState = (effort: string, blockId: string | null) =>
+  useLiveState<BlockDiff>(api.diff && blockId ? `${effort}\n${blockId}` : null, () => api.diff!(effort, blockId!), {
+    onChange: (c) => c.block === blockId || (!c.block && (!c.effort || c.effort === effort)),
+    onFocus: true,
+  });
+
+export const useSettingRows = (effort: string | null) =>
+  useLive<SettingRow[]>(effort, () => (api.settings ? api.settings(effort!) : Promise.resolve(fixtures.settings)), {
+    onFocus: true,
+  });
+
+/**
+ * An effort's closed blocks, newest first; [] with a bridge that has no `archived`. Only a block leaving the board
+ * changes the archive, so it reloads when one does (and on focus), not on every Rex event.
+ */
+export function useArchived(home: EffortHome | null): ArchivedBlock[] | null {
+  const effort = home?.name ?? null;
+  const { value, retry } = useLiveState<ArchivedBlock[]>(effort, () => (api.archived ? api.archived(effort!) : Promise.resolve([])), {
+    onFocus: true,
+  });
+  const ids = home?.blocks.map((b) => b.id).join(" ") ?? "";
+  const seen = useRef({ effort, ids });
+  useEffect(() => {
+    // A block gone from the board (closed, retired, swept) is in the archive now; a new effort loads by its key already.
+    const kept = new Set(ids.split(" "));
+    if (seen.current.effort === effort && seen.current.ids.split(" ").some((id) => id && !kept.has(id))) retry();
+    seen.current = { effort, ids };
+  }, [effort, ids]);
+  return value;
+}
+/**
+ * The model favourites ("kind/model id"), one list for every picker: loaded when one opens, toggled at once on screen
+ * and then written (burst.json, so the phone sees the same). [] while unknown or without the bridge method.
+ */
+const favoritesStore = sharedLoad(() => (api.favorites ? api.favorites() : Promise.resolve([])), 0);
+export function useFavorites(): [string[], (kind: string, model: string, on: boolean) => Promise<void>] {
+  const { value } = useSyncExternalStore(favoritesStore.subscribe, favoritesStore.get);
+  const toggle = async (kind: string, model: string, on: boolean) => {
+    const key = favoriteKey(kind, model);
+    favoritesStore.patch((l) => (on ? [...l.filter((f) => f !== key), key] : l.filter((f) => f !== key)));
+    try {
+      const list = await api.favorite!(kind, model, on);
+      favoritesStore.patch(() => list);
+    } catch (e) {
+      void favoritesStore.refresh();
+      throw e;
+    }
+  };
+  return [value ?? [], toggle];
+}

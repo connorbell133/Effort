@@ -1,0 +1,14 @@
+declare global {
+  interface Window {
+    /** The desktop app's own calls (preload): not Bridge methods, so never served over HTTP. */
+    desktopBridge?: {
+      platform: string;
+      /** The dock badge: Needs you across efforts; 0 clears it. */
+      setBadgeCount(count: number): Promise<void>;
+      /** A native notification; null once shown, else why not (macOS has not allowed the app). */
+      notify(title: string, body: string, onClick: () => void): Promise<string | null>;
+    };
+  }
+}
+
+export const isElectron = typeof window !== "undefined" && window.desktopBridge !== undefined;

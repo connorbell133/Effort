@@ -1,0 +1,22 @@
+---
+name: effort-burst
+description: Start an agent block for a task or a ticket in the current rex-effort session. Use when the orchestrator is asked to start, burst, spawn or hand off a piece of work ("/effort-burst fix the login redirect", "/effort-burst DEMO-123").
+---
+
+# effort-burst
+
+Start one agent block with `rex-effort burst`. The argument is a task in words, or a ticket id alone.
+
+1. Run `rex-effort profiles` and pick the profile that fits the work. Use the default (marked `*`) unless another one clearly fits.
+2. Pick where it works:
+   - Code change: `--repo <checkout>` (a new worktree) with `--base origin/<default branch>`. Without `--base` the branch
+     starts from whatever the checkout has checked out, which may be someone's unfinished work.
+   - Reading only, or no repo: `--dir <folder>`.
+3. Say what the work is:
+   - A ticket id: `rex-effort burst DEMO-123 --repo … --base …`. The brief is the ticket's own text and images, from the
+     effort's ticket source; the block is named after the ticket. Add nothing unless the ticket leaves out something the agent needs.
+   - A task: if one line says it all, pass it as the prompt. Otherwise write a brief file (goal, what done means, what is out of
+     scope, how to verify) and pass `--brief FILE`.
+4. Run it, then report the block name and profile in one line. Do not wait for it; the engine (serve) types its DONE or NEEDS YOU (`rex-effort done` / `ask` in that block) into your block.
+
+Do not build the task yourself, and do not start a second block for the same checkout with `--dir`.

@@ -1,0 +1,36 @@
+import { contextBridge, ipcRenderer } from "electron";
+import { bridgeMethods } from "../shared/bridgeMethods";
+import type { Bridge, Change, Patch } from "../shared/effort";
+
+const bridge: Bridge = {
+  ...bridgeMethods((name, ...args) => ipcRenderer.invoke(`rexEffort:${name}`, ...args)),
+  onChange(cb) {
+    const listener = (_e: unknown, change: Change) => cb(change);
+    ipcRenderer.on("rexEffort:change", listener);
+    return () => ipcRenderer.removeListener("rexEffort:change", listener);
+  },
+  onPatch(cb) {
+    const listener = (_e: unknown, p: Patch) => cb(p);
+    ipcRenderer.on("rexEffort:patch", listener);
+    return () => ipcRenderer.removeListener("rexEffort:patch", listener);
+  },
+};
+
+// Click handlers of notifications shown through desktop:notify, by id.
+const clicks = new Map<number, () => void>();
+let nextNote = 0;
+ipcRenderer.on("desktop:notificationClick", (_e, id: number) => {
+  clicks.get(id)?.();
+  clicks.delete(id);
+});
+
+contextBridge.exposeInMainWorld("desktopBridge", {
+  platform: process.platform,
+  setBadgeCount: (count: number) => ipcRenderer.invoke("desktop:setBadgeCount", count),
+  notify(title: string, body: string, onClick: () => void): Promise<string | null> {
+    const id = ++nextNote;
+    clicks.set(id, onClick);
+    return ipcRenderer.invoke("desktop:notify", id, title, body);
+  },
+});
+contextBridge.exposeInMainWorld("rexEffort", bridge);

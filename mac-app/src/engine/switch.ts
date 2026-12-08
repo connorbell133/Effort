@@ -1,0 +1,294 @@
+import { randomUUID } from "node:crypto";
+import { join, dirname, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  acquireLock,
+  api,
+  findBlock,
+  loadState,
+  putTranscript,
+  rawBlocks,
+  record,
+  recordRollouts,
+  rex,
+  root,
+  successor,
+  updateState,
+  type Bag,
+} from "./core.ts";
+import { bundle, command, fill, kind, loadBurst, modelChoice, resolveProfile } from "./burst.ts";
+import { discoverable, omit, recorded, relaunchSkills, requireAvailable, selectSkills, type Skill } from "./skills.ts";
+import { branch } from "./gitinfo.ts";
+import { collect, handoffText, roles } from "./model.ts";
+import { serverStart, interruptThread } from "./codex.ts";
+import { replace, running, supervisorCommand } from "./supervisor.ts";
+
+const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
+function idle(b: Bag, interrupt: boolean) {
+  if (b.state === "working" && !interrupt) throw Error(b.name + " is working; pass --interrupt to switch");
+}
+function call(sid: string, bid: string, method: string, args: Bag = {}) {
+  try {
+    return JSON.parse(rex("block", "call", "-s", sid, "-b", bid, method, JSON.stringify(args)));
+  } catch {
+    return {};
+  }
+}
+export async function settle(sid: string, bid: string, dialogs: Bag) {
+  const answered = new Set<string>();
+  let quiet = 0;
+  for (let i = 0; i < 8; i++) {
+    await sleep(1000);
+    if (!Object.keys(call(sid, bid, "process")).length || !(await running(bid))) return false;
+    const screen = call(sid, bid, "format", { scrollback: false }).content || "";
+    const hits = Object.keys(dialogs).filter((s) => screen.includes(s) && !answered.has(s));
+    for (const s of hits) {
+      rex("send-key", "-s", sid, "-b", bid, dialogs[s]);
+      answered.add(s);
+    }
+    quiet = hits.length ? 0 : quiet + 1;
+    if (quiet === 3) break;
+  }
+  return true;
+}
+function move(st: Bag, old: string, next: string) {
+  st.predecessors[next] = old;
+  for (const key of ["spawned", "holds", "waited", "nudged", "answered", "done_seen"]) {
+    if (Object.hasOwn(st[key], old)) {
+      st[key][next] = st[key][old];
+      delete st[key][old];
+    }
+  }
+  for (const k of ["DONE", "ASK"]) {
+    const key = k + ":" + old;
+    if (Object.hasOwn(st.pushed, key)) {
+      st.pushed[k + ":" + next] = st.pushed[key];
+      delete st.pushed[key];
+    }
+  }
+  for (const sp of Object.values<Bag>(st.spawned)) if (sp.parent === old) sp.parent = next;
+}
+
+/**
+ * What block `b` would run on harness `agent`: its profile with this switch's overrides, and the skills it was
+ * launched with (kept even when the profile changed since), judged for the new harness. A block started before
+ * rex-effort recorded its skills gets its profile's current skills, and says so (`from: "profile"`).
+ */
+export function selection(cfg: Bag, c: Bag, b: Bag, agent: string, model?: string, level?: string, without: string[] = []) {
+  if (!Object.hasOwn(c.agents, agent)) throw Error("unknown harness '" + agent + "'");
+  const sp = b.spawn || {},
+    path = sp.dir || b.cwd,
+    flags = { agent, model, effort: level };
+  const p: Bag = sp.profile ? resolveProfile(c, sp.profile, [], flags) : { ...flags, skills: [] },
+    k = kind(c, p);
+  if (!k) throw Error("unknown harness '" + agent + "'");
+  const from: "launch" | "profile" | "none" = Array.isArray(sp.skills) ? "launch" : sp.profile && p.skills.length ? "profile" : "none";
+  // Omitted before anything is looked up: a recorded skill that is gone can still be left out.
+  const list: Skill[] =
+    from === "launch" ? relaunchSkills(c, omit(sp.skills, without), p, path) : omit(selectSkills(c, p, path), without);
+  // Without a record, a name two folders answer to could be either: never guess which one it was launched with.
+  const unsure = from === "profile" ? list.find((s) => s.others.length) : undefined;
+  if (unsure)
+    throw Error(
+      `${b.name} has no record of which '${unsure.name}' it was launched with: ${[unsure.path, ...unsure.others].join(" or ")}. ` +
+        `Leave it out (--without-skill ${unsure.name}) or keep one folder with that name.`,
+    );
+  return { p, kind: k, path, skills: list, from, ...modelChoice(c, p, model), discoverable: discoverable(c, agent, path, list) };
+}
+
+async function prepare(
+  cfg: Bag,
+  b: Bag,
+  c: Bag,
+  agent: string,
+  chosen: ReturnType<typeof selection>,
+  token: string,
+  snapshot: Bag,
+) {
+  const sp = b.spawn || {},
+    { p, kind: k, path } = chosen;
+  const state = dirname(cfg.state),
+    h = c.agents[agent];
+  let first: string;
+  if (b.role === "orchestrator" || cfg.orchestrator === b.name) {
+    await handoffText(cfg, snapshot);
+    first = fill(c.texts.switch_orchestrator, {
+      session: cfg.session,
+      checkout: path,
+      handoff: join(state, "handoff.md"),
+      skills: join(root, "skills"),
+    });
+  } else {
+    first = fill(c.texts.switch_agent, {
+      role: b.role,
+      name: b.name,
+      session: cfg.session,
+      checkout: path,
+      brief: sp.brief || "-",
+      report: sp.report || "-",
+      branch: sp.branch || branch(path) || "-",
+      prs: b.prs.map((pr: Bag) => pr.url).join(", ") || "-",
+    });
+  }
+  const found = chosen.skills.map((s) => [s.name, s.path] as const);
+  const packageDir = found.length && h.skills ? bundle(found, join(state, "skills", token)) : undefined;
+  if (found.length && !packageDir)
+    first += "\n\n" + fill(c.texts.skills_listed, { skills: found.map(([, d]) => join(d, "SKILL.md")).join("\n") });
+  if (k === "claude" && h.plugin && !p.plugin) p.plugin = root;
+  const [thread, argv] = await serverStart(c, p, "claude", path, first, command(c, p, first, "claude", packageDir));
+  if (k === "codex" && !thread)
+    throw Error("Codex could not start a thread on its daemon; the current agent is still running");
+  return { kind: k, model: chosen.model, thread, path, argv: ["env", "REX_EFFORT_GENERATION=" + token, ...argv] };
+}
+
+/** `switch --check`: what the switch would run with, and which skills the new harness cannot use. Changes nothing. */
+export function switchCheck(cfg: Bag, sid: string, spec: string, agent: string, model?: string, level?: string, without: string[] = []) {
+  const st = loadState(cfg),
+    c = loadBurst(cfg);
+  const old = findBlock(roles(cfg, rawBlocks(sid, cfg)), successor(st, spec));
+  const { p: _, ...out } = selection(cfg, c, { ...old, spawn: st.spawned[old.id] || {} }, agent, model, level, without);
+  return { agent, ...out, unavailable: out.skills.filter((s) => !s.available).map((s) => s.name) };
+}
+
+export async function switchHarness(
+  cfg: Bag,
+  sid: string,
+  spec: string,
+  agent: string,
+  model?: string,
+  level?: string,
+  interrupt = false,
+  without: string[] = [],
+) {
+  const unlock = await acquireLock(cfg.state + ".switch.lock", true);
+  if (!unlock) throw Error("another harness switch is in progress");
+  try {
+    const st = loadState(cfg);
+    const old = findBlock(roles(cfg, rawBlocks(sid, cfg)), successor(st, spec)),
+      bid = old.id;
+    idle(old, interrupt);
+    const c = loadBurst(cfg);
+    // Rejected here, the incumbent keeps running untouched: nothing is interrupted, recorded or started before it.
+    const chosen = selection(cfg, c, { ...old, spawn: st.spawned[bid] || {} }, agent, model, level, without);
+    requireAvailable(chosen.skills);
+    const supervised = (await running(bid)) !== null;
+    if (!["agent", "orchestrator", "recorder"].includes(old.role) && !supervised)
+      throw Error(old.name + " is not an agent block");
+    const snapshot = await collect(cfg, { sid }),
+      b = findBlock(snapshot.blocks, bid);
+    idle(b, interrupt);
+    if (chosen.from === "profile")
+      console.error(`note: ${b.name} has no recorded skills (started before rex-effort recorded them): it gets profile ${b.spawn.profile}'s current skills`);
+    const oldKind = b.spawn?.kind || harnessOf(b);
+    if (oldKind === "codex" && !st.transcripts[bid]) await recordRollouts(cfg, [b]);
+    if (interrupt && b.state === "working") {
+      rex("send-key", "-s", sid, "-b", bid, "escape");
+      let stopped = false;
+      for (let i = 0; i < 30 && !stopped; i++) {
+        stopped = ["idle", "blocked", "done"].includes(rawBlocks(sid, cfg).find((x) => x.id === bid)?.state);
+        if (!stopped) await sleep(200);
+      }
+      if (!stopped) throw Error("the current agent did not acknowledge the interrupt; switch stopped");
+    }
+    const token = randomUUID().replaceAll("-", ""),
+      next = await prepare(cfg, b, c, agent, chosen, token, snapshot),
+      at = new Date().toISOString();
+    let candidate = bid,
+      swapped = false;
+    const verify = async () => {
+      if (!(await settle(sid, candidate, c.agents[agent].dialogs || {}))) return false;
+      for (let i = 0; i < 20; i++) {
+        const records: Bag[] = call(sid, candidate, "program_status").records || [];
+        if (
+          (await running(candidate)) &&
+          records.some((r) => harnessOf(r) === next.kind) &&
+          (next.kind !== "claude" || loadState(cfg).starting[token]?.transcript_path)
+        )
+          return true;
+        await sleep(250);
+      }
+      return false;
+    };
+    const commit = () =>
+      updateState(cfg, (s) => {
+        if (candidate !== bid) move(s, bid, candidate);
+        if (s.spawned[candidate])
+          Object.assign(s.spawned[candidate], {
+            kind: next.kind,
+            agent,
+            model: chosen.model,
+            model_source: chosen.model_source,
+            skills: recorded(chosen.skills),
+            ...(without.length ? { skills_without: [...(s.spawned[candidate].skills_without || []), ...without] } : {}),
+          });
+        const hook = s.starting[token];
+        delete s.starting?.[token];
+        putTranscript(s, candidate, next.thread || hook || { session_id: token }, next.kind);
+        Object.assign(s.transcripts[candidate], { switch_at: at, switch_model: next.model });
+        (s.generation ??= {})[candidate] = token;
+      });
+    try {
+      updateState(cfg, (s) => {
+        (s.starting ??= {})[token] = null;
+      });
+      if (supervised) await replace(bid, next.argv, verify, commit, [resolve(cfg.state), token]);
+      else {
+        candidate = JSON.parse(
+          rex(
+            "window",
+            "new",
+            "Harness switch",
+            "-s",
+            sid,
+            "-c",
+            next.path,
+            "--focus=false",
+            "--json",
+            "--",
+            ...supervisorCommand(next.argv),
+          ),
+        ).block_ids[0];
+        if (!(await verify())) throw Error(agent + " did not start in the replacement block");
+        const live = findBlock(rawBlocks(sid, cfg), bid);
+        idle(live, interrupt);
+        api(sid, "session.set_block_label", { block_id: candidate, label: live.label || b.name });
+        if (live.placed) {
+          const view = JSON.parse(rex("session", "inspect", sid, "--json")),
+            win = view.windows.find((w: Bag) => w.window_id === live.window);
+          if (!win) throw Error("the original window no longer exists");
+          api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate });
+          swapped = true;
+          if ([win.zoomed_block_id, win.tiled_zoomed_block_id].includes(bid))
+            api(sid, "session.zoom_block", { window_id: live.window, zoom: true });
+          else if (win.focused_block_id === bid && view.active_window_id === live.window)
+            api(sid, "session.focus_block", { block_id: candidate });
+        } else api(sid, "session.detach_block", { block_id: candidate });
+        commit();
+      }
+    } catch (e) {
+      // State is the decision. A caller losing the final reply after fsync must not undo a committed trial.
+      if (loadState(cfg).generation?.[candidate] !== token) {
+        if (next.thread) await interruptThread(next.thread.session_id);
+        try {
+          if (candidate !== bid) {
+            if (swapped) api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate });
+            rex("block", "close", "-s", sid, candidate);
+          }
+        } finally {
+          updateState(cfg, (s) => {
+            delete s.starting?.[token];
+          });
+        }
+        throw e;
+      }
+    }
+    try {
+      record(cfg, "switch", { at, block: candidate, name: b.name, from: oldKind, to: next.kind, model: next.model });
+    } finally {
+      if (candidate !== bid) rex("block", "close", "-s", sid, bid);
+    }
+    return candidate;
+  } finally {
+    unlock();
+  }
+}

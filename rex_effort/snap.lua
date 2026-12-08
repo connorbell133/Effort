@@ -1,0 +1,47 @@
+-- What rex-effort asks Rex, in one process and one connection (rexapi.locate and rexapi.blocks run it with rex do;
+-- link.lua loads it with loadfile(path)("lib") and gets the function, for serve's snap requests).
+--   name=N block=B session=S  ->  { sid = the session N names, here = the caller's session (B, else S) }
+--   sid=ID                    ->  { view = session.view, blocks = { {block, status, process, screen, ports} per terminal } }
+--   sid=ID only=BLOCK         ->  { blocks = { that one block, if it is a terminal } } (no view: serve patches one block)
+local function snap(a)
+  if a.name then
+    local me
+    if (a.block or "") ~= "" or (a.session or "") ~= "" then
+      local ctx = {}
+      if (a.block or "") ~= "" then ctx.block_id = a.block end
+      if (a.session or "") ~= "" then ctx.session_id = a.session end
+      local r = rex.call("target.resolve", { kinds = { "session" }, queries = { "" }, context = ctx })
+      local t = r.results and r.results[1] and r.results[1].target
+      me = t and t.session_id
+    end
+    local sid
+    if a.name:sub(1, 8) == "session:" then
+      sid = a.name
+    elseif a.name == "" or a.name:sub(1, 6) == "block:" then
+      sid = me
+    else
+      for _, s in ipairs(rex.call("session.list", {}).sessions or {}) do
+        if s.label == a.name then sid = s.session_id break end
+      end
+    end
+    return { sid = sid, here = me }
+  end
+
+  local sid = a.sid
+  local out = {}
+  for _, b in ipairs(rex.call("session.list_blocks", { session_id = sid }).blocks or {}) do
+    if b.creator_name == "com.superlogical.terminal" and (a.only == nil or a.only == b.block_id) then
+      local function m(method, args)
+        local ok, r = pcall(rex.call, "block.method", { session_id = sid, block_id = b.block_id, method = method, args = args or {} })
+        return ok and r or nil
+      end
+      out[#out + 1] = { block = b, status = m("program_status"), process = m("process"),
+        screen = not a.metadata_only and m("format", { scrollback = false }) or nil, ports = m("ports") }
+    end
+  end
+  if a.only then return { blocks = out } end
+  return { view = rex.call("session.view", { session_id = sid }), blocks = out }
+end
+
+if ... == "lib" then return snap end
+return snap(rex.args)

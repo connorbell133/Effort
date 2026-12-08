@@ -1,0 +1,15 @@
+{"type":"user","message":{"content":"<command-name>/effort</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>Set effort level to high</local-command-stdout>"}}
+{"type":"user","message":{"content":"<command-name>/model</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>Set model to `Sonnet`</local-command-stdout>"}}
+{"type":"user","message":{"content":"<command-name>/fast</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>\u001b[1mFast mode ON \u00b7 model set to `Opus 4.1`\u001b[0m</local-command-stdout>"}}
+{"type":"user","message":{"content":"<command-name>/fast</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>Fast mode OFF</local-command-stdout>"}}
+{"type":"user","message":{"content":"<command-name>/effort</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>Set effort level to low</local-command-stdout>"}}
+{"type":"user","message":{"content":"<command-name>/effort</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>Effort level set to auto</local-command-stdout>"}}
+{"type":"user","message":{"content":"<command-name>/model</command-name>"}}
+{"type":"user","message":{"content":"<local-command-stdout>Set model to `Haiku`</local-command-stdout>"}}
+{"type":"assistant","message":{"model":"haiku"}}

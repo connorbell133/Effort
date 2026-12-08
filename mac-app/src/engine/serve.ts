@@ -1,0 +1,947 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { createConnection, createServer, type Socket } from "node:net";
+import { dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual as equal } from "node:util";
+import type { Readable, Writable } from "node:stream";
+import {
+  acquireLock,
+  configFiles,
+  effortHome,
+  engineOf,
+  loadConfig,
+  loadState,
+  projectBlocks,
+  root,
+  run,
+  stateDir,
+  type Bag,
+} from "./core.ts";
+import {
+  archived,
+  closedHome,
+  collect,
+  doctor,
+  handoff,
+  handoffText,
+  home,
+  patchBlocks,
+  roles,
+  summary,
+} from "./model.ts";
+import { fetchPrs } from "./gitinfo.ts";
+import { autoAct, autoNotify, detachMemo, holdEngine } from "./acting.ts";
+
+const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
+const state = (up: boolean) => ({ link: up ? "up" : "down", engine: "typescript" });
+const changed = (old: Bag, next: Bag) => Object.fromEntries(Object.entries(next).filter(([k, v]) => !equal(old[k], v)));
+export function patches(effort: string, old: Bag | null, next: Bag): Bag[] {
+  if (
+    !old ||
+    !equal(
+      old.blocks.map((b: Bag) => b.id),
+      next.blocks.map((b: Bag) => b.id),
+    )
+  )
+    return [{ effort, home: next }];
+  const out: Bag[] = [];
+  next.blocks.forEach((b: Bag, i: number) => {
+    const fields = changed(old.blocks[i], b);
+    if (Object.keys(fields).length) out.push({ effort, block: b.id, fields });
+  });
+  if (!equal(old.prs, next.prs)) out.push({ effort, prs: next.prs });
+  const { blocks: _b, prs: _p, ...rest } = next;
+  const fields = changed(old, rest);
+  if (Object.keys(fields).some((k) => k !== "at" || out.length > 0)) out.push({ effort, fields });
+  return out;
+}
+
+type Callback = (m: Bag) => void;
+type Pending = { resolve: (value: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+export class Link {
+  fd: number | null = null;
+  proc: ChildProcess | null = null;
+  stopped = false;
+  private task?: Promise<void>;
+  private id = 0;
+  private pending = new Map<number, Pending>();
+  private writes = Promise.resolve();
+  private event: Callback;
+  private status: (up: boolean) => void;
+  constructor(event: Callback, status: (up: boolean) => void) {
+    this.event = event;
+    this.status = status;
+  }
+  get up() {
+    return this.fd !== null;
+  }
+  start() {
+    this.task = this.loop();
+  }
+  async close() {
+    this.stopped = true;
+    this.proc?.kill("SIGKILL");
+    await this.task;
+  }
+  private async loop() {
+    while (!this.stopped) {
+      try {
+        await this.once();
+      } catch (e) {
+        if (!this.stopped) log(e);
+      }
+      if (!this.stopped) await delay(500);
+    }
+  }
+  private async once() {
+    const dir = mkdtempSync(join(tmpdir(), "rex-effort-link-")),
+      fifo = join(dir, "in");
+    let child: ChildProcess | undefined;
+    try {
+      run("mkfifo", "-m", "600", fifo);
+      const env = { ...process.env };
+      delete env.REX_BLOCK;
+      delete env.REX_SESSION;
+      const paths = { fifo, snap: join(root, "rex_effort/snap.lua") };
+      child = this.proc = spawn(
+        "rex",
+        ["do", "--all", join(root, "rex_effort/link.lua"), "--args", JSON.stringify(paths)],
+        {
+          env,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
+      let done = false;
+      const exited = new Promise<void>((resolve) => {
+        const finish = () => {
+          done = true;
+          resolve();
+        };
+        child!.once("close", finish);
+        child!.once("error", finish);
+      });
+      createInterface({ input: child.stdout! }).on("line", (line) => {
+        let msg: Bag;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (msg.event) {
+          this.event(msg);
+          return;
+        }
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        clearTimeout(p.timer);
+        this.pending.delete(msg.id);
+        if (msg.error != null) p.reject(new Error(String(msg.error)));
+        else p.resolve(msg.result ?? null);
+      });
+      const until = Date.now() + 5000;
+      while (!done && !this.stopped && Date.now() < until) {
+        try {
+          this.fd = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+          break;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENXIO") throw e;
+          await delay(10);
+        }
+      }
+      if (this.fd === null || done || this.stopped) return;
+      this.status(true);
+      await exited;
+    } finally {
+      const fd = this.fd;
+      this.fd = null;
+      for (const p of this.pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(new Error("Rex link down"));
+      }
+      this.pending.clear();
+      // Wait for queued writes to see the closed generation before reusing a descriptor.
+      await this.writes;
+      if (fd !== null) {
+        closeSync(fd);
+        this.status(false);
+      }
+      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      this.proc = null;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  request(op: string, params: Bag = {}): Promise<any> {
+    const fd = this.fd;
+    if (fd === null) return Promise.reject(new Error("Rex link down"));
+    const id = ++this.id,
+      data = Buffer.from(JSON.stringify({ ...params, id, op }) + "\n");
+    return new Promise((resolve, reject) => {
+      const timeout = () => {
+        this.pending.delete(id);
+        reject(new Error("Rex link: no answer to " + op + " in 10 s"));
+      };
+      this.pending.set(id, { resolve, reject, timer: setTimeout(timeout, 10000) });
+      this.writes = this.writes.then(async () => {
+        for (let n = 0; n < data.length;) {
+          if (this.fd !== fd) return;
+          // A partially written line must finish or tear down the link to preserve FIFO framing.
+          if (!this.pending.has(id)) {
+            if (n) this.proc?.kill();
+            return;
+          }
+          try {
+            n += writeSync(fd, data, n, data.length - n);
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === "EAGAIN") {
+              await delay(2);
+              continue;
+            }
+            this.proc?.kill();
+            return;
+          }
+        }
+      });
+    });
+  }
+}
+
+const stamp = (path: string) => statSync(path, { throwIfNoEntry: false, bigint: true })?.mtimeNs.toString() ?? "";
+const layoutEvents = new Set([
+  "block_created",
+  "block_closed",
+  "block_label_changed",
+  "window_created",
+  "window_closed",
+  "window_label_changed",
+  "session_view_changed",
+]);
+const deepEvents = new Set(["terminal.process_changed", "terminal.pwd_changed", "terminal.child_exited"]);
+
+class Live {
+  model: ServiceModel;
+  cfg: Bag;
+  sid: string;
+  d: Bag | null = null;
+  page: Bag | null = null;
+  info: Bag | null = null;
+  problems: string[] = [];
+  view: Bag = {};
+  lastLayout = Date.now();
+  lastPoll = 0;
+  polledAt = 0;
+  pollError: string | null = null;
+  prs: Bag[] = [];
+  memo: Bag = { full: 600 };
+  want?: Parameters<typeof fetchPrs>;
+  wantKey = "";
+  poked = false;
+  retired = false;
+  lease: (() => void) | null = null;
+  layout = false;
+  full = false;
+  acted = false;
+  ids = new Set<string>();
+  running?: Promise<void>;
+  stateStamp: string;
+  actionsStamp: string;
+  private detach = detachMemo();
+  constructor(model: ServiceModel, cfg: Bag, sid: string) {
+    this.model = model;
+    this.cfg = cfg;
+    this.sid = sid;
+    this.stateStamp = stamp(cfg.state);
+    this.actionsStamp = stamp(join(dirname(cfg.state), "actions.jsonl"));
+  }
+  stop() {
+    this.retired = true;
+    this.lease?.();
+    this.lease = null;
+  }
+  mark(layout = false, full = false, id?: string, acted = false) {
+    this.layout ||= layout;
+    this.full ||= full;
+    this.acted ||= acted;
+    if (id) this.ids.add(id);
+    this.running ??= Promise.resolve().then(async () => {
+      try {
+        while (!this.retired && (this.layout || this.full || this.acted || this.ids.size)) {
+          const layout = this.layout,
+            full = this.full,
+            ids = this.ids;
+          this.layout = this.full = this.acted = false;
+          this.ids = new Set();
+          try {
+            await this.step(layout, full, ids);
+          } catch (e) {
+            if (!this.retired) log(this.cfg.name + ": " + e);
+          }
+        }
+      } finally {
+        this.running = undefined;
+      }
+    });
+    return this.running;
+  }
+  cached: typeof fetchPrs = async (...args) => {
+    const [repos, re, days, marker, branches, cache, tix] = args;
+    const key = JSON.stringify([
+      [...repos].sort(),
+      re,
+      days,
+      marker,
+      [...(branches || [])].sort(),
+      [...(tix || [])].sort(),
+    ]);
+    if (key !== this.wantKey) {
+      this.want = args;
+      this.wantKey = key;
+      this.poked = true;
+      this.model.wake();
+    }
+    if (cache && this.polledAt) cache.at = this.polledAt / 1000;
+    if (cache && this.pollError) cache.stale = this.pollError;
+    return structuredClone(this.prs);
+  };
+  async poll() {
+    if (!this.want) return;
+    this.lastPoll = Date.now();
+    this.poked = false;
+    const [repos, re, days, marker, branches, , tix] = this.want;
+    try {
+      this.prs = await fetchPrs(repos, re, days, marker, branches, undefined, tix, this.memo);
+      this.polledAt = Date.now();
+      this.pollError = null;
+    } catch (e) {
+      this.pollError =
+        "PRs from " +
+        (this.polledAt ? Math.floor((Date.now() - this.polledAt) / 60000) + "m ago" : "never") +
+        ": " +
+        String(e).slice(0, 120);
+    }
+    if (!this.retired) void this.mark(false, true);
+  }
+  async step(layout: boolean, full: boolean, ids: Set<string>) {
+    const cfg = this.cfg;
+    if (!this.lease) {
+      const held = await holdEngine(cfg, "serve");
+      if (this.retired) {
+        held?.();
+        return;
+      }
+      this.lease = held;
+    }
+    const acts = !!this.lease;
+    const prev = new Map(this.d?.blocks.map((b: Bag) => [b.id, b.done]));
+    let bl: Bag[] = this.d?.blocks.map((b: Bag) => ({ ...b })) || [];
+    const prevAt = this.d?.at;
+    const fromLog = !!this.d && !layout && !full && !ids.size;
+    if (!fromLog) {
+      if (!layout && this.d) {
+        for (const id of ids) {
+          const raw = await this.model.link.request("snap", { args: { sid: this.sid, only: id } });
+          const [block] = projectBlocks({ ...raw, view: this.view }, cfg);
+          const index = bl.findIndex((b) => b.id === id);
+          if (!block || index < 0) {
+            layout = true;
+            break;
+          }
+          bl[index] = block;
+        }
+      }
+      if (layout || !this.d) {
+        const raw = await this.model.link.request("snap", { args: { sid: this.sid } });
+        this.view = raw.view || {};
+        bl = projectBlocks(raw, cfg);
+        full = true;
+      }
+      roles(cfg, bl);
+    }
+    if (this.retired) return;
+    const d =
+      full || !this.d
+        ? await collect(cfg, {
+            sid: this.sid,
+            blocks: bl,
+            prs: this.cached,
+            writeSignals: acts,
+            engine: acts ? "serve" : engineOf(cfg),
+          })
+        : patchBlocks(cfg, this.d, bl, loadState(cfg), acts);
+    if (this.retired) return;
+    if (fromLog) d.at = prevAt;
+    if (acts) {
+      if (fromLog) autoNotify(cfg, d);
+      else autoAct(cfg, d, this.detach, full);
+    }
+    if (d.blocks.some((b: Bag) => b.role === "agent" && b.done && b.done !== prev.get(b.id))) {
+      this.poked = true;
+      this.model.wake();
+    }
+    d.engine = acts ? "serve" : engineOf(cfg);
+    this.d = d;
+    const next = await home(cfg, d);
+    if (full) {
+      try {
+        this.problems = [...(await doctor(cfg, this.model.labels(), bl, false)), ...(d.prs_stale ? [d.prs_stale] : [])];
+      } catch (e) {
+        this.problems = ["doctor failed: " + String(e).slice(-200)];
+      }
+    }
+    const info = await summary(cfg, true, d, this.problems);
+    if (this.retired) return;
+    for (const patch of patches(cfg.name, this.page, next)) this.model.push({ patch });
+    this.page = next;
+    if (!equal(info, this.info)) {
+      this.info = info;
+      this.model.push({ patch: { summary: info } });
+    }
+  }
+}
+
+export class ServiceModel {
+  link: Link;
+  push: Callback;
+  lives = new Map<string, Live>();
+  offline: Bag[] = [];
+  plain: string[] = [];
+  files: string | null = null;
+  ready = false;
+  closed = false;
+  private timer?: NodeJS.Timeout;
+  private busy?: Promise<void>;
+  private again = false;
+  constructor(link: Link, push: Callback) {
+    this.link = link;
+    this.push = push;
+  }
+  labels() {
+    return new Set<string>([...this.plain, ...Array.from(this.lives.values(), (lv) => lv.cfg.session as string)]);
+  }
+  resync() {
+    this.files = null;
+    for (const lv of this.lives.values()) void lv.mark(true, true);
+    this.wake();
+  }
+  event(m: Bag) {
+    const lv = this.lives.get(m.session);
+    if (["session_created", "session_destroyed", "session_label_changed"].includes(m.event) || (m.session && !lv)) {
+      this.files = null;
+      this.wake();
+    }
+    if (lv) {
+      const layout = layoutEvents.has(m.event) || !m.block;
+      void lv.mark(layout, layout || deepEvents.has(m.event), layout ? undefined : m.block);
+    }
+  }
+  wake() {
+    if (this.closed) return;
+    if (this.busy) {
+      this.again = true;
+      return;
+    }
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.busy = this.tick()
+        .catch(log)
+        .finally(() => {
+          this.busy = undefined;
+          if (!this.closed) {
+            this.timer = setTimeout(() => this.wake(), this.again ? 0 : 1000);
+            this.again = false;
+          }
+        });
+    }, 0);
+  }
+  async tick() {
+    if (!this.link.up) return;
+    const files = configFiles().sort(),
+      key = JSON.stringify([...files, join(effortHome, "burst.json")].map((f) => [f, stamp(f)]));
+    if (key !== this.files) {
+      this.files = key;
+      let sessions: Bag[];
+      try {
+        sessions = (await this.link.request("call", { method: "session.list", args: {} })).sessions || [];
+      } catch (e) {
+        this.files = null;
+        throw e;
+      }
+      if (this.closed) return;
+      const cfgs = files.flatMap((f) => {
+        try {
+          return [loadConfig(f)];
+        } catch {
+          return [];
+        }
+      });
+      const byLabel = new Map(cfgs.map((c) => [c.session, c]));
+      this.plain = sessions.filter((s) => !byLabel.has(s.label)).map((s) => s.label);
+      const labels = new Set(sessions.map((s) => s.label));
+      this.offline = cfgs.filter((c) => !labels.has(c.session));
+      const live = new Map<string, Live>();
+      for (const s of sessions) {
+        const cfg = byLabel.get(s.label);
+        if (!cfg) continue;
+        let lv = this.lives.get(s.session_id);
+        if (!lv || !equal(cfg, lv.cfg)) {
+          lv?.stop();
+          lv = new Live(this, cfg, s.session_id);
+          void lv.mark(true, true);
+        } else void lv.mark(false, true); // includes changed global burst settings
+        live.set(s.session_id, lv);
+      }
+      for (const [sid, lv] of this.lives)
+        if (!live.has(sid)) {
+          lv.stop();
+          this.push({ patch: { summary: await summary(lv.cfg, false) } });
+        }
+      this.lives = live;
+      this.ready = true;
+    }
+    for (const lv of this.lives.values()) {
+      const st = stamp(lv.cfg.state),
+        ac = stamp(join(dirname(lv.cfg.state), "actions.jsonl"));
+      if (st !== lv.stateStamp) {
+        lv.stateStamp = st;
+        void lv.mark(false, true);
+      }
+      if (ac !== lv.actionsStamp) {
+        lv.actionsStamp = ac;
+        void lv.mark(false, false, undefined, true);
+      }
+      const now = Date.now();
+      if (now - lv.lastLayout >= lv.cfg.interval * 1000) {
+        lv.lastLayout = now;
+        void lv.mark(true, true);
+      }
+      if (lv.want && (lv.poked || now - lv.lastPoll >= lv.cfg.pr_poll_seconds * 1000)) await lv.poll();
+    }
+  }
+  private find(name: string) {
+    return [...this.lives.values()].find((lv) => [lv.cfg.name, lv.cfg.session, lv.sid].includes(name));
+  }
+  async query(q: Bag): Promise<unknown> {
+    switch (q.op) {
+      case "ping":
+        return {
+          link: this.link.up,
+          engine: [...this.lives.values()]
+            .filter((l) => l.lease)
+            .map((l) => l.cfg.name)
+            .sort(),
+          runtime: "typescript",
+          pid: process.pid,
+        };
+      case "call":
+      case "block":
+      case "screen":
+      case "snap": {
+        const args = q.args ?? {};
+        if (q.op === "snap") return this.link.request("snap", { args });
+        if ((q.op === "block" || q.op === "screen") && !q.block) throw Error("missing block");
+        if (q.op === "screen") return this.link.request("screen", { block: q.block, bytes: Number(q.bytes) || 65536 });
+        if (!q.method) throw Error("missing method");
+        return this.link.request(q.op, { args, method: q.method, ...(q.op === "block" ? { block: q.block } : {}) });
+      }
+      case "poll":
+        for (const lv of this.lives.values())
+          if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) lv.poked = true;
+        this.wake();
+        return { ok: true };
+      case "portfolio":
+      case "board": {
+        const deadline = Date.now() + 15000;
+        while (!this.ready && !this.closed && Date.now() < deadline) await delay(30);
+        if (!this.ready) throw new Error("Rex sessions unavailable");
+        if (q.op === "board") {
+          const lv = this.find(q.effort);
+          if (lv) {
+            if (!lv.page) await lv.running;
+            if (!lv.page) throw new Error(q.effort + ": no board yet");
+            return lv.page;
+          }
+          const cfg = this.offline.find((c) => [c.name, c.session].includes(q.effort));
+          if (cfg) return closedHome(cfg);
+          const plain = loadConfig(q.effort);
+          const { sid } = await this.link.request("snap", { args: { name: plain.session } });
+          if (!sid) throw Error("no Rex session named " + plain.session);
+          const raw = await this.link.request("snap", { args: { sid } });
+          return home(plain, await collect(plain, { sid, blocks: projectBlocks(raw, plain) }));
+        }
+        const out: [string, Bag][] = [];
+        for (const lv of this.lives.values()) {
+          if (!lv.info) await lv.running;
+          out.push([lv.cfg._path, lv.info || (await summary(lv.cfg, true))]);
+        }
+        for (const cfg of this.offline)
+          out.push([cfg._path, await summary(cfg, false, undefined, await doctor(cfg, this.labels(), [], false))]);
+        return [
+          ...out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s),
+          ...(await Promise.all(this.plain.map((label) => summary(loadConfig(label), true)))),
+        ];
+      }
+      case "handoff": {
+        const cfg = loadConfig(q.effort),
+          lv = this.find(cfg.session);
+        if (!this.link.up || this.offline.some((c) => c.session === cfg.session)) return handoff(cfg, false);
+        if (lv?.d) return { text: await handoffText(cfg, lv.d), at: new Date().toISOString(), final: false };
+        const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
+        if (!sid) return handoff(cfg, false);
+        const raw = await this.link.request("snap", { args: { sid } });
+        const data = await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) });
+        return { text: await handoffText(cfg, data), at: new Date().toISOString(), final: false };
+      }
+      case "archived": {
+        const cfg = loadConfig(q.effort),
+          live = this.find(cfg.session);
+        if (live?.d) return archived(cfg, new Set<string>(live.d.blocks.map((b: Bag) => b.id)));
+        if (!this.link.up) return archived(cfg);
+        const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
+        const ids = sid
+          ? (await this.link.request("call", { method: "session.list_blocks", args: { session_id: sid } })).blocks
+          : [];
+        return archived(cfg, new Set<string>((ids || []).map((b: Bag) => b.block_id)));
+      }
+      default:
+        throw new Error("unknown op '" + q.op + "'");
+    }
+  }
+  async close() {
+    this.closed = true;
+    clearTimeout(this.timer);
+    for (const lv of this.lives.values()) lv.stop();
+    await this.busy;
+    await Promise.all([...this.lives.values()].map((lv) => lv.running));
+  }
+}
+const socketPath = () => join(stateDir, "serve.sock");
+const lockPath = () => join(stateDir, "serve.lock");
+const executable = () => join(root, "bin", "rex-effort");
+
+async function connect(): Promise<Socket | null> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ path: socketPath(), allowHalfOpen: true });
+    const fail = (e: NodeJS.ErrnoException) => {
+      socket.destroy();
+      if (e.code === "ECONNREFUSED" || e.code === "ENOENT") resolve(null);
+      else reject(e);
+    };
+    socket.once("error", fail);
+    socket.once("connect", () => {
+      socket.removeListener("error", fail);
+      resolve(socket);
+    });
+  });
+}
+
+// The Mac app requires a TypeScript owner. Ping also identifies older listeners
+// that wait until Rex connects before announcing link state.
+const foreign = (message: string) => Object.assign(new Error(message), { exitCode: 78 });
+async function identify(socket: Socket) {
+  const id = "rex-effort-runtime-" + process.pid;
+  const answer = await new Promise<{ runtime?: string; buffered: string }>((resolve, reject) => {
+    let buffered = "",
+      carry = "";
+    const timer = setTimeout(
+      () => finish(foreign("The running rex-effort service did not identify itself. Restart it and reconnect.")),
+      7000,
+    );
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.pause();
+      socket.off("data", read);
+      socket.off("error", finish);
+      socket.off("end", end);
+    };
+    function finish(e: Error) {
+      cleanup();
+      reject(e);
+    }
+    function end() {
+      finish(foreign("The running rex-effort service closed during startup."));
+    }
+    function read(chunk: string) {
+      carry += chunk;
+      for (let ix = carry.indexOf("\n"); ix >= 0; ix = carry.indexOf("\n")) {
+        const line = carry.slice(0, ix + 1);
+        carry = carry.slice(ix + 1);
+        let msg: Bag;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          finish(foreign("The rex-effort service returned invalid JSON"));
+          return;
+        }
+        if (msg.id === id) {
+          cleanup();
+          resolve({ runtime: msg.result?.runtime, buffered: buffered + carry });
+          return;
+        }
+        buffered += line;
+      }
+    }
+    socket.setEncoding("utf8");
+    socket.on("data", read);
+    socket.once("error", finish);
+    socket.once("end", end);
+    socket.write(JSON.stringify({ id, op: "ping" }) + "\n");
+  });
+  if (answer.runtime !== "typescript")
+    throw foreign(
+      "A legacy rex-effort service owns the socket. Restart that service with the TypeScript CLI and reconnect.",
+    );
+  return answer.buffered;
+}
+
+async function relay(socket: Socket) {
+  try {
+    const buffered = await identify(socket);
+    if (buffered) process.stdout.write(buffered);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("error", reject);
+      socket.once("end", resolve);
+      socket.once("close", resolve);
+      socket.pipe(process.stdout, { end: false });
+      process.stdin.pipe(socket);
+      socket.resume();
+    });
+  } finally {
+    process.stdin.unpipe(socket);
+    process.stdin.pause();
+    socket.destroy();
+  }
+}
+
+async function connectDaemon() {
+  let socket = await connect();
+  if (socket) return relay(socket);
+  const release = await acquireLock(join(stateDir, "serve.start.lock"));
+  try {
+    socket = await connect();
+    if (!socket) {
+      const probe = await acquireLock(lockPath(), true);
+      if (probe) {
+        probe();
+        const fd = openSync(join(stateDir, "serve.log"), "a", 0o600);
+        try {
+          const child = spawn(process.execPath, [executable(), "serve", "--daemon"], {
+            detached: true,
+            stdio: ["ignore", fd, fd],
+            env: { ...process.env, REX_EFFORT_CONNECT_DAEMON: "1" },
+          });
+          await new Promise<void>((resolve, reject) => {
+            child.once("spawn", resolve);
+            child.once("error", reject);
+          });
+          child.unref();
+        } finally {
+          closeSync(fd);
+        }
+      }
+      const until = Date.now() + 10000;
+      while (!socket && Date.now() < until) {
+        await delay(75);
+        socket = await connect();
+      }
+    }
+  } finally {
+    release?.();
+  }
+  if (!socket) throw new Error("The rex-effort service did not open its socket. See " + join(stateDir, "serve.log"));
+  return relay(socket);
+}
+
+const launchLabel = "com.rex-effort.serve";
+export function plist(argv: string[], pathEnv: string, workdir: string, logPath: string, electron = false) {
+  const element = (s: string) =>
+    "<string>" + s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</string>";
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0"><dict>',
+    "<key>Label</key>" + element(launchLabel),
+    "<key>ProgramArguments</key><array>" + argv.map(element).join("") + "</array>",
+    "<key>RunAtLoad</key><true/>",
+    "<key>KeepAlive</key><true/>",
+    "<key>EnvironmentVariables</key><dict><key>PATH</key>" +
+      element(pathEnv) +
+      (electron ? "<key>ELECTRON_RUN_AS_NODE</key><string>1</string>" : "") +
+      "</dict>",
+    "<key>StandardErrorPath</key>" + element(logPath),
+    "<key>StandardOutPath</key>" + element(logPath),
+    "<key>WorkingDirectory</key>" + element(workdir),
+    "</dict></plist>",
+    "",
+  ].join("\n");
+}
+
+function install(remove: boolean) {
+  if (process.platform !== "darwin") throw new Error("launchd requires macOS");
+  const file = join(homedir(), "Library", "LaunchAgents", launchLabel + ".plist"),
+    domain = "gui/" + process.getuid!();
+  spawnSync("launchctl", ["bootout", domain + "/" + launchLabel], { stdio: "ignore" });
+  if (remove) {
+    rmSync(file, { force: true });
+    console.log("removed " + file);
+    return;
+  }
+  const args = [process.execPath, executable(), "serve", "--daemon"];
+  if (existsSync(join(effortHome, ".env.onepass"))) args.unshift(run("/usr/bin/which", "dev-env").trim(), "--");
+  mkdirSync(dirname(file), { recursive: true });
+  mkdirSync(effortHome, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(
+    file,
+    plist(args, process.env.PATH || "", effortHome, join(stateDir, "serve.log"), !!process.versions.electron),
+    {
+      mode: 0o600,
+    },
+  );
+  run("launchctl", "bootstrap", domain, file);
+  console.log(file + ": rex-effort serve --daemon runs now and at every login");
+}
+
+export async function serveCommand(args: string[]) {
+  if (args.includes("--install") || args.includes("--uninstall")) return install(args.includes("--uninstall"));
+  mkdirSync(stateDir, { recursive: true });
+  delete process.env.REX_BLOCK;
+  delete process.env.REX_SESSION;
+  if (args.includes("--connect")) return connectDaemon();
+  const daemon = args.includes("--daemon");
+  let lease: (() => void) | null = null;
+  while (!lease) {
+    if (!daemon) {
+      const socket = await connect();
+      if (socket) return relay(socket);
+    }
+    lease = await acquireLock(lockPath(), true);
+    if (!lease) {
+      if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
+      await delay(100);
+    }
+  }
+  const writers = new Set<Callback>(),
+    sockets = new Set<Socket>();
+  const broadcast = (msg: Bag) => {
+    for (const write of writers) write(msg);
+  };
+  let model: ServiceModel;
+  const link = new Link(
+    (e) => {
+      broadcast({ event: e });
+      model.event(e);
+    },
+    (up) => {
+      broadcast(state(up));
+      if (up) model.resync();
+    },
+  );
+  model = new ServiceModel(link, broadcast);
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const stop = () => finish();
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  async function client(input: Readable, output: Writable, socket?: Socket) {
+    const write = (m: Bag) => {
+      if (output.destroyed || output.writableEnded) return;
+      if (output.writableLength > 16 * 1024 * 1024) {
+        if (socket) socket.destroy();
+        else finish();
+        return;
+      }
+      output.write(JSON.stringify(m) + "\n");
+    };
+    const requests = new Set<Promise<void>>();
+    writers.add(write);
+    write(state(link.up));
+    try {
+      for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+        let q: Bag;
+        try {
+          q = JSON.parse(line);
+        } catch {
+          write({ error: "not JSON" });
+          continue;
+        }
+        if (!q || typeof q !== "object" || Array.isArray(q)) continue;
+        const task = model
+          .query(q)
+          .then((result) => write({ id: q.id ?? null, result: result ?? null }))
+          .catch((e) => write({ id: q.id ?? null, error: e instanceof Error ? e.message : String(e) }));
+        requests.add(task);
+        void task.finally(() => requests.delete(task));
+        if (requests.size >= 64) await Promise.race(requests);
+      }
+      await Promise.all(requests);
+    } catch (e) {
+      if (!socket?.destroyed) log(e);
+    } finally {
+      writers.delete(write);
+      socket?.end();
+    }
+  }
+  const srv = createServer({ allowHalfOpen: true }, (socket) => {
+    sockets.add(socket);
+    socket.on("error", () => socket.destroy());
+    socket.once("close", () => sockets.delete(socket));
+    void client(socket, socket, socket);
+  });
+  const path = socketPath();
+  let bound = false;
+  try {
+    const prior = lstatSync(path, { throwIfNoEntry: false });
+    if (prior) {
+      if (!prior.isSocket() || prior.uid !== process.getuid?.()) throw new Error("Cannot replace " + path);
+      unlinkSync(path);
+    }
+    const mask = process.umask(0o177);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(path, () => {
+          srv.removeListener("error", reject);
+          resolve();
+        });
+      });
+      bound = true;
+    } finally {
+      process.umask(mask);
+    }
+    chmodSync(path, 0o600);
+    srv.on("error", (e) => {
+      log(e);
+      finish();
+    });
+    link.start();
+    model.wake();
+    if (!daemon) void client(process.stdin, process.stdout).finally(finish);
+    await done;
+  } finally {
+    process.removeListener("SIGTERM", stop);
+    process.removeListener("SIGINT", stop);
+    for (const socket of sockets) socket.destroy();
+    if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
+    await Promise.all([model.close(), link.close()]);
+    lease();
+    if (!daemon) process.stdin.pause();
+  }
+}

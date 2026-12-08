@@ -1,0 +1,170 @@
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { acquireLock, api, rex, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { fill } from "./burst.ts";
+import { seen, unmet } from "./model.ts";
+import { idle, requestProof } from "./recorder.ts";
+
+// Every Board entry point yields to serve, including a one-shot board while serve is still loading its first snapshot.
+export async function holdEngine(cfg: Bag, who: "serve" | "board", existing: (() => void) | null = null) {
+  const probe = who === "board" ? await acquireLock(join(stateDir, "serve.lock"), true) : null;
+  if (who === "board" && !probe) {
+    existing?.();
+    return null;
+  }
+  try {
+    if (existing) return existing;
+    const path = join(dirname(cfg.state), "engine.lock");
+    const release = await acquireLock(path, true);
+    if (release) {
+      try {
+        writeFileSync(path, who + " " + process.pid + "\n");
+      } catch (error) {
+        release();
+        throw error;
+      }
+    }
+    return release;
+  } finally {
+    probe?.();
+  }
+}
+
+export interface DetachMemo {
+  known: Set<string> | null;
+  first: Map<string, number>;
+}
+export const detachMemo = (): DetachMemo => ({ known: null, first: new Map() });
+
+export function dueDetach(cfg: Bag, blocks: Bag[], memo: DetachMemo, now = Date.now()): Bag[] {
+  if (!memo.known) {
+    memo.known = new Set(blocks.map((b) => b.id));
+    return [];
+  }
+  if (cfg.auto_detach === false) return [];
+  const out: Bag[] = [];
+  for (const b of blocks) {
+    if (memo.known.has(b.id)) continue;
+    if (!memo.first.has(b.id)) memo.first.set(b.id, now);
+    if (b.placed && !b.predecessor && b.wlabel !== "Harness switch" && now - memo.first.get(b.id)! <= 600000) {
+      if (!["agent", "service", "recorder"].includes(b.role) || b.wlabel === "Block" || b.wlabel?.startsWith("Board"))
+        continue;
+      out.push(b);
+    }
+    memo.first.delete(b.id);
+    memo.known.add(b.id);
+  }
+  return out;
+}
+
+export function dueNotices(blocks: Bag[], st: Bag, texts: Bag): [string, string, string][] {
+  const out: [string, string, string][] = [];
+  for (const b of blocks) {
+    if (b.role !== "agent" || !b.signal) continue;
+    for (const kind of ["done", "ask"]) {
+      const key = kind.toUpperCase() + ":" + b.id;
+      if (b[kind] && !seen(st.pushed[key], b.signal))
+        out.push([key, b.signal.at, fill(texts["notice_" + kind], { name: b.name, what: b[kind] })]);
+    }
+  }
+  return out;
+}
+
+export function dueNudges(cfg: Bag, blocks: Bag[], st: Bag, conf: Bag, now = Date.now()): [Bag, string][] {
+  const out: [Bag, string][] = [];
+  for (const b of blocks) {
+    const left: [string, string][] = b.left ?? (b.role === "agent" ? unmet(b, conf.check_commands, conf.texts) : []);
+    if (!left.length || !["idle", "done"].includes(b.state) || b.question || !b.since) continue;
+    const since = Date.parse(b.since),
+      rec = st.nudged[b.id] || {},
+      check = left[0][0],
+      pr = b.prs?.[0];
+    if (now - since < cfg.nudge_after * 1000 || (rec.n || 0) >= cfg.nudge_max || Date.parse(rec.at) >= since) continue;
+    if (check === "green" && ["PENDING", "EXPECTED"].includes(pr?.ci)) continue;
+    const next = fill(conf.nudges[check] || conf.texts.next, {
+      check,
+      report: b.spawn?.report || "",
+      done: cfg.done_marker,
+      name: b.name,
+      n: pr?.n || "",
+    });
+    out.push([b, fill(conf.texts.nudge, { left: left.map(([, label]) => label).join("; "), next })]);
+  }
+  return out;
+}
+
+function typing(id: string, marker: string): boolean {
+  const prefix = new RegExp("^(?:" + marker + ")");
+  const line = rex("block", "capture", "-b", id, "--format=vt", "--trim")
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(-12)
+    .filter((s) => prefix.test(s))
+    .at(-1);
+  return !!line && new RegExp("^(?:" + marker + ") ?(?!\\x1b)\\S").test(line);
+}
+
+export function autoNotify(cfg: Bag, d: Bag) {
+  const orch = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
+  if (!orch || !cfg.notify_orchestrator) return;
+  updateState(cfg, (st: Bag) => {
+    const notices = dueNotices(d.agent_blocks, st, d.conf.texts);
+    if (!notices.length || typing(orch.id, cfg.typing_marker)) return;
+    // Persist delivered notices even if a later send fails.
+    for (const [key, at, msg] of notices) {
+      try {
+        sendText(orch.id, msg, orch.app);
+      } catch (error) {
+        console.error(String(error));
+        break;
+      }
+      st.pushed[key] = at;
+    }
+  });
+}
+
+export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
+  const rc = d.recorder;
+  if (full && rc?.auto && rc.setup === "self" && d.todo.length) {
+    const free = idle(d.recorders);
+    d.sent = [];
+    d.queued = [];
+    updateState(cfg, (st: Bag) => {
+      for (const p of d.todo) {
+        if (st.requested[p.repo + "#" + p.n]?.sha === p.head) continue;
+        const r = free.shift();
+        if (!r) {
+          d.queued.push(p.n);
+          continue;
+        }
+        try {
+          d.sent.push([r.name, requestProof(rc, p, r, st)]);
+        } catch (error) {
+          console.error(String(error));
+        }
+      }
+      d.requested = st.requested;
+    });
+  }
+  updateState(cfg, (st: Bag) => {
+    for (const [b, msg] of dueNudges(cfg, d.agent_blocks, st, d.conf)) {
+      try {
+        if (typing(b.id, cfg.typing_marker)) continue;
+        sendText(b.id, msg, b.app);
+        st.nudged[b.id] = { n: (st.nudged[b.id]?.n || 0) + 1, at: new Date().toISOString() };
+      } catch (error) {
+        console.error(String(error));
+      }
+    }
+  });
+  autoNotify(cfg, d);
+  for (const b of dueDetach(cfg, d.blocks, memo)) {
+    try {
+      api(d.sid, "session.set_block_label", { block_id: b.id, label: b.folder + "/" + b.name });
+      api(d.sid, "session.detach_block", { block_id: b.id });
+      b.placed = false;
+    } catch (error) {
+      console.error("rex-effort: detach " + b.name + ": " + error);
+    }
+  }
+}

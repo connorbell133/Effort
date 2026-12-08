@@ -1,0 +1,181 @@
+// Ported from t3code apps/web/src/components/sidebar/SidebarThreadRow.tsx: thread → block, only the "folder"
+// row variant (cards, slim rows, search results, drag and drop, rename, snooze, settle, hover cards, provider
+// stacks, terminals, issues and jump hints are dropped). The row surface, title and status slot are upstream's;
+// the status comes from the Rex block state, and bursts nest one indent per level under their parent (capped,
+// with a rail), showing their profile and PR; other blocks show their ports.
+import { HarnessIcon } from "../HarnessIcon";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  MessageCircleQuestionIcon,
+} from "lucide-react";
+import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+
+import type { Block } from "../../../../shared/effort";
+import { isBurst } from "~/lib/blocks";
+import { sentAt, useSeenVersion, visitedAt } from "~/lib/blockSeen";
+import { sentPending, unread } from "~/lib/blockSeen.logic";
+import { useGT } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
+import { RowContextMenu, RowMenuButton, type RowAction } from "./SidebarRowMenu";
+
+const TOP_STATUS_ICONS = {
+  working: CircleDashedIcon,
+  input: MessageCircleQuestionIcon,
+  failed: CircleAlertIcon,
+  done: CircleCheckIcon,
+} as const;
+
+export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+  const Icon = TOP_STATUS_ICONS[props.icon];
+  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+}
+
+type TopStatus = { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string };
+
+/**
+ * Rex block state → t3code's run status pill. Idle and unknown states show nothing. `needsYou` (an inbox item, see
+ * `needsYou` in Sidebar.logic) wins over the state.
+ */
+export function useBlockTopStatus(block: Block, needsYou = false): TopStatus | null {
+  const gt = useGT();
+  useSeenVersion();
+  // You just sent it something: working, before Rex says so.
+  if (sentPending(block.since, sentAt(block.id), Date.now()))
+    return { label: gt({ context: "thread status" })`Working`, icon: "working", className: "text-info-foreground" };
+  if (block.unfinished)
+    return { label: gt`Unfinished`, icon: "failed", className: "text-warning-foreground" };
+  if (needsYou) return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
+  switch (block.state) {
+    case "working":
+      return { label: gt({ context: "thread status" })`Working`, icon: "working", className: "text-info-foreground" };
+    case "blocked":
+    case "asking":
+      return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
+    case "done":
+      // t3code's unread: Done until you open the chat after it finished.
+      return unread(block.since, visitedAt(block.id))
+        ? { label: gt({ context: "thread status" })`Done`, icon: "done", className: "text-success-foreground" }
+        : null;
+    case "exited":
+      return { label: gt`Exited`, icon: "failed", className: "text-error-foreground" };
+    default:
+      return null;
+  }
+}
+
+/** Deeper bursts stop indenting here, so names keep their width. */
+const MAX_INDENT = 4;
+
+type SidebarThreadRowProps = {
+  block: Block;
+  /** Nesting in its section: 0 at the top, 1 for a block another one started, and so on. */
+  depth: number;
+  /** Shown only because a block it started is: recedes like an idle row. */
+  receded?: boolean;
+  /** Has an inbox item, even when its state says otherwise. */
+  needsYou?: boolean;
+  isActive: boolean;
+  /** In the sidebar's multi-selection. */
+  selected?: boolean;
+  /** The folder row this row sits in. */
+  navigationParent: string;
+  /** A click or Enter; the event says whether it selects (cmd / shift) instead of opening. */
+  onActivate: (block: Block, event: MouseEvent | KeyboardEvent) => void;
+  /** Its ⋯ and right-click menu. */
+  actions?: readonly RowAction[];
+};
+
+export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
+  const { block } = props;
+  const topStatus = useBlockTopStatus(block, props.needsYou);
+  const shouldRecede = ((block.state === "idle" && !props.needsYou) || !!props.receded) && !props.isActive;
+  const rowSurfaceClassName = cn(
+    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    props.isActive
+      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+      : props.selected
+        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+        : shouldRecede
+        ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+        : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+  );
+  const title = (
+    <span
+      className={cn(
+        "min-w-0 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
+        shouldRecede ? "font-normal" : "font-medium",
+        shouldRecede &&
+          "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground",
+      )}
+    >
+      {block.name}
+    </span>
+  );
+  const burst = isBurst(block);
+  const pr = burst ? block.prs[0] : undefined;
+  const indent = Math.min(props.depth, MAX_INDENT);
+  const actions = props.actions ?? [];
+
+  return (
+    <li
+      data-thread-item={block.id}
+      className="group/block-row relative list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]"
+    >
+      <RowContextMenu actions={actions}>
+      <div
+        role="button"
+        tabIndex={0}
+        data-sidebar-row={block.id}
+        data-sidebar-parent={props.navigationParent}
+        aria-current={props.isActive ? "page" : undefined}
+        aria-selected={props.selected || undefined}
+        aria-label={`${block.name}${topStatus ? `, ${topStatus.label}` : ""}`}
+        title={block.now || block.task || undefined}
+        data-testid="sidebar-row-folder"
+        className={cn(rowSurfaceClassName, "flex h-9 items-center gap-2.5 px-2.5 ps-(--row-start) [-webkit-touch-callout:none]")}
+        // Lines titles up with the folder name, past its chevron and icon; each nesting level indents once more.
+        style={{ "--row-start": `${2.25 + indent * 0.875}rem` } as CSSProperties}
+        onClick={(event) => props.onActivate(block, event)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            props.onActivate(block, event);
+          }
+        }}
+      >
+        {indent > 0 ? (
+          // The rail of the block that started this one, under its title.
+          <span aria-hidden className="absolute inset-y-0 start-[calc(var(--row-start)-0.5rem)] w-px bg-sidebar-border" />
+        ) : null}
+        {/* 1 px down: centred on the name's letters, not its line box (whose middle sits above them) */}
+        {block.harness ? <HarnessIcon harness={block.harness} className="size-3.5 translate-y-px" /> : null}
+        {title}
+        <span
+          className={cn(
+            "relative ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 text-xs tabular-nums text-sidebar-muted-foreground",
+            // the ⋯ button takes this place while the row is hovered
+            actions.length > 0 && "pointer-fine:group-hover/block-row:invisible pointer-fine:group-has-data-popup-open/block-row:invisible",
+          )}
+        >
+          {burst ? <span className="max-w-16 truncate">{block.profile}</span> : null}
+          {pr ? <span className="font-mono">#{pr.n}</span> : null}
+          {!burst && block.ports.length > 0 ? <span className="font-mono">:{block.ports.join(" :")}</span> : null}
+          {topStatus ? (
+            <span title={topStatus.label} className={cn("inline-flex", topStatus.className)}>
+              <TopStatusIcon
+                icon={topStatus.icon}
+                className={cn("size-3", topStatus.icon === "working" && "animate-[spin_3s_linear_infinite]")}
+              />
+            </span>
+          ) : null}
+        </span>
+      </div>
+      </RowContextMenu>
+      <span className="absolute inset-y-0 end-1.5 flex items-center">
+        <RowMenuButton actions={actions} label={`${block.name}: actions`} className="group-hover/block-row:opacity-100" />
+      </span>
+    </li>
+  );
+});

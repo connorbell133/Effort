@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { httpBridge } from "./httpBridge.ts";
+
+test("a patch subscriber owns the event stream until its own unsubscribe", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json([]));
+  const originals = ["document", "EventSource"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  t.after(() => {
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const streams: Stream[] = [];
+  class Stream {
+    closed = false;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { streams.push(this); }
+    close() { this.closed = true; }
+  }
+  Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
+  Object.defineProperty(globalThis, "EventSource", { configurable: true, value: Stream });
+  const bridge = await httpBridge();
+  const patches: unknown[] = [];
+  const off = bridge!.onPatch!(p => patches.push(p));
+  assert.equal(streams.length, 1);
+  bridge!.onChange(() => {})();
+  assert.equal(streams[0]!.closed, false);
+  streams[0]!.onmessage!({ data: JSON.stringify({ patch: { effort: "A", prs: [] } }) });
+  assert.deepEqual(patches, [{ effort: "A", prs: [] }]);
+  off();
+  assert.equal(streams[0]!.closed, true);
+});

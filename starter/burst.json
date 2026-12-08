@@ -1,0 +1,150 @@
+{
+  "agents": {
+    "claude": {
+      "kind": "claude",
+      "cmd": "claude --dangerously-skip-permissions",
+      "models": "^(claude|opus|sonnet|haiku|default|best)",
+      "model": "--model {model}",
+      "effort": "--effort {effort}",
+      "plugin": "--plugin-dir {plugin}",
+      "skills": "--plugin-dir {skills}",
+      "tools": "--tools {tools}",
+      "prompt": "-- {prompt}",
+      "dialogs": {
+        "Yes, I trust this folder": "enter"
+      }
+    },
+    "claude-lean": {
+      "kind": "claude",
+      "models": "^(claude|opus|sonnet|haiku|default|best)",
+      "cmd": "claude --strict-mcp-config --no-chrome --setting-sources project --settings '{\"skipDangerousModePermissionPrompt\":true,\"permissions\":{\"defaultMode\":\"bypassPermissions\"}}'",
+      "model": "--model {model}",
+      "effort": "--effort {effort}",
+      "plugin": "--plugin-dir {plugin}",
+      "skills": "--plugin-dir {skills}",
+      "tools": "--tools {tools}",
+      "prompt": "-- {prompt}",
+      "dialogs": {
+        "Allow external CLAUDE.md file imports?": "enter",
+        "Yes, I trust this folder": "enter"
+      }
+    },
+    "codex": {
+      "kind": "codex",
+      "cmd": "codex --dangerously-bypass-approvals-and-sandbox",
+      "models": "^(gpt-|o\\d|codex)",
+      "model": "--model {model}",
+      "effort": "-c model_reasoning_effort={effort}",
+      "prompt": "-- {prompt}",
+      "dialogs": {
+        "Trust this folder?": "enter"
+      },
+      "thread": {
+        "approvalPolicy": "never",
+        "sandbox": "danger-full-access"
+      },
+      "resume": "codex resume {thread}"
+    },
+    "opencode": {
+      "kind": "opencode",
+      "cmd": "opencode --auto",
+      "prompt": "--prompt {prompt}"
+    }
+  },
+  "finish": {
+    "report": "When finished, write your report to `{report}`, then run `rex-effort done {report}` in your shell (that is how the effort learns you are done).",
+    "pr": "Finish by committing, pushing your branch and opening a pull request. Then write your report to `{report}`, then run `rex-effort done {report}` in your shell (that is how the effort learns you are done).",
+    "green": "Finish by committing, pushing your branch and opening a pull request, then watch its checks (`gh pr checks --watch`) and fix what fails until every check passes; you are not finished while a check is failing or pending. Then write your report to `{report}`, then run `rex-effort done {report}` in your shell (that is how the effort learns you are done).",
+    "standing": "You have no finish line: after each request, wait for the next one, and never run `rex-effort done`."
+  },
+  "checks": {
+    "report": [
+      "report"
+    ],
+    "pr": [
+      "pr",
+      "report"
+    ],
+    "green": [
+      "pr",
+      "green",
+      "report"
+    ],
+    "standing": []
+  },
+  "nudges": {
+    "report": "write your report to {report}, then run `rex-effort done {report}`",
+    "pr": "open the pull request: push the branch you were started on and put {name} in its title",
+    "green": "fix the failing checks on #{n} and push, then watch them (`gh pr checks --watch`) until every one passes",
+    "proof": "#{n} needs proof of its head commit: follow your proof skill and post it on the PR"
+  },
+  "check_commands": {},
+  "texts": {
+    "nudge": "You are not finished ({left}). Next: {next}.",
+    "next": "make the `{check}` check pass",
+    "left": {
+      "report": "write your report to {report}",
+      "pr": "open the pull request: push the branch you were started on and put {name} in its title",
+      "green": "checks are {ci} on #{n}",
+      "proof": "#{n} has no proof for its head commit",
+      "custom": "the `{check}` check does not pass{output}",
+      "unknown": "no check named `{check}` (burst.json check_commands)"
+    },
+    "skills_loaded": "Skills loaded for this burst: {skills}.",
+    "skills_listed": "Skills for this burst. Read a skill's SKILL.md before doing what it covers:\n{skills}",
+    "where": "You are block {name} in the Rex session {session}, working in {checkout}. Your report goes to {report}.",
+    "read": "Read {brief} and carry it out.",
+    "shared": "- This checkout is shared with {blocks}: do not commit, switch branch, stash or reset in it. Leave your changes uncommitted and list the paths you changed in your report.",
+    "held": "- Do not touch (held by other blocks):",
+    "switch_agent": "Continue as {role} block {name} in Rex session {session}, working in {checkout}. Read the brief at {brief} and any report already written at {report} before continuing. Branch: {branch}. PRs: {prs}.",
+    "switch_orchestrator": "You are the orchestrator of Rex session {session} in {checkout}. Read the handoff at {handoff} before continuing. Your effort skills are in {skills}.",
+    "notice_done": "DONE {name}: {what}",
+    "notice_ask": "ASK {name}: {what}"
+  },
+  "worktrees": "~/worktrees",
+  "standing": {
+    "session": "Burst",
+    "dir": "~"
+  },
+  "conventions": "conventions.md",
+  "skill_paths": [
+    "~/.claude/skills"
+  ],
+  "model_favorites": [],
+  "default": "backend",
+  "profiles": {
+    "ui": {
+      "agent": "claude",
+      "model": "opus",
+      "effort": "high",
+      "prompt": "ui.md",
+      "until": "green"
+    },
+    "backend": {
+      "agent": "claude",
+      "model": "sonnet",
+      "effort": "medium",
+      "prompt": "backend.md",
+      "until": "green"
+    },
+    "researcher": {
+      "agent": "claude",
+      "model": "opus",
+      "effort": "high",
+      "prompt": "researcher.md",
+      "until": "report",
+      "place": "dir",
+      "shared": true
+    },
+    "recorder": {
+      "agent": "claude-lean",
+      "model": "sonnet",
+      "effort": "medium",
+      "prompt": "recorder.md",
+      "until": "standing",
+      "place": "dir",
+      "dir": "~/.rex-effort/proofs",
+      "shared": true
+    }
+  }
+}

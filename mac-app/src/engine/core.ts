@@ -1,0 +1,547 @@
+import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import {
+  appendFileSync,
+  createReadStream,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { STATE_DIR, effortHome as homePath } from "../main/effortPaths.ts";
+
+/** Persisted records are extensible: older and user-defined keys survive updates. */
+export type Bag = Record<string, any>;
+export const root = fileURLToPath(new URL("../../../", import.meta.url));
+export const effortHome = homePath();
+export const stateDir = STATE_DIR;
+export const defaults: Bag = {
+  ticket: "\\b[A-Z][A-Z0-9]+-\\d+\\b",
+  since_days: 14,
+  repos: [],
+  orchestrator: null,
+  ask_marker: "NEEDS YOU:",
+  kickoff: "Work through {ticket} and all its subtickets.",
+  interval: 45,
+  folders: [],
+  tickets: [],
+  tickets_dir: null,
+  recorder: null,
+  theme: "tokyo-night",
+  auto_detach: true,
+  agent_cmd: null,
+  burst: {},
+  done_marker: "DONE:",
+  notify_orchestrator: true,
+  nudge_max: 3,
+  proof_marker: "user-attachments/assets",
+  roles: [],
+  role_folders: {
+    recorder: "Recorders",
+    service: "Services",
+    shell: "Shells",
+  },
+  merge_ready: ["ready", "green", "approved", "proof"],
+  typing_marker: "^[❯›] ?",
+  nudge_after: 60,
+  pr_poll_seconds: 45,
+  board_window: false,
+  dictation_vocabulary: [],
+};
+
+export function run(cmd: string, ...args: string[]): string {
+  const p = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 << 20 });
+  if (p.error) throw p.error;
+  if (p.status !== 0) throw new Error(`${cmd}: ${(p.stderr || p.signal || `exit ${p.status}`).trim().slice(0, 500)}`);
+  return p.stdout;
+}
+
+export const rex = (...args: string[]) => run("rex", ...args);
+export const api = (sid: string, method: string, args: Bag = {}): Bag =>
+  JSON.parse(rex("api", "call", "-s", sid, method, JSON.stringify(args)) || "{}");
+export const sessions = (): Bag[] => JSON.parse(rex("session", "list", "--json")).sessions;
+export function locate(name = ""): Bag {
+  const block = name.startsWith("block:") ? name : process.env.REX_BLOCK || "";
+  return JSON.parse(
+    rex(
+      "do",
+      join(root, "rex_effort/snap.lua"),
+      "--json",
+      "--args",
+      JSON.stringify({
+        name,
+        block,
+        session: process.env.REX_SESSION || "",
+      }),
+    ),
+  );
+}
+export function sessionId(name = ""): string {
+  if (name.startsWith("session:")) return name;
+  const { sid } = locate(name);
+  if (sid) return sid;
+  throw new Error(name ? `no Rex session named ${name}` : "not in a Rex session; name one with -e");
+}
+export const sessionLabel = (id: string): string => sessions().find((s) => s.session_id === id)?.label ?? id;
+export function scope(cfg: Bag) {
+  const { sid, here } = locate(cfg.session);
+  if (sid && sid !== here) {
+    process.env.REX_SESSION = sid;
+    delete process.env.REX_BLOCK;
+  }
+  return sid as string | undefined;
+}
+const absent = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
+export function readJson(path: string): Bag {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+export function writeJson(path: string, data: unknown) {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), "." + basename(path) + "." + randomUUID());
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+export function configFiles(): string[] {
+  const dir = join(effortHome, "efforts");
+  try {
+    return readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => join(dir, f));
+  } catch (e) {
+    if (absent(e)) return [];
+    throw e;
+  }
+}
+export function loadConfig(spec = ""): Bag {
+  const named = join(effortHome, "efforts", spec + ".json");
+  let path: string | undefined;
+  if (spec && (spec.includes("/") || spec.endsWith(".json")) && statSync(spec, { throwIfNoEntry: false })?.isFile())
+    path = spec;
+  else if (spec && existsSync(named)) path = named;
+  let label = spec;
+  if (!path) {
+    if (!spec || /^(session|block):/.test(spec)) label = sessionLabel(sessionId(spec));
+    path = configFiles().find((f) => readJson(f).session === label);
+  }
+  const raw = path ? readJson(path) : {};
+  if ("orchestrators" in raw) {
+    raw.orchestrator ??= raw.orchestrators?.[0] ?? null;
+    delete raw.orchestrators;
+  }
+  if ("pr_cache_seconds" in raw) {
+    raw.pr_poll_seconds ??= raw.pr_cache_seconds;
+    delete raw.pr_cache_seconds;
+  }
+  const cfg: Bag = {
+    ...structuredClone(defaults),
+    name: path ? basename(path, ".json") : label,
+    session: label,
+    ...raw,
+  };
+  if (path) cfg._path = path;
+  cfg.state ??= join(stateDir, cfg.name, "state.json");
+  cfg.archive ??= join(stateDir, cfg.name, "archive");
+  return cfg;
+}
+export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-")) {
+  const dir = join(effortHome, "efforts");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, name + ".json");
+  writeFileSync(
+    path,
+    JSON.stringify({ session: label, orchestrator: null, tickets_dir: null, recorder: null }, null, 2) + "\n",
+    { flag: "wx", mode: 0o600 },
+  );
+  return path;
+}
+
+// flock belongs to the open file description. Perl acquires it on an inherited descriptor;
+// Node holds the same kernel lock until close or process exit, including alongside legacy writers.
+function lock(path: string, flags: number, create = true): (() => void) | null {
+  if (create) mkdirSync(dirname(path), { recursive: true });
+  const fd = openSync(path, create ? "a+" : "r", 0o600);
+  const program = 'open(my $f,"<&=3") or die $!; flock($f,$ARGV[0]) or exit(($!{EWOULDBLOCK} || $!{EAGAIN}) ? 42 : 1);';
+  const result = spawnSync("/usr/bin/perl", ["-e", program, String(flags)], {
+    stdio: ["ignore", "ignore", "pipe", fd],
+  });
+  if (result.status === 0) return () => closeSync(fd);
+  closeSync(fd);
+  if (result.status === 42) return null;
+  throw result.error || new Error("cannot lock " + path);
+}
+export function withLock<T>(path: string, fn: () => T): T {
+  const release = lock(path, 2)!;
+  try {
+    return fn();
+  } finally {
+    release();
+  }
+}
+export async function acquireLock(path: string, nonblocking = false): Promise<(() => void) | null> {
+  if (nonblocking) return lock(path, 6);
+  for (;;) {
+    const release = lock(path, 6);
+    if (release) return release;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+export function engineOf(cfg: Bag): string | null {
+  const path = join(dirname(cfg.state), "engine.lock");
+  try {
+    const release = lock(path, 5, false);
+    if (release) {
+      release();
+      return null;
+    }
+    return readFileSync(path, "utf8").trim().split(/\s+/)[0] || "serve";
+  } catch (e) {
+    if (absent(e)) return null;
+    throw e;
+  }
+}
+export function loadState(cfg: Bag): Bag {
+  let st: Bag;
+  try {
+    st = readJson(cfg.state);
+  } catch (e) {
+    if (!absent(e)) throw e;
+    st = {};
+  }
+  if (!st || typeof st !== "object" || Array.isArray(st)) throw new Error(`invalid state in ${cfg.state}`);
+  for (const k of [
+    "requested",
+    "compare",
+    "answered",
+    "done_seen",
+    "pushed",
+    "waited",
+    "spawned",
+    "holds",
+    "nudged",
+    "transcripts",
+    "archived",
+    "predecessors",
+  ])
+    st[k] ??= {};
+  st.notes ??= [];
+  return st;
+}
+export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
+  return withLock(cfg.state + ".lock", () => {
+    const st = loadState(cfg);
+    const before = JSON.stringify(st);
+    const result = fn(st);
+    if (result instanceof Promise) throw new Error("state updates must be synchronous");
+    if (JSON.stringify(st) !== before) writeJson(cfg.state, st);
+    return result;
+  });
+}
+export function successor(st: Bag, spec: string): string {
+  if (!spec) return spec;
+  const matches = Object.entries(st.predecessors ?? {}).filter(
+    ([, old]) => old === spec || (spec.length >= 6 && String(old).endsWith(spec)),
+  );
+  return matches.length === 1 ? matches[0]![0] : spec;
+}
+export function findBlock(bl: Bag[], spec: string): Bag {
+  const name = spec.toLowerCase();
+  let hits = bl.filter(
+    (b) => b.name.toLowerCase() === name || b.id === name || (spec.length >= 6 && b.id.endsWith(spec)),
+  );
+  if (!hits.length) hits = bl.filter((b) => b.name.toLowerCase().includes(name));
+  if (hits.length !== 1)
+    throw new Error(
+      `${hits.length} blocks match ${JSON.stringify(spec)}: ${(hits.length ? hits : bl).map((b) => b.name).join(", ")}`,
+    );
+  return hits[0]!;
+}
+export function sendText(bid: string, text: string, app = "") {
+  rex("send", "-b", bid, "--", text);
+  if (app.toLowerCase() === "codex") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+  rex("send-key", "-b", bid, "enter");
+}
+function clipped(value: any, n: number): any {
+  if (typeof value === "string") return value.length <= n ? value : value.slice(0, n) + "…";
+  if (Array.isArray(value)) return value.slice(0, Math.max(1, n >> 4)).map((v) => clipped(v, n));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clipped(v, n)]));
+  return value;
+}
+export function record(cfg: Bag, action: string, fields: Bag = {}): string {
+  const item = {
+    action,
+    effort: cfg.name,
+    at: new Date().toISOString(),
+    by: process.env.REX_BLOCK || process.env.REX_EFFORT_BY || null,
+    ...fields,
+  };
+  let line = JSON.stringify(item);
+  for (let n = 1024; n && Buffer.byteLength(line) >= 2048; n >>= 1)
+    line = JSON.stringify({ ...clipped(item, n), cut: true });
+  const path = join(dirname(cfg.state), "actions.jsonl");
+  withLock(path + ".lock", () => {
+    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= 128 * 1024)
+      renameSync(path, join(dirname(path), "actions.1.jsonl"));
+    appendFileSync(path, line + "\n", { mode: 0o600 });
+  });
+  return line;
+}
+export function actions(cfg: Bag, n: number | null = 200): Bag[] {
+  const rows: Bag[] = [];
+  for (const name of ["actions.1.jsonl", "actions.jsonl"]) {
+    let text: string;
+    try {
+      text = readFileSync(join(dirname(cfg.state), name), "utf8");
+    } catch (e) {
+      if (absent(e)) continue;
+      throw e;
+    }
+    for (const line of text.split("\n")) {
+      try {
+        const a = JSON.parse(line);
+        if (typeof a?.action === "string" && typeof a.at === "string") rows.push(a);
+      } catch {
+        /* ignore torn or hand-written lines */
+      }
+    }
+  }
+  const result = n ? rows.slice(-n) : rows;
+  const ids = new Map(Object.entries(loadState(cfg).predecessors).map(([id, old]) => [old, id]));
+  for (const a of result) for (const key of ["by", "block"]) if (ids.has(a[key])) a[key] = ids.get(a[key]);
+  return result;
+}
+
+const list = (value: any): Bag[] => (Array.isArray(value) ? value : []);
+const marker = (text: string) => new RegExp("^[\\s•⏺]*" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*(.+)");
+export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
+  const locations = new Map<string, Bag>();
+  for (const w of list(snapshot.view?.windows)) {
+    const blocks = list(w.layers).flatMap((layer) => list(layer.blocks));
+    for (const b of blocks)
+      locations.set(b.block_id, {
+        window: w.window_id,
+        wlabel: w.label || "Window " + w.window_id.slice(-8),
+        nblocks: blocks.length,
+      });
+  }
+  const askMark = marker(cfg.ask_marker ?? defaults.ask_marker);
+  const doneMark = marker(cfg.done_marker ?? defaults.done_marker);
+  const prompt = new RegExp(cfg.typing_marker ?? defaults.typing_marker);
+  const submitted = new RegExp((cfg.typing_marker ?? defaults.typing_marker) + " ?\\S");
+  return list(snapshot.blocks)
+    .filter((raw) => raw.block.creator_name === "com.superlogical.terminal")
+    .map((raw) => {
+      const b = raw.block,
+        id = b.block_id,
+        label: string = b.label || "";
+      const where = locations.get(id) || { window: null, wlabel: null, nblocks: 0 };
+      const slash = label.lastIndexOf("/");
+      const records = list(raw.status?.records);
+      const status = records.find((r) => r.state === "blocked") ?? records.find((r) => !r.id) ?? records[0] ?? {};
+      const fg = raw.process?.foreground ?? raw.process?.child ?? {};
+      const screen: string = raw.screen?.content ?? "",
+        lines = screen.split(/\r?\n/);
+      const clean = lines.map((l) => l.trim()).filter(Boolean);
+      const app = status.app || "",
+        state = status.state || "";
+      const msg =
+        status.msg ||
+        (app &&
+          lines
+            .filter((l) => /^• /.test(l) && !/^• (Ran|Edited|Explored|Working|Waiting|Called)\b/.test(l))
+            .at(-1)
+            ?.slice(2)
+            .trim()) ||
+        "";
+      const cmd =
+        clean.find((l) => l.startsWith("$ "))?.slice(2) || clean.find((l) => /^(Bash|Edit|Write|Read)\(/.test(l));
+      const last = clean
+        .filter((l) => /^[•⏺] /.test(l) && !/^(Working|Waiting) \(/.test(l.slice(2)))
+        .at(-1)
+        ?.slice(2);
+      const now =
+        state === "blocked"
+          ? cmd
+            ? "approve: " + cmd
+            : msg || "waiting for approval"
+          : app
+            ? last || msg
+            : clean.at(-1) || "";
+      const askAt = lines.findLastIndex((l) => askMark.test(l)),
+        after = lines.slice(askAt + 1);
+      const answered =
+        after.some((l) => doneMark.test(l)) ||
+        after
+          .filter((l) => prompt.test(l))
+          .slice(0, -1)
+          .some((l) => submitted.test(l));
+      const ports = list(raw.ports?.ports).filter((p) => (p.protocol ?? "tcp") === "tcp" && p.port < 49152);
+      const sure = !!app && state === "blocked";
+      return {
+        ...where,
+        id,
+        label,
+        folder: slash === -1 ? "" : label.slice(0, slash),
+        name: label && label !== "shell" ? label.slice(slash + 1) : where.wlabel || id.slice(-8),
+        placed: b.placement === "placed",
+        state,
+        app,
+        msg,
+        since: Number.isFinite(Date.parse(status.updated_at)) ? status.updated_at : null,
+        cwd: fg.cwd || "",
+        proc: fg.name || "",
+        pid: (raw.process?.child || fg).pid ?? null,
+        screen,
+        now,
+        ports: [...new Set(ports.map((p) => p.port))].sort((a, b) => a - b),
+        screen_done:
+          lines
+            .map((l) => doneMark.exec(l)?.[1]?.trim())
+            .filter(Boolean)
+            .at(-1) || "",
+        screen_ask: askAt >= 0 && !answered ? askMark.exec(lines[askAt]!)![1]!.trim() : "",
+        done: "",
+        ask: "",
+        signal: null,
+        sure,
+        question: sure
+          ? now
+          : app && ["idle", "blocked", "done"].includes(state) && msg.trimEnd().endsWith("?")
+            ? msg.trim()
+            : "",
+      };
+    });
+}
+export function rawBlocks(sid: string, cfg: Bag = defaults): Bag[] {
+  const snap = rex("do", "-s", sid, join(root, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify({ sid }));
+  return projectBlocks(JSON.parse(snap), cfg);
+}
+
+export function putTranscript(st: Bag, bid: string, hook: Bag, kind?: string | null) {
+  if (!hook.session_id) return;
+  const { previous = [], ...old } = st.transcripts[bid] || {};
+  const same = hook.session_id === old.session_id && (kind || "claude") === (old.kind || "claude");
+  const history = !same && old.session_id ? [...previous, old] : previous;
+  st.transcripts[bid] = {
+    session_id: hook.session_id,
+    transcript_path: hook.transcript_path || (same ? old.transcript_path : null) || null,
+    ...(kind ? { kind } : {}),
+    ...(history.length ? { previous: history } : {}),
+    ...(same && old.switch_at ? { switch_at: old.switch_at } : {}),
+    ...(same && old.switch_model ? { switch_model: old.switch_model } : {}),
+  };
+}
+export function recordTranscript(cfg: Bag, bid: string, hook: Bag, kind?: string | null, token?: string) {
+  updateState(cfg, (st) => {
+    if (token && Object.hasOwn(st.starting ?? {}, token))
+      st.starting[token] = { session_id: hook.session_id, transcript_path: hook.transcript_path };
+    else if ((token ?? null) === (st.generation?.[bid] ?? null)) putTranscript(st, bid, hook, kind);
+  });
+}
+
+function physicalPath(path: string) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+export async function findRollout(
+  cwd: string,
+  since: string,
+  needle: string,
+  base = join(homedir(), ".codex", "sessions"),
+): Promise<Bag | null> {
+  const start = Date.parse(since) - 5000,
+    now = new Date();
+  const expectedCwd = physicalPath(cwd);
+  const firstDay = new Date(start);
+  firstDay.setHours(0, 0, 0, 0);
+  for (let day = firstDay; day <= now; day.setDate(day.getDate() + 1)) {
+    const dir = join(
+      base,
+      String(day.getFullYear()),
+      String(day.getMonth() + 1).padStart(2, "0"),
+      String(day.getDate()).padStart(2, "0"),
+    );
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir).sort()) {
+      if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
+      const path = join(dir, name);
+      if ((statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < start) continue;
+      const stream = createReadStream(path);
+      const lines = createInterface({ input: stream });
+      try {
+        let meta: Bag | undefined,
+          count = 0;
+        for await (const line of lines) {
+          if (++count > 400) break;
+          if (!meta && line.slice(0, 160).includes("session_meta")) {
+            const d = JSON.parse(line);
+            if (d.type === "session_meta") meta = d.payload;
+          } else if (line.includes("UserMessage")) {
+            const item = JSON.parse(line).payload?.item;
+            if (item?.type !== "UserMessage") continue;
+            const text = list(item.content)
+              .map((c) => c?.text || "")
+              .join("");
+            if (
+              meta &&
+              Date.parse(meta.timestamp) >= start &&
+              meta.id &&
+              typeof meta.cwd === "string" &&
+              physicalPath(meta.cwd) === expectedCwd &&
+              text.includes(needle)
+            )
+              return { session_id: meta.id, transcript_path: path };
+            break;
+          }
+        }
+      } catch {
+        /* A rollout may still be written. Try again at the next collect. */
+      } finally {
+        lines.close();
+        stream.destroy();
+      }
+    }
+  }
+  return null;
+}
+export async function recordRollouts(cfg: Bag, blocks: Bag[]): Promise<Bag> {
+  const st = loadState(cfg);
+  for (const b of blocks) {
+    const sp = b.spawn;
+    if (sp?.kind !== "codex" || !sp.at || !sp.brief || st.transcripts[b.id]) continue;
+    const hook = await findRollout(sp.dir || b.cwd, sp.at, sp.brief);
+    if (hook) {
+      st.transcripts = updateState(cfg, (latest) => {
+        const current = latest.spawned[b.id];
+        if (
+          !latest.transcripts[b.id] &&
+          current?.kind === "codex" &&
+          current.brief === sp.brief &&
+          current.at === sp.at &&
+          latest.generation?.[b.id] === st.generation?.[b.id]
+        )
+          putTranscript(latest, b.id, hook, "codex");
+        return latest.transcripts;
+      });
+    }
+  }
+  return st.transcripts;
+}

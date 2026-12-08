@@ -1,0 +1,449 @@
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { createConnection, createServer, type Socket } from "node:net";
+import { delimiter, isAbsolute, join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { once, EventEmitter } from "node:events";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { root, type Bag } from "./core.ts";
+
+export function runtimeCommand(entry: string, ...argv: string[]) {
+  const paths = ["REX_EFFORT_HOME", "REX_EFFORT_STATE"].flatMap((k) =>
+    process.env[k] !== undefined ? [k + "=" + process.env[k]] : [],
+  );
+  if (process.versions.electron || process.env.ELECTRON_RUN_AS_NODE === "1") paths.push("ELECTRON_RUN_AS_NODE=1");
+  const cmd = [process.execPath, entry, ...argv];
+  return paths.length ? ["/usr/bin/env", ...paths, ...cmd] : cmd;
+}
+export function supervisorCommand(argv: string[]) {
+  return runtimeCommand(join(root, "mac-app/src/engine/supervisor.ts"), "--", ...argv);
+}
+export function address(bid: string, create = false) {
+  if (!/^block:[\w-]{1,64}$/.test(bid)) throw Error("expected a Rex block ID");
+  const uid = process.getuid!(),
+    dir = "/tmp/rex-effort-" + uid;
+  if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const info = lstatSync(dir);
+  if (!info.isDirectory() || info.uid !== uid || info.mode & 0o077)
+    throw Error(dir + " must be a private directory owned by this user");
+  return join(dir, bid);
+}
+
+/** Buffered JSON lines. A peer can send its next decision together with its previous reply. */
+class Channel {
+  socket: Socket;
+  private buffer = Buffer.alloc(0);
+  private lines: unknown[] = [];
+  private closed = false;
+  private wake?: () => void;
+  constructor(socket: Socket) {
+    this.socket = socket;
+    socket.on("data", (data: Buffer) => {
+      this.buffer = Buffer.concat([this.buffer, data]);
+      for (;;) {
+        const index = this.buffer.indexOf(10);
+        if (index < 0) break;
+        if (index > 2 * 1024 * 1024) return socket.destroy();
+        try {
+          this.lines.push(JSON.parse(this.buffer.subarray(0, index).toString()));
+        } catch {
+          return socket.destroy();
+        }
+        this.buffer = this.buffer.subarray(index + 1);
+      }
+      if (this.buffer.length > 2 * 1024 * 1024 || this.lines.length > 8) socket.destroy();
+      this.wake?.();
+    });
+    const end = () => {
+      this.closed = true;
+      this.wake?.();
+    };
+    socket.on("end", end).on("close", end).on("error", end);
+  }
+  send(data: unknown) {
+    if (!this.closed) this.socket.write(JSON.stringify(data) + "\n");
+  }
+  async receive(ms?: number): Promise<any> {
+    if (!this.lines.length && !this.closed) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+        if (ms !== undefined) timer = setTimeout(resolve, ms);
+      });
+      clearTimeout(timer);
+      this.wake = undefined;
+    }
+    if (!this.lines.length) throw Error("supervisor connection closed or timed out");
+    return this.lines.shift();
+  }
+}
+async function connect(bid: string) {
+  const socket = createConnection(address(bid)),
+    peer = new Channel(socket);
+  try {
+    await once(socket, "connect");
+    return peer;
+  } catch (e) {
+    socket.destroy();
+    throw e;
+  }
+}
+export async function running(bid: string): Promise<boolean | null> {
+  try {
+    const peer = await connect(bid);
+    try {
+      peer.send("status");
+      const result = await peer.receive(10_000);
+      return !!result.running;
+    } finally {
+      peer.socket.end();
+    }
+  } catch (err) {
+    if (["ENOENT", "ECONNREFUSED"].includes((err as NodeJS.ErrnoException).code || "")) return null;
+    throw err;
+  }
+}
+type Decision = [string, string];
+export async function replace(
+  bid: string,
+  argv: string[],
+  verify: () => Promise<boolean>,
+  commit?: () => void,
+  decision?: Decision,
+) {
+  if (!!commit !== !!decision) throw Error("commit and decision are used together");
+  const peer = await connect(bid);
+  try {
+    peer.send({ argv, decision });
+    const trial = await peer.receive(10_000);
+    if (!trial.started) throw Error(trial.error || "could not start harness");
+    let ok = false;
+    try {
+      ok = await verify();
+      if (ok && commit) {
+        ok = false;
+        peer.send("prepare");
+        if (!(await peer.receive(10_000)).prepared) throw Error("new harness exited before commit");
+        commit();
+        ok = true;
+      }
+    } finally {
+      peer.send(ok ? "commit" : "rollback");
+      const result = await peer.receive(10_000);
+      if (ok && !result.committed) throw Error(result.error || "new harness exited or failed its startup check");
+    }
+    if (!ok) throw Error("new harness exited or failed its startup check");
+  } finally {
+    peer.socket.end();
+  }
+}
+
+// Node exposes neither tcsetpgrp nor stopped-child wait statuses. The helper owns waitpid
+// for one harness; the harness still reads and writes Rex's original terminal directly.
+const nativeStatus = "${^CHILD_ERROR_NATIVE}";
+const jobControl = String.raw`
+use POSIX qw(:sys_wait_h);
+open(my $events, ">&=3") or die $!;
+select((select($events), $|=1)[0]);
+$SIG{TTOU}="IGNORE";
+my $child=fork(); defined $child or die $!;
+if (!$child) {
+    close $events;
+    POSIX::setpgid(0,0)==0 or die "setpgid: $!";
+    POSIX::tcsetpgrp(0,$$)==0 or die "tcsetpgrp: $!";
+    for (qw(TTOU TTIN TSTP INT QUIT HUP TERM)) { $SIG{$_}="DEFAULT"; }
+    exec {$ARGV[0]} @ARGV; die "exec: $!";
+}
+print $events "$child\n";
+while (waitpid($child,WUNTRACED)>0) {
+    if (WIFSTOPPED(${nativeStatus})) { print $events "stopped\n"; next; }
+    last;
+}
+`;
+class Job extends EventEmitter {
+  pid = 0;
+  stopped = false;
+  dead = false;
+  signal(sig: NodeJS.Signals) {
+    if (!this.pid || this.dead) return;
+    try {
+      process.kill(-this.pid, sig);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
+    }
+  }
+  async stop() {
+    if (this.dead || this.stopped) return;
+    this.signal("SIGSTOP");
+    await once(this, "change");
+  }
+  resume() {
+    this.stopped = false;
+    this.signal("SIGCONT");
+    this.signal("SIGWINCH");
+  }
+  async end() {
+    if (this.dead) return;
+    this.signal("SIGCONT");
+    this.signal("SIGTERM");
+    const timer = setTimeout(() => this.signal("SIGKILL"), 2000);
+    try {
+      await once(this, "dead");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+async function startJob(argv: string[]) {
+  const job = new Job();
+  const env = { ...process.env };
+  // The flag starts our Node engine inside Electron. Descendant harness tools may
+  // launch their own Electron GUI and must receive their ordinary environment.
+  delete env.ELECTRON_RUN_AS_NODE;
+  const child = spawn("/usr/bin/perl", ["-e", jobControl, "--", ...argv], {
+    env,
+    stdio: ["inherit", "inherit", "inherit", "pipe"],
+  });
+  const report = createInterface({ input: child.stdio[3] as Readable });
+  const ready = new Promise<void>((resolve, reject) => {
+    report.on("line", (s) => {
+      if (s === "stopped") {
+        job.stopped = true;
+        job.emit("change");
+      } else if (/^\d+$/.test(s)) {
+        job.pid = Number(s);
+        resolve();
+      }
+    });
+    child.once("error", reject);
+    child.once("exit", () => {
+      job.dead = true;
+      job.emit("dead");
+      job.emit("change");
+      if (!job.pid) reject(Error("could not start harness"));
+    });
+  });
+  await ready;
+  // The waiter reports the PID just after fork. Do not tell a switch client that
+  // startup succeeded until the child has acquired the foreground process group.
+  for (let i = 0; i < 100 && !job.dead; i++) {
+    if (Number(terminal("print POSIX::tcgetpgrp(0)")) === job.pid) break;
+    await sleep(5);
+  }
+  return job;
+}
+function terminal(code: string, ...args: string[]) {
+  const r = spawnSync("/usr/bin/perl", ["-MPOSIX", "-e", '$SIG{TTOU}="IGNORE"; ' + code, "--", ...args], {
+    stdio: ["inherit", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+  if (r.status !== 0) throw Error(r.stderr.trim() || "terminal unavailable");
+  return r.stdout.trim();
+}
+function modes(...args: string[]) {
+  return terminal('exec "/bin/stty", @ARGV; die $!', ...args);
+}
+function foreground(pgid: number, attrs: string) {
+  terminal('POSIX::tcsetpgrp(0,shift)==0 or die $!; exec "/bin/stty", @ARGV; die $!', String(pgid), attrs);
+}
+function executable(cmd: string) {
+  return (cmd.includes("/") ? [cmd] : (process.env.PATH || "").split(delimiter).map((d) => join(d, cmd))).some((p) => {
+    try {
+      accessSync(p, constants.X_OK);
+      return !lstatSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+}
+
+export async function supervise(argv: string[]) {
+  if (!argv.length) throw Error("usage: rex-effort supervise -- COMMAND [ARG ...]");
+  const bid = process.env.REX_BLOCK || "",
+    path = address(bid, true),
+    myGroup = Number(terminal("print getpgrp(0)")),
+    base = modes("-g");
+  let active: Job | undefined,
+    trial: Job | undefined,
+    paused = "",
+    switching = false,
+    exiting = false;
+  const peers = new Set<Channel>();
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  function exit() {
+    exiting = true;
+    for (const p of peers) p.socket.destroy();
+    finish();
+  }
+  async function start(args: string[]) {
+    process.stdin.pause();
+    foreground(myGroup, base);
+    const job = await startJob(args);
+    job.on("change", () => {
+      if (job === active && !switching && !exiting) offerInput();
+    });
+    return job;
+  }
+  function offerInput() {
+    if (active?.dead) {
+      active = undefined;
+      paused = "";
+    } else if (active?.stopped && !paused) paused = modes("-g");
+    if (active && !paused) return;
+    foreground(myGroup, base);
+    console.log(
+      active
+        ? "\rHarness suspended. Press Enter to resume."
+        : "\rHarness exited. Press Enter to restart it, or use rex-effort switch.",
+    );
+    process.stdin.resume();
+  }
+  async function resume(job: Job, attrs: string, redraw = false) {
+    foreground(job.pid, attrs);
+    job.resume();
+    if (!redraw) return;
+    const [rows, cols] = modes("size").split(/\s+/).map(Number);
+    if (rows > 1 && cols > 1) {
+      modes("cols", String(cols - 1));
+      await sleep(80);
+      if (modes("size") === rows + " " + (cols - 1)) modes("cols", String(cols));
+    }
+  }
+  async function input() {
+    if (switching || exiting) return;
+    switching = true;
+    process.stdin.pause();
+    try {
+      if (active && paused) {
+        await resume(active, paused);
+        paused = "";
+      } else if (!active) active = await start(argv);
+    } catch (e) {
+      console.error((e as Error).message);
+    } finally {
+      switching = false;
+      if (!exiting) offerInput();
+    }
+  }
+  async function change(peer: Channel, request: Bag | string[]) {
+    const args = Array.isArray(request) ? request : request?.argv,
+      decision = Array.isArray(request) ? null : request?.decision;
+    if (!Array.isArray(args) || !args.length || !args.every((v) => typeof v === "string" && !v.includes("\0")))
+      throw Error("expected an argv list");
+    if (
+      decision != null &&
+      !(
+        Array.isArray(decision) &&
+        decision.length === 2 &&
+        decision.every((v) => typeof v === "string" && v) &&
+        isAbsolute(decision[0])
+      )
+    )
+      throw Error("expected a state path and generation");
+    if (!executable(args[0])) throw Error("cannot execute " + args[0]);
+    const old = active,
+      before = modes("-g");
+    let committed = false;
+    try {
+      if (!paused) await old?.stop();
+      trial = await start(args);
+      peer.send({ started: true });
+      const answer = await peer.receive(60_000).catch(() => null);
+      if (answer === (decision ? "prepare" : "commit")) {
+        await trial.stop();
+        const alive = !trial.dead;
+        if (decision) {
+          peer.send({ prepared: alive });
+          await peer.receive().catch(() => null);
+          try {
+            committed = alive && JSON.parse(readFileSync(decision[0], "utf8")).generation?.[bid] === decision[1];
+          } catch {
+            committed = false;
+          }
+        } else committed = alive;
+      }
+      if (committed) {
+        const after = modes("-g");
+        if (old && !old.dead) foreground(old.pid, before);
+        await old?.end();
+        active = trial;
+        argv = args;
+        paused = "";
+        await resume(trial, after, true);
+      }
+    } finally {
+      if (!committed) {
+        await trial?.end();
+        active = old;
+        if (!exiting && old && !old.dead && !paused) await resume(old, before, !!trial);
+      }
+      trial = undefined;
+    }
+    peer.send({ committed });
+  }
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    const peer = new Channel(socket);
+    peers.add(peer);
+    void (async () => {
+      try {
+        const request = await peer.receive(10_000);
+        if (request === "status") peer.send({ running: !!(trial || active) && !(trial || active)!.dead });
+        else if (switching) peer.send({ error: "another switch is in progress" });
+        else {
+          switching = true;
+          try {
+            await change(peer, request);
+          } finally {
+            switching = false;
+            if (!exiting) offerInput();
+          }
+        }
+      } catch (e) {
+        peer.send({ error: (e as Error).message });
+      } finally {
+        peers.delete(peer);
+        socket.end();
+      }
+    })();
+  });
+  if (lstatSync(path, { throwIfNoEntry: false })) {
+    if ((await running(bid)) !== null) throw Error("this block already has a supervisor");
+    unlinkSync(path);
+  }
+  const ignore = () => {};
+  const ignored = ["SIGTTOU", "SIGTTIN", "SIGTSTP", "SIGINT", "SIGQUIT"] as const;
+  for (const sig of ignored) process.on(sig, ignore);
+  process.on("SIGHUP", exit).on("SIGTERM", exit);
+  process.stdin.on("end", exit).on("data", input).pause();
+  try {
+    // Claim the block before giving a new harness the terminal. A simultaneous
+    // second supervisor must fail to bind before it can disturb the existing job.
+    switching = true;
+    server.listen(path);
+    await once(server, "listening");
+    active = await start(argv);
+    switching = false;
+    offerInput();
+    await finished;
+  } finally {
+    exiting = true;
+    for (const p of peers) p.socket.destroy();
+    await Promise.all([trial?.end(), active?.end()]);
+    server.close();
+    process.stdin.off("data", input).off("end", exit).pause();
+    for (const sig of ignored) process.off(sig, ignore);
+    process.off("SIGHUP", exit).off("SIGTERM", exit);
+  }
+}
+if (import.meta.main) {
+  try {
+    await supervise(process.argv.slice(process.argv[2] === "--" ? 3 : 2));
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exitCode = 1;
+  }
+}

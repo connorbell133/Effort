@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../../../shared/effort";
+import { agentRows, editText, effortKpis, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan } from "./dashboard.logic.ts";
+import { ticketStage, workTree } from "../../lib/effortWork.ts";
+
+const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
+  ({ id, name: id, role, state, parent }) as Block;
+const pr = (n: number, state: PR["state"], merge_ready = false) => ({ url: `u${n}`, n, state, merge_ready }) as PR;
+const tk = (id: string, parent: string | null, state: string, prs: string[] = []): Ticket => ({ id, title: id, state, parent, prs });
+const ask = (id: string, kind: InboxItem["kind"]) => ({ id, kind }) as InboxItem;
+const home = (h: Partial<EffortHome>) =>
+  ({ orchestrator: "o", blocks: [], inbox: [], prs: [], tickets: [], ...h }) as EffortHome;
+
+test("effortKpis counts working agents, the whole inbox, done bursts, open merge-ready PRs and bursts", () => {
+  const k = effortKpis(
+    home({
+      blocks: [b("o", "orchestrator", "working"), b("a", "agent", "working"), b("d", "agent", "done"), b("s", "service", "working")],
+      inbox: [ask("1", "ask"), ask("2", "done"), ask("3", "ask")],
+      prs: [pr(1, "open", true), pr(2, "merged", true), pr(3, "open")],
+    }),
+  );
+  assert.deepEqual(k, { working: 2, needsYou: 3, done: 1, mergeReady: 1, liveBursts: 2 });
+});
+
+test("needsYou puts asks first, then merge-ready, then DONEs", () => {
+  const order = needsYou(home({ inbox: [ask("d1", "done"), ask("m1", "merge"), ask("a1", "ask"), ask("a2", "ask")] }));
+  assert.deepEqual(order.map((i) => i.id), ["a1", "a2", "m1", "d1"]);
+});
+
+test("agentRows puts the orchestrator first and nests bursts; otherBlocks orders services, recorders, shells", () => {
+  const h = home({
+    blocks: [b("sh", "shell"), b("c", "agent", "idle", "a"), b("rec", "recorder"), b("a", "agent"), b("o", "orchestrator"), b("svc", "service"), b("board", "cockpit")],
+  });
+  assert.deepEqual(agentRows(h).map((r) => `${r.block.id}:${r.depth}`), ["o:0", "a:0", "c:1"]);
+  assert.deepEqual(otherBlocks(h).map((x) => x.id), ["svc", "rec", "sh"]);
+});
+
+test("a cyclic burst family stays visible, with its descendants under the right parent", () => {
+  const h = home({ blocks: [b("x", "agent", "idle", "y"), b("child", "agent", "idle", "x"), b("y", "agent", "idle", "x")] });
+  assert.deepEqual(agentRows(h).map((r) => [r.block.id, r.depth]), [["x", 0], ["child", 1], ["y", 0]]);
+});
+
+test("ticketStage follows tickets.progress: merged > open PR > started > todo", () => {
+  const prs = new Map([pr(1, "merged"), pr(2, "open")].map((p) => [p.url, p]));
+  assert.equal(ticketStage(tk("t", "p", "In Progress", ["u1"]), prs), "done");
+  assert.equal(ticketStage(tk("t", "p", "Done"), prs), "done");
+  assert.equal(ticketStage(tk("t", "p", "In Progress", ["u2"]), prs), "review");
+  assert.equal(ticketStage(tk("t", "p", "In Progress"), prs), "doing");
+  assert.equal(ticketStage(tk("t", "p", "review"), prs), "review"); // board stage without a linked PR
+  assert.equal(ticketStage(tk("t", "p", "Todo"), prs), "todo");
+});
+
+test("workTree groups children under parents, keeps orphans as parents, and lists PRs no ticket names", () => {
+  const w = workTree(
+    home({
+      tickets: [tk("p", null, "In Progress"), tk("c1", "p", "Done"), tk("c2", "p", "Todo"), tk("orphan", "gone", "Todo", ["u1"])],
+      prs: [pr(1, "open"), { ...pr(2, "open"), via: "burst" }, { ...pr(3, "open"), via: null }],
+    }),
+  );
+  assert.deepEqual(w.parents.map((p) => p.ticket.id), ["p", "orphan"]);
+  assert.deepEqual(w.parents[0]!.counts, { done: 1, review: 0, doing: 0, todo: 1 });
+  assert.deepEqual(w.loosePrs.map((p) => p.n), [2]);
+  assert.deepEqual(w.otherPrs.map((p) => p.n), [3]); // not the effort's: the folded list
+});
+
+test("profileKey and editText match what config set takes", () => {
+  assert.equal(profileKey("ui", "model"), "burst.profiles.ui.model");
+  assert.equal(profileKey("ui", "model", true), "profiles.ui.model");
+  assert.equal(editText("opus"), "opus");
+  assert.equal(editText(["pr-proof"]), '["pr-proof"]');
+  assert.equal(editText(600), "600");
+  assert.equal(editText(null), "");
+});
+
+test("upkeepPlan: sweep lines become sections, folders by name, repeats once, the CLI hint dropped", () => {
+  const plan = upkeepPlan([
+    "kept /wt/demo-example-b: its branch has commits that are not in the merged PR",
+    "would remove /wt/demo-example-a and branch feat/example-a (#2 merged)",
+    "kept /wt/rex-effort-mac-app: Orchestrator still works in it",
+    "kept /wt/rex-effort-mac-app: Orchestrator still works in it",
+    "would retire sample-chat",
+    "/repo/rex-effort: main is up to date",
+    "would forget 2 finished bursts: sample-menu, sample-review",
+    "rex-effort sweep --yes does it",
+    "something new",
+  ]);
+  assert.deepEqual(plan.map((s) => [s.key, s.items.map((i) => i.name)]), [
+    ["retire", ["sample-chat"]],
+    ["remove", ["demo-example-a"]],
+    ["forget", ["sample-menu", "sample-review"]],
+    ["update", ["rex-effort"]],
+    ["kept", ["demo-example-b", "rex-effort-mac-app"]],
+    ["other", ["something new"]],
+  ]);
+  assert.deepEqual(plan[1]!.items[0], { name: "demo-example-a", detail: "feat/example-a · #2 merged", title: "/wt/demo-example-a", id: "/wt/demo-example-a" });
+});
+
+test("pageOf slices pages in order, clamps a page past a shrunk list and keeps one page when empty", () => {
+  const items = [1, 2, 3, 4, 5, 6, 7];
+  assert.deepEqual(pageOf(items, 0, 5), { items: [1, 2, 3, 4, 5], page: 0, pages: 2 });
+  assert.deepEqual(pageOf(items, 1, 5), { items: [6, 7], page: 1, pages: 2 });
+  assert.deepEqual(pageOf(items.slice(0, 3), 1, 5), { items: [1, 2, 3], page: 0, pages: 1 });
+  assert.deepEqual(pageOf([], 4, 5), { items: [], page: 0, pages: 1 });
+  assert.deepEqual(pageOf(items, -1, 5).page, 0);
+});

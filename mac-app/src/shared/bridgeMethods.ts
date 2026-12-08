@@ -1,0 +1,20 @@
+import type { Bridge } from "./effort.ts";
+
+type Methods = Required<Omit<Bridge, "onChange" | "onPatch">>;
+export type BridgeMethod = keyof Methods;
+
+const names = [
+  "portfolio", "board", "transcript", "transcriptSlice", "toolImage", "send",
+  "upload", "file", "findFiles", "readFile", "openInRex", "commands",
+  "diff", "capture", "models", "key", "switchTargets", "switchHarness", "switchCheck", "burstCheck", "profileModels",
+  "newTargets", "favorites", "favorite", "live", "session", "approve",
+  "run", "settings", "profiles", "configPatch", "configSet", "configUnset",
+  "prompt", "promptSet", "which", "burst", "sweep", "retire",
+  "doctor", "closeBlock", "archived", "closeEffort", "init", "handoff",
+  "notes", "addNote", "newEffort", "poll", "dictate", "dictation",
+] as const satisfies readonly BridgeMethod[];
+
+/** Only these request channels cross the bridge. Subscriptions use their transport’s event stream. */
+export function bridgeMethods(invoke: (name: BridgeMethod, ...args: unknown[]) => Promise<unknown>): Methods {
+  return Object.fromEntries(names.map((name) => [name, (...args: unknown[]) => invoke(name, ...args)])) as Pick<Methods, (typeof names)[number]>;
+}

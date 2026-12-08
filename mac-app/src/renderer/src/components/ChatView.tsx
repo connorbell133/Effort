@@ -1,0 +1,397 @@
+// Ported from t3code apps/web/src/components/ChatView.tsx (with the SidebarInset of ThreadRouteView.tsx): the
+// thread runtime, drafts, providers, approvals, terminals, preview, find, branch toolbar, thread details,
+// handoff, revert and every dialog host are dropped. The layout stays: chat column with the titlebar header,
+// the timeline, the composer floating over its foot, and the right panel beside the column.
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+
+import { composeMessage } from "../../../shared/attachments";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { usePageTitle } from "~/hooks/usePageTitle";
+import { api, useArchived, useEfforts, useEffortHome, useModels } from "~/lib/api";
+import { markSent, markVisited } from "~/lib/blockSeen";
+import { RunCommandContext } from "./chat/runCommand";
+import { discardSend, loadEarlier, retrySend, sendMessage, useChat } from "~/lib/chat";
+import { FileLinkChip, FileLinksContext, useKnownFiles } from "~/lib/fileLinks";
+import { toastManager } from "./ui/toast";
+import { Button } from "./ui/button";
+import { ArchiveIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
+import { TerminalPeek } from "./chat/TerminalPeek";
+import { LiveCards } from "./chat/LiveCards";
+import { ModelPicker } from "./chat/ModelPicker";
+import { cn } from "~/lib/utils";
+import { isElectron } from "../env";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import { ChatComposer } from "./chat/ChatComposer";
+import { ChatHeader } from "./chat/ChatHeader";
+import { ChatRightPanel } from "./chat/ChatRightPanel";
+import { ComposerSurface } from "./chat/ComposerSurface";
+import { BlockScreen } from "./chat/BlockScreen";
+import { MessagesTimeline } from "./chat/MessagesTimeline";
+import { CardsHomeContext } from "./chat/ActionCards";
+import { ToolImageBlockContext } from "./chat/ToolImages";
+import { actionPaths } from "./chat/ActionCards.logic";
+import { opensTerminal } from "../../../shared/effort";
+import { placeActions } from "../../../shared/effortActions.logic";
+import { archivedAsBlock, blockTitle, hasChat } from "~/lib/blocks";
+import { EffortViewToggle } from "./EffortViewToggle";
+import { PanelLayoutControls, WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
+import { observeResize } from "~/lib/observeResize";
+import { NoActiveThreadState } from "./NoActiveThreadState";
+import { SampleDataBadge } from "./SampleDataBadge";
+import { SidebarInset, useSidebar } from "./ui/sidebar";
+
+/** A file's bytes as base64, for the bridge (JSON over IPC and HTTP). */
+const base64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(",") + 1));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+
+export interface ChatViewProps {
+  host: string;
+  effort: string;
+  /** null = the effort's orchestrator. */
+  blockId: string | null;
+  /** A file open in the right panel's File tab (the route's ?file=). */
+  file?: string | null;
+  /** Open the right panel on this tab (?panel=changes). */
+  panel?: "changes";
+}
+
+export default function ChatView(props: ChatViewProps) {
+  const { host, effort } = props;
+  const navigate = useNavigate();
+  const home = useEffortHome(effort);
+  // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
+  const listed = useEfforts()?.find((e) => e.name === effort);
+  const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
+  const live = home?.blocks.find((b) => b.predecessor === requested) ?? home?.blocks.find((b) => b.id === requested) ?? null;
+  const archived = useArchived(home && !live && requested ? home : null);
+  const closed = live ? null : archived?.find((a) => a.predecessor === requested) ?? archived?.find((a) => a.id === requested) ?? null;
+  const block = live ?? (closed ? archivedAsBlock(closed) : null);
+  const blockId = block?.id ?? requested;
+  useEffect(() => {
+    if (props.blockId && blockId && blockId !== props.blockId)
+      void navigate({ to: "/$host/$effort/$block", params: { host, effort, block: blockId }, search: true, replace: true });
+  }, [props.blockId, blockId, host, effort, navigate]);
+  const chat = block ? hasChat(block) : false;
+  // Asked at once, before the board answers (main finds the transcript without it); a block that turns out to be no
+  // chat (a shell) stops asking.
+  const chatState = useChat(block ? (chat ? block.id : null) : home ? null : blockId);
+  // The effort's recorded actions as cards: on the tool call that ran each, or at their time (README: Action log).
+  const orchestrating = !!block && block.id === home?.orchestrator;
+  const messages = useMemo(
+    () =>
+      chatState.messages && block
+        ? placeActions(chatState.messages, home?.actions, block.id, orchestrating, chatState.start === 0, home?.notices)
+        : chatState.messages,
+    [chatState.messages, chatState.start, home?.actions, block?.id, orchestrating, home?.notices],
+  );
+  // When the turn the agent is on began: the human's last message (a queued one counts once it is in the transcript).
+  const turnStart = useMemo(() => messages?.findLast((m) => m.role === "user" && m.at)?.at ?? null, [messages]);
+  // Paths the agent or the human names (a brief, a report) that are files the block may open: links to the File tab.
+  const knownFiles = useKnownFiles(
+    home?.name ?? null,
+    block?.id ?? null,
+    [
+      ...(messages ?? []).filter((m) => m.role === "assistant" || m.role === "user" || m.role === "thinking").map((m) => m.text),
+      ...actionPaths(messages ?? []), // the briefs, reports and screens the action cards name
+    ],
+  );
+  const file = props.file ?? null;
+  // Narrow layouts (phones) get the panel as a sheet, closed until the header toggle opens it.
+  const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const [rightPanelOpen, setRightPanelOpen] = useState(
+    () => !window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches || props.file != null,
+  );
+  // A Changes action asks for the panel: open it (the sheet too), once per block it opens.
+  const [panelFor, setPanelFor] = useState<string | null>(null);
+  if (props.panel && blockId && panelFor !== blockId) {
+    setPanelFor(blockId);
+    setRightPanelOpen(true);
+  }
+  // One sheet at a time: the sidebar trigger stays above the panel sheet's backdrop, as in t3code.
+  const { openMobile: sidebarSheetOpen } = useSidebar();
+  if (sheet && sidebarSheetOpen && rightPanelOpen) setRightPanelOpen(false);
+  const [composerHeight, setComposerHeight] = useState(0);
+  // The terminal peek, open for one block: another chat starts without it.
+  const [peekFor, setPeekFor] = useState<string | null>(null);
+  const peek = peekFor === blockId;
+  const setPeek = (on: boolean) => setPeekFor(on ? blockId : null);
+  // The composer's model picker: a live chat block whose harness is known (models answers null for a shell).
+  const models = useModels(live && chat ? live.id : null, live?.harness ?? null);
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  // The open file lives in the URL: back closes it, and a link from the dashboard or settings opens it here.
+  const showFile = (path: string | null) =>
+    block && void navigate({ to: "/$host/$effort/$block", params: { host, effort, block: block.id }, search: path ? { file: path } : {} });
+  const openFile = useStableCallback((path: string) => {
+    setRightPanelOpen(true);
+    showFile(path);
+  });
+  // Stable, so the memoized messages re-render only when the links change.
+  const fileLinks = useMemo(() => ({ known: knownFiles, open: openFile }), [knownFiles, openFile]);
+  usePageTitle(block?.name, home?.session);
+  // Looking at it reads it: its Done (unread) clears, now and whenever it finishes again while open.
+  useEffect(() => {
+    if (!block) return;
+    const seen = () => document.visibilityState === "visible" && markVisited(block.id);
+    seen();
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, [block?.id, block?.since, block?.state]);
+
+  if (!home || (!block && props.blockId && archived === null)) {
+    // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
+    return (
+      <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
+        <div aria-hidden className="h-[var(--workspace-topbar-height)] shrink-0" />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <MessagesTimeline key={blockId} messages={messages?.length ? messages : null} author="" contentInsetEnd={0} />
+        </div>
+      </SidebarInset>
+    );
+  }
+  if (!block) {
+    return (
+      <NoActiveThreadState
+        title={props.blockId ? "Block not found" : "No orchestrator"}
+        description={
+          props.blockId
+            ? "This block is not in the effort's Rex session any more, and not in its archive."
+            : "This effort has no orchestrator block; set `orchestrator` in its config."
+        }
+      />
+    );
+  }
+
+  const terminalChat = !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
+  const hostLabel = host === "local" ? "This Mac" : host;
+  const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
+  const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
+  const isOrchestrator = block.id === home.orchestrator;
+  // null = the effort's dashboard.
+  const openBlock = (id: string | null) =>
+    id === null
+      ? void navigate({ to: "/$host/$effort", params: { host, effort } })
+      : void navigate({ to: "/$host/$effort/$block", params: { host, effort, block: id } });
+  const attachComposerOverlay = (overlay: HTMLDivElement | null) =>
+    overlay ? observeResize(overlay, () => setComposerHeight(overlay.offsetHeight)) : undefined;
+  const panelLayoutControls = (
+    <PanelLayoutControls rightPanelOpen={rightPanelOpen} onToggleRightPanel={() => setRightPanelOpen((open) => !open)} />
+  );
+
+  const runCommand = api.run
+    ? (command: string) =>
+        void api.run!(home.name, block.id, block.cwd, command).then(
+          (id) =>
+            toastManager.add({
+              type: "success",
+              title: "Running in a new block",
+              description: command.split("\n")[0],
+              actionProps: { children: "Open", onClick: () => openBlock(id) },
+            }),
+          (e: unknown) => toastManager.add({ type: "error", title: "Could not run it", description: String(e) }),
+        )
+    : null;
+
+  return (
+    <RunCommandContext.Provider value={runCommand}>
+    <FileLinksContext.Provider value={fileLinks}>
+    <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+          data-chat-column
+          style={{ "--chat-header-height": "var(--workspace-topbar-height)" } as CSSProperties}
+        >
+          <header
+            data-chat-header
+            className={cn(
+              "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              isElectron
+                ? "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5"
+                : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
+              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+            )}
+          >
+            {/* An open sheet carries the toggle in its own tab bar. */}
+            {sheet && rightPanelOpen ? null : <WorkspaceTitlebarControls>{panelLayoutControls}</WorkspaceTitlebarControls>}
+            <ChatHeader
+              effortName={home.session}
+              hostLabel={hostLabel}
+              blockTitle={blockTitle(block, orchestrator)}
+              parentLink={
+                // Only bursts have someone who started them; a service or shell sits right under the effort.
+                isOrchestrator || block.profile === null
+                  ? null
+                  : {
+                      title: parent?.name ?? orchestrator?.name ?? "orchestrator",
+                      open: () => openBlock(parent?.id ?? home.orchestrator),
+                    }
+              }
+              onOpenEffort={() => openBlock(null)}
+              onOpenInRex={closed ? null : () => void api.openInRex(block.id)}
+              rightPanelOpen={rightPanelOpen && !sheet}
+              pageToggle={
+                isOrchestrator ? (
+                  <EffortViewToggle host={host} effort={effort} tab="orchestrator" orchestrator={block} inbox={home.inbox} />
+                ) : undefined
+              }
+            >
+              <SampleDataBadge />
+            </ChatHeader>
+          </header>
+
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            <div data-chat-canvas className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+              <div data-workspace-area="conversation" className="relative flex min-h-0 flex-1 flex-col bg-background">
+                {chat && !terminalChat ? (
+                  <CardsHomeContext.Provider value={home}>
+                  <ToolImageBlockContext.Provider value={block.id}>
+                    <MessagesTimeline
+                      key={block.id}
+                      messages={messages}
+                      earlier={chatState.start}
+                      onEarlier={() => loadEarlier(block.id)}
+                      pending={chatState.pending}
+                      onRetry={(key) => void retrySend(home.name, block.id, key).catch(() => {})}
+                      onDiscard={(key) => discardSend(block.id, key)}
+                      author={block.name}
+                      working={!closed && block.state === "working" ? { now: block.now, since: turnStart } : null}
+                      emptyText={block.transcript === null ? (closed ? "No transcript was recorded." : "Transcript not recorded yet.") : undefined}
+                      contentInsetEnd={composerHeight}
+                    />
+                  </ToolImageBlockContext.Provider>
+                  </CardsHomeContext.Provider>
+                ) : (
+                  <BlockScreen key={block.id} block={block} contentInsetEnd={composerHeight} />
+                )}
+              </div>
+              <div
+                ref={attachComposerOverlay}
+                data-chat-composer-overlay="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+              >
+                <div className="chat-composer-lane w-full">
+                  <div
+                    data-chat-composer-stack="true"
+                    className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
+                  >
+                    {closed ? (
+                      // Closed: read-only, with what is left of it.
+                      <div className="mx-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-muted-foreground shadow-xs">
+                        <ArchiveIcon className="size-3.5 shrink-0" aria-hidden />
+                        <span>
+                          Closed {new Date(closed.closed_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Read-only.
+                        </span>
+                        {closed.prs.map((p) => (
+                          <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className="font-mono text-foreground underline-offset-2 hover:underline">
+                            #{p.n} {p.state}
+                          </a>
+                        ))}
+                        {closed.report ? (
+                          <span className="min-w-0 truncate font-mono">
+                            report <FileLinkChip path={closed.report}>{closed.report.split("/").pop()}</FileLinkChip>
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : chat ? (
+                    <>
+                    <LiveCards effort={home.name} blockId={block.id} channel={models?.channel} />
+                    {peek ? (
+                      <TerminalPeek effort={home.name} blockId={block.id} blockName={block.name} onClose={() => setPeek(false)} />
+                    ) : api.capture ? (
+                      <div className="flex justify-end pb-1">
+                        <Button size="xs" variant="ghost-muted" onClick={() => setPeek(true)}>
+                          <TerminalIcon />
+                          Terminal
+                        </Button>
+                      </div>
+                    ) : null}
+                    <ComposerSurface.Shell>
+                      <ComposerSurface.Host>
+                        <div className="relative z-10">
+                          <ChatComposer
+                            key={block.id}
+                            effort={home.name}
+                            blockId={block.id}
+                            blockName={block.name}
+                            harness={live?.harness ?? null}
+                            channel={models?.channel}
+                            disabled={null}
+                            upload={async (f) => api.upload(home.name, block.id, f.name, await base64(f))}
+                            footerControl={
+                              models ? (
+                                <ModelPicker
+                                  key={`${block.id}/${models.harness}`}
+                                  effort={home.name}
+                                  blockId={block.id}
+                                  models={models}
+                                  open={pickerFor === block.id}
+                                  onOpenChange={(open) => setPickerFor(open ? block.id : null)}
+                                />
+                              ) : null
+                            }
+                            onBareCommand={models ? () => setPickerFor(block.id) : undefined}
+                            onSend={async (text, paths) => {
+                              const message = composeMessage(text, paths);
+                              if (terminalChat) {
+                                await api.send(home.name, block.id, message);
+                                markSent(block.id);
+                              } else {
+                                // The timeline shows delivery errors and keeps the message for retry.
+                                void sendMessage(home.name, block.id, message).catch(() => {});
+                              }
+                              // A slash command that opens a picker or a screen in the terminal: show it. The others
+                              // (/compact, /clear, a skill) just run, and their result reaches the chat.
+                              if (opensTerminal(live?.harness ?? null, text) && api.capture) setPeek(true);
+                            }}
+                          />
+                        </div>
+                      </ComposerSurface.Host>
+                    </ComposerSurface.Shell>
+                    </>
+                    ) : (
+                      // A shell or service is a terminal, not a chat: work in it in Rex.
+                      <div className="flex justify-center pb-1">
+                        <Button size="lg" variant="outline" onClick={() => void api.openInRex(block.id)}>
+                          <SquareArrowOutUpRightIcon />
+                          Open in Rex
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    aria-hidden
+                    className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {sheet || rightPanelOpen ? (
+          <ChatRightPanel
+            home={home}
+            block={block}
+            sheet={sheet}
+            open={rightPanelOpen}
+            onCloseSheet={() => setRightPanelOpen(false)}
+            layoutControls={panelLayoutControls}
+            file={file}
+            onOpenFile={openFile}
+            onCloseFile={() => showFile(null)}
+            {...(props.panel ? { initialTab: props.panel } : {})}
+          />
+        ) : null}
+      </div>
+    </SidebarInset>
+    </FileLinksContext.Provider>
+    </RunCommandContext.Provider>
+  );
+}

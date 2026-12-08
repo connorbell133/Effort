@@ -1,0 +1,111 @@
+import { serial } from "./serial.ts";
+
+export interface Loaded<T> {
+  value: T | null; // the last value loaded; kept when a later load fails
+  error: string | null; // the last load's error, null once one succeeds
+}
+
+/**
+ * One load shared by every screen that shows it: it runs when the first subscriber arrives (unless the value is
+ * younger than `everyMs`), every `everyMs` while anyone subscribes, and on `refresh()`; never twice at once.
+ * `refreshIfStale(ms)` loads only when nothing is loading and the value is older than ms (for window focus, which
+ * also fires as the page opens).
+ * `everyMs` 0: no timer, and each first subscriber loads again (unless a load is running).
+ * `patch(fn)` applies a pushed replacement to the current value and any snapshot in flight. The function must
+ * be safe to apply to a snapshot that already includes it. Returning null requests a fresh snapshot.
+ * Shaped for React's useSyncExternalStore (subscribe, get).
+ */
+export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () => Date.now()) {
+  let state: Loaded<T> = { value: null, error: null };
+  let loadedAt = -Infinity;
+  const subs = new Set<() => void>();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  type Patch = (value: T) => T | null;
+  let duringLoad: Patch[] | null = null;
+  const refresh = serial(async () => {
+    duringLoad = [];
+    try {
+      let value: T | null = await load();
+      for (const apply of duringLoad) {
+        value = value === null ? null : apply(value);
+        if (value === null) {
+          void refresh();
+          return;
+        }
+      }
+      state = { value, error: null };
+      loadedAt = now();
+    } catch (e) {
+      state = { ...state, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      duringLoad = null;
+    }
+    for (const s of subs) s();
+  });
+  const refreshIfStale = (ms: number) => (duringLoad || now() - loadedAt < ms ? Promise.resolve() : refresh());
+  const patch = (fn: Patch) => {
+    duringLoad?.push(fn);
+    const value = state.value === null ? null : fn(state.value);
+    if (value === null) {
+      if (!duringLoad && subs.size) void refresh();
+      return;
+    }
+    if (value === state.value) return;
+    state = { ...state, value };
+    for (const s of subs) s();
+  };
+  return {
+    get: () => state,
+    refresh,
+    refreshIfStale,
+    patch,
+    subscribe(cb: () => void) {
+      subs.add(cb);
+      if (subs.size === 1) {
+        void refreshIfStale(everyMs); // not while loading: StrictMode subscribes, leaves and comes back at once
+        if (everyMs) timer = setInterval(() => void refresh(), everyMs);
+      }
+      return () => {
+        subs.delete(cb);
+        if (subs.size === 0) clearInterval(timer);
+      };
+    },
+  };
+}
+
+/**
+ * One sharedLoad per key, for as long as anyone subscribes to it: every screen showing a key shares one load, and one
+ * reload per `listen` call. `listen(key, reload)` is subscribed while the key has subscribers and returns its
+ * unsubscribe. A key nobody subscribes to is dropped (a tick later, so StrictMode's leave-and-return keeps it):
+ * its next subscriber loads it afresh.
+ */
+export function keyedLoad<T>(load: (key: string) => Promise<T>, listen: (key: string, reload: () => void) => () => void) {
+  const stores = new Map<string, Pick<ReturnType<typeof sharedLoad<T>>, "get" | "refresh" | "subscribe" | "patch">>();
+  const of = (key: string) => {
+    let s = stores.get(key);
+    if (s) return s;
+    const inner = sharedLoad(() => load(key), 0);
+    let subs = 0;
+    let off = () => {};
+    s = {
+      get: inner.get,
+      refresh: inner.refresh,
+      patch: inner.patch,
+      subscribe(cb: () => void) {
+        const unsub = inner.subscribe(cb);
+        if (subs++ === 0) off = listen(key, () => void inner.refresh());
+        return () => {
+          unsub();
+          if (--subs) return;
+          off();
+          setTimeout(() => subs || (stores.get(key) === s && stores.delete(key)), 0);
+        };
+      },
+    };
+    stores.set(key, s);
+    return s;
+  };
+  /** Patches the key's value if anyone shows it; a key nobody holds loads fresh when next shown. */
+  of.patch = (key: string, fn: (v: T) => T | null) => stores.get(key)?.patch(fn);
+  return of;
+}

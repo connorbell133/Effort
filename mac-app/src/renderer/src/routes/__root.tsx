@@ -1,0 +1,25 @@
+// Ported from t3code apps/web/src/routes/__root.tsx: the auth gate, onboarding, coordinators and dialog
+// hosts are dropped; the providers and the app shell stay.
+import { Outlet, createRootRoute } from "@tanstack/react-router";
+
+import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
+import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
+
+export const Route = createRootRoute({
+  component: RootRouteView,
+});
+
+function RootRouteView() {
+  return (
+    <ToastProvider>
+      <AnchoredToastProvider>
+        <SharedTooltipProvider>
+          <AppSidebarLayout>
+            <Outlet />
+          </AppSidebarLayout>
+        </SharedTooltipProvider>
+      </AnchoredToastProvider>
+    </ToastProvider>
+  );
+}

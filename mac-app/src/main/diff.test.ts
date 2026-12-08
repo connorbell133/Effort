@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { capFiles, checkoutDiff, MAX_FILE_LINES, MAX_FILES, parsePatch } from "./diff.ts";
+
+const PATCH = `diff --git a/src/a.ts b/src/a.ts
+index 1111111..2222222 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,3 +1,3 @@
+ keep
+-old
++new
++++ looks like a header
+diff --git a/old name.md b/new name.md
+similarity index 90%
+rename from old name.md
+rename to new name.md
+--- a/old name.md
++++ b/new name.md
+@@ -1 +1 @@
+-x
++y
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+--- a/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-bye
+diff --git a/logo.png b/logo.png
+new file mode 100644
+Binary files /dev/null and b/logo.png differ
+`;
+
+test("parsePatch: paths, status, counts and binary per file", () => {
+  const files = parsePatch(PATCH);
+  assert.deepEqual(
+    files.map((f) => [f.path, f.old_path, f.status, f.additions, f.deletions, f.binary, f.truncated]),
+    [
+      ["src/a.ts", null, "modified", 2, 1, false, false],
+      ["new name.md", "old name.md", "renamed", 1, 1, false, false],
+      ["gone.txt", null, "deleted", 0, 1, false, false],
+      ["logo.png", null, "added", 0, 0, true, false],
+    ],
+  );
+  assert.ok(files[0]!.patch.startsWith("diff --git a/src/a.ts") && files[0]!.patch.endsWith("+++ looks like a header\n"));
+  assert.equal(files[3]!.patch, "");
+});
+
+test("parsePatch: a file over MAX_FILE_LINES keeps whole hunks only, and its full counts", () => {
+  const hunk = (n: number) => [`@@ -1,${n} +1,${n} @@`, ...Array.from({ length: n }, () => "+x")].join("\n");
+  const big = `diff --git a/f b/f\n--- a/f\n+++ b/f\n${hunk(10)}\n${hunk(MAX_FILE_LINES)}\n`;
+  const [f] = parsePatch(big);
+  assert.equal(f!.additions, 10 + MAX_FILE_LINES);
+  assert.ok(f!.truncated);
+  assert.equal(f!.patch.split("\n").filter((l) => l.startsWith("@@")).length, 1);
+});
+
+test("capFiles: past MAX_FILES not listed, and a note", () => {
+  const f = parsePatch(PATCH)[0]!;
+  const { files, note } = capFiles(Array.from({ length: MAX_FILES + 2 }, () => f));
+  assert.equal(files.length, MAX_FILES);
+  assert.match(note!, /2 more files/);
+  assert.equal(capFiles([f]).note, null);
+});
+
+test("checkoutDiff: the branch against origin's default branch, plus uncommitted and untracked files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-diff-"));
+  try {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, stdio: "pipe" }).toString();
+    const origin = join(dir, "origin.git");
+    const work = join(dir, "work");
+    git(dir, "init", "--bare", origin);
+    git(dir, "clone", "-q", origin, work);
+    writeFileSync(join(work, "a.txt"), "one\n");
+    git(work, "add", ".");
+    git(work, "commit", "-qm", "base");
+    git(work, "push", "-q", "origin", "HEAD:main");
+    git(work, "remote", "set-head", "origin", "main");
+    git(work, "checkout", "-qb", "feature");
+    writeFileSync(join(work, "b.txt"), "committed\n");
+    git(work, "add", ".");
+    git(work, "commit", "-qm", "feature");
+    writeFileSync(join(work, "a.txt"), "one\ntwo\n"); // uncommitted
+    writeFileSync(join(work, "new file.txt"), "untracked\n");
+    const d = (await checkoutDiff(join(work)))!;
+    assert.deepEqual([d.source, d.base, d.branch, d.note], ["checkout", "origin/main", "feature", null]);
+    assert.deepEqual(
+      d.files.map((f) => [f.path, f.status, f.additions, f.deletions]).sort(),
+      [
+        ["a.txt", "modified", 1, 0],
+        ["b.txt", "added", 1, 0],
+        ["new file.txt", "added", 1, 0],
+      ],
+    );
+    assert.equal(git(work, "status", "--porcelain").includes("new file.txt"), true); // nothing was staged
+    assert.equal(await checkoutDiff(dir), null); // not a checkout
+    assert.equal(await checkoutDiff(join(dir, "missing")), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

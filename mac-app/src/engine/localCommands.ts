@@ -1,0 +1,146 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+  api,
+  effortHome,
+  findBlock,
+  loadState,
+  rawBlocks,
+  readJson,
+  record,
+  rex,
+  sendText,
+  sessionId,
+  successor,
+  updateState,
+  withLock,
+  writeJson,
+  type Bag,
+} from "./core.ts";
+
+const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
+export function config(cfg: Bag, a: Bag) {
+  if (!a.op) return JSON.stringify(cfg, null, 2);
+  if (!a.key || (a.value === undefined && a.op !== "unset"))
+    throw Error("usage: rex-effort config set KEY VALUE | patch KEY OBJECT | unset KEY");
+  const path = a.glob ? join(effortHome, "burst.json") : cfg._path;
+  if (!path) throw Error("run rex-effort init first");
+  const key: string = a.glob ? a.key.replace(/^burst\./, "") : a.key;
+  const keys = key.split(".");
+  if (keys.some((k) => !k || ["__proto__", "constructor", "prototype"].includes(k))) throw Error("invalid config key");
+  return withLock(path + ".lock", () => {
+    const data = a.glob && !existsSync(path) ? {} : readJson(path);
+    if (!object(data)) throw Error(path + ": expected an object");
+    let node = data;
+    const chain = [node];
+    for (const k of keys.slice(0, -1)) {
+      if (!Object.hasOwn(node, k)) node[k] = {};
+      if (!object(node[k])) throw Error(key + ": " + k + " is not an object");
+      node = node[k];
+      chain.push(node);
+    }
+    const last = keys.at(-1)!;
+    if (a.op === "unset") {
+      delete node[last];
+      for (let i = chain.length - 1; i > 0 && !Object.keys(chain[i]!).length; i--) delete chain[i - 1]![keys[i - 1]!];
+    } else {
+      let val = a.value;
+      try {
+        val = JSON.parse(val);
+      } catch {
+        /* Config accepts plain strings. */
+      }
+      if (a.op === "patch") {
+        if (!object(val) || (Object.hasOwn(node, last) && !object(node[last])))
+          throw Error(key + ": expected an object");
+        val = { ...node[last], ...val };
+      }
+      node[last] = val;
+    }
+    writeJson(path, data);
+    return path + ": " + key + (a.op === "unset" ? " removed" : " = " + JSON.stringify(node[last]));
+  });
+}
+
+export function note(cfg: Bag, a: Bag) {
+  const change = (st: Bag): string[] => {
+    const notes: string[] = st.notes;
+    if (a.clear !== undefined) {
+      if (a.clear < 1 || a.clear > notes.length) throw Error("no note " + a.clear);
+      notes.splice(a.clear - 1, 1);
+    } else if (a.text) {
+      const now = new Date();
+      const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ");
+      notes.push(local + " " + a.text);
+    }
+    return notes;
+  };
+  const mutating = a.clear !== undefined || !!a.text;
+  const notes: string[] = mutating ? updateState(cfg, change) : loadState(cfg).notes;
+  if (mutating) record(cfg, "note", a.clear !== undefined ? { cleared: a.clear } : { text: a.text });
+  if (!a.json) return notes.map((s, i) => i + 1 + ". " + s).join("\n") || "no notes";
+  return JSON.stringify(
+    notes
+      .map((s, i) => {
+        const m = /^(\d{4}-\d\d-\d\d \d\d:\d\d) (.*)$/s.exec(s);
+        return { n: i + 1, at: m?.[1] ?? null, text: m?.[2] ?? s };
+      })
+      .reverse(),
+  );
+}
+
+export function signal(cfg: Bag, kind: string, text: string) {
+  if (!process.env.REX_BLOCK) throw Error("run rex-effort " + kind + " in the agent's block ($REX_BLOCK is not set)");
+  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  const st = loadState(cfg),
+    bid = successor(st, process.env.REX_BLOCK);
+  const name = st.spawned[bid]?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === bid)?.name;
+  if (!name) throw Error(bid + " is not in " + cfg.session);
+  record(cfg, kind, { by: bid, block: bid, name, text: text.trim() || "finished" });
+  return kind + " recorded for " + name + ": the engine tells the orchestrator";
+}
+export async function blockCommand(cmd: string, cfg: Bag, a: Bag) {
+  const sid = sessionId(cfg.session);
+  const bl = rawBlocks(sid, cfg);
+  const st = loadState(cfg);
+  if (cmd === "place") {
+    const moved = [];
+    for (const b of bl.filter((b) => !b.placed)) {
+      const made = JSON.parse(rex("window", "new", b.name, "-s", sid, "--focus=false", "--json"));
+      api(sid, "session.move_block", { block_id: b.id, anchor_block_id: made.block_ids[0] });
+      rex("block", "close", made.block_ids[0]);
+      moved.push(b.name);
+    }
+    return moved.join("\n") || "nothing detached";
+  }
+  if (cmd === "holds")
+    return (
+      bl
+        .flatMap((b) => {
+          const text = [...b.ports.map((n: number) => ":" + n), ...(st.holds[b.id] || [])].join(" ");
+          return text ? [b.name.padEnd(22) + " " + text] : [];
+        })
+        .join("\n") || "nothing held"
+    );
+  const b = findBlock(bl, successor(st, a.name));
+  if (cmd === "capture")
+    return rex("capture", "-b", b.id, "--trim", "--unwrap")
+      .replace(/\r?\n$/, "")
+      .split(/\r?\n/)
+      .slice(-a.n)
+      .join("\n");
+  if (cmd === "send") {
+    sendText(b.id, a.text, b.app);
+    record(cfg, "send", { block: b.id, name: b.name, text: a.text });
+    return "sent to " + b.name;
+  }
+  const holds = updateState(cfg, (s) => {
+    const old: string[] = s.holds[b.id] ?? [];
+    return (s.holds[b.id] =
+      cmd === "hold" ? [...new Set([...old, ...a.items])] : old.filter((k) => a.items.length && !a.items.includes(k)));
+  });
+  return b.name + " holds " + (holds.join(" ") || "nothing declared");
+}

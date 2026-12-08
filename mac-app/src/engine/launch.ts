@@ -1,0 +1,524 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  acquireLock,
+  api,
+  configFiles,
+  defaults,
+  effortHome,
+  findBlock,
+  initConfig,
+  loadConfig,
+  loadState,
+  putTranscript,
+  rawBlocks,
+  readJson,
+  record,
+  rex,
+  root,
+  run,
+  scope,
+  sessionId,
+  sessions,
+  successor,
+  updateState,
+  writeJson,
+  type Bag,
+} from "./core.ts";
+import {
+  bundle,
+  burstChecks,
+  command,
+  expand,
+  fill,
+  firstMessage,
+  harness,
+  ignored,
+  kind,
+  loadBurst,
+  modelOf,
+  nextName,
+  profiles,
+  promptFile,
+  promptInfo,
+  resolveProfile,
+  settings,
+  modelChoice,
+  shellJoin,
+  writePrompt,
+} from "./burst.ts";
+import { discoverable, recorded, requireAvailable, selectSkills } from "./skills.ts";
+import { branch, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
+import { folder, held, roles } from "./model.ts";
+import { recorderConf } from "./recorder.ts";
+import { brief } from "./tickets.ts";
+import { serverStart, interruptThread } from "./codex.ts";
+import { settle, switchCheck, switchHarness } from "./switch.ts";
+import { runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
+
+const cli = join(root, "bin/rex-effort");
+const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
+const json = (o: unknown) => console.log(JSON.stringify(o));
+function openBoard(cfg: Bag) {
+  const sid = sessionId(cfg.session),
+    view = JSON.parse(rex("session", "inspect", sid, "--json"));
+  if (view.windows.some((w: Bag) => w.label?.startsWith("Board"))) throw Error("a Board window already exists");
+  const cmd = runtimeCommand(cli, "-e", cfg._path || cfg.session, "tui");
+  if (existsSync(join(effortHome, ".env.onepass"))) cmd.unshift("dev-env", "--");
+  const made = JSON.parse(
+    rex("window", "new", "Board", "-s", sid, "-c", effortHome, "--focus=false", "--json", "--", ...cmd),
+  );
+  api(sid, "session.move_window", { window_id: made.window_id, before_window_id: view.windows[0].window_id });
+  return "Board window " + made.window_id;
+}
+function standing() {
+  const st = loadBurst({}).standing,
+    name = st.session,
+    path = join(effortHome, "efforts", name + ".json");
+  if (!sessions().some((s) => s.label === name)) {
+    rex("session", "new", name, "--window", "Home", "-c", expand(st.dir));
+    if (!existsSync(path)) initConfig(name, name);
+    openBoard(loadConfig(path));
+  } else if (!existsSync(path)) initConfig(name, name);
+  return loadConfig(path);
+}
+function newEffort(name: string, a: Bag) {
+  const repo = resolve(expand(a.repo || process.cwd()));
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
+    throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
+  if (sessions().some((s) => s.label === name)) throw Error("a Rex session named " + name + " exists");
+  const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
+  if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
+    throw Error("an effort named " + name + " exists");
+  if (!directory(repo)) throw Error(repo + " is not a directory");
+  const path = realpathSync(repo),
+    cmd = command(loadBurst({}), { agent: a.agent || "claude", model: a.model, effort: a.level });
+  rex(
+    "api",
+    "call",
+    "session.create",
+    JSON.stringify({
+      label: name,
+      initial_windows: [
+        {
+          window_label: "Orchestrator",
+          layout: {
+            block: {
+              flavor: "com.superlogical.terminal.shell",
+              label: "Orchestrator",
+              options: { command: supervisorCommand(cmd), cwd: path, login: true, interactive: true },
+            },
+          },
+        },
+      ],
+    }),
+  );
+  const config = initConfig(name),
+    raw = readJson(config);
+  raw.orchestrator = "Orchestrator";
+  if (a.agent) raw.agent_cmd = a.agent;
+  writeJson(config, raw);
+  const made = loadConfig(config);
+  if (made.board_window) {
+    const board = openBoard(made);
+    if (!a.json) console.log(board);
+  }
+  let here = made;
+  if (process.env.REX_BLOCK)
+    try {
+      const current = loadConfig();
+      if (current._path) here = current;
+    } catch {
+      /* outside an effort */
+    }
+  record(here, "new", { effort: made.name, session: name, path: config, repo: path });
+  if (a.json) json({ name: basename(config, ".json"), session: name, path: config });
+  else console.log(config);
+}
+function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
+  const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
+    texts = c.texts;
+  const out = [
+    "",
+    "---",
+    "## rex-effort conventions (added by burst)",
+    fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
+  ];
+  if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
+  if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
+  return out.join("\n") + "\n";
+}
+
+export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
+  // Names, shared checkouts and holds all come from the same Rex snapshot.
+  // Serialize the check and the creation so concurrent CLI callers see the first burst.
+  const release = await acquireLock(cfg.state + ".burst.lock");
+  try {
+    return await startBlock(cfg, c, p, a);
+  } finally {
+    release!();
+  }
+}
+async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
+  let { name } = a;
+  let snapshot: Bag[] | undefined, session: string | undefined;
+  const sidOf = () => session ??= sessionId(cfg.session);
+  const readBlocks = () => snapshot ??= roles(cfg, rawBlocks(sidOf(), cfg));
+  const { source: src, useDir } = burstLocation(p, a, readBlocks);
+  if (!src) throw Error("Choose a Repo or Directory for this burst.");
+  if (!a.dir && !a.repo && p.dir) mkdirSync(src, { recursive: true });
+  const briefText = a.brief ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
+  if (!a.brief && !briefText && !a.task) throw Error("give a prompt and/or --brief FILE");
+  const text =
+    [
+      ...(briefText != null ? [briefText.trimEnd()] : []),
+      ...(a.task ? [briefText != null ? a.task : "# Task\n\n" + a.task] : []),
+    ].join("\n\n") + "\n";
+  const fallback = cfg.agent_cmd || "claude";
+  command(c, p, undefined, fallback);
+  // Before anything is made: every skill must be one this harness can use.
+  firstMessage(c, p, "", "", src, "", "", fallback, {}, requireAvailable(selectSkills(c, p, src, fallback)));
+  const sid = sidOf(),
+    st = loadState(cfg),
+    blocks = readBlocks(),
+    names = blocks.map((b) => b.name);
+  name = name || updateState(cfg, (s) => nextName(s, names));
+  if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
+  if (names.includes(name)) throw Error("a block named " + name + " already exists");
+  const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
+  const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
+  for (const b of blocks) b.holds = st.holds[b.id] || [];
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  let path: string,
+    main: string | null = null,
+    newBranch: string | undefined,
+    baseCommit = "",
+    sharing: string[] = [];
+  if (useDir) {
+    if (!directory(src)) throw Error(src + " is not a directory");
+    path = realpathSync(src);
+    const top = topLevel(path);
+    sharing = blocks
+      .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top)
+      .map((b) => b.name);
+    if (sharing.length && !p.shared)
+      throw Error(
+        path +
+          " is already the checkout of " +
+          sharing.join(", ") +
+          ". One writer per checkout: use --repo " +
+          path +
+          " for a worktree of its own, or --shared if this block only reads or leaves changes uncommitted.",
+      );
+  } else {
+    [main] = repoOf(src);
+    if (!main) throw Error(src + " is not a git checkout");
+    path = join(expand(c.worktrees), basename(main) + "-" + slug);
+    if (existsSync(path)) throw Error(path + " exists");
+    newBranch = a.branch || slug;
+    baseCommit = run(
+      "git",
+      "-C",
+      a.from_orchestrator && !a.repo ? src : main,
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      (a.base || "HEAD") + "^{commit}",
+    ).trim();
+    run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+  }
+  const state = dirname(cfg.state),
+    briefPath = join(state, "briefs", name + ".md"),
+    report = join(state, "reports", name + ".md");
+  let thread: Bag | null = null,
+    bid = "";
+  try {
+    for (const f of [briefPath, report]) mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(
+      briefPath,
+      text.trimEnd() +
+        "\n" +
+        footer(
+          cfg,
+          c,
+          p,
+          name,
+          report,
+          sharing,
+          blocks.filter((b) => held(b)),
+        ),
+    );
+    const h = harness(c, p, fallback),
+      chosen = requireAvailable(selectSkills(c, p, path, fallback)),
+      found = chosen.map((s) => [s.name, s.path] as const),
+      rc = recorderConf({ ...cfg, recorder: { match: "^recorder", ...cfg.recorder } })!;
+    const marks = {
+      request: fill(rc.request, { n: "<pr>", worktree: "<worktree>", tickets: "<tickets>", repo: "<repo>" }),
+      done: rc.done,
+      blocked: rc.blocked,
+    };
+    const first = firstMessage(c, p, name, cfg.session, path, briefPath, report, fallback, marks, chosen);
+    let cmd = command(
+      c,
+      p,
+      first,
+      fallback,
+      found.length && h.skills ? bundle(found, join(state, "skills", name)) : undefined,
+    );
+    [thread, cmd] = await serverStart(c, p, fallback, path, first, cmd);
+    const made = JSON.parse(
+      rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd)),
+    );
+    bid = made.block_ids[0];
+    if (!(await settle(sid, bid, h.dialogs || {})))
+      throw Error(
+        name +
+          " exited right after starting; run it by hand to see why:\n  cd " +
+          shellJoin([path]) +
+          " && " +
+          shellJoin(cmd),
+      );
+    const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
+    api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
+    api(sid, "session.detach_block", { block_id: bid });
+    const saved = {
+      name,
+      dir: path,
+      brief: briefPath,
+      report,
+      task: a.task || text.match(/^#+\s*(.+)/m)?.[1]?.trim() || "",
+      shared: !!sharing.length,
+      profile: p.profile,
+      kind: kind(c, p, fallback),
+      agent: p.agent || fallback,
+      ...modelChoice(c, p, a.model, fallback),
+      skills: recorded(chosen),
+      ...(a.without_skill?.length ? { skills_without: a.without_skill } : {}),
+      until: p.until,
+      checks: burstChecks(c, p),
+      parent: parent && parent.role !== "orchestrator" ? parent.id : null,
+      branch: newBranch || branch(path) || null,
+      at: new Date().toISOString(),
+    };
+    updateState(cfg, (s) => {
+      s.spawned[bid] = saved;
+      if (a.holds?.length) s.holds[bid] = a.holds;
+      if (thread) putTranscript(s, bid, thread, "codex");
+    });
+    return { label: fold + "/" + name + " " + bid, bid, saved };
+  } catch (e) {
+    if (thread) await interruptThread(thread.session_id);
+    if (bid) rex("block", "close", "-s", sid, bid);
+    if (main && newBranch) {
+      // A failed agent may already have edited or committed. Only discard our untouched checkout
+      // and delete its ref if it still points at the original commit.
+      try {
+        if (
+          run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit &&
+          !run("git", "-C", path, "status", "--porcelain", "--ignored").trim()
+        ) {
+          run("git", "-C", main, "worktree", "remove", path);
+          run("git", "-C", main, "update-ref", "-d", "refs/heads/" + newBranch, baseCommit);
+        }
+      } catch {
+        /* Git retains a worktree or branch that changed during cleanup. */
+      }
+    }
+    throw e;
+  }
+}
+async function ticketText(cfg: Bag, id: string) {
+  const assets = join(dirname(cfg.state), "briefs");
+  let result = await brief(id, cfg.tickets_dir, assets);
+  if (!result && !process.env.LINEAR_API_KEY && existsSync(join(effortHome, ".env.onepass"))) {
+    try {
+      const data = execFileSync(
+        "dev-env",
+        ["--", ...runtimeCommand(fileURLToPath(import.meta.url), "ticket-brief", id, cfg.tickets_dir || "", assets)],
+        { cwd: effortHome, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      result = JSON.parse(data.trimEnd().split("\n").at(-1)!);
+    } catch {
+      /* same missing-source message as a direct lookup */
+    }
+  }
+  if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
+  return result.text;
+}
+function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
+  if (a.dir && a.repo) throw Error("give --dir or --repo, not both");
+  const path = expand(a.dir || a.repo || p.dir || "");
+  const useDir = a.dir || (!a.repo && (p.dir || p.place === "dir"));
+  let source: string | null;
+  if (a.from_orchestrator && !isAbsolute(path)) {
+    const guidance = "Choose a Repo or Directory for this burst.";
+    let cwd: string | undefined;
+    try {
+      cwd = blocks().find((b) => b.role === "orchestrator")?.cwd;
+    } catch (error) {
+      throw Error(guidance + " Could not read the orchestrator checkout: " + (error as Error).message);
+    }
+    if (!cwd || !isAbsolute(cwd) || !directory(cwd)) throw Error(guidance + " The orchestrator has no usable directory.");
+    const checkout = topLevel(cwd);
+    if (!checkout && !path && !useDir) throw Error(guidance + " The orchestrator is outside a Git checkout.");
+    source = resolve(checkout || cwd, path);
+  } else {
+    source = path ? resolve(path) : a.check ? null : process.cwd();
+  }
+  return { source, useDir };
+}
+
+export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false) {
+  if (cmd === "supervise") return supervise(a.command);
+  const name = a.name;
+  if (cmd === "new") return newEffort(name!, a);
+  if (cmd === "open") {
+    console.log(openBoard(cfg));
+    return;
+  }
+  if (cmd === "switch") {
+    if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+    if (!a.agent) throw Error("--agent is required");
+    const sid = sessionId(cfg.session);
+    if (a.check) return json(switchCheck(cfg, sid, name!, a.agent, a.model, a.level, a.without_skill));
+    console.log(await switchHarness(cfg, sid, name!, a.agent, a.model, a.level, !!a.interrupt, a.without_skill));
+    return;
+  }
+  if (cmd === "settings") {
+    const rows = settings(a.glob ? { ...defaults, session: "", name: "" } : cfg).filter(
+      (r) => (!a.filter || r.key.includes(a.filter)) && (!a.problems || r.problem),
+    );
+    if (a.json) return json(rows);
+    for (const [i, r] of rows.entries()) {
+      if (!i || r.area !== rows[i - 1]!.area) console.log("\n" + r.area);
+      const v = typeof r.value === "string" ? r.value : JSON.stringify(r.value);
+      console.log(
+        "  " +
+          r.key.padEnd(44) +
+          " " +
+          r.source.padEnd(9) +
+          " " +
+          v.slice(0, 90) +
+          (r.problem ? "\n  " + " ".repeat(44) + " !! " + r.problem : ""),
+      );
+    }
+    console.log(
+      rows.length +
+        " settings, " +
+        rows.filter((r) => r.problem).length +
+        " with a problem. Change one: rex-effort config set KEY VALUE (--global for every effort)",
+    );
+    return;
+  }
+  if (cmd === "burst" && !a.check && !explicitEffort && !cfg._path) {
+    cfg = standing();
+    scope(cfg);
+  }
+  const c = loadBurst(cfg);
+  if (cmd === "prompt") {
+    if (a.text !== undefined || a.unset) console.log(writePrompt(c, name!, a.unset ? null : a.text));
+    else {
+      const info = promptInfo(c, name!);
+      if (a.json) json(info);
+      else console.log(info.text);
+    }
+    return;
+  }
+  if (cmd === "profiles") {
+    if (a.json) return json(profiles(cfg));
+    for (const n of Object.keys(c.profiles)) {
+      const p = resolveProfile(c, n);
+      console.log(
+        (c.default === n ? "* " : "  ") +
+          n.padEnd(12) +
+          " until " +
+          p.until.padEnd(9) +
+          " " +
+          p.place.padEnd(9) +
+          " " +
+          shellJoin(command(c, p)) +
+          (p.skills.length ? "  skills: " + p.skills.join(", ") : ""),
+      );
+    }
+    console.log(
+      "harnesses: " +
+        Object.keys(c.agents).join(", ") +
+        "\nfinish modes: " +
+        Object.keys(c.finish).join(", ") +
+        "\nglobal: " +
+        join(effortHome, "burst.json"),
+    );
+    return;
+  }
+  const isRecorder = cmd === "recorder-add";
+  const p = resolveProfile(
+    c,
+    a.profile || (isRecorder ? "recorder" : undefined),
+    a.skill || [],
+    { agent: a.agent, model: a.model, effort: a.level, until: a.until, shared: a.shared },
+    a.without_skill || [],
+  );
+  if (a.check) {
+    const fallback = cfg.agent_cmd || "claude",
+      where = burstLocation(p, a, () => roles(cfg, rawBlocks(sessionId(cfg.session), cfg))).source,
+      list = selectSkills(c, p, where, fallback);
+    return json({
+      agent: p.agent || fallback,
+      kind: kind(c, p, fallback),
+      ...modelChoice(c, p, a.model, fallback),
+      checkout: where,
+      skills: list,
+      unavailable: list.filter((s) => !s.available).map((s) => s.name),
+      discoverable: discoverable(c, p.agent || fallback, where, list),
+    });
+  }
+  let task = a.prompt || "",
+    blockName = a.name,
+    text: string | undefined;
+  if (isRecorder) {
+    const names = new Set(rawBlocks(sessionId(cfg.session), cfg).map((b) => b.name));
+    blockName ||= "recorder";
+    if (!a.name) for (let i = 2; names.has(blockName); i++) blockName = "recorder-" + i;
+    task = "Wait for recording requests.";
+  } else {
+    const fallback = cfg.agent_cmd || "claude",
+      warning = modelOf(c, p, fallback)[1];
+    if (warning) console.error("warning: " + warning);
+    for (const k of ignored(c, p, fallback))
+      console.error("warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
+    const id = !a.brief && (task || blockName);
+    if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
+      text = await ticketText(cfg, id);
+      blockName ||= id;
+      task = "";
+    }
+  }
+  const { label, bid, saved } = await spawnBlock(cfg, c, p, {
+    ...a,
+    holds: (a.holds || "").split(",").filter(Boolean),
+    name: blockName,
+    task,
+    ticketText: text,
+  });
+  const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
+  console.log(label);
+  record(cfg, "burst", {
+    block: bid,
+    name: saved.name,
+    profile: profileName,
+    harness: h || p.agent || cfg.agent_cmd || "claude",
+    branch: ref,
+    dir,
+    brief: briefPath,
+    report,
+    task: saved.task,
+  });
+}
+if (import.meta.main && process.argv[2] === "ticket-brief") {
+  console.log(JSON.stringify(await brief(process.argv[3]!, process.argv[4], process.argv[5])));
+}

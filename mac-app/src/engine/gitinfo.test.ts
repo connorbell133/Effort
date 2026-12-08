@@ -1,0 +1,77 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkoutOf, ticketIds } from "./gitinfo.ts";
+
+test("relative worktree gitfiles resolve nested folders to the shared repository", () => {
+  const root = mkdtempSync(join(tmpdir(), "effort-git-"));
+  try {
+    mkdirSync(join(root, "main/.git/worktrees/topic"), { recursive: true });
+    mkdirSync(join(root, "topic/nested"), { recursive: true });
+    writeFileSync(join(root, "topic/.git"), "gitdir: ../main/.git/worktrees/topic");
+    writeFileSync(join(root, "main/.git/worktrees/topic/commondir"), "../..");
+    const [tree, common] = checkoutOf(join(root, "topic/nested"));
+    assert.ok(tree?.endsWith("/topic"));
+    assert.ok(common?.endsWith("/main/.git"));
+    assert.deepEqual(ticketIds("[A-Z]+-[0-9]+", "BURST-31 DEV-42"), ["DEV-42"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("paged GitHub results include body-owned tickets, proofs and stale shared caches after an outage", async () => {
+  const { fetchPrs } = await import("./gitinfo.ts");
+  const { chmodSync, readFileSync, readdirSync } = await import("node:fs");
+  const temp = mkdtempSync(join(tmpdir(), "effort-gh-")),
+    cacheDir = join(temp, "cache"),
+    fake = join(temp, "gh");
+  const oldPath = process.env.PATH;
+  const { default: processModule } = await import("node:process");
+  try {
+    writeFileSync(
+      fake,
+      `#!${processModule.execPath}
+const {existsSync,appendFileSync}=require('node:fs')
+const dir=__dirname
+if (existsSync(dir+'/down')) process.exit(1)
+const args=process.argv.slice(2),query=args.find(a=>a.startsWith('query='))
+appendFileSync(dir+'/calls',args.join(' ')+'\\n')
+const url='https://github.com/owner/r/pull/1', title='fix', headRefName='topic'
+const node={id:'P1',number:1,url,title,headRefName,state:'OPEN',isDraft:false,closedAt:null,headRefOid:'a'.repeat(40),repository:{nameWithOwner:'owner/r'}}
+if (query.includes('query($b:')) {
+ console.log(JSON.stringify({data:{b:args.includes('b[]=P1')?[{url,body:'DEV-77'}]:[],c:args.includes('c[]=P1')?[{url,comments:{nodes:[{body:'Head '+'a'.repeat(40)+'\\nattachment!',url:url+'#c'}]}}]:[]}}))
+} else {
+ const open=query.includes('reviewDecision')
+ const item=open?{...node,reviewDecision:'APPROVED',commits:{nodes:[{commit:{statusCheckRollup:{state:'SUCCESS'}}}]}}:node
+ console.log(JSON.stringify([{data:{search:{nodes:[]}}},{data:{search:{nodes:[item]}}}]))
+}`,
+    );
+    chmodSync(fake, 0o755);
+    process.env.PATH = temp + ":" + oldPath;
+    const cache: { dir: string; ttl: number; stale?: string; at?: number } = { dir: cacheDir, ttl: 60 };
+    const lookup = () =>
+      fetchPrs(new Set(["owner/r"]), "[A-Z]+-[0-9]+", 7, "attachment!", new Set(), cache, new Set(["DEV-77"]));
+    const [pr] = await lookup();
+    assert.deepEqual(pr.tickets, ["DEV-77"]);
+    assert.equal(pr.ci, "SUCCESS");
+    assert.equal(pr.review, "APPROVED");
+    assert.equal(pr.rec.sha, "a".repeat(40));
+    const calls = readFileSync(join(temp, "calls"), "utf8");
+    await lookup();
+    assert.equal(readFileSync(join(temp, "calls"), "utf8"), calls);
+    writeFileSync(join(temp, "down"), "");
+    const at = Math.floor(Date.now() / 1000) - 3600;
+    for (const f of readdirSync(cacheDir)) {
+      const path = join(cacheDir, f);
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), at }));
+    }
+    assert.deepEqual(await lookup(), [pr]);
+    assert.equal(cache.at, at);
+    assert.match(cache.stale!, /PRs from 60m ago/);
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

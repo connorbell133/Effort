@@ -1,0 +1,400 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { patches, plist } from "./serve.ts";
+import { dueDetach, dueNotices, dueNudges } from "./acting.ts";
+import { history, recorderCell, recorderConf, requestProof } from "./recorder.ts";
+
+test("board patches identify the changed block, suppress time-only updates, replace a changed block list", () => {
+  const home = { at: "t1", blocks: [{ id: "b", state: "idle" }], prs: [] };
+  assert.deepEqual(patches("E", home, { ...home, at: "t2" }), []);
+  assert.deepEqual(patches("E", home, { ...home, blocks: [{ id: "b", state: "working" }] }), [
+    { effort: "E", block: "b", fields: { state: "working" } },
+  ]);
+  const next = { ...home, blocks: [] };
+  assert.deepEqual(patches("E", home, next), [{ effort: "E", home: next }]);
+});
+
+test("serve plist preserves executable and path arguments containing spaces and XML characters", () => {
+  const xml = plist(["/some &/rex-effort", "serve", "--daemon"], "/x:/y", "/w", "/log");
+  assert.match(xml, /<string>\/some &amp;\/rex-effort<\/string>/);
+  assert.match(xml, /<key>KeepAlive<\/key>\s*<true\/>/);
+});
+
+test("a claimed nudge, pending CI or an ask suppresses another nudge; an identical new signal still notifies", () => {
+  const b = {
+    id: "block:b",
+    role: "agent",
+    state: "idle",
+    name: "test",
+    since: "2026-01-01T00:00:00Z",
+    left: [["green", "CI"]],
+    spawn: {},
+    prs: [{ ci: "FAILURE", n: 3 }],
+  };
+  const cfg = { nudge_after: 1, nudge_max: 2, done_marker: "DONE:" };
+  const conf = {
+    texts: { nudge: "{left}. {next}", next: "do {check}", notice_done: "{name}: {what}" },
+    nudges: { green: "fix {n}" },
+  };
+  assert.equal(dueNudges(cfg, [b], { nudged: {} }, conf, Date.parse(b.since) + 2000)[0]?.[1], "CI. fix 3");
+  for (const changes of [{ question: "why?" }, { prs: [{ ci: "PENDING" }] }]) {
+    assert.deepEqual(dueNudges(cfg, [{ ...b, ...changes }], { nudged: {} }, conf), []);
+  }
+  assert.deepEqual(dueNudges(cfg, [b], { nudged: { "block:b": { n: 1, at: b.since } } }, conf), []);
+  const a = { ...b, signal: { at: "new", action: "done", text: "report" }, done: "report" };
+  assert.deepEqual(dueNotices([a], { pushed: { "DONE:block:b": "old" } }, conf.texts), [
+    ["DONE:block:b", "new", "test: report"],
+  ]);
+});
+
+test("detach seeds existing blocks; a new block gets one chance after it starts its harness", () => {
+  const memo = { known: null, first: new Map<string, number>() };
+  const one = { id: "one", name: "a", placed: true, wlabel: "w", role: "agent" };
+  assert.deepEqual(dueDetach({}, [one], memo), []);
+  const two = { ...one, id: "two", role: "shell" };
+  assert.deepEqual(dueDetach({}, [one, two], memo), []);
+  two.role = "agent";
+  assert.deepEqual(dueDetach({}, [one, two], memo), [two]);
+  assert.deepEqual(dueDetach({}, [one, two], memo), []);
+});
+
+test("recorder marks a retake once per SHA and recovers completed recordings from scrollback", () => {
+  const rc = recorderConf({ recorder: { auto: true }, proof_marker: "proof" })!;
+  const pr = { n: 11, repo: "a/b", head: "def", worktree: "/wt", tickets: ["AB-4"], rec: { sha: "abc", url: "url" } };
+  const st = { requested: {} };
+  assert.deepEqual(recorderCell(rc, pr, st, [], ["file"]), ["stale: 1 file", true]);
+  const msg = requestProof(rc, pr, { id: "b", name: "Rec" }, st, true);
+  assert.match(msg, /^RECORD #11 \/wt AB-4 \(retake:/);
+  assert.deepEqual(st.requested, {});
+  assert.deepEqual(
+    history(rc, [{ id: "b", name: "Rec" }], () => "› RECORD #11 /wt AB-4\nRECORDED #11 https://rec\n", [pr]),
+    [["11", "AB-4", "recorded", "Rec", "https://rec"]],
+  );
+});
+
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Bag } from "./core.ts";
+import { boardRows } from "./boardTui.ts";
+
+test("the terminal Board keeps merge, ask and done rows actionable and filters older PRs", () => {
+  const p = { repo: "a/b", n: 1, tickets: [], state: "OPEN", recent: true },
+    b = { id: "b", name: "worker", role: "agent", state: "done", folder: "Agents" };
+  const d = {
+    merge: [p],
+    asks: [{ ...b, question: "Ready?" }],
+    done: [{ ...b, done: "a report" }],
+    blocks: [b, { ...b, role: "cockpit" }],
+    progress: [],
+    prs: [p, { ...p, n: 2, recent: false }],
+  };
+  assert.deepEqual(
+    boardRows(d, "Inbox").map((r) => r.kind),
+    ["pr", "ask", "done"],
+  );
+  assert.deepEqual(
+    boardRows(d, "Status").map((r) => r.key),
+    ["b", "a/b#1"],
+  );
+  assert.deepEqual(
+    boardRows(d, "Status", true).map((r) => r.key),
+    ["b", "a/b#1", "a/b#2"],
+  );
+});
+
+function fixture() {
+  const dir = mkdtempSync("/tmp/rex-ts-serve-");
+  const env = { HOME: dir, REX_EFFORT_STATE: dir, REX_EFFORT_HOME: dir, PATH: dir + ":/usr/bin:/bin:/usr/sbin:/sbin" };
+  mkdirSync(join(dir, "efforts"));
+  return { dir, env };
+}
+function runner(env: NodeJS.ProcessEnv, ...args: string[]) {
+  const entry = new URL("./serve.ts", import.meta.url).href;
+  const source =
+    "import {serveCommand} from " +
+    JSON.stringify(entry) +
+    "; try {await serveCommand(" +
+    JSON.stringify(args) +
+    ")} catch(e){console.error(e.message);process.exitCode=e.exitCode || 1}";
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source], { env });
+  let errors = "",
+    out = "";
+  child.stderr.setEncoding("utf8").on("data", (s) => {
+    errors += s;
+  });
+  child.stdout.setEncoding("utf8").on("data", (s) => {
+    out += s;
+  });
+  const exited = once(child, "exit");
+  return {
+    child,
+    exited,
+    errors: () => errors,
+    messages: (): Bag[] =>
+      out
+        .split("\n")
+        .slice(0, -1)
+        .map((s) => JSON.parse(s)),
+  };
+}
+async function until<T>(get: () => T | undefined | false, details: () => string = () => "") {
+  for (let i = 0; i < 300; i++) {
+    const x = get();
+    if (x) return x;
+    await delay(25);
+  }
+  throw Error("Timed out waiting for fixture: " + details());
+}
+
+test("stdio and app relays reject a legacy socket without replacing or launching an engine", async (t) => {
+  const { dir, env } = fixture();
+  const server = createServer((s) => {
+    s.write('{"link":"up"}\n');
+    s.on("data", (b) => {
+      const { id } = JSON.parse(String(b));
+      s.write(JSON.stringify({ id, result: { link: true, engine: [] } }) + "\n");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(join(dir, "serve.sock"), resolve));
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (const args of [[], ["--connect"]]) {
+    const p = runner(env, ...args);
+    p.child.stdin.end();
+    const [code] = await p.exited;
+    assert.equal(code, 78, p.errors());
+    assert.match(p.errors(), /legacy.*Restart/);
+    assert.equal(existsSync(join(dir, "serve.lock")), false);
+  }
+});
+
+// Real stdio, socket, FIFO and file locks. All Rex calls resolve to this isolated fake executable.
+test("a daemon owns the engine across relay disconnects, emits per-block updates and delivers each signal once", async (t) => {
+  const { dir, env } = fixture();
+  writeFileSync(
+    join(dir, "efforts", "fixture.json"),
+    JSON.stringify({
+      name: "fixture",
+      session: "Fixture",
+      orchestrator: "Captain",
+      interval: 1000,
+      pr_poll_seconds: 3600,
+    }),
+  );
+  writeFileSync(
+    join(dir, "rex"),
+    "#!" +
+      process.execPath +
+      "\n" +
+      [
+        'const fs=require("node:fs"), readline=require("node:readline");const a=process.argv.slice(2),dir=process.env.HOME;',
+        'const save=x=>fs.appendFileSync(dir+"/calls",JSON.stringify(x)+"\\n");save(a);',
+        'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
+        "const send=x=>console.log(JSON.stringify(x));",
+        'const raw=(id,name)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd:"",name:"claude"}}});',
+        'const blocks=[raw("block:c","Captain"),raw("block:b","Worker")];',
+        'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
+        'if(q.method==="session.list")result={sessions:[{session_id:"session:1",label:"Fixture"}]};',
+        'else if(q.op==="snap") result={view:{windows:[]},blocks:q.args.only?blocks.filter(b=>b.block.block_id===q.args.only):blocks};',
+        'else if(q.op==="screen")result="screen:"+q.block;',
+        'else if(q.method==="emit") {send({event:"terminal.program_status_changed",session:"session:1",block:"block:b"});result={ok:true};}',
+        "else result={};send({id:q.id,result});});}",
+      ].join("\n"),
+    { mode: 0o700 },
+  );
+  const daemon = runner(env, "--daemon");
+  t.after(async () => {
+    if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill("SIGTERM");
+    await daemon.exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(join(dir, "serve.sock")), daemon.errors);
+  for (let round = 0; round < 2; round++) {
+    const relay = runner(env, "--connect");
+    t.after(() => {
+      relay.child.kill();
+    });
+    const send = (id: number, op: string, fields: Bag = {}) =>
+      relay.child.stdin.write(JSON.stringify({ id, op, ...fields }) + "\n");
+    send(1, "board", { effort: "fixture" });
+    send(2, "ping");
+    send(3, "unknown");
+    const home = await until(
+      () => relay.messages().find((m) => m.id === 1),
+      () => [daemon.errors(), relay.errors()].join("\n"),
+    );
+    assert.equal(home.result?.engine, "serve", JSON.stringify(home));
+    assert.equal(home.result.orchestrator, "block:c");
+    assert.equal(relay.messages().find((m) => m.id === 2)?.result.pid, daemon.child.pid);
+    assert.ok(relay.messages().find((m) => m.id === 3)?.error);
+    assert.ok(relay.messages().some((m) => m.engine === "typescript" && m.link));
+    if (round === 0) {
+      appendFileSync(
+        join(dir, "fixture/actions.jsonl"),
+        JSON.stringify({
+          at: new Date().toISOString(),
+          effort: "fixture",
+          by: "block:b",
+          action: "done",
+          block: "block:b",
+          name: "Worker",
+          text: "report",
+        }) + "\n",
+      );
+      await until(
+        () => relay.messages().some((m) => m.patch?.fields?.inbox?.some((i: Bag) => i.kind === "done")),
+        daemon.errors,
+      );
+      send(4, "call", { method: "emit" });
+      await until(() => readFileSync(join(dir, "calls"), "utf8").includes('"only":"block:b"'), daemon.errors);
+    }
+    relay.child.stdin.end();
+    const [code] = await relay.exited;
+    assert.equal(code, 0, relay.errors());
+    assert.equal(daemon.child.exitCode, null);
+  }
+  const sent = readFileSync(join(dir, "calls"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((q) => q[0] === "send");
+  assert.equal(sent.length, 1, JSON.stringify(sent));
+  assert.equal(sent[0][2], "block:c");
+  assert.equal(readFileSync(join(dir, "fixture/engine.lock"), "utf8").trim(), "serve " + daemon.child.pid);
+});
+
+test("the terminal Board runs in a PTY, applies the theme, handles keyboard and right-click copy, and restores the terminal", async (t) => {
+  const { dir, env } = fixture(),
+    entry = new URL("./boardTui.ts", import.meta.url).href,
+    core = new URL("./core.ts", import.meta.url).href;
+  writeFileSync(
+    join(dir, "efforts/test.json"),
+    JSON.stringify({ session: "Test", theme: "nord", interval: 1000, auto_detach: false }),
+  );
+  const raw = {
+    block: {
+      block_id: "block:fixture",
+      label: "Runner",
+      creator_name: "com.superlogical.terminal",
+      placement: "detached",
+    },
+    status: { records: [{ state: "working", app: "codex" }] },
+    screen: { content: "terminal preview" },
+  };
+  writeFileSync(
+    join(dir, "rex"),
+    "#!" +
+      process.execPath +
+      "\n" +
+      [
+        "const args=process.argv.slice(2);",
+        'if(args.some(s=>s.endsWith("watch.lua")))setInterval(()=>{},60000);',
+        'else if(args.includes("--args")){const p=JSON.parse(args.at(-1)); console.log(JSON.stringify(p.name?{sid:"session:test"}:' +
+          JSON.stringify({ view: { windows: [] }, blocks: [raw] }) +
+          "));}",
+        'else if(args.includes("list"))console.log(JSON.stringify({sessions:[]}));else console.log("{}");',
+      ].join("\n"),
+    { mode: 0o700 },
+  );
+  writeFileSync(join(dir, "pbcopy"), '#!/bin/sh\n/bin/cat > "$HOME/clipboard"\n', { mode: 0o700 });
+  writeFileSync(
+    join(dir, "client.mjs"),
+    "import {tuiCommand} from " +
+      JSON.stringify(entry) +
+      ";import {loadConfig} from " +
+      JSON.stringify(core) +
+      ';await tuiCommand(loadConfig("test"));\n',
+  );
+  const launch = join(dir, "board.sh");
+  writeFileSync(
+    launch,
+    '#!/bin/sh\nstty cols 140 rows 36\nexec "' + process.execPath.replaceAll('"', '\\"') + '" "$HOME/client.mjs"\n',
+    { mode: 0o700 },
+  );
+  // BSD script requires a controlling terminal itself. macOS ships Expect, whose spawn allocates one from a pipe.
+  const mac = process.platform === "darwin";
+  const argv = mac
+    ? [
+        "-c",
+        [
+          "set timeout -1",
+          "spawn -noecho $env(HOME)/board.sh",
+          "fconfigure stdin -blocking 0 -translation binary -buffering none",
+          "fileevent stdin readable {if {[eof stdin]} {fileevent stdin readable {}} else {send -raw -- [read stdin]}}",
+          "expect eof",
+          "exit [lindex [wait] 3]",
+        ].join("\n"),
+      ]
+    : ["-q", "-e", "-c", launch, "/dev/null"];
+  const p = spawn(mac ? "expect" : "script", argv, { env, cwd: dir });
+  let out = "";
+  p.stdout.on("data", (b) => {
+    out += b.toString();
+  });
+  p.stderr.on("data", (b) => {
+    out += b.toString();
+  });
+  const exited = once(p, "exit");
+  t.after(async () => {
+    if (p.exitCode === null && p.signalCode === null) p.kill();
+    await exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(
+    () => out.includes("Nothing needs you"),
+    () => out.slice(-500),
+  );
+  assert.ok(out.includes("\x1b[38;2;136;192;208m"), "nord accent");
+  p.stdin.write("2");
+  await until(
+    () => out.includes("Runner"),
+    () => out.slice(-500),
+  );
+  p.stdin.write("\x1b[<2;4;5M\x1b[<2;4;5m");
+  const clipboard = join(dir, "clipboard");
+  await until(() => existsSync(clipboard) && readFileSync(clipboard, "utf8") === "block:fixture");
+  p.stdin.write("v");
+  await until(() => out.includes("terminal preview"));
+  p.stdin.write("S");
+  await until(() => out.includes("edit globally"));
+  p.stdin.write("q");
+  await until(() => out.includes("Press q again"));
+  p.stdin.write("q");
+  const [code] = await exited;
+  assert.equal(code, 0, out.slice(-500));
+  assert.ok(out.includes("\x1b[?1006l"));
+  assert.ok(out.includes("\x1b[?1049l"));
+});
+
+test("a Board yields its effort lock during service startup, before the service has claimed any effort", async (t) => {
+  const { dir, env } = fixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const core = new URL("./core.ts", import.meta.url).href,
+    acting = new URL("./acting.ts", import.meta.url).href;
+  const js = [
+    "import assert from 'node:assert/strict'",
+    "import { acquireLock,engineOf,loadConfig,stateDir } from " + JSON.stringify(core),
+    "import { holdEngine } from " + JSON.stringify(acting),
+    "const cfg=loadConfig('example'), board=await holdEngine(cfg,'board')",
+    "assert.equal(engineOf(cfg),'board')",
+    "const serve=await acquireLock(stateDir+'/serve.lock',true)",
+    "assert.equal(await holdEngine(cfg,'board',board),null)",
+    "assert.equal(engineOf(cfg),null)",
+    "assert.equal(await holdEngine(cfg,'board'),null)",
+    "serve()",
+    "const next=await holdEngine(cfg,'board'); assert.ok(next);next()",
+  ].join(";\n");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", js], { env });
+  let stderr = "";
+  child.stderr.on("data", (b) => {
+    stderr += b.toString();
+  });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 0, stderr);
+});
