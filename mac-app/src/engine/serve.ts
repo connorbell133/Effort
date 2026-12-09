@@ -602,12 +602,15 @@ export class ServiceModel {
           if (!lv.info) await lv.running;
           out.push([lv.cfg._path, lv.info || (await summary(lv.cfg, true))]);
         }
-        for (const cfg of this.offline)
-          out.push([cfg._path, await summary(cfg, false, undefined, await doctor(cfg, this.labels(), [], false))]);
-        return [
-          ...out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s),
-          ...(await Promise.all(this.plain.map((label) => summary(loadConfig(label), true)))),
-        ];
+        return withProjectResolution(() => {
+          const labels = this.labels();
+          for (const cfg of this.offline)
+            out.push([cfg._path, summary(cfg, false, undefined, doctor(cfg, labels, [], false))]);
+          return [
+            ...out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s),
+            ...this.plain.map((label) => summary(loadConfig(label), true)),
+          ];
+        });
       }
       case "handoff": {
         const cfg = loadConfig(q.effort),

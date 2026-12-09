@@ -29,8 +29,7 @@ function blockChain(st: Json, id: string) {
   return chain;
 }
 
-/** Session files oldest first, following a migrated Rex block back to its predecessor. */
-export const recordedHistory = (stateDir: string, blockId: string) =>
+const readHistory = (stateDir: string, blockId: string) =>
   recorded(stateDir, (st, dir) => {
     const sessions: SessionFile[] = [];
     const chain = blockChain(st, blockId);
@@ -47,6 +46,19 @@ export const recordedHistory = (stateDir: string, blockId: string) =>
     }
     return sessions.length ? { sessions, dir, current: chain.at(-1)! } : null;
   });
+
+const pendingHistory = new Map<string, ReturnType<typeof readHistory>>();
+
+/** Session files oldest first, following a migrated Rex block back to its predecessor. */
+export function recordedHistory(stateDir: string, blockId: string) {
+  const key = JSON.stringify([stateDir, blockId]);
+  const pending = pendingHistory.get(key);
+  if (pending) return pending;
+  // Chat, live state and the model picker can ask together. Later requests still read current state.
+  const read = readHistory(stateDir, blockId).finally(() => pendingHistory.delete(key));
+  pendingHistory.set(key, read);
+  return read;
+}
 
 /** The current file alone is used for sending, model selection and live approvals. */
 export async function recordedLog(stateDir: string, blockId: string) {
