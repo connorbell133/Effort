@@ -37,13 +37,14 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
       return "bytes" in packet ? { ...packet, bytes: Uint8Array.from(packet.bytes) } : packet;
     },
     input: (id, text) => views.get(owner, id).input(text),
-    resize: async (id, columns, rows) => {
-      const actual = await views.get(owner, id).resize(columns, rows);
+    size: id => views.get(owner, id).size(),
+    resize: async (id, columns, rows, revision) => {
+      const actual = await views.get(owner, id).resize(columns, rows, revision);
       return { columns: actual.columns, rows: actual.rows, owned: Boolean(actual.owner) };
     },
     close: async (id) => views.release(owner, id),
   });
-  for (const method of ["open", "read", "input", "resize", "close"] as const) {
+  for (const method of ["open", "read", "input", "size", "resize", "close"] as const) {
     ipcMain.handle(`desktop:terminal:${method}`, (event, ...args) => {
       const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
       if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))

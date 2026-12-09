@@ -3,7 +3,7 @@
 // handoff, revert and every dialog host are dropped. The layout stays: chat column with the titlebar header,
 // the timeline, the composer floating over its foot, and the right panel beside the column.
 import { useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import { composeMessage } from "../../../shared/attachments";
 import { openInRex } from "~/lib/openInRex";
@@ -19,6 +19,7 @@ import { FileLinkChip, FileLinksContext, useKnownFiles } from "~/lib/fileLinks";
 import { toastManager } from "./ui/toast";
 import { Button } from "./ui/button";
 import { ArchiveIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
+import LiveTerminal from "./chat/LiveTerminal";
 import { TerminalPeek } from "./chat/TerminalPeek";
 import { LiveCards } from "./chat/LiveCards";
 import { ModelPicker } from "./chat/ModelPicker";
@@ -45,8 +46,6 @@ import { observeResize } from "~/lib/observeResize";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { SampleDataBadge } from "./SampleDataBadge";
 import { SidebarInset, useSidebar } from "./ui/sidebar";
-
-const LiveTerminal = lazy(() => import("./chat/LiveTerminal"));
 
 /** A file's bytes as base64, for the bridge (JSON over IPC and HTTP). */
 const base64 = (file: File) =>
@@ -125,6 +124,7 @@ export default function ChatView(props: ChatViewProps) {
   if (sheet && sidebarSheetOpen && rightPanelOpen) setRightPanelOpen(false);
   const [composerHeight, setComposerHeight] = useState(0);
   const nativeTerminal = !!window.desktopBridge?.terminal && host === "local" && live?.host === "local" && live.state !== "exited";
+  const [terminalClick, setTerminalClick] = useState<{ block: string; time: number }>();
   const view = useConversationView(nativeTerminal ? blockId : null);
   // The terminal peek, open for one block: another chat starts without it.
   const [peekFor, setPeekFor] = useState<string | null>(null);
@@ -258,8 +258,8 @@ export default function ChatView(props: ChatViewProps) {
             >
               {nativeTerminal && (
                 <div role="group" aria-label="Conversation view" className="flex shrink-0 rounded-md border p-0.5 [-webkit-app-region:no-drag]">
-                  <Button size="xs" variant={terminalOpen ? "ghost-muted" : "secondary"} aria-pressed={!terminalOpen} onClick={() => view.select(false)}>Chat</Button>
-                  <Button size="xs" variant={terminalOpen ? "secondary" : "ghost-muted"} data-terminal-toggle aria-pressed={terminalOpen} onClick={() => view.select(true)}>Terminal</Button>
+                  <Button size="xs" variant={terminalOpen ? "ghost-muted" : "secondary"} aria-pressed={!terminalOpen} onClick={() => { setTerminalClick(undefined); view.select(false); }}>Chat</Button>
+                  <Button size="xs" variant={terminalOpen ? "secondary" : "ghost-muted"} data-terminal-toggle aria-pressed={terminalOpen} onClick={() => { if (!terminalOpen) setTerminalClick({ block: block.id, time: performance.now() }); view.select(true); }}>Terminal</Button>
                 </div>
               )}
               <SampleDataBadge />
@@ -267,9 +267,9 @@ export default function ChatView(props: ChatViewProps) {
           </header>
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
-            {terminalOpen && <Suspense fallback={<div className="absolute inset-0 p-3" role="status">Loading terminal…</div>}>
-              <LiveTerminal key={block.id} effort={effort} block={block.id} name={conversationName} />
-            </Suspense>}
+            {terminalOpen && (
+              <LiveTerminal role={block.role} clicked={terminalClick?.block === block.id ? terminalClick.time : undefined} key={effort + block.id} effort={effort} block={block.id} name={conversationName} />
+            )}
             <div data-chat-canvas inert={terminalOpen} aria-hidden={terminalOpen || undefined} className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", terminalOpen && "invisible")}>
               <div data-workspace-area="conversation" className="relative flex min-h-0 flex-1 flex-col bg-background">
                 {chat && !terminalChat ? (

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { terminalInput, focusedFit } from "./terminalInteraction.ts";
+import { terminalInput, focusedFit, resizeFocusedTerminal } from "./terminalInteraction.ts";
 
 test("binary mouse input and oversized pastes leave subsequent text and keys usable", async () => {
   const writes: (string | Uint8Array)[] = [], notices: string[] = [];
@@ -44,4 +44,18 @@ test("blur while a resize is pending drops the queued fit until refocus", async 
   focused = true;
   await fit();
   assert.equal(count, 2);
+});
+
+test("size lookup released after blur cannot write to the PTY", async () => {
+  let focused = true;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const api = {
+    async size() { await gate; return { columns: 120, rows: 25, owned: false, revision: 1 }; },
+    async resize(): Promise<never> { assert.fail("wrote after blur"); },
+  };
+  const pending = resizeFocusedTerminal(api, "fixture", 80, 25, () => focused, () => assert.fail("dispatched after blur"));
+  focused = false;
+  release();
+  assert.equal(await pending, undefined);
 });

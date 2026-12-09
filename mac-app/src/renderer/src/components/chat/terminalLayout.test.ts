@@ -30,6 +30,7 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
   const grid = {columns:120,rows:50};
   const term = {geometry:{cellWidthPx:15,cellHeightPx:32}, element:{contains:(el:unknown)=>el===input},resize(){}};
   const requests: number[][] = [];
+  let current!: () => boolean;
   let finish!: (ack:{columns:number;rows:number;owned:boolean})=>void;
   let observe!:()=>void, tick:(()=>void)|undefined;
   for (const [name, value] of Object.entries({window:win, document:doc,
@@ -41,7 +42,7 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
   }
   const settle = async () => { tick?.(); tick=undefined; await new Promise(r=>setImmediate(r)); };
   const layout=observeTerminalLayout(viewport as unknown as HTMLElement,frame as unknown as HTMLIFrameElement,
-    term as unknown as GespenstTerminal,grid,(c,r)=>{requests.push([c,r]);return new Promise(res=>{finish=res})}, error => assert.fail(String(error)));
+    term as unknown as GespenstTerminal,grid,(c,r,stillCurrent)=>{current=stillCurrent; requests.push([c,r]);return new Promise(res=>{finish=res})}, error => assert.fail(String(error)));
   assert.deepEqual(requests,[]);
   layout.grid(120,50,true);
   doc.activeElement=frame; inner.dispatchEvent(new Event("focusin")); await settle();
@@ -67,6 +68,16 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
   assert.equal(requests.length,3);
   doc.hidden=false; doc.dispatchEvent(new Event("visibilitychange")); await settle();
   assert.deepEqual(requests.at(-1),[63,31]);
+  // An ack and its matching stream event suppress duplicates, but a later independent resize refits.
+  finish({columns:62,rows:31,owned:false}); await settle();
+  layout.grid(62,31,false); await settle();
+  assert.equal(requests.length,4);
+  layout.grid(120,50,false); await settle();
+  assert.deepEqual(requests.at(-1),[63,31]); assert.equal(requests.length,5);
+  // The asynchronous size lookup must check this predicate immediately before its resize write.
+  assert.equal(current(),true);
+  doc.activeElement=null;
+  assert.equal(current(),false);
   const before={...viewport.dataset};
   layout.close(); finish({columns:67,rows:31,owned:false}); await settle();
   assert.deepEqual(viewport.dataset,before);

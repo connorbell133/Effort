@@ -28,6 +28,8 @@ export class RexTerminal {
   private buffered = 0;
   private reader?: { resolve(packet: TerminalPacket): void; reject(error: Error): void };
   private ready = false;
+  private gridRevision = 0;
+  private permittedRevision?: number;
   private latestGrid?: Extract<TerminalPacket, { kind: "grid" }>;
   private deadline: NodeJS.Timeout;
   get identity() { return { block: this.target.block_id, session: this.target.session_id }; }
@@ -91,7 +93,7 @@ export class RexTerminal {
     };
   }
   private enqueue(packet: TerminalPacket) {
-    if (packet.kind === "grid") this.latestGrid = packet;
+    if (packet.kind === "grid") { this.latestGrid = packet; this.gridRevision++; }
     if (packet.kind === "snapshot") { clearTimeout(this.deadline); this.ready = true; }
     if (this.reader) {
       this.reader.resolve(packet);
@@ -123,14 +125,22 @@ export class RexTerminal {
     if (typeof text !== "string" || Buffer.byteLength(text) > 1 << 20) throw Error("Invalid or oversized terminal input.");
     await this.call("write", { data: text });
   }
-  async resize(columns: number, rows: number) {
-    if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 1000)) throw Error("Invalid terminal size.");
-    const before = this.latestGrid;
+  async size() {
+    const revision = this.gridRevision;
     const current = await this.call("size", {});
-    // A signed owner change can arrive while the control socket is answering size.
     const latest = this.latestGrid;
-    if (latest !== before && latest?.owned) return { columns: latest.columns, rows: latest.rows, owner: true };
-    if (current.owner || (current.columns === columns && current.rows === rows)) return current;
+    const size = latest && this.gridRevision !== revision
+      ? { columns: latest.columns, rows: latest.rows, owned: latest.owned }
+      : { columns: current.columns, rows: current.rows, owned: Boolean(current.owner) };
+    this.permittedRevision = size.owned ? undefined : this.gridRevision;
+    return { ...size, revision: this.gridRevision };
+  }
+  async resize(columns: number, rows: number, revision: number) {
+    if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 1000)) throw Error("Invalid terminal size.");
+    // Renderer rechecked focus after size(). A newer signed grid invalidates its permission.
+    if (!Number.isInteger(revision) || revision !== this.permittedRevision || revision !== this.gridRevision)
+      return this.call("size", {});
+    this.permittedRevision = undefined;
     await this.call("resize", { columns, rows });
     return this.call("size", {});
   }

@@ -1,3 +1,4 @@
+import type { NativeTerminal } from "../../../../shared/terminal";
 import type { TerminalInputEvent } from "@gespenst/core";
 
 export function terminalInput(focused: () => boolean, write: (data: string | Uint8Array) => Promise<void>, notice: (message: string) => void) {
@@ -37,4 +38,15 @@ export function focusedFit(focused: () => boolean, resize: () => Promise<void>) 
       }
     } finally { fitting = false; }
   };
+}
+
+export async function resizeFocusedTerminal(
+  api: Pick<NativeTerminal, "size" | "resize">, id: string, columns: number, rows: number,
+  current: () => boolean, writing: () => void,
+) {
+  const size = await api.size(id);
+  if (!current()) return;
+  if (size.owned || (size.columns === columns && size.rows === rows)) return size;
+  writing();
+  return api.resize(id, columns, rows, size.revision);
 }
