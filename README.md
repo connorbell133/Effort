@@ -403,4 +403,4 @@ Useful contributions include reproducible setup fixes, harness compatibility, ac
 - [Rex](https://www.superlogical.com/rex) provides the terminal and process infrastructure.
 - Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](https://github.com/connorbell133/Effort/blob/main/mac-app/src/renderer/src/components/ui/LICENSE-t3code).
 
-**License:** a project-wide license has not been declared yet. Existing third-party notices remain applicable.
+Effort's own code and documentation are licensed under the [MIT License](LICENSE). Third-party material remains subject to its accompanying license notices.

@@ -95,4 +95,4 @@ Keep changes focused so reviewers can follow state transitions and failure paths
 
 ## Licensing
 
-A project-wide license has not yet been declared. Maintainers need to select and publish one before an open-source launch. Existing third-party license notices must be preserved.
+Effort's own code and documentation are licensed under the [MIT License](LICENSE). Preserve the applicable license notices when contributing third-party material.
