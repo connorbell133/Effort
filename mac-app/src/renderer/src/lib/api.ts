@@ -24,12 +24,12 @@ export interface Live<T> {
 export function useLiveState<T>(
   key: string | null,
   load: () => Promise<T>,
-  refresh: { onChange?: (c: Change) => boolean; everyMs?: number; onFocus?: boolean },
+  refresh: { onChange?: (c: Change) => boolean; everyMs?: number; onFocus?: boolean; paused?: boolean },
 ): Live<T> {
   const [data, setData] = useState<{ key: string; value: T | null; error: string | null } | null>(null);
   const runRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
-    if (key === null) return;
+    if (key === null || refresh.paused) return;
     let live = true;
     const run = serial(async () => {
       if (!live) return;
@@ -60,7 +60,7 @@ export function useLiveState<T>(
       for (const off of offs) off();
     };
     // load and refresh are rebuilt each render; key names what they read.
-  }, [key]);
+  }, [key, refresh.paused]);
   const mine = data && data.key === key ? data : null;
   return { value: mine?.value ?? null, error: mine?.error ?? null, retry: () => void runRef.current() };
 }
@@ -148,10 +148,11 @@ export const useBlockSessionState = (blockId: string | null) =>
  * A block's screen: on its own change events, and every 250 ms while it is shown, since output is no Rex event (one
  * request on the main process's Rex link, under a millisecond in Rex). null blockId, or no capture: nothing to load.
  */
-export const useScreenState = (blockId: string | null) =>
+export const useScreenState = (blockId: string | null, paused = false) =>
   useLiveState(api.capture ? blockId : null, () => api.capture!(blockId!), {
     onChange: (c) => c.block === blockId || everything(c),
     everyMs: 250,
+    paused,
     onFocus: true,
   });
 

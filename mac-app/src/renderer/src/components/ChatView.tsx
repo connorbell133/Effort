@@ -2,10 +2,12 @@
 // thread runtime, drafts, providers, approvals, terminals, preview, find, branch toolbar, thread details,
 // handoff, revert and every dialog host are dropped. The layout stays: chat column with the titlebar header,
 // the timeline, the composer floating over its foot, and the right panel beside the column.
+import { RexIcon } from "./RexIcon";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { composeMessage } from "../../../shared/attachments";
+import { openInRex } from "~/lib/openInRex";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { usePageTitle } from "~/hooks/usePageTitle";
@@ -17,7 +19,8 @@ import { discardSend, loadEarlier, retrySend, sendMessage, useChat } from "~/lib
 import { FileLinkChip, FileLinksContext, useKnownFiles } from "~/lib/fileLinks";
 import { toastManager } from "./ui/toast";
 import { Button } from "./ui/button";
-import { ArchiveIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
+import { ArchiveIcon, TerminalIcon } from "lucide-react";
+import LiveTerminal from "./chat/LiveTerminal";
 import { TerminalPeek } from "./chat/TerminalPeek";
 import { LiveCards } from "./chat/LiveCards";
 import { ModelPicker } from "./chat/ModelPicker";
@@ -25,6 +28,7 @@ import { cn } from "~/lib/utils";
 import { isElectron } from "../env";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import { useConversationView } from "./chat/useConversationView";
 import { ChatComposer } from "./chat/ChatComposer";
 import { ChatHeader } from "./chat/ChatHeader";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
@@ -120,6 +124,11 @@ export default function ChatView(props: ChatViewProps) {
   const { openMobile: sidebarSheetOpen } = useSidebar();
   if (sheet && sidebarSheetOpen && rightPanelOpen) setRightPanelOpen(false);
   const [composerHeight, setComposerHeight] = useState(0);
+  const nativeTerminal = !!window.desktopBridge?.terminal && host === "local" && live?.host === "local" && live.state !== "exited";
+  const focusTerminal = useRef<(() => void) | null>(null);
+  const [terminalClick, setTerminalClick] = useState<{ block: string; time: number }>();
+  if (terminalClick && terminalClick.block !== blockId) setTerminalClick(undefined);
+  const view = useConversationView(nativeTerminal ? blockId : null);
   // The terminal peek, open for one block: another chat starts without it.
   const [peekFor, setPeekFor] = useState<string | null>(null);
   const peek = peekFor === blockId;
@@ -173,10 +182,13 @@ export default function ChatView(props: ChatViewProps) {
   }
 
   const terminalChat = !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
+  const terminalOpen = view.terminal;
   const hostLabel = host === "local" ? "This Mac" : host;
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
   const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
   const isOrchestrator = block.id === home.orchestrator;
+  const teamLeadId = isOrchestrator && listed?.isProjectLead ? block.id : undefined;
+  const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
   // null = the effort's dashboard.
   const openBlock = (id: string | null) =>
     id === null
@@ -208,7 +220,7 @@ export default function ChatView(props: ChatViewProps) {
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           data-chat-column
           style={{ "--chat-header-height": "var(--workspace-topbar-height)" } as CSSProperties}
         >
@@ -227,7 +239,7 @@ export default function ChatView(props: ChatViewProps) {
             <ChatHeader
               effortName={home.session}
               hostLabel={hostLabel}
-              blockTitle={blockTitle(block, orchestrator)}
+              blockTitle={conversationName}
               harness={chat ? block.harness ?? models?.harness ?? null : null}
               parentLink={
                 // Only bursts have someone who started them; a service or shell sits right under the effort.
@@ -239,21 +251,37 @@ export default function ChatView(props: ChatViewProps) {
                     }
               }
               onOpenEffort={() => openBlock(null)}
-              onOpenInRex={closed ? null : () => void api.openInRex(block.id)}
+              onOpenInRex={closed ? null : () => void openInRex(block.id)}
               rightPanelOpen={rightPanelOpen && !sheet}
-              teamLeadId={isOrchestrator && listed?.isProjectLead ? block.id : undefined}
+              teamLeadId={teamLeadId}
               pageToggle={
                 isOrchestrator && !listed?.isProjectLead ? (
                   <EffortViewToggle host={host} effort={effort} tab="orchestrator" orchestrator={block} inbox={home.inbox} />
                 ) : undefined
               }
             >
+              {nativeTerminal && (
+                <div role="group" aria-label="Conversation view" className="flex shrink-0 rounded-md border p-0.5 [-webkit-app-region:no-drag]">
+                  <Button size="xs" variant={terminalOpen ? "ghost-muted" : "secondary"} aria-pressed={!terminalOpen} onClick={() => { setTerminalClick(undefined); view.select(false); }}>Chat</Button>
+                  <Button size="xs" variant={terminalOpen ? "secondary" : "ghost-muted"} data-terminal-toggle aria-pressed={terminalOpen} onClick={event => {
+                    event.currentTarget.focus();
+                    if (terminalOpen) focusTerminal.current?.();
+                    else {
+                      setTerminalClick({ block: block.id, time: performance.now() });
+                    }
+                    view.select(true);
+                  }}>Terminal</Button>
+                </div>
+              )}
               <SampleDataBadge />
             </ChatHeader>
           </header>
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
-            <div data-chat-canvas className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {terminalOpen && (
+              <LiveTerminal focusRequest={focusTerminal} role={block.role} clicked={terminalClick?.block === block.id ? terminalClick.time : undefined} key={effort + block.id} effort={effort} block={block.id} name={conversationName} />
+            )}
+            <div data-chat-canvas inert={terminalOpen} aria-hidden={terminalOpen || undefined} className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", terminalOpen && "invisible")}>
               <div data-workspace-area="conversation" className="relative flex min-h-0 flex-1 flex-col bg-background">
                 {chat && !terminalChat ? (
                   <CardsHomeContext.Provider value={home}>
@@ -274,7 +302,7 @@ export default function ChatView(props: ChatViewProps) {
                   </ToolImageBlockContext.Provider>
                   </CardsHomeContext.Provider>
                 ) : (
-                  <BlockScreen key={block.id} block={block} contentInsetEnd={composerHeight} />
+                  <BlockScreen paused={terminalOpen} key={block.id} block={block} contentInsetEnd={composerHeight} />
                 )}
               </div>
               <div
@@ -308,8 +336,8 @@ export default function ChatView(props: ChatViewProps) {
                     ) : chat ? (
                     <>
                     <LiveCards effort={home.name} blockId={block.id} channel={models?.channel} />
-                    {peek ? (
-                      <TerminalPeek effort={home.name} blockId={block.id} blockName={block.name} onClose={() => setPeek(false)} />
+                    {nativeTerminal ? null : peek ? (
+                      <TerminalPeek effort={home.name} blockId={block.id} blockName={conversationName} onClose={() => setPeek(false)} />
                     ) : api.capture ? (
                       <div className="flex justify-end pb-1">
                         <Button size="xs" variant="ghost-muted" onClick={() => setPeek(true)}>
@@ -322,10 +350,11 @@ export default function ChatView(props: ChatViewProps) {
                       <ComposerSurface.Host>
                         <div className="relative z-10">
                           <ChatComposer
+                            visible={!terminalOpen}
                             key={block.id}
                             effort={home.name}
                             blockId={block.id}
-                            blockName={block.name}
+                            blockName={conversationName}
                             harness={live?.harness ?? null}
                             channel={models?.channel}
                             disabled={null}
@@ -354,7 +383,10 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               // A slash command that opens a picker or a screen in the terminal: show it. The others
                               // (/compact, /clear, a skill) just run, and their result reaches the chat.
-                              if (opensTerminal(live?.harness ?? null, text) && api.capture) setPeek(true);
+                              if (opensTerminal(live?.harness ?? null, text)) {
+                                if (nativeTerminal) view.select(true);
+                                else if (api.capture) setPeek(true);
+                              }
                             }}
                           />
                         </div>
@@ -364,9 +396,8 @@ export default function ChatView(props: ChatViewProps) {
                     ) : (
                       // A shell or service is a terminal, not a chat: work in it in Rex.
                       <div className="flex justify-center pb-1">
-                        <Button size="lg" variant="outline" onClick={() => void api.openInRex(block.id)}>
-                          <SquareArrowOutUpRightIcon />
-                          Open in Rex
+                        <Button size="icon" variant="outline" title="Open in Rex" aria-label="Open in Rex" onClick={() => void openInRex(block.id)}>
+                          <RexIcon />
                         </Button>
                       </div>
                     )}

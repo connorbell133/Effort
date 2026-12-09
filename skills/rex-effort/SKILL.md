@@ -15,13 +15,13 @@ id `block:…`), **placed** / **detached** (in a window / running in no window),
 ## Reading live terminals from a source checkout
 
 Use `rex-effort live sessions`, then `rex-effort live blocks SESSION_ID` and `rex-effort live capture BLOCK_ID`.
-Choose full IDs from the lists. `rex-effort live watch` streams events without acting on efforts.
+The native conversation’s Terminal view scales the full Rex grid while observing. A focused terminal can resize an unowned grid. Choose full IDs from the lists. `rex-effort live watch` streams events without acting on efforts.
 The CLI and terminal Board use Node 24. The Mac app starts or reconnects to the TypeScript service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
 selecting a project opens its dedicated team lead conversation, and unowned sessions stay under Other sessions.
 Home never auto-selects the last project or starts a lead. New effort + and the sidebar + open the creation form at `/new`
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
-In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block.
+In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
 ## Project ownership and dedicated leads
 

@@ -1,7 +1,8 @@
 // Ported from t3code apps/web/src/components/chat/ChatHeader.tsx: renaming, the thread action menu, guest
 // sharing, project favicon and parent-title collapsing are dropped. The breadcrumb (effort / parent / block)
 // stays, with an Open in Rex button where t3code puts its header actions.
-import { CopyIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { RexIcon } from "../RexIcon";
+import { CopyIcon } from "lucide-react";
 import { memo, type ReactNode } from "react";
 
 import { useGT } from "~/lib/i18n";
@@ -62,7 +63,7 @@ export const ChatHeader = memo(function ChatHeader({
     <div className={cn("flex min-w-0 flex-1 items-center gap-2 sm:gap-3", rightPanelOpen ? "pr-10" : "pr-10 sm:pr-24")}>
       {teamLeadId ? (
         <div className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
-          <h2 className="truncate text-sm font-medium">Team Lead</h2>
+          <h2 className="truncate text-sm font-medium">{blockTitle}</h2>
           <SharedTooltipTrigger
             render={
               <Button
@@ -148,17 +149,13 @@ export const ChatHeader = memo(function ChatHeader({
       </WorkspaceBreadcrumb>
       )}
       {onOpenInRex ? (
-        <Button
-          size="xs"
-          variant="ghost"
-          className="shrink-0 [-webkit-app-region:no-drag]"
-          onClick={onOpenInRex}
-          aria-label={gt`Open in Rex`}
+        <SharedTooltipTrigger
+          label={gt`Open in Rex`}
+          render={<Button size="icon-xs" variant="ghost" className="shrink-0 [-webkit-app-region:no-drag]"
+            onClick={onOpenInRex} aria-label={gt`Open in Rex`} />}
         >
-          <SquareArrowOutUpRightIcon />
-          {/* Phones keep the icon only, so the breadcrumb keeps its width. */}
-          <span className="max-sm:hidden">{gt`Open in Rex`}</span>
-        </Button>
+          <RexIcon />
+        </SharedTooltipTrigger>
       ) : null}
       {children}
     </div>

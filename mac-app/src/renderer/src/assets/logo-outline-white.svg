@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 168" role="img" aria-labelledby="title">
+  <title id="title">White mascot outline</title>
+  <g fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round">
+  <path d="M79 17
+    C93 16 111 17 127 23
+    C148 31 160 47 159 65
+    C158 88 137 109 109 118
+    C100 121 88 123 73 124
+    C86 128 100 129 111 129
+    C106 148 93 158 76 159
+    C56 160 42 150 35 136
+    C32 131 22 131 21 125
+    C19 119 28 116 29 112
+    C31 106 13 105 12 98
+    C11 92 23 88 26 82
+    C31 73 25 69 17 64
+    C8 59 11 52 20 51
+    C29 50 36 46 34 39
+    C33 34 29 28 35 25
+    C41 22 50 31 56 27
+    C61 24 57 13 64 10
+    C70 6 75 13 79 17 Z"/>
+  <ellipse cx="68" cy="94" rx="10.5" ry="13"/>
+  </g>
+</svg>
