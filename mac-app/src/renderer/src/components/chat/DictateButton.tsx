@@ -82,8 +82,10 @@ export function DictateButton({
   useEffect(() => {
     if (!canRecord() || !api.dictation) return;
     let live = true;
-    api.dictation().then((s) => live && setModel(s), () => {}); // an older bridge without it: stays hidden
-    return () => void (live = false);
+    const refresh = () => api.dictation!().then((s) => live && setModel(s), () => {});
+    void refresh(); // an older bridge without it stays hidden
+    const off = api.onChange((change) => { if (change.dictation) void refresh(); });
+    return () => { live = false; off(); };
   }, []);
   // While the model downloads: its progress, each second.
   useEffect(() => {
@@ -135,7 +137,7 @@ export function DictateButton({
         (e) => {
           if (g !== gen.current) return;
           fail(gt`Dictation failed`, e);
-          if (/not downloaded/.test(String(e))) void api.dictation!().then(setModel, () => {});
+          void api.dictation!().then(setModel, () => {});
         },
       )
       .finally(() => setPending((n) => n - 1));
@@ -222,14 +224,16 @@ export function DictateButton({
 
   if (!model) return null;
 
-  // The model is not here yet: the button fetches it.
+  // Download the default model, or recheck the selected Ollama model.
   if (model.state !== "ready") {
     const label =
       model.state === "downloading"
         ? gt`Downloading the speech model: ${{ pct: Math.round((model.progress ?? 0) * 100) }}%`
         : model.state === "error"
           ? `${model.error} ${gt`Press to try again.`}`
-          : gt`Download speech model (${{ size: mb(model.bytes) }})`;
+          : model.state === "unavailable"
+            ? `${model.error} ${gt`Press to refresh.`}`
+            : gt`Download speech model (${{ size: mb(model.bytes) }})`;
     return (
       <SharedTooltipTrigger
         render={
@@ -244,7 +248,7 @@ export function DictateButton({
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
               if (model.state === "downloading") return;
-              api.dictation!(true).then(setModel, (e) => fail(gt`Speech model`, e));
+              api.dictation!(model.state !== "unavailable").then(setModel, (e) => fail(gt`Speech model`, e));
             }}
           />
         }
@@ -255,7 +259,7 @@ export function DictateButton({
             <Spinner size="sm" aria-hidden />
             <span className="tabular-nums text-xs">{Math.round((model.progress ?? 0) * 100)}%</span>
           </>
-        ) : model.state === "error" ? (
+        ) : model.state === "error" || model.state === "unavailable" ? (
           <MicOffIcon className="text-destructive-foreground" />
         ) : (
           <DownloadIcon />

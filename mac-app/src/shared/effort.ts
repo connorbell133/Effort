@@ -2,7 +2,7 @@
 // The engine emits these shapes (snake_case keys are converted nowhere: keys here ARE the JSON keys).
 // Change this file first, in its own commit, when a shape changes.
 
-import type { DictationState } from "./dictation.ts";
+import type { DictationModels, DictationState } from "./dictation.ts";
 
 /** "local" for this Mac, otherwise a name from `rex hosts`. */
 export type Host = string;
@@ -372,11 +372,11 @@ export interface SettingRow {
   problem: string; // "" = fine
 }
 
-export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean };
+export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean };
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
-export const everything = (change: Change) => !change.effort && !change.block && !change.portfolio;
+export const everything = (change: Change) => !change.effort && !change.block && !change.portfolio && !change.dictation;
 
 /** What preload exposes as `window.rexEffort`. Absent in a plain browser: the renderer then uses fixtures. */
 export interface Found {
@@ -489,6 +489,8 @@ export interface Bridge extends EffortActions {
   dictate?(effort: string, blockId: string | null, pcm: string): Promise<{ text: string }>;
   /** The speech model's state, for the mic button; start: begin its download when it is missing. */
   dictation?(start?: boolean): Promise<DictationState>;
+  /** Global dictation selection and available Ollama models. An optional choice saves the preference. */
+  dictationModels?(select?: string): Promise<DictationModels>;
 }
 
 /** One change to serve's model, as it pushes it (README, "serve"). */

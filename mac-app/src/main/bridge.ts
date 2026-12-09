@@ -44,6 +44,8 @@ import { checkEffort, STATE_DIR } from "./effortPaths";
 import { fileRoots, findTexts, readText } from "./files";
 import { recordedLog, recordedScreen, chatImage, chatSlice } from "./transcriptHistory";
 import { readUpload, saveUpload } from "./uploads";
+import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "../shared/dictation";
+import { ollamaModels } from "./ollamaDictation";
 import { boardTerms, dispose as disposeModel, dictationState, glossary, transcribe } from "./dictate";
 
 function readEffort<T>(command: string, name: string): Promise<T> {
@@ -84,6 +86,10 @@ async function changeLinearKey(key: unknown, remove: boolean) {
 }
 /** Every setting with no effort's own: what a new effort starts with, and the global ones (model favourites). */
 const globalSettings = async (): Promise<SettingRow[]> => JSON.parse(await cli("rex-effort", "settings", "--global", "--json"));
+const dictationSelection = () => {
+  const saved: unknown = loadBurst({}).dictation_model;
+  return typeof saved === "string" && saved.startsWith(OLLAMA_DICTATION_PREFIX) ? saved : DEFAULT_DICTATION_MODEL;
+};
 let favoriteWrites: Promise<unknown> = Promise.resolve();
 
 /** How much of a block's screen and scrollback the terminal view shows. */
@@ -523,9 +529,18 @@ const handlers = {
   dictate: (effort: string, blockId: string | null, pcm: string) => {
     if (blockId !== null && (typeof blockId !== "string" || !/^block:[0-9A-Za-z-]{1,64}$/.test(blockId))) throw new Error("bad block id");
     checkEffort(effort);
-    return transcribe(pcm, () => effortGlossary(effort, blockId));
+    return transcribe(pcm, () => effortGlossary(effort, blockId), undefined, dictationSelection());
   },
-  dictation: (start?: boolean) => dictationState(start === true),
+  dictation: (start?: boolean) => dictationState(start === true, undefined, dictationSelection()),
+  dictationModels: async (select?: string) => {
+    if (select === undefined) return { selected: dictationSelection(), ollama: await ollamaModels() };
+    const ollama = await ollamaModels();
+    if (select !== DEFAULT_DICTATION_MODEL && !ollama.names.some((name) => select === OLLAMA_DICTATION_PREFIX + name))
+      throw Error("That local dictation model is unavailable. Refresh the model list and try again.");
+    await cli("rex-effort", "config", "set", "dictation_model", JSON.stringify(select), "--global");
+    rex.changed({ dictation: true });
+    return { selected: select, ollama };
+  },
   init: async (session: string) => {
     await cli("rex-effort", ...effortArgs(session, "init"));
     rex.changed({});

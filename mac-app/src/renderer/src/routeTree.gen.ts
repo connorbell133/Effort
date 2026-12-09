@@ -21,6 +21,7 @@ import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.setting
 import { Route as ChatSettingsEffortRouteImport } from './routes/_chat.settings.effort'
 import { Route as ChatSettingsNotificationsRouteImport } from './routes/_chat.settings.notifications'
 import { Route as ChatSettingsSetupRouteImport } from './routes/_chat.settings.setup'
+import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
 import { Route as ChatHostEffortIndexRouteImport } from './routes/_chat.$host.$effort.index'
 import { Route as ChatHostEffortBlockRouteImport } from './routes/_chat.$host.$effort.$block'
 
@@ -84,6 +85,11 @@ const ChatSettingsSetupRoute = ChatSettingsSetupRouteImport.update({
   path: '/setup',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsVoiceRoute = ChatSettingsVoiceRouteImport.update({
+  id: '/voice',
+  path: '/voice',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatHostEffortIndexRoute = ChatHostEffortIndexRouteImport.update({
   id: '/$host/$effort/',
   path: '/$host/$effort/',
@@ -106,6 +112,7 @@ export interface FileRoutesByFullPath {
   '/settings/effort': typeof ChatSettingsEffortRoute
   '/settings/notifications': typeof ChatSettingsNotificationsRoute
   '/settings/setup': typeof ChatSettingsSetupRoute
+  '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/': typeof ChatSettingsIndexRoute
   '/$host/$effort/$block': typeof ChatHostEffortBlockRoute
   '/$host/$effort/': typeof ChatHostEffortIndexRoute
@@ -120,6 +127,7 @@ export interface FileRoutesByTo {
   '/settings/effort': typeof ChatSettingsEffortRoute
   '/settings/notifications': typeof ChatSettingsNotificationsRoute
   '/settings/setup': typeof ChatSettingsSetupRoute
+  '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings': typeof ChatSettingsIndexRoute
   '/$host/$effort/$block': typeof ChatHostEffortBlockRoute
   '/$host/$effort': typeof ChatHostEffortIndexRoute
@@ -137,6 +145,7 @@ export interface FileRoutesById {
   '/_chat/settings/effort': typeof ChatSettingsEffortRoute
   '/_chat/settings/notifications': typeof ChatSettingsNotificationsRoute
   '/_chat/settings/setup': typeof ChatSettingsSetupRoute
+  '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/': typeof ChatSettingsIndexRoute
   '/_chat/$host/$effort/$block': typeof ChatHostEffortBlockRoute
   '/_chat/$host/$effort/': typeof ChatHostEffortIndexRoute
@@ -154,6 +163,7 @@ export interface FileRouteTypes {
     | '/settings/effort'
     | '/settings/notifications'
     | '/settings/setup'
+    | '/settings/voice'
     | '/settings/'
     | '/$host/$effort/$block'
     | '/$host/$effort/'
@@ -168,6 +178,7 @@ export interface FileRouteTypes {
     | '/settings/effort'
     | '/settings/notifications'
     | '/settings/setup'
+    | '/settings/voice'
     | '/settings'
     | '/$host/$effort/$block'
     | '/$host/$effort'
@@ -184,6 +195,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/effort'
     | '/_chat/settings/notifications'
     | '/_chat/settings/setup'
+    | '/_chat/settings/voice'
     | '/_chat/settings/'
     | '/_chat/$host/$effort/$block'
     | '/_chat/$host/$effort/'
@@ -279,6 +291,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsSetupRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/voice': {
+      id: '/_chat/settings/voice'
+      path: '/voice'
+      fullPath: '/settings/voice'
+      preLoaderRoute: typeof ChatSettingsVoiceRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/$host/$effort/': {
       id: '/_chat/$host/$effort/'
       path: '/$host/$effort'
@@ -303,6 +322,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsEffortRoute: typeof ChatSettingsEffortRoute
   ChatSettingsNotificationsRoute: typeof ChatSettingsNotificationsRoute
   ChatSettingsSetupRoute: typeof ChatSettingsSetupRoute
+  ChatSettingsVoiceRoute: typeof ChatSettingsVoiceRoute
   ChatSettingsIndexRoute: typeof ChatSettingsIndexRoute
 }
 
@@ -313,6 +333,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsEffortRoute: ChatSettingsEffortRoute,
   ChatSettingsNotificationsRoute: ChatSettingsNotificationsRoute,
   ChatSettingsSetupRoute: ChatSettingsSetupRoute,
+  ChatSettingsVoiceRoute: ChatSettingsVoiceRoute,
   ChatSettingsIndexRoute: ChatSettingsIndexRoute,
 }
 

@@ -115,6 +115,7 @@
     "~/.claude/skills"
   ],
   "model_favorites": [],
+  "dictation_model": "whisper",
   "default": "backend",
   "profiles": {
     "ui": {
