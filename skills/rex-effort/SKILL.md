@@ -31,7 +31,7 @@ Only an explicit project selection, sidebar action or `rex-effort -e EFFORT proj
 Use the sidebar’s Team lead and Dashboard links to switch project pages. The Team Lead header’s adjacent copy icon copies the full Rex block ID (`block:<uuid>`), with no identifier shown in the header.
 The project selector above Search shows one project's Team lead leaf first, Dashboard leaf second, then independently
 foldable Efforts and Bursts groups, including empty groups. There is no project folder level. Switching projects opens
-their lead; deep links, reload and Back sync the selector. Other sessions and Archived stay accessible in the chooser.
+their lead; deep links, reload and Back sync the selector. The chooser opens below the selector and includes Other sessions and Archived.
 Effort titles open their orchestrators; each effort's fold keeps its bursts. Project Bursts shows direct lead bursts
 and descendants only. **Mark all read** beside a Bursts count clears unread completions for that group on this
 device, including bursts hidden by filters. Completions detected from a printed `DONE:` marker stay read across
