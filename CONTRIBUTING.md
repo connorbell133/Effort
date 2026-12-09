@@ -36,9 +36,30 @@ uv run --with 'textual>=8,<9' python -m unittest discover tests
 
 Python, uv, and Textual are needed for the legacy reference tests, not the TypeScript runtime.
 
-The current CI workflow runs the TypeScript test suite and Python reference tests on Linux. Run typecheck and build locally as well; a green CI result does not establish that the live Mac application works.
+CI runs the frozen pnpm install, typecheck, build, full TypeScript suite, and Python reference suite on Linux. Exercise live Mac and Rex behavior separately when it changes.
 
 For a logic change, add a focused regression test beside its TypeScript module. Keep tests independent of the developer’s machine: use temporary directories and mock Rex and external services. Keep relevant reference parity coverage in `tests/test_logic.py`.
+
+### Local secret scanning
+
+Install [Gitleaks 8.27.2](https://github.com/gitleaks/gitleaks/releases/tag/v8.27.2) for your platform and put `gitleaks` on `PATH`. From the repository root, install the pre-commit hook into the path Git actually uses.
+
+```sh
+hook=$(git rev-parse --git-path hooks/pre-commit) &&
+  mkdir -p "$(dirname "$hook")" &&
+  (set -C; cat hooks/gitleaks-pre-commit > "$hook") &&
+  chmod +x "$hook"
+```
+
+If a hook already exists, keep it and add `./hooks/gitleaks-pre-commit || exit $?` before its successful exit. The install leaves Git's hook configuration and other hooks intact. A hook copied to a shared hooks directory applies to every checkout that uses that directory.
+
+The hook scans staged changes and suppresses credential values. Run `sh tests/gitleaks-hook.sh` to check clean commits, unstaged changes, and staged-secret rejection in a temporary repository.
+
+### Maintainer setup for public release
+
+In repository **Settings → Branches**, configure protection for `main`. Require pull requests and require the GitHub Actions status checks named `runtime`, `reference`, and `gitleaks`. The `test` workflow runs those jobs on pull requests and pushes to `main`. Gitleaks scans the commits in the event range and uses all reachable history when the previous commit is unavailable. [GitHub branch protection documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+
+When the repository becomes public, open **Settings → Advanced Security**. Verify that **Secret Protection** and **Secret scanning** alerts are enabled, then enable repository **Push protection** if it is off. Review alerts under the repository’s **Security** tab. [GitHub security settings documentation](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-security-and-analysis-settings-for-your-repository)
 
 ## Verify the real flow
 
