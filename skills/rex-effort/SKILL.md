@@ -1,6 +1,6 @@
 ---
 name: rex-effort
-description: Run multi-agent efforts in Rex with rex-effort - one Rex session per effort, an Orchestrator window, agent blocks detached into folders, serve as the engine and an optional Board cockpit, burst, handoff, the NEEDS YOU, DONE and RECORD conventions. Use when you are the orchestrator or an agent in a rex-effort session, when asked about a block ("how does X work in block Y"), to kick off or burst agents for an effort, or to set up a new effort.
+description: Run multi-agent efforts in Rex with rex-effort - one Rex session per effort, an Orchestrator window, agent blocks detached into folders, serve as the engine and an optional Board cockpit, burst, handoff, the NEEDS YOU, DONE and RECORD conventions. Use when you are the orchestrator or an agent in a rex-effort session, when asked about a block ("how does X work in block Y"), to kick off or burst agents for an effort, or to launch another effort from a configured Mac.
 ---
 
 # rex-effort
@@ -94,6 +94,10 @@ Effort tickets, lifecycle, checks, harness definitions and wording stay effort-o
 retains the prior effort configuration until the actual orchestrator checkout is available.
 
 ## Setup and credentials
+
+For first-run onboarding, explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with direct
+Codex skills. The guide checks readiness and asks before changing anything. It verifies a first launch by opening
+a real report from the new effort. Use `effort-doctor` for an already configured effort.
 
 The app's Settings → Setup and the checklist above sidebar Settings check this Mac before an effort exists. Use
 **Check again** after fixing installation, authentication or Keychain access. Checks do not install, log in, start

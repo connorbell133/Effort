@@ -8,7 +8,7 @@ For a substantial change, describe the problem and intended behavior in an issue
 
 ## Development setup
 
-Use macOS, Node.js 24, pnpm, and Rex for the live application. Install and authenticate the harness you intend to exercise. GitHub CLI authentication is needed for PR workflows.
+You need read access to the private Effort repository. Use macOS, Node.js 24, pnpm, and Rex for the live application. Install and authenticate the harness you intend to exercise. GitHub CLI authentication is needed for PR workflows.
 
 From the repository root:
 
@@ -62,15 +62,15 @@ In the PR, say exactly what you ran and what remains unverified. For example, te
 | Agent and orchestrator instructions | `skills/` |
 | Python parity reference | `rex_effort/*.py`, `tests/` |
 
-Read [AGENTS.md](https://github.com/connorbell133/Effort/blob/main/AGENTS.md) before changing behavior.
+Read [AGENTS.md](AGENTS.md) before changing behavior.
 
 ## Project conventions
 
 - Use Rex’s terms: **session**, **window**, **block**, **label**, **placed**, **detached**, **host**, and **client**. A folder is a block-label prefix.
-- Keep settings global or per effort. Do not introduce per-repository config.
+- Keep settings in global, project, or effort state outside the repository. Project settings are keyed by host and canonical checkout root.
 - Keep built-in defaults in `starter/burst.json` or the effort defaults in `core.ts`. Personal files contain overrides, rather than copies of every default.
 - Put messages to agents in configured text, nudges, conventions, or prompt files.
-- Document new settings in the [reference](docs/reference.md), and update `skills/rex-effort/SKILL.md` in the same PR as behavior it describes.
+- Document new settings in the [README configuration table](README.md#how-it-works) and [reference](docs/reference.md). Update `skills/rex-effort/SKILL.md` in the same PR as behavior it describes.
 - Bump the plugin version in `.claude-plugin/plugin.json` when skills change.
 - Preserve third-party attribution, including the T3 Code license notice.
 
