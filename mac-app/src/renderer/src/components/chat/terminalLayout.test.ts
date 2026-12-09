@@ -105,7 +105,12 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
 });
 
 test("a stale resize retries a fresh permission only while focused and unowned", async t => {
-  const { RexTerminal } = await import("../../../../main/rexTerminal.ts");
+  const transportModule = await import("../../../../main/rexTerminal.ts").catch(error => {
+    if (error.code === "ERR_MODULE_NOT_FOUND" && error.message.includes("undici")) return null;
+    throw error;
+  });
+  if (!transportModule) return t.skip("requires mac-app dependencies");
+  const { RexTerminal } = transportModule;
   const { resizeFocusedTerminal } = await import("./terminalInteraction.ts");
   for (const outcome of ["fit", "clamp", "blur", "owner"]) {
     await t.test(outcome, async t => {
