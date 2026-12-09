@@ -1,3 +1,4 @@
+import { gridScale } from "./terminalLayout.ts";
 import type { GespenstTerminal } from "@gespenst/core";
 
 // Measure the actual drawable surface after the child and parent have both laid out.
@@ -11,7 +12,7 @@ export function fittedSurface(viewport: HTMLElement, frame: HTMLIFrameElement, t
   if (g.cols !== grid.columns || g.rows !== grid.rows || canvas.width !== width || canvas.height !== height) return "";
   const view = viewport.getBoundingClientRect(), outer = frame.getBoundingClientRect(), inner = canvas.getBoundingClientRect();
   if (Math.min(view.width, view.height, width, height) <= 0) return "";
-  const w = width / dpr, h = height / dpr, scale = Math.min(1, view.width / w, view.height / h);
+  const w = width / dpr, h = height / dpr, scale = gridScale(view.width, view.height, w, h);
   // Chromium rounds the iframe's inner viewport to integral CSS pixels.
   if (Math.abs(doc.documentElement.clientWidth - w) > 1 || Math.abs(doc.documentElement.clientHeight - h) > 1 ||
       Math.abs(inner.width - w) > 0.1 || Math.abs(inner.height - h) > 0.1 ||

@@ -1,6 +1,6 @@
 {
   "name": "re",
-  "version": "0.2.37",
+  "version": "0.2.38",
   "description": "Orchestrator skills for rex-effort: burst, status, sweep, unstick, handoff, doctor, close, and the rex-effort conventions.",
   "author": {
     "name": "Effort maintainers"

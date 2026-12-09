@@ -4,11 +4,15 @@ import { focusedFit } from "./terminalInteraction.ts";
 
 type Grid = { columns: number; rows: number };
 
+export function gridScale(width: number, height: number, gridWidth: number, gridHeight: number) {
+  return Math.min(width / gridWidth, height / gridHeight);
+}
+
 export function terminalLayout(width: number, height: number, cellWidth: number, cellHeight: number, grid: Grid) {
   if (Math.min(width, height, cellWidth, cellHeight) <= 0) return null;
   const gridWidth = grid.columns * cellWidth, gridHeight = grid.rows * cellHeight;
   return {
-    width: gridWidth, height: gridHeight, scale: Math.min(1, width / gridWidth, height / gridHeight),
+    width: gridWidth, height: gridHeight, scale: gridScale(width, height, gridWidth, gridHeight),
     columns: Math.max(1, Math.min(1000, Math.floor(width / cellWidth))),
     rows: Math.max(1, Math.min(1000, Math.floor(height / cellHeight))),
   };
@@ -20,6 +24,7 @@ export function observeTerminalLayout(
   viewport: HTMLElement, frame: HTMLIFrameElement, term: GespenstTerminal,
   grid: Grid, resize: (columns: number, rows: number, current: () => boolean) => Promise<Awaited<ReturnType<NativeTerminal["resize"]>> | undefined>,
   fail: (error: unknown) => void, fitted: (usable: boolean) => void = () => {},
+  refresh: () => void = () => {},
 ) {
   const doc = frame.contentDocument!;
   let active = true, owned = false, serial = 0, scheduled = 0, lastRequest = "";
@@ -30,7 +35,15 @@ export function observeTerminalLayout(
   // Packet one is the restored snapshot. Control replies fence data already received by main.
   let applied = 1, through = 1;
   const matches = (target: Grid) => target.columns === grid.columns && target.rows === grid.rows;
-  const publish = () => fitted(usable && verified && !pending && !needsRedraw && !expected && applied >= through);
+  let refreshing = false;
+  const publish = () => {
+    const settled = usable && verified && !pending && !expected && applied >= through;
+    fitted(settled && !needsRedraw && !refreshing);
+    if (settled && needsRedraw && !refreshing) {
+      refreshing = true;
+      refresh();
+    }
+  };
   let dpr = window.devicePixelRatio;
   const frameFocused = () => active && usable && !document.hidden && document.hasFocus() &&
     document.activeElement === frame && term.element.contains(doc.activeElement);
@@ -48,7 +61,7 @@ export function observeTerminalLayout(
   };
   const request = focusedFit(frameFocused, async () => {
     const layout = desired;
-    if (!layout || owned) return;
+    if (!layout || owned || refreshing) return;
     const { columns, rows } = layout;
     const key = columns + "x" + rows;
     if (key === lastRequest || (columns === grid.columns && rows === grid.rows)) return;
@@ -143,9 +156,22 @@ export function observeTerminalLayout(
       }
       paint();
     },
+    snapshot(columns: number, rows: number) {
+      applied++;
+      serial++;
+      verified = false;
+      refreshing = false;
+      expected = undefined;
+      needsRedraw = false;
+      if (grid.columns !== columns || grid.rows !== rows) {
+        grid.columns = columns; grid.rows = rows;
+        term.resize();
+      }
+      publish();
+    },
     redrawn() {
       applied++;
-      if (needsRedraw || applied === through) { needsRedraw = false; publish(); }
+      if (applied === through) publish();
     },
     grid(columns: number, rows: number, external: boolean) {
       applied++;

@@ -1,7 +1,7 @@
 import type { NativeTerminal } from "../../../../shared/terminal";
 import type { TerminalInputEvent } from "@gespenst/core";
 
-export function terminalInput(focused: () => boolean, write: (data: string | Uint8Array) => Promise<void>, notice: (message: string) => void) {
+export function terminalInput(focused: () => boolean, write: (data: string | Uint8Array, source: TerminalInputEvent["source"]) => Promise<void>, notice: (message: string) => void, hasFocus = focused) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let reportedFocus = false;
   return async ({ source, data }: TerminalInputEvent) => {
@@ -9,7 +9,7 @@ export function terminalInput(focused: () => boolean, write: (data: string | Uin
     if (source === "focus") {
       // Ghostty emits CSI O during blur, after the element has already lost focus.
       const entering = data.length === 3 && data[2] === 0x49;
-      if (entering ? !focused() || reportedFocus : !reportedFocus) return;
+      if (entering ? !hasFocus() || reportedFocus : !reportedFocus) return;
       reportedFocus = entering;
     } else if (!focused()) return;
     let input: string | Uint8Array;
@@ -18,7 +18,7 @@ export function terminalInput(focused: () => boolean, write: (data: string | Uin
       if (source !== "mouse") { notice("Rex could not send this binary terminal input."); return; }
       input = data;
     }
-    try { await write(input); notice(""); }
+    try { await write(input, source); notice(""); }
     catch (e) { notice(e instanceof Error ? e.message : String(e)); }
   };
 }

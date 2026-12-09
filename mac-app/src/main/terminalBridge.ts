@@ -32,11 +32,17 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
         throw Error("This Rex terminal needs a local revision 31 server.");
       return () => new RexTerminal(decodeURIComponent(new URL(status.endpoint).pathname), inspect.session_id, block);
     }),
+    refresh: id => views.get(owner, id).refresh(),
     read: async (id) => {
       const packet = await views.get(owner, id).read();
       return "bytes" in packet ? { ...packet, bytes: Uint8Array.from(packet.bytes) } : packet;
     },
-    input: (id, text) => views.get(owner, id).input(text),
+    input: async (id, text, measure) => {
+      const stream = views.get(owner, id);
+      const start = measure ? performance.now() : 0;
+      await stream.input(text);
+      if (measure) return { rexWriteMs: performance.now() - start };
+    },
     size: id => views.get(owner, id).size(),
     resize: async (id, columns, rows, revision) => {
       const actual = await views.get(owner, id).resize(columns, rows, revision);
@@ -44,7 +50,7 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
     },
     close: async (id) => views.release(owner, id),
   });
-  for (const method of ["open", "read", "input", "size", "resize", "close"] as const) {
+  for (const method of ["open", "refresh", "read", "input", "size", "resize", "close"] as const) {
     ipcMain.handle(`desktop:terminal:${method}`, (event, ...args) => {
       const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
       if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))

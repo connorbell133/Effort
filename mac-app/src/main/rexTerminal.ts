@@ -1,6 +1,6 @@
 import { Client, WebSocket } from "undici";
 import { TerminalDecoder, terminalLimit } from "./terminalDecoder.ts";
-import type { TerminalPacket } from "../shared/terminal.ts";
+import type { NativeTerminal, TerminalPacket } from "../shared/terminal.ts";
 
 type Reply = { resolve(value: any): void; reject(error: Error): void; timer: NodeJS.Timeout };
 const protocol = "rex.data.terminal.v1";
@@ -62,8 +62,9 @@ export class RexTerminal {
   private socket(path: string, subprotocol: string) {
     const ws = new WebSocket(`ws://localhost/api/${path}`, { protocols: [subprotocol], dispatcher: this.client });
     ws.binaryType = "arraybuffer";
-    ws.onerror = () => this.close("Lost connection to Rex.");
-    ws.onclose = e => this.close(e.code === 4000 && /block closed/i.test(e.reason) ? "Block closed." : "Disconnected from Rex.");
+    const current = () => path === "control" || this.data === ws;
+    ws.onerror = () => { if (current()) this.close("Lost connection to Rex."); };
+    ws.onclose = e => { if (current()) this.close(e.code === 4000 && /block closed/i.test(e.reason) ? "Block closed." : "Disconnected from Rex."); };
     return ws;
   }
   private rpc(method: string, payload: object): Promise<any> {
@@ -78,12 +79,22 @@ export class RexTerminal {
   }
   private async attach() {
     await this.rpc("session.attach", { session_id: this.target.session_id });
+    await this.connectData();
+  }
+  async refresh() {
+    if (!this.ready) throw Error("Terminal is connecting.");
+    await this.connectData();
+  }
+  private async connectData() {
     const { ticket } = await this.rpc("data.connect", { ...this.target, data_ref_id: "terminal", subprotocol: protocol });
     if (this.ended) return;
+    const previous = this.data;
     const ws = this.data = this.socket("data", protocol);
+    previous?.close();
+    this.decoder = undefined;
     ws.onopen = () => ws.send(Buffer.concat([Buffer.of(1), Buffer.from(ticket, "base64url")]));
     ws.onmessage = event => {
-      if (this.ended) return;
+      if (this.ended || this.data !== ws) return;
       try {
         const bytes = Buffer.from(event.data as ArrayBuffer);
         if (!this.decoder) {
@@ -96,7 +107,15 @@ export class RexTerminal {
   private enqueue(packet: TerminalPacket) {
     this.receivedPackets++;
     if (packet.kind === "grid") { this.latestGrid = packet; this.gridRevision++; }
-    if (packet.kind === "snapshot") { clearTimeout(this.deadline); this.ready = true; }
+    if (packet.kind === "snapshot") {
+      if (this.ready) {
+        this.gridRevision++;
+        this.latestGrid = undefined;
+        this.permittedRevision = undefined;
+      }
+      clearTimeout(this.deadline);
+      this.ready = true;
+    }
     if (this.reader) {
       this.reader.resolve(packet);
       this.reader = undefined;
@@ -127,10 +146,11 @@ export class RexTerminal {
     if (typeof text !== "string" || Buffer.byteLength(text) > 1 << 20) throw Error("Invalid or oversized terminal input.");
     await this.call("write", { data: text });
   }
-  async size(permit = true) {
+  async size(permit = true): ReturnType<NativeTerminal["size"]> {
     const revision = this.gridRevision;
     const current = await this.call("size", {});
     const latest = this.latestGrid;
+    if (!latest && this.gridRevision !== revision) return this.size(permit);
     const size = latest && this.gridRevision !== revision
       ? { columns: latest.columns, rows: latest.rows, owned: latest.owned }
       : { columns: current.columns, rows: current.rows, owned: Boolean(current.owner) };

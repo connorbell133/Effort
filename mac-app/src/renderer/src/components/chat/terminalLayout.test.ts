@@ -19,6 +19,12 @@ test("fit uses complete font cells and keeps all four edges of the acknowledged 
   assert.equal(terminalLayout(0, 400, 8, 16, grid), null);
 });
 
+test("a small Rex grid fills the Session-panel viewport on its limiting axis", () => {
+  const fit = terminalLayout(1220, 960, 8, 16, { columns: 80, rows: 24 })!;
+  assert.equal(fit.width * fit.scale, 1220);
+  assert(fit.height * fit.scale <= 960);
+});
+
 test("passive, owned and hidden layouts stay local; pending resize follows only the latest visible size", async t => {
   const win = Object.assign(new EventTarget(), {devicePixelRatio: 2, matchMedia: () => new EventTarget()});
   const input = {};
@@ -62,6 +68,12 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
   layout.grid(79,30,true);
   finish({columns:97,rows:31,owned:false}); await settle(); // Older ack cannot clear the new owner.
   assert.equal(viewport.dataset.grid,"79x30");
+  // A BEL (or other ordinary output) cannot certify the new grid. Its fresh snapshot can.
+  layout.redrawn();
+  assert.equal(displayable.at(-1), false);
+  layout.snapshot(79,30);
+  layout.confirm({columns:79,rows:30,owned:true,revision:4,through:1});
+  assert.equal(displayable.at(-1), true);
   width=505; observe(); await settle();
   assert.equal(requests.length,2);
   width=0; layout.grid(79,30,false); await settle(); assert.equal(requests.length,2);
@@ -77,6 +89,9 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
   // An ack and its matching stream event suppress duplicates, but a later independent resize refits.
   finish({columns:62,rows:31,owned:false}); await settle();
   layout.grid(62,31,false); await settle();
+  layout.snapshot(62,31);
+  layout.confirm({columns:62,rows:31,owned:false,revision:Number(viewport.dataset.gridCount)+1,through:1});
+  await settle();
   assert.equal(requests.length,4);
   layout.grid(120,50,false); await settle();
   assert.deepEqual(requests.at(-1),[63,31]); assert.equal(requests.length,5);
