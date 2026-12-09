@@ -9,8 +9,8 @@ import { LoadError } from "../LoadError";
 
 const AT_END_PX = 24;
 
-export function BlockScreen({ block, contentInsetEnd }: { block: Block; contentInsetEnd: number }) {
-  const { value: screen, error, retry } = useScreenState(block.id);
+export function BlockScreen({ block, contentInsetEnd, paused }: { paused?: boolean; block: Block; contentInsetEnd: number }) {
+  const { value: screen, error, retry } = useScreenState(block.id, paused);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
 

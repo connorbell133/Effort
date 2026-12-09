@@ -35,6 +35,7 @@ interface Attachment {
 }
 
 export function ChatComposer({
+  visible,
   effort,
   blockId,
   blockName,
@@ -47,6 +48,7 @@ export function ChatComposer({
   footerControl,
   onBareCommand,
 }: {
+  visible: boolean;
   /** The block's effort: with it, a mic button dictates into the box (DictateButton). */
   effort?: string;
   blockId: string;
@@ -115,7 +117,7 @@ export function ChatComposer({
   const [dismissedOn, setDismissedOn] = useState<string | null>(null); // the prompt Esc closed the menu on
   const [highlight, setHighlight] = useState<{ query: string; name: string } | null>(null);
   const query = slashQuery(prompt, caret);
-  const menuOpen = query !== null && dismissedOn !== prompt && !!commands?.length;
+  const menuOpen = visible && query !== null && dismissedOn !== prompt && !!commands?.length;
   const items = menuOpen ? searchCommands(commands, query, prompt.startsWith("$") ? "$" : "/") : [];
   const active = items.find((c) => highlight?.query === query && c.name === highlight.name) ?? items[0] ?? null;
 
@@ -334,8 +336,8 @@ export function ChatComposer({
                   data-chat-composer-controls="footer"
                   className="min-w-0 flex-1"
                 />
-                {footerControl}
-                {effort ? (
+                {visible && footerControl}
+                {visible && effort ? (
                   <DictateButton effort={effort} blockId={blockId} target={() => textareaRef.current} disabled={disabled !== null} />
                 ) : null}
                 <SharedTooltipTrigger render={<span className="inline-flex" />} label={submitLabel}>

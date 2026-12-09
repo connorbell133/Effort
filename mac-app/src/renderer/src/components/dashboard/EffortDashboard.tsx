@@ -1,3 +1,4 @@
+import { openInRex } from "~/lib/openInRex";
 // The effort's own page: the Board (rex_effort/tui.py) laid out as a t3code workspace page (UsagePage's header,
 // breadcrumb and metrics row; settings sections and rows for the groups). Everything comes from `board --json`;
 // a block row opens that block's chat.
@@ -135,7 +136,7 @@ function OpenInRexButton({ id, name }: { id: string; name: string }) {
           aria-label={`Open ${name} in Rex`}
           onClick={(e) => {
             e.stopPropagation();
-            void api.openInRex(id);
+            void openInRex(id);
           }}
         />
       }

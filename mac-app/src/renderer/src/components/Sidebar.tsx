@@ -1,3 +1,4 @@
+import { openInRex } from "~/lib/openInRex";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { doneReport, unreadCompletion } from "~/lib/blockSeen.logic";
 import { attentionStatus, effortAttentionSummary } from "~/lib/notifications.logic";
@@ -242,7 +243,7 @@ function EffortFolderRows({
     const verb = closeVerb(block);
     const isUnread = unreadCompletion(block, doneReport(home.inbox, block.id), visitedAt(block.id));
     return [
-      { label: "Open in Rex", icon: <SquareArrowOutUpRightIcon />, onClick: () => void api.openInRex(block.id) },
+      { label: "Open in Rex", icon: <SquareArrowOutUpRightIcon />, onClick: () => void openInRex(block.id) },
       isUnread
         ? { label: "Mark read", icon: <CheckCheckIcon />, onClick: () => markVisited(block.id) }
         : { label: "Mark unread", icon: <MailIcon />, onClick: () => markUnread(block.id) },
@@ -438,7 +439,7 @@ export default function Sidebar() {
         label: "Open in Rex",
         icon: <SquareArrowOutUpRightIcon />,
         disabled: !e.live || !e.orchestrator,
-        onClick: () => e.orchestrator && void api.openInRex(e.orchestrator),
+        onClick: () => e.orchestrator && void openInRex(e.orchestrator),
       },
       ...(e.effort
         ? [{ label: "Sweep finished work…", icon: <BrushCleaningIcon />, disabled: !live || !api.sweep, onClick: () => setUpkeep({ effort: e.name, kind: "sweep" }) }]

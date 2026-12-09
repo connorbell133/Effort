@@ -14,6 +14,9 @@ importers:
       '@daypicker/react':
         specifier: ^10.0.2
         version: 10.0.2(@types/react@19.3.3)(react@19.3.1)
+      '@gespenst/core':
+        specifier: 0.2.0
+        version: 0.2.0
       '@pierre/diffs':
         specifier: 1.7.3
         version: 1.7.3(@shikijs/themes@4.6.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -50,6 +53,9 @@ importers:
       transcribe-cpp:
         specifier: 0.6.0
         version: 0.6.0
+      undici:
+        specifier: 7.30.5
+        version: 7.30.5
     devDependencies:
       '@tailwindcss/vite':
         specifier: ^4.3.5
@@ -241,6 +247,10 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@gespenst/core@0.2.0':
+    resolution: {integrity: sha512-jya8ug60fdzv3n7vzrFT0zVIa7ftsqLtHlJri5F41+kqxHDTQJWo3QOjS9VMtVcFQ2xAdSyGfj4AaYmz3PyuGg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1959,6 +1969,8 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
+  '@gespenst/core@0.2.0': {}
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -3422,8 +3434,7 @@ snapshots:
 
   undici-types@8.9.0: {}
 
-  undici@7.30.5:
-    optional: true
+  undici@7.30.5: {}
 
   unified@11.0.5:
     dependencies:

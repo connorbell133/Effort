@@ -52,7 +52,7 @@ export const fixtureBridge: Bridge = {
     if (text === undefined) throw new Error(`${path}: no such file`);
     return { path: p, kind: "text", text, truncated: false, mtime: new Date().toISOString() };
   },
-  openInRex: async () => {},
+  openInRex: async () => { throw Error("Sample blocks cannot open in Rex."); },
   commands: async () => fixtures.commands,
   capture: async (blockId) => fixtures.screen(blockId),
   models: async () => structuredClone(fixtures.models),

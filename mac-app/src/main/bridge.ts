@@ -1,3 +1,5 @@
+import { registerTerminalBridge } from "./terminalBridge";
+import { openInRex } from "./openInRex";
 import { openSetupTerminal, setupAction } from "./setupTerminal";
 import { loadBurst } from "../engine/burst";
 import { effortHome } from "./effortPaths";
@@ -33,7 +35,7 @@ import type {
   SwitchTarget,
 } from "../shared/effort";
 import * as rex from "./rexConnection";
-import { cli, connectedAppIds, which } from "./cli";
+import { cli, which } from "./cli";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff";
 import { blockHarness } from "./commands";
 import { harnessFor } from "./harness";
@@ -172,50 +174,6 @@ function watchTranscript(blockId: string, path: string) {
   } catch {
     watchers.set(path, null); // file not there yet: the poll says when it is
   }
-}
-
-// What the Board does on "open": focus a placed block; a detached one is shown in the single "Block" window, and
-// whatever that window showed is detached again.
-// A full block id stands in for its session anywhere rex takes one.
-async function openInRex(blockId: string) {
-  const api = (method: string, args: object) => cli("rex", "api", "call", "-s", blockId, method, JSON.stringify(args));
-  const view = JSON.parse(await cli("rex", "session", "inspect", blockId, "--json"));
-  const shownIn = (w: any): string[] => (w.layers ?? []).flatMap((l: any) => l.blocks.map((b: any) => b.block_id));
-  const home = view.windows.find((w: any) => shownIn(w).includes(blockId));
-  if (home) {
-    await api("session.focus_block", { block_id: blockId });
-    return showOnApps(view.session_id, home.window_id);
-  }
-  let win = view.windows.find((w: any) => w.label === "Block");
-  let shown: string[];
-  if (!win) {
-    const made = JSON.parse(await cli("rex", "window", "new", "Block", "-s", blockId, "--focus=false", "--json"));
-    await api("session.move_block", { block_id: blockId, anchor_block_id: made.block_ids[0] });
-    await cli("rex", "block", "close", made.block_ids[0]);
-    win = { window_id: made.window_id };
-    shown = [];
-  } else {
-    shown = shownIn(win);
-    await api("session.move_block", { block_id: blockId, anchor_block_id: shown[0] });
-  }
-  for (const old of shown) await api("session.detach_block", { block_id: old });
-  await api("session.focus_window", { window_id: win.window_id });
-  await showOnApps(view.session_id, win.window_id);
-}
-
-/**
- * Focus inside a session does not bring it up in a Rex app showing another one (the user's app is on another Mac, over
- * Tailscale): ask every connected Rex app to go to it. Best effort: a busy or asleep app must not fail the button.
- */
-async function showOnApps(sessionId: string, windowId: string) {
-  const { clients } = JSON.parse(await cli("rex", "client", "ls", "--json"));
-  await Promise.all(
-    connectedAppIds(clients).map((id) =>
-      cli("rex", "-C", id, "do", "session.select", `session_id=${sessionId}`, `window_id=${windowId}`, "--timeout", "5s").catch(
-        (e) => console.error(`open in Rex: ${id}: ${e}`),
-      ),
-    ),
-  );
 }
 
 /**
@@ -380,7 +338,7 @@ const handlers = {
     const { cwd, roots } = await blockFiles(effort, blockId);
     return readText(path, cwd, roots);
   },
-  openInRex,
+  openInRex: (block: string) => openInRex(block),
   commands: commandsOf,
   models: async (blockId: string, board?: unknown): Promise<BlockModels | null> => {
     // A Rex block id, never a flag: it goes on rex's command line.
@@ -548,6 +506,7 @@ const handlers = {
 } satisfies Required<Omit<Bridge, "onChange" | "onPatch">>;
 
 export function registerBridge() {
+  registerTerminalBridge(handlers.board);
   rex.subscribe((event) => {
     if ("setup" in event) setupLoad = null;
     if (credentialRefreshPending && rex.up()) void refreshCredentialEngine();

@@ -1,3 +1,4 @@
+import { openInRex } from "~/lib/openInRex";
 // Ported from t3code apps/web/src/components/chat/RightPanelSurfaceContent.tsx: its surfaces (browser, terminal, diff,
 // files, devices, side chats, PRs) are replaced by the effort's four: Inbox, Work, Blocks, Bursts. Rows are t3code's
 // thread details rows (ThreadDetailsSection, ThreadDetailsControl, the PR row's title + meta layout from
@@ -20,7 +21,7 @@ import {
 import { useState, type ReactNode } from "react";
 
 import type { ArchivedBlock, Block, EffortHome, InboxItem, PR } from "../../../../shared/effort";
-import { api, useArchived } from "~/lib/api";
+import { useArchived } from "~/lib/api";
 import { FilePathText } from "~/lib/fileLinks";
 import { workPrs } from "~/lib/effortWork";
 import { blockHierarchy, finished, isAgent } from "~/lib/blocks";
@@ -107,7 +108,7 @@ function BlockLink({ home, id, children, current }: { home: EffortHome; id: stri
 function OpenInRex({ id }: { id: string }) {
   return (
     <SharedTooltipTrigger
-      render={<ThreadDetailsControl part="icon" aria-label="Open in Rex" onClick={() => void api.openInRex(id)} />}
+      render={<ThreadDetailsControl part="icon" aria-label="Open in Rex" onClick={() => void openInRex(id)} />}
       label="Open in Rex"
     >
       <SquareArrowOutUpRightIcon className="size-3.5 text-muted-foreground" />
