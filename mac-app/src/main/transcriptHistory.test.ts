@@ -66,3 +66,63 @@ test("a successor pages and updates one chat through a prior block and two harne
   assert.equal(delta.start, tail.total);
   assert.deepEqual(delta.messages.map(m => m.text), ["send echo"]);
 });
+
+test("an evicted chat restores its held history and late tool results from the same transcript", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "effort-cache-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "effort");
+  mkdirSync(dir);
+  const paths = Array.from({ length: 12 }, (_, i) => join(dir, i + ".jsonl"));
+  const user = (uuid: string) => JSON.stringify({ type: "user", uuid, message: { content: uuid } }) + "\n";
+  const current = paths[0]!;
+  const call = JSON.stringify({ type: "assistant", uuid: "call", message: {
+    content: [{ type: "tool_use", id: "tool", name: "Bash", input: {} }],
+  } }) + "\n";
+  writeFileSync(current, user("earliest") + call + user("middle") + user("tail"));
+  for (const path of paths.slice(1)) writeFileSync(path, user(path));
+  const block = (i: number) => "block:cache-" + i;
+  writeFileSync(join(dir, "state.json"), JSON.stringify({
+    transcripts: Object.fromEntries(paths.map((transcript, i) => [block(i), { transcript }])),
+  }));
+
+  const tail = await chatSlice(root, block(0), { limit: 1 });
+  const earlier = await chatSlice(root, block(0), { log: tail.log, before: tail.start, limit: 2 });
+  const cursor = { log: tail.log, rev: tail.rev, continuity: tail.continuity, start: earlier.start };
+  assert.equal(cursor.start, 1);
+  const spread = async () => {
+    let recent;
+    for (const i of paths.keys()) if (i) recent = await chatSlice(root, block(i), {});
+    assert.equal((await chatSlice(root, block(paths.length - 1), {})).log, recent?.log, "recent transcripts stay warm");
+  };
+  await spread();
+
+  appendFileSync(current, JSON.stringify({ type: "user", uuid: "result", message: {
+    content: [{ type: "tool_result", tool_use_id: "tool", content: "done" }],
+  } }) + "\n" + user("appended"));
+  const restored = await chatSlice(root, block(0), cursor);
+  assert.notEqual(restored.log, tail.log, "the inactive parsed log was evicted");
+  assert.equal(restored.restored, true);
+  assert.equal(restored.start, 1);
+  assert.deepEqual(restored.messages.map(m => m.id), ["call:0", "middle", "tail", "appended"]);
+  assert.equal(restored.messages[0]?.tool?.output, "done");
+
+  await spread();
+  const page = await chatSlice(root, block(0), {
+    log: restored.log, rev: restored.rev, continuity: restored.continuity, before: restored.start, limit: 1,
+  });
+  assert.equal(page.restored, true, "an earlier-page request restores and prepends in one response");
+  assert.deepEqual(page.messages.map(m => m.id), ["earliest", "call:0", "middle", "tail", "appended"]);
+
+  appendFileSync(current, user("later"));
+  const delta = await chatSlice(root, block(0), { log: page.log, rev: page.rev, continuity: page.continuity, start: page.start });
+  assert.deepEqual(delta.messages.map(m => m.id), ["later"], "updates resume as ordinary deltas");
+
+  await spread();
+  // A rewrite can reuse the inode and grow past the old extent. The old prefix still needs to match.
+  writeFileSync(current, user("different".repeat(100)) + user("new tail"));
+  const replaced = await chatSlice(root, block(0), {
+    log: delta.log, rev: delta.rev, continuity: delta.continuity, start: 1, limit: 1,
+  });
+  assert.equal(replaced.restored, undefined);
+  assert.deepEqual(replaced.messages.map(m => m.id), ["new tail"]);
+});

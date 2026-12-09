@@ -29,6 +29,20 @@ test("an earlier page goes before what is held; a slice of another read replaces
   assert.deepEqual(tailOf(more, 2), { ...more, start: 3, messages: more.messages.slice(-2) });
 });
 
+test("restoring a window keeps existing row objects except for changed messages", () => {
+  const a = m("a"), b = m("b");
+  const held = applySlice(null, slice({ total: 5, start: 3, messages: [a, b] }));
+  const continuity = { history: "same-source", offset: 24, digest: "digest" };
+  const next = applySlice(held, slice({
+    log: "reparsed", rev: 2, total: 6, start: 2, restored: true, continuity,
+    messages: [m("earlier"), { ...a }, { ...b, text: "changed" }, m("later")],
+  }), true);
+  assert.equal(next.start, 2);
+  assert.equal(next.messages[1], a);
+  assert.equal(next.messages[2]?.text, "changed");
+  assert.equal(next.continuity, continuity);
+});
+
 test("a send shows until the transcript records it, matched in order after the line count it was sent at", () => {
   const p = (key: string, text: string, after: number, state: PendingSend["state"] = "sent"): PendingSend => ({ key, text, after, at: 0, state });
   const pending = [p("1", "go on", 2), p("2", "go on", 2), p("3", "and then  stop", 2)];

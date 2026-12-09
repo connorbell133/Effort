@@ -189,15 +189,23 @@ export interface ChatMessage {
   at: string | null;
 }
 
+/** Proof of the history files and the prefix already read from the current file. */
+export interface TranscriptContinuity {
+  history: string;
+  offset: number;
+  digest: string;
+}
+
 /**
  * What the renderer asks of a chat: nothing (its tail), what changed since `rev` of the read `log`, or the messages
- * before index `before`. A `log` the main process no longer holds (the file was replaced, the app restarted) answers the
- * tail again.
+ * before index `before`. If a parsed log was evicted, the held range can be restored when its source still matches.
  */
 export interface TranscriptQuery {
   log?: string;
   rev?: number;
   before?: number;
+  start?: number; // first row held by a client that can restore its window
+  continuity?: TranscriptContinuity;
   limit?: number; // messages for a tail or an earlier page; default TRANSCRIPT_PAGE
 }
 
@@ -216,6 +224,8 @@ export interface TranscriptSlice {
   start: number;
   messages: ChatMessage[];
   changed: Array<[number, ChatMessage]>;
+  continuity?: TranscriptContinuity;
+  restored?: true; // snapshot of the held range after rebuilding an evicted parser
 }
 
 /**

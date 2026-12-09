@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
@@ -102,21 +104,45 @@ async function switchLabels(dir: string) {
   return labels;
 }
 
+async function matchesPrefix(path: string, offset: number, digest: string) {
+  const hash = createHash("sha256");
+  if (offset) {
+    try {
+      for await (const chunk of createReadStream(path, { end: offset - 1 })) hash.update(chunk);
+    } catch {
+      return false;
+    }
+  }
+  return hash.digest("hex") === digest;
+}
+
 /** A tail, earlier page, delta, or (null) full timeline. Only the requested rows are copied across the bridge. */
 export async function chatSlice(stateDir: string, blockId: string, query: TranscriptQuery | null,
   watch?: (blockId: string, path: string) => void): Promise<TranscriptSlice> {
   const history = await recordedHistory(stateDir, blockId);
   const sessions = history?.sessions ?? [];
-  const parts = await Promise.all(sessions.map(async (s, i) => {
+  const group = JSON.stringify([stateDir, history?.current ?? blockId]);
+  const loaded = await Promise.all(sessions.map(async (s, i) => {
     const reader = harnessFor(s.kind)?.transcript;
     if (s.path && reader && i === sessions.length - 1 && s.block === history?.current) watch?.(s.block, s.path);
-    const log = s.path && reader ? await readTranscript(s.path, reader.parser) : null;
+    const log = s.path && reader ? await readTranscript(s.path, reader.parser, s.path, group) : null;
     return { session: s, log };
   }));
-  const last = parts.at(-1)?.log;
+  const parts = loaded.map(part => ({ ...part, length: part.log?.parser.out.length ?? 0 }));
+  const lastPart = parts.at(-1);
+  const last = lastPart?.log;
+  const rev = last?.rev ?? 0;
   // Earlier files are sealed. A late write to one invalidates offsets; the current file still sends ordinary deltas.
   const id = parts.map(({ log, session }, i) => [log?.id, i === parts.length - 1 ? "" : log?.rev, session.switchAt].join(":")).join("/");
-  const total = parts.reduce((n, { log, session }) => n + (log?.parser.out.length ?? 0) + Number(!!session.switchAt), 0);
+  const total = parts.reduce((n, { length, session }) => n + length + Number(!!session.switchAt), 0);
+  const continuity = last ? {
+    history: createHash("sha256").update(JSON.stringify(parts.map(({ log, session }, i) => [
+      session.path, session.kind, session.session, session.switchAt, session.switchModel, log?.fileId,
+      i === parts.length - 1 ? null : log?.digest,
+    ]))).digest("hex"),
+    offset: last.offset,
+    digest: last.digest,
+  } : undefined;
   const qualify = (m: ChatMessage, i: number): ChatMessage => {
     if (sessions.length === 1) return m;
     const images = m.tool?.images?.map(img => ({ ...img, tool: `${i}:${img.tool}` }));
@@ -126,14 +152,25 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
     if (!last) return { log: id, rev: 0, total, start: total, messages: [], changed: [] };
     const delta = sliceOf(last, { log: last.id, rev: query.rev });
     const offset = total - delta.total, i = parts.length - 1;
-    return { ...delta, log: id, total, start: offset + delta.start, messages: delta.messages.map(m => qualify(m, i)),
+    return { ...delta, log: id, total, start: offset + delta.start, continuity, messages: delta.messages.map(m => qualify(m, i)),
       changed: delta.changed.map(([j, m]) => [offset + j, qualify(m, i)]) };
   }
-  const { start, end } = query ? pageRange(total, query.log === id ? query.before : undefined, query.limit) : { start: 0, end: total };
+  const previous = query?.continuity;
+  const heldStart = query?.before ?? query?.start;
+  const restored = typeof heldStart === "number" && Boolean(query?.log && query.log !== id && previous && continuity &&
+    previous.history === continuity.history &&
+    Number.isSafeInteger(heldStart) && heldStart >= 0 && heldStart <= total &&
+    Number.isSafeInteger(previous.offset) && previous.offset >= 0 && previous.offset <= continuity.offset &&
+    typeof previous.digest === "string" && previous.digest.length === 64 &&
+    (previous.offset === continuity.offset ? previous.digest === continuity.digest :
+      lastPart?.session.path && await matchesPrefix(lastPart.session.path, previous.offset, previous.digest)));
+  const { start, end } = restored
+    ? { start: query?.before === undefined ? heldStart : pageRange(total, heldStart, query.limit).start, end: total }
+    : query ? pageRange(total, query.log === id ? query.before : undefined, query.limit) : { start: 0, end: total };
   const messages: ChatMessage[] = [];
   let offset = 0;
   let labels: Map<string, string> | undefined;
-  for (const [i, { session: s, log }] of parts.entries()) {
+  for (const [i, { session: s, log, length }] of parts.entries()) {
     if (s.switchAt) {
       if (offset >= start && offset < end) {
         labels ??= await switchLabels(history!.dir);
@@ -143,10 +180,10 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
       offset++;
     }
     const rows = log?.parser.out ?? [];
-    for (let j = Math.max(0, start - offset); j < Math.min(rows.length, end - offset); j++) messages.push(qualify(rows[j]!, i));
-    offset += rows.length;
+    for (let j = Math.max(0, start - offset); j < Math.min(length, end - offset); j++) messages.push(qualify(rows[j]!, i));
+    offset += length;
   }
-  return { log: id, rev: last?.rev ?? 0, total, start, messages, changed: [] };
+  return { log: id, rev, total, start, messages, changed: [], continuity, ...(restored && { restored: true as const }) };
 }
 
 export async function chatImage(stateDir: string, blockId: string, tool: string, index: number) {

@@ -1,10 +1,11 @@
 // A chat as the renderer holds it: a window of the transcript (its tail, plus earlier pages scrolled back to), kept up
 // to date by slices that carry only what changed, and the messages sent from here that the transcript has not recorded.
-import type { ChatMessage, TranscriptSlice } from "../../../shared/effort";
+import type { ChatMessage, TranscriptContinuity, TranscriptSlice } from "../../../shared/effort";
 
 export interface Chat {
   log: string;
   rev: number;
+  continuity?: TranscriptContinuity;
   total: number;
   start: number; // index of messages[0] in the transcript
   messages: ChatMessage[];
@@ -15,7 +16,15 @@ export interface Chat {
  * and their memoized views skip. A slice of another read (or nothing held) replaces it all.
  */
 export function applySlice(held: Chat | null, s: TranscriptSlice, earlier = false): Chat {
-  if (!held || held.log !== s.log) return { log: s.log, rev: s.rev, total: s.total, start: s.start, messages: s.messages };
+  const identity = { log: s.log, rev: s.rev, total: s.total, ...(s.continuity && { continuity: s.continuity }) };
+  if (held && s.restored) {
+    const messages = s.messages.map((message, i) => {
+      const old = held.messages[s.start + i - held.start];
+      return old && JSON.stringify(old) === JSON.stringify(message) ? old : message;
+    });
+    return { ...identity, start: s.start, messages };
+  }
+  if (!held || held.log !== s.log) return { ...identity, start: s.start, messages: s.messages };
   const end = held.start + held.messages.length;
   if (earlier) {
     // a page before what is held; its rev is not ours to take (it carries no changes)
@@ -29,7 +38,7 @@ export function applySlice(held: Chat | null, s: TranscriptSlice, earlier = fals
     messages[i - held.start] = m;
   }
   if (s.messages.length || s.start < end) messages = [...messages.slice(0, Math.max(0, s.start - held.start)), ...s.messages];
-  return { log: s.log, rev: s.rev, total: s.total, start: held.start, messages };
+  return { ...identity, start: held.start, messages };
 }
 
 /** What stays of a chat that was left: its tail, so coming back shows it at once and mounts no more than a first open. */

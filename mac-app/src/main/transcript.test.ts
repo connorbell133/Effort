@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -174,6 +174,33 @@ test("the reader reads only what was appended, sends only new and changed messag
   const again = sliceOf(log, { log: tail.log, rev: delta.rev });
   assert.notEqual(again.log, tail.log);
   assert.deepEqual([again.start, again.messages.map((m) => m.text)], [0, ["fresh"]]);
+});
+
+test("parser retention is limited by source bytes even below the entry limit", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "transcript-budget-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = Array.from({ length: 4 }, (_, i) => join(root, i + ".jsonl"));
+  const bytes = Buffer.alloc(9 * 1024 * 1024, 32);
+  bytes[bytes.length - 1] = 10;
+  const parse = () => ({ out: [], feed: () => [] });
+  for (const path of paths) writeFileSync(path, bytes);
+  const first = await readTranscript(paths[0]!, parse);
+  for (const path of paths.slice(1)) await readTranscript(path, parse);
+  assert.notEqual((await readTranscript(paths[0]!, parse)).id, first.id);
+});
+
+test("the most recent multi-file chat has extra room with a hard entry limit", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "transcript-group-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = Array.from({ length: 33 }, (_, i) => join(root, i + ".jsonl"));
+  const parse = () => ({ out: [], feed: () => [] });
+  const read = (path: string) => readTranscript(path, parse, path, root);
+  const first = await read(paths[0]!);
+  const second = await read(paths[1]!);
+  for (const path of paths.slice(2, 10)) await read(path);
+  assert.equal((await read(paths[0]!)).id, first.id, "keep more than eight files for one chat");
+  for (const path of paths.slice(10)) await read(path);
+  assert.notEqual((await read(paths[1]!)).id, second.id, "the group cannot keep more than 32 entries");
 });
 
 test("a block's transcript, from the effort state its SessionStart hook wrote, live or archived", async () => {

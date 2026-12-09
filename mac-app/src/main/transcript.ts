@@ -1,3 +1,4 @@
+import { createHash, type Hash } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { type ChatMessage, TRANSCRIPT_PAGE, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 
@@ -34,7 +35,10 @@ export function jsonlParser(
 
 interface Log {
   id: string;
-  ino: number;
+  fileId: string;
+  group: string;
+  hash: Hash;
+  digest: string;
   offset: number; // bytes read: up to the end of the last whole line
   parser: TranscriptParser;
   rev: number; // one per read that found something
@@ -43,28 +47,55 @@ interface Log {
 }
 
 let reads = 0;
-const logs = new Map<string, Log>();
-const reading = new Map<string, Promise<unknown>>(); // the last read of each file: they run one at a time
+const chatLogs = new Map<string, Log>();
+const sessionLogs = new Map<string, Log>();
+const reading = new Map<string, Promise<Log>>();
+const CACHE_ENTRIES = 8;
+const CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_RECENT_ENTRIES = 32;
+const MAX_RECENT_BYTES = 128 * 1024 * 1024;
+
+function trim(logs: Map<string, Log>, group: string) {
+  // Source bytes proxy for retained parser data. Give the most recent chat extra room across harness switches.
+  let bytes = 0;
+  for (const log of logs.values()) bytes += log.offset;
+  for (const [key, log] of logs) {
+    if (logs.size <= CACHE_ENTRIES && bytes <= CACHE_BYTES) break;
+    if (reading.has(key)) continue;
+    if (log.group === group && logs.size <= MAX_RECENT_ENTRIES && bytes <= MAX_RECENT_BYTES) continue;
+    logs.delete(key);
+    bytes -= log.offset;
+  }
+}
 
 /**
- * Reads what was appended to `path` since the last read and parses only that. A file replaced under its path (another
- * inode) or cut shorter starts a new read from the top, under a new id. A missing file reads as empty.
- * key: another parser of the same file keeps its own Log under its own key (the Session tab's, session.ts).
- * Implementation note: one Log per transcript ever read, until quit, as the watchers are (bridge.ts).
+ * Reads only complete appended lines. A replaced or shortened file starts from the top with a new id.
+ * The Session tab has its own parser key and budget, so its refresh cannot evict the open chat.
  */
-export function readTranscript(path: string, parser: () => TranscriptParser, key = path): Promise<Log> {
-  const next = (reading.get(key) ?? Promise.resolve()).catch(() => {}).then(() => advance(path, parser, key));
+export function readTranscript(path: string, parser: () => TranscriptParser, key = path, group = key): Promise<Log> {
+  const logs = key === path ? chatLogs : sessionLogs;
+  const next = (reading.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const log = await advance(path, parser, logs.get(key), group);
+    logs.delete(key);
+    logs.set(key, log);
+    return log;
+  }).finally(() => {
+    if (reading.get(key) === next) reading.delete(key);
+    trim(logs, group);
+  });
   reading.set(key, next);
   return next;
 }
 
-async function advance(path: string, parser: () => TranscriptParser, key: string): Promise<Log> {
+async function advance(path: string, parser: () => TranscriptParser, log: Log | undefined, group: string): Promise<Log> {
   const st = await stat(path).catch(() => null);
-  let log = logs.get(key);
-  if (!log || (st ? log.ino !== st.ino || st.size < log.offset : log.offset > 0)) {
-    log = { id: `${++reads}`, ino: st?.ino ?? 0, offset: 0, parser: parser(), rev: 0, born: [], revs: [] };
-    logs.set(key, log);
+  const fileId = st ? [st.dev, st.ino].join(":") : "";
+  if (!log || fileId !== log.fileId || (st && st.size < log.offset)) {
+    const hash = createHash("sha256");
+    log = { id: `${++reads}`, fileId, group, hash, digest: hash.copy().digest("hex"), offset: 0,
+      parser: parser(), rev: 0, born: [], revs: [] };
   }
+  log.group = group;
   if (!st || st.size <= log.offset) return log;
   const f = await open(path, "r");
   try {
@@ -74,7 +105,10 @@ async function advance(path: string, parser: () => TranscriptParser, key: string
     if (!end) return log;
     log.offset += end;
     const rev = ++log.rev;
-    const changed = log.parser.feed(buf.subarray(0, end).toString("utf8"));
+    const complete = buf.subarray(0, end);
+    log.hash.update(complete);
+    log.digest = log.hash.copy().digest("hex");
+    const changed = log.parser.feed(complete.toString("utf8"));
     for (let i = log.born.length; i < log.parser.out.length; i++) log.born.push(rev), log.revs.push(rev);
     for (const i of changed) log.revs[i] = rev;
   } finally {
