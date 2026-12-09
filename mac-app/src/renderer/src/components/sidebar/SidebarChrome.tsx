@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { memo } from "react";
 import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 
+import { SetupChecklist } from "./SetupChecklist";
 import effortWordmark from "../../assets/effort-wordmark.svg";
 import { useGT } from "../../lib/i18n";
 import { cn } from "../../lib/utils";
@@ -178,6 +179,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
+      <SetupChecklist />
       <SidebarUtilityMenu />
     </SidebarFooter>
   );

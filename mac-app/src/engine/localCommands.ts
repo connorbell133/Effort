@@ -1,3 +1,4 @@
+import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -23,6 +24,15 @@ export function config(cfg: Bag, a: Bag) {
   if (!a.op) return JSON.stringify(cfg, null, 2);
   if (!a.key || (a.value === undefined && a.op !== "unset"))
     throw Error("usage: rex-effort config set KEY VALUE | patch KEY OBJECT | unset KEY");
+  if (!a.glob && projectOwnedKey(a.key) && projectIdentity(cfg)) {
+    if (a.op === "patch") {
+      let fields;
+      try { fields = JSON.parse(a.value); } catch { throw Error("patch: expected an object"); }
+      if (!object(fields)) throw Error("patch: expected an object");
+      projectConfigUpdate(cfg, Object.fromEntries(Object.entries(fields).map(([k,v]) => [a.key + "." + k, JSON.stringify(v)])));
+    } else projectConfigUpdate(cfg, { [a.key]: a.op === "unset" ? null : a.value });
+    return "project: " + a.key + " updated";
+  }
   const path = a.glob ? join(effortHome, "burst.json") : cfg._path;
   if (!path) throw Error("run rex-effort init first");
   const key: string = a.glob ? a.key.replace(/^burst\./, "") : a.key;

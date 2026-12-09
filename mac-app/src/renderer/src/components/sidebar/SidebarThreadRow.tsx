@@ -3,21 +3,25 @@
 // stacks, terminals, issues and jump hints are dropped). The row surface, title and status slot are upstream's;
 // the status comes from the Rex block state, and bursts nest one indent per level under their parent (capped,
 // with a rail), showing their profile and PR; other blocks show their ports.
-import { HarnessIcon } from "../HarnessIcon";
 import {
+  BotIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   MessageCircleQuestionIcon,
+  ZapIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 
-import type { Block } from "../../../../shared/effort";
+import type { Block, InboxItem } from "../../../../shared/effort";
 import { isBurst } from "~/lib/blocks";
 import { sentAt, useSeenVersion, visitedAt } from "~/lib/blockSeen";
-import { sentPending, unread } from "~/lib/blockSeen.logic";
+import { sentPending, unreadCompletion } from "~/lib/blockSeen.logic";
 import { useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
+import { prStatus } from "../PrStatusIcon.logic";
+import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { RowContextMenu, RowMenuButton, type RowAction } from "./SidebarRowMenu";
 
 const TOP_STATUS_ICONS = {
@@ -38,7 +42,7 @@ type TopStatus = { label: string; icon: keyof typeof TOP_STATUS_ICONS; className
  * Rex block state → t3code's run status pill. Idle and unknown states show nothing. `needsYou` (an inbox item, see
  * `needsYou` in Sidebar.logic) wins over the state.
  */
-export function useBlockTopStatus(block: Block, needsYou = false): TopStatus | null {
+export function useBlockTopStatus(block: Block, needsYou = false, report?: InboxItem): TopStatus | null {
   const gt = useGT();
   useSeenVersion();
   // You just sent it something: working, before Rex says so.
@@ -53,15 +57,12 @@ export function useBlockTopStatus(block: Block, needsYou = false): TopStatus | n
     case "blocked":
     case "asking":
       return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
-    case "done":
-      // t3code's unread: Done until you open the chat after it finished.
-      return unread(block.since, visitedAt(block.id))
-        ? { label: gt({ context: "thread status" })`Done`, icon: "done", className: "text-success-foreground" }
-        : null;
     case "exited":
       return { label: gt`Exited`, icon: "failed", className: "text-error-foreground" };
     default:
-      return null;
+      return unreadCompletion(block, report, visitedAt(block.id))
+        ? { label: gt({ context: "thread status" })`Unread`, icon: "done", className: "text-success-foreground" }
+        : null;
   }
 }
 
@@ -76,6 +77,7 @@ type SidebarThreadRowProps = {
   receded?: boolean;
   /** Has an inbox item, even when its state says otherwise. */
   needsYou?: boolean;
+  report?: InboxItem;
   isActive: boolean;
   /** In the sidebar's multi-selection. */
   selected?: boolean;
@@ -89,7 +91,7 @@ type SidebarThreadRowProps = {
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const { block } = props;
-  const topStatus = useBlockTopStatus(block, props.needsYou);
+  const topStatus = useBlockTopStatus(block, props.needsYou, props.report);
   const shouldRecede = ((block.state === "idle" && !props.needsYou) || !!props.receded) && !props.isActive;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -114,7 +116,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </span>
   );
   const burst = isBurst(block);
+  const harness = burst && block.harness ? harnessName(block.harness) : null;
+  const Icon = burst ? ZapIcon : block.role === "agent" || block.role === "orchestrator" ? BotIcon : TerminalIcon;
   const pr = burst ? block.prs[0] : undefined;
+  const status = pr ? prStatus(pr) : null;
+  const prLabel = pr && status ? `PR #${pr.n}, ${status.label}` : null;
   const indent = Math.min(props.depth, MAX_INDENT);
   const actions = props.actions ?? [];
 
@@ -131,8 +137,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-sidebar-parent={props.navigationParent}
         aria-current={props.isActive ? "page" : undefined}
         aria-selected={props.selected || undefined}
-        aria-label={`${block.name}${topStatus ? `, ${topStatus.label}` : ""}`}
-        title={block.now || block.task || undefined}
+        aria-label={`${block.name}${harness ? `, ${harness}` : ""}${topStatus ? `, ${topStatus.label}` : ""}${prLabel ? `, ${prLabel}` : ""}`}
+        title={[block.name, harness, block.now || block.task, prLabel].filter(Boolean).join(" · ")}
         data-testid="sidebar-row-folder"
         className={cn(rowSurfaceClassName, "flex h-9 items-center gap-2.5 px-2.5 ps-(--row-start) [-webkit-touch-callout:none]")}
         // Lines titles up with the folder name, past its chevron and icon; each nesting level indents once more.
@@ -149,8 +155,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // The rail of the block that started this one, under its title.
           <span aria-hidden className="absolute inset-y-0 start-[calc(var(--row-start)-0.5rem)] w-px bg-sidebar-border" />
         ) : null}
-        {/* 1 px down: centred on the name's letters, not its line box (whose middle sits above them) */}
-        {block.harness ? <HarnessIcon harness={block.harness} className="size-3.5 translate-y-px" /> : null}
+        <Icon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />
         {title}
         <span
           className={cn(
@@ -159,9 +164,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             actions.length > 0 && "pointer-fine:group-hover/block-row:invisible pointer-fine:group-has-data-popup-open/block-row:invisible",
           )}
         >
-          {burst ? <span className="max-w-16 truncate">{block.profile}</span> : null}
-          {pr ? <span className="font-mono">#{pr.n}</span> : null}
+          {burst && !harness ? <span className="max-w-16 truncate">{block.profile}</span> : null}
+          {pr ? <span className={cn("font-mono", status?.color)}>#{pr.n}</span> : null}
           {!burst && block.ports.length > 0 ? <span className="font-mono">:{block.ports.join(" :")}</span> : null}
+          {harness && block.harness ? (
+            <span title={harness} className="inline-flex shrink-0 text-sidebar-muted-foreground/65 [&>svg]:fill-current">
+              <HarnessIcon harness={block.harness} className="size-3" />
+            </span>
+          ) : null}
           {topStatus ? (
             <span title={topStatus.label} className={cn("inline-flex", topStatus.className)}>
               <TopStatusIcon

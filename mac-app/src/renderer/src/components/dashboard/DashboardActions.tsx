@@ -1,6 +1,6 @@
 // The dashboard's session actions: the header buttons (burst, doctor, sweep, retire) and the burst form. Each runs
 // through the bridge's EffortActions; a method the bridge does not have yet leaves its button disabled.
-import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon } from "lucide-react";
+import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
@@ -375,12 +375,13 @@ export function HeaderActions({ home, profiles }: { home: EffortHome; profiles: 
     { kind: "doctor", label: "Doctor", icon: <StethoscopeIcon /> },
     { kind: "sweep", label: "Sweep", icon: <BrushCleaningIcon /> },
     { kind: "retire", label: "Retire", icon: <PowerIcon /> },
+    { kind: "close", label: "Archive effort", icon: <ArchiveIcon /> },
   ] as const;
   return (
     <div className="ms-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       {/* Phones: Burst stays a button, the rest collapse into a menu (t3code's row actions menu). */}
       <div className="flex items-center gap-1 max-sm:hidden">
-        {upkeeps.map((u) => (
+        {upkeeps.filter(u => u.kind !== "close").map((u) => (
           <ActionButton key={u.kind} available={has(u.kind)} label={u.label} icon={u.icon} onClick={() => setUpkeep(u.kind)} />
         ))}
       </div>
@@ -393,13 +394,13 @@ export function HeaderActions({ home, profiles }: { home: EffortHome; profiles: 
       />
       <Menu>
         <MenuTrigger
-          render={<Button size="icon-xs" variant="ghost-muted" className="sm:hidden" aria-label="More actions" />}
+          render={<Button size="icon-xs" variant="ghost-muted" aria-label="More actions" />}
         >
           <EllipsisIcon />
         </MenuTrigger>
         <MenuPopup align="end">
           {upkeeps.map((u) => (
-            <MenuItem key={u.kind} disabled={!has(u.kind)} onClick={() => setUpkeep(u.kind)}>
+            <MenuItem key={u.kind} disabled={!has(u.kind === "close" ? "closeEffort" : u.kind)} onClick={() => setUpkeep(u.kind)}>
               {u.icon}
               {u.label}
             </MenuItem>

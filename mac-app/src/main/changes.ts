@@ -7,12 +7,12 @@ export function effortOf(label: string, portfolio: EffortSummary[] | undefined):
 
 /**
  * The changes of one debounce window, as few as tell every screen what to reload: {} (refetch everything) swallows the
- * rest; one effort's single block stays {effort, block}; an effort with several blocks becomes {effort} plus {block} for
+ * rest while retaining explicit setup invalidation (which must bypass freshness checks); one effort's single block stays {effort, block}; an effort with several blocks becomes {effort} plus {block} for
  * each, so its board reloads once and each block's own views once. A {block} alone (a transcript write) names no effort,
  * so no board reloads for it.
  */
 export function coalesce(changes: Change[]): Change[] {
-  if (changes.some(everything)) return [{}];
+  if (changes.some(everything)) return [changes.some(c => c.setup) ? { setup: true } : {}];
   const efforts = new Map<string, Set<string | undefined>>();
   const blocks = new Set<string>();
   for (const c of changes) {

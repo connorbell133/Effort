@@ -1,3 +1,4 @@
+import { projectConfig, projectIdentity } from "./projectConfig.ts";
 import {
   existsSync,
   linkSync,
@@ -56,7 +57,14 @@ export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag 
       rmSync(temp, { recursive: true, force: true });
     }
   }
-  return { ...merge(merge(starter, read(path)), cfg.burst || {}), _home: home };
+  const identity = projectIdentity(cfg), project = identity ? projectConfig(cfg, identity, true) : null;
+  if (project?.conflicts.length) throw Error("Project configuration conflict: " + project.conflicts.map(c => c.key + " (" + c.efforts.join(", ") + ")").join("; ") + ". Set an explicit project override with project-config --update.");
+  const mine = structuredClone(cfg.burst || {});
+  if (project) { delete mine.profiles; delete mine.default; }
+  const conf = merge(merge(merge(starter, read(path)), mine), project?.burst ?? {});
+  // Project profiles cannot inherit a different orchestrator harness from each member effort.
+  if (project) for (const profile of Object.values<Bag>(conf.profiles)) profile.agent ??= "claude";
+  return { ...conf, _home: home, _project: project?.burst ?? {}, _projectKey: project?.key };
 }
 
 export function resolveProfile(
@@ -332,7 +340,8 @@ export function settings(cfg: Bag): Bag[] {
     raw = cfg._path ? read(cfg._path) : {},
     glob = flat(read(join(effortHome, "burst.json"))),
     mine = flat(cfg.burst || {}),
-    bad = problems(c);
+    bad = problems(c),
+    project = flat(c._project);
   const rows = Object.keys(defaults)
     .filter((k) => k !== "burst")
     .map((k) => {
@@ -365,7 +374,7 @@ export function settings(cfg: Bag): Bag[] {
     return {
       key: "burst." + k,
       value: v,
-      source: own(mine, k) ? "effort" : own(glob, k) ? "global" : "built-in",
+      source: own(project, k) ? "project" : own(mine, k) && !(c._projectKey && (k === "default" || k.startsWith("profiles."))) ? "effort" : own(glob, k) ? "global" : "built-in",
       problem,
       area: area(k),
     };
@@ -388,9 +397,10 @@ export function profiles(cfg: Bag): Bag[] {
   return Object.entries<Bag>(c.profiles).map(([n, raw]) => {
     const p: Bag = { until: "report", place: "worktree", ...raw, skills: raw.skills || [] };
     const source: Bag = {};
-    for (const k of Object.keys({ ...glob.profiles?.[n], ...mine.profiles?.[n] }))
-      source[k] = own(mine.profiles?.[n] || {}, k) ? "effort" : "global";
-    if (own(mine, "default") || own(glob, "default")) source.default = own(mine, "default") ? "effort" : "global";
+    for (const k of Object.keys({ ...glob.profiles?.[n], ...mine.profiles?.[n], ...c._project.profiles?.[n] }))
+      source[k] = own(c._project.profiles?.[n] || {}, k) ? "project" : !c._projectKey && own(mine.profiles?.[n] || {}, k) ? "effort" : "global";
+    if (own(c._project, "default")) source.default = "project";
+    else if (own(mine, "default") || own(glob, "default")) source.default = !c._projectKey && own(mine, "default") ? "effort" : "global";
     let cmd: string;
     try {
       cmd = shellJoin(command(c, p, undefined, fallback));

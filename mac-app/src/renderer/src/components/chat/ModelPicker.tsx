@@ -61,7 +61,7 @@ export function ModelPicker({
   );
   const current = shown(models.current, pending);
   const text = triggerText(models.models, current);
-  const label = [text.model, text.effort, current.fast ? gt`Fast` : null].filter(Boolean).join(" · ");
+  const label = [harnessName(models.harness), text.model, text.effort, current.fast ? gt`Fast` : null].filter(Boolean).join(" · ");
 
   const pick = (p: Pick) => {
     let line: string;
@@ -151,12 +151,12 @@ export function ModelPicker({
     return (
       <>
         {confirmation}
-        <button type="button" className={CONTROL} aria-label={gt`Model: ${{ label }}`} onClick={() => onOpenChange(true)} data-model-picker-trigger>
+        <button type="button" className={CONTROL} aria-label={gt`Model: ${{ label }}`} title={label} onClick={() => onOpenChange(true)} data-model-picker-trigger>
           {trigger}
         </button>
         <Sheet open={open} onOpenChange={onOpenChange}>
           <SheetPopup side="bottom" showCloseButton={false} className="rounded-t-2xl" data-model-picker>
-            <SheetTitle className="sr-only">{gt`Model and effort`}</SheetTitle>
+            <SheetTitle className="sr-only">{gt`Model and effort`}: {label}</SheetTitle>
             {body}
           </SheetPopup>
         </Sheet>
@@ -168,7 +168,7 @@ export function ModelPicker({
       {confirmation}
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger
-          render={<button type="button" className={cn(CONTROL, "max-w-56")} aria-label={gt`Model: ${{ label }}`} data-model-picker-trigger />}
+          render={<button type="button" className={cn(CONTROL, "max-w-56")} aria-label={gt`Model: ${{ label }}`} title={label} data-model-picker-trigger />}
         >
           {trigger}
         </PopoverTrigger>

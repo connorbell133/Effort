@@ -101,3 +101,9 @@ export function newEffortArgs(req: unknown, targets: readonly SwitchTarget[]): s
   } else if (model !== undefined || effort !== undefined) throw new Error("model and effort need an agent");
   return ["new", "--json", "--repo", dir, ...flags, "--", name];
 }
+
+/** Remote project configuration is unsupported; reject before looking up a same-named local effort. */
+export function projectConfigArgs(effort: string, host: unknown = "local", changes?: Record<string, string | null>): string[] {
+  if (host !== "local") throw Error("Project configuration on remote hosts is not supported yet");
+  return effortArgs(effort,"project-config","--json",...(changes === undefined ? [] : [`--update=${JSON.stringify(changes)}`]));
+}

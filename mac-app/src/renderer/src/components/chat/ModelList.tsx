@@ -1,4 +1,4 @@
-// The searchable model list of the composer's picker and the new-effort dialog: each row with its harness's mark and a
+// The searchable model list of the composer's picker and the New effort pane: each row with its harness's mark and a
 // star; favourites first, everything else folded under "All models".
 import { CheckIcon, ChevronRightIcon, StarIcon } from "lucide-react";
 import { Fragment, useEffect, useState, type RefObject } from "react";

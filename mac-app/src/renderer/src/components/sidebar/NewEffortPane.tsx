@@ -1,5 +1,3 @@
-// The sidebar's "+": `rex-effort new` from the app. A new Rex session with an Orchestrator window (in the folder, on the
-// harness and model picked here) and its effort config; then the new effort's dashboard opens.
 import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -11,16 +9,9 @@ import { effortLabel } from "../chat/ModelPicker.logic";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { Autocomplete, AutocompleteInput, AutocompleteItem, AutocompleteList, AutocompletePopup } from "../ui/autocomplete";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { isElectron } from "../../env";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { SidebarInset } from "../ui/sidebar";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -29,17 +20,17 @@ import { newEffortProblem, recentCheckouts } from "./newEffort.logic";
 
 const DEFAULT = "__default__"; // the effort Select's value for "the harness's own"
 
-export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function NewEffortPane() {
   const navigate = useNavigate();
   const efforts = useEfforts() ?? [];
   const live = efforts.filter((e) => e.live && e.effort);
   const liveKey = live.map((e) => e.name).join("\n");
   // Suggestions from the boards the sidebar has loaded already (the main process answers them from its cache).
-  const homes = useLive<EffortHome[]>(open && liveKey ? `homes#${liveKey}` : null, async () =>
+  const homes = useLive<EffortHome[]>(liveKey ? `homes#${liveKey}` : null, async () =>
     (await Promise.all(live.map((e) => api.board(e.name).catch(() => null)))).filter((h): h is EffortHome => Boolean(h)),
   {});
   // The ready harnesses with their models, from the global settings (no effort's own yet).
-  const targets = useLive<SwitchTarget[]>(open && api.newTargets ? "newTargets" : null, () => api.newTargets!(), {}) ?? [];
+  const targets = useLive<SwitchTarget[]>(api.newTargets ? "newTargets" : null, () => api.newTargets!(), {}) ?? [];
   const checkouts = recentCheckouts(homes ?? []);
 
   const [name, setName] = useState("");
@@ -54,21 +45,8 @@ export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const dirProblem = dir && !dir.startsWith("/") ? "An absolute path, starting with /." : null;
   const ready = Boolean(name && dir && !problem && !dirProblem && api.newEffort);
 
-  const done = () => {
-    setName("");
-    setDir("");
-    setChoice(null);
-    setLevel(DEFAULT);
-    onOpenChange(false);
-  };
-  // Esc, the ×, Cancel: not while `new` runs (its session is being made).
-  const close = (o: boolean) => {
-    if (busy) return;
-    if (o) onOpenChange(true);
-    else done();
-  };
   const submit = async () => {
-    if (!ready) return;
+    if (!ready || busy) return;
     setBusy(true);
     try {
       const made = await api.newEffort!({
@@ -80,7 +58,6 @@ export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenC
       toastManager.add({ type: "success", title: `${made.session} started`, description: "Its Orchestrator window is open in Rex." });
       void refreshEfforts();
       setBusy(false);
-      done(); // not close(): its `busy` is still this render's true
       void navigate({ to: "/$host/$effort", params: { host: "local", effort: made.name } });
     } catch (e) {
       toastManager.add({ type: "error", title: "Could not start the effort", description: String(e) });
@@ -89,29 +66,31 @@ export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenC
   };
 
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogPopup>
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+        <h1 className="text-sm font-medium">New effort</h1>
+      </WorkspacePageHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
-          className="contents"
+          className="mx-auto w-full max-w-md space-y-5"
+          aria-label="New effort"
+          aria-busy={busy}
         >
-          <DialogHeader>
-            <DialogTitle>New effort</DialogTitle>
-            <DialogDescription>
-              A new Rex session with an Orchestrator and a Board. Runs <code>rex-effort new</code>.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Start a Rex session with an orchestrator in your project.
+          </p>
+          <fieldset disabled={busy} className="min-w-0 space-y-4">
             <div className="grid gap-1.5">
               <Label htmlFor="new-effort-name">Name</Label>
               <Input
                 id="new-effort-name"
                 size="sm"
                 value={name}
-                autoFocus
+                autoFocus={!window.matchMedia("(max-width: 767px)").matches}
                 maxLength={64}
                 spellCheck={false}
                 aria-invalid={problem ? true : undefined}
@@ -145,7 +124,7 @@ export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenC
                 ) : null}
               </Autocomplete>
               <p className={dirProblem ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
-                {dirProblem ?? "Where the orchestrator starts. Suggestions: where your efforts work."}
+                {dirProblem ?? "Where the orchestrator starts."}
               </p>
             </div>
             <div className="grid gap-1.5">
@@ -160,7 +139,7 @@ export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenC
                       setChoice({ agent: row.agent!, model: row.id });
                       if (!t?.efforts.includes(level)) setLevel(DEFAULT);
                     }}
-                    className="h-60"
+                    className="h-48"
                   />
                 </div>
               ) : null}
@@ -191,16 +170,15 @@ export function NewEffortDialog({ open, onOpenChange }: { open: boolean; onOpenC
                 </Select>
               </div>
             ) : null}
-          </DialogPanel>
-          <DialogFooter>
-            <DialogClose render={<Button variant="ghost" disabled={busy} />}>Cancel</DialogClose>
+          </fieldset>
+          <div className="flex justify-end">
             <Button type="submit" disabled={!ready || busy}>
               <PlusIcon />
               {busy ? "Starting…" : "Start effort"}
             </Button>
-          </DialogFooter>
+          </div>
         </form>
-      </DialogPopup>
-    </Dialog>
+      </div>
+    </SidebarInset>
   );
 }

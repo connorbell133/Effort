@@ -16,6 +16,9 @@ description: Find out why an agent block in the current rex-effort session stopp
    - Anything else: one `rex-effort send <block> '<instruction>'` that names the cause and the next step
      ("CI fails on test_x because …; fix that, push, then wait for green"). Not "keep going".
    - If the last line of its screen holds text nobody sent, someone is typing there: leave it.
-4. Check back with `capture` after it has had time to act. Two sends that change nothing: stop and tell the human.
+4. Check back with `capture` after it has had time to act. Two sends that change nothing: reassign to a real `rex-effort burst`
+   in an isolated checkout if the task and authority are clear, or report the blocker and decision needed to the human.
+   Include the old brief, current evidence and remaining acceptance checks in a reassignment; avoid concurrent writers.
+   Delegate substantive investigation and fixes instead of doing the blocked worker's work yourself.
 
 Never fix the work in its worktree yourself, and never close the block.

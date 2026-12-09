@@ -12,7 +12,11 @@ description: Carry an orchestrator's state across a context compaction or a fres
 
 **After losing context:**
 1. `rex-effort handoff`: every block (brief, report, PR, holds), every open PR and the notes.
-2. For each working or LEFT block, read its brief; for each DONE block, read its report.
-3. Clear the notes that are now done, then tell the human in a few lines where things stand and what you will do next.
+2. Resume as the coordinator: substantive implementation, investigation, reviews and fixes belong in real `rex-effort burst`
+   blocks in this session. Do not take over that work inline after a restart or harness switch.
+3. For each working or LEFT block, read its brief; for each DONE block, read its report and verification evidence before
+   accepting it. Recover or reassign blocked work, or report the blocker. Delegate substantive review and integration fixes.
+4. Restore dependencies and pending decisions from the notes. Clear notes that are now done, then tell the human in a few
+   lines where things stand and what you will do next.
 
 The blocks, PRs and reports are the record; notes hold only what they don't show.

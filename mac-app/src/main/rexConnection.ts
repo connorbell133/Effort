@@ -21,8 +21,8 @@ const serve = serveLink({
       legacyOwner = false;
       started();
       fallbackEvents(false);
-      changed({}); // what happened while it was down: refetch what you show
-    } else if (!stopped) setTimeout(() => serve.up() || fallbackEvents(true), 2000); // a restart takes under a second
+      changed({setup:true}); // connection changed: refetch setup and what happened while down
+    } else if (!stopped) { changed({setup:true}); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
   },
 });
 let stopped = false;
@@ -169,4 +169,10 @@ export async function poll(effort?: string) {
 export async function portfolio() {
   efforts = await viaServe<EffortSummary[]>("portfolio", {}, async () => JSON.parse(await cli("rex-effort", "portfolio", "--json")));
   return efforts;
+}
+
+export async function refreshLinearCredential() {
+  if (!serve.up()) return false;
+  await serve.request("linear-credential-changed", {});
+  return true;
 }

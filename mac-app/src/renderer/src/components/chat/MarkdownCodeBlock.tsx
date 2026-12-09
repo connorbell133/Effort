@@ -1,5 +1,6 @@
 // Ported from t3code apps/web/src/components/chat/MarkdownCodeBlock.tsx: syntax highlighting (shiki), file
 // icons, "Run in terminal" and diagram views are dropped; the frame, wrap toggle and copy button stay.
+import { HtmlArtifact } from "./HtmlArtifact";
 import { useGT } from "~/lib/i18n";
 import { WrapTextIcon, CheckIcon, CopyIcon, PlayIcon } from "lucide-react";
 import { useRunCommand } from "./runCommand";
@@ -65,17 +66,21 @@ export function MarkdownCodeBlock({
   language,
   fenceTitle,
   canWrap = true,
+  allowPreview = false,
   children,
 }: {
   code: string;
   language: string;
   fenceTitle: string | null;
   canWrap?: boolean;
+  allowPreview?: boolean;
   children: React.ReactNode;
 }) {
   const gt = useGT();
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({ timeout: 1200 });
   const [wrapped, setWrapped] = useState(true);
+  const [preview, setPreview] = useState(false);
+  const isHtml = allowPreview && /^(html|htm)$/i.test(language);
   const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
   const copyLabel = copied ? gt`Copied` : gt`Copy code`;
 
@@ -90,6 +95,11 @@ export function MarkdownCodeBlock({
       headerProps={THREAD_FIND_IGNORE_PROPS}
       actions={
         <span className="flex items-center gap-0.5" role="toolbar" aria-label={gt`Code block actions`}>
+          {isHtml ? (
+            <Button type="button" variant="ghost-muted" size="xs" aria-pressed={preview} onClick={() => setPreview(!preview)}>
+              {preview ? gt`Show source` : gt`Preview HTML`}
+            </Button>
+          ) : null}
           {run && runnable(code, language) ? <RunButton onRun={() => run(shellCommand(code))} /> : null}
           {canWrap ? (
             <SharedTooltipTrigger
@@ -119,7 +129,7 @@ export function MarkdownCodeBlock({
         </span>
       }
     >
-      {children}
+      {isHtml && preview ? <HtmlArtifact html={code} title="HTML code preview" className="block h-[55dvh] min-h-48 w-full border-0 bg-white" /> : children}
     </MarkdownCodeBlockFrame>
   );
 }

@@ -1,17 +1,11 @@
-// The dashboard's Setup: the burst profiles this effort resolves (its `burst` key over burst.json over the starter)
-// and the effort settings that steer it. Every value is badged with where it comes from and edits through
-// `config set` / `config unset`, for this effort or (profiles only) every effort.
-import { ChevronDownIcon, PencilIcon, StarIcon, ZapIcon } from "lucide-react";
+// Effort execution controls and the shared native value editor used by project setup.
+import { PencilIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { EffortHome, Profile, SettingRow } from "../../../../shared/effort";
+import type { EffortHome, SettingRow } from "../../../../shared/effort";
 import * as fixtures from "../../../../shared/fixtures";
 import { api, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
-import { HarnessIcon } from "../HarnessIcon";
-import { ProfileHarnessEditor } from "../settings/ProfileHarnessEditor";
-import type { Scope } from "../settings/agentSettings.logic";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { settingValueText } from "../settings/EffortSettingsPanel";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
@@ -19,12 +13,16 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
-import { ActionButton, BurstDialog, has, NOT_IN_BRIDGE } from "./DashboardActions";
-import { editText, profileKey } from "./dashboard.logic";
+import { has, NOT_IN_BRIDGE } from "./DashboardActions";
+import { editText } from "./dashboard.logic";
 
-type Source = "effort" | "global" | "built-in";
+type Source = "project" | "effort" | "global" | "built-in";
 
-const SOURCE_BADGE: Record<Source, { variant: "info" | "secondary" | "outline"; label: string }> = {
+const SOURCE_BADGE: Record<
+  Source,
+  { variant: "info" | "secondary" | "outline"; label: string }
+> = {
+  project: { variant: "info", label: "project" },
   effort: { variant: "info", label: "effort" },
   global: { variant: "secondary", label: "global" },
   "built-in": { variant: "outline", label: "built-in" },
@@ -33,7 +31,11 @@ const SOURCE_BADGE: Record<Source, { variant: "info" | "secondary" | "outline"; 
 function SourceBadge({ source }: { source: Source }) {
   const b = SOURCE_BADGE[source];
   return (
-    <Badge size="sm" variant={b.variant} className={cn(source === "built-in" && "text-muted-foreground")}>
+    <Badge
+      size="sm"
+      variant={b.variant}
+      className={cn(source === "built-in" && "text-muted-foreground")}
+    >
       {b.label}
     </Badge>
   );
@@ -46,19 +48,30 @@ interface EditTarget {
   source: Source;
   /** The key in the effort's config. */
   effortKey: string;
-  /** The key in burst.json, when the setting can be set for every effort. */
-  globalKey: string | null;
+  project?: boolean;
+  host?: string;
 }
 
 /** A value with its source badge; a click opens the edit box. */
-function EditableValue({ target, onEdited, display }: { target: EditTarget; onEdited: () => void; display?: string }) {
+export function EditableValue({
+  target,
+  onEdited,
+  display,
+}: {
+  target: EditTarget;
+  onEdited: () => void;
+  display?: string;
+}) {
   const [text, setText] = useState(editText(target.value));
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const shown = display ?? settingValueText(target.value);
-  const canEdit = has("configSet") && has("configUnset");
+  const canEdit = target.project
+    ? has("projectConfigUpdate")
+    : has("configSet") && has("configUnset");
+  const scopeLabel = target.project ? "project" : "effort";
 
-  const apply = async (what: () => Promise<void>, done: string) => {
+  const apply = async (what: () => Promise<unknown>, done: string) => {
     setBusy(true);
     try {
       await what();
@@ -66,20 +79,26 @@ function EditableValue({ target, onEdited, display }: { target: EditTarget; onEd
       setOpen(false);
       onEdited();
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not change ${target.label}`, description: String(e) });
+      toastManager.add({
+        type: "error",
+        title: `Could not change ${target.label}`,
+        description: String(e),
+      });
     } finally {
       setBusy(false);
     }
   };
-  const set = (global: boolean) =>
+  const write = (value: string | null) =>
     apply(
-      () => api.configSet!(target.effort, global ? target.globalKey! : target.effortKey, text, global),
-      `${target.label} set for ${global ? "every effort" : "this effort"}`,
-    );
-  const unset = (global: boolean) =>
-    apply(
-      () => api.configUnset!(target.effort, global ? target.globalKey! : target.effortKey, global),
-      `${target.label} reset for ${global ? "every effort" : "this effort"}`,
+      () =>
+        target.project
+          ? api.projectConfigUpdate!(target.effort, {
+              [target.effortKey]: value,
+            }, target.host)
+          : value === null
+            ? api.configUnset!(target.effort, target.effortKey)
+            : api.configSet!(target.effort, target.effortKey, value),
+      `${target.label} ${value === null ? "reset" : "saved"} for this ${scopeLabel}`,
     );
 
   return (
@@ -99,18 +118,26 @@ function EditableValue({ target, onEdited, display }: { target: EditTarget; onEd
           />
         }
       >
-        <span className={cn("min-w-0 truncate font-mono text-xs", shown ? "text-foreground" : "text-muted-foreground/60")}>
+        <span
+          className={cn(
+            "min-w-0 truncate font-mono text-xs",
+            shown ? "text-foreground" : "text-muted-foreground/60",
+          )}
+        >
           {shown || "—"}
         </span>
         <SourceBadge source={target.source} />
-        <PencilIcon aria-hidden className="absolute -end-4 size-3 shrink-0 text-muted-foreground opacity-0 group-hover/value:opacity-100 group-focus-visible/value:opacity-100" />
+        <PencilIcon
+          aria-hidden
+          className="absolute -end-4 size-3 shrink-0 text-muted-foreground opacity-0 group-hover/value:opacity-100 group-focus-visible/value:opacity-100"
+        />
       </PopoverTrigger>
       <PopoverPopup align="start" width="lg" padding="compact">
         <form
           className="space-y-2.5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canEdit) void set(false);
+            if (canEdit) void write(text);
           }}
         >
           <div className="flex items-center justify-between gap-2">
@@ -129,26 +156,23 @@ function EditableValue({ target, onEdited, display }: { target: EditTarget; onEd
             <>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button type="submit" size="xs" disabled={busy}>
-                  Set for this effort
+                  Save for this {scopeLabel}
                 </Button>
-                {target.globalKey ? (
-                  <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void set(true)}>
-                    Set for every effort
-                  </Button>
-                ) : null}
               </div>
-              {target.source !== "built-in" && (target.source === "effort" || target.globalKey) ? (
+              {target.source === scopeLabel ? (
                 <Button
                   type="button"
                   size="xs"
                   variant="ghost-muted"
                   disabled={busy}
-                  onClick={() => void unset(target.source === "global")}
+                  onClick={() => void write(null)}
                 >
-                  Reset {target.source === "effort" ? "this effort's" : "the global"} value
+                  Reset this {scopeLabel}'s value
                 </Button>
               ) : null}
-              <p className="font-mono text-2xs text-muted-foreground">{target.effortKey}</p>
+              <p className="font-mono text-2xs text-muted-foreground">
+                {target.effortKey}
+              </p>
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
@@ -164,121 +188,53 @@ function EditableValue({ target, onEdited, display }: { target: EditTarget; onEd
   );
 }
 
-const PROFILE_FIELDS: Array<{ field: keyof Profile & string; label: string }> = [
-  { field: "effort", label: "Effort level" },
-  { field: "until", label: "Finish mode" },
-  { field: "place", label: "Place" },
-  { field: "skills", label: "Skills" },
-];
-
-function ProfileRow({
-  effort,
-  profile: p,
-  settings,
-  stamp,
-  onEdited,
-  onBurst,
-}: {
-  effort: string;
-  profile: Profile;
-  settings: SettingRow[] | null;
-  stamp: number;
-  onEdited: () => void;
-  onBurst: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [scope, setScope] = useState<Scope>("effort");
-  const makeDefault = async () => {
-    try {
-      await api.configSet!(effort, "burst.default", p.name, false);
-      toastManager.add({ type: "success", title: `${p.name} is this effort's default profile` });
-      onEdited();
-    } catch (e) {
-      toastManager.add({ type: "error", title: "Could not change the default profile", description: String(e) });
-    }
-  };
-  return (
-    <div data-slot="settings-row" className="@container space-y-2.5 px-3 py-3 sm:px-4">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @xl:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)_auto]">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h3 className="truncate text-sm font-semibold">{p.name}</h3>
-          {p.default ? <Badge size="sm" variant="success"><StarIcon />default</Badge> :
-            has("configSet") && <Button size="micro" variant="ghost-muted" onClick={() => void makeDefault()}>Make default</Button>}
-        </div>
-        <button type="button" aria-label={`Edit ${p.name} profile`} aria-description={`${p.agent}, ${p.model || "Harness default"}`} aria-expanded={editing}
-          aria-controls={`dashboard-profile-${p.name}`} onClick={() => setEditing(v => !v)}
-          className="row-start-2 col-span-2 flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring @xl:col-span-1 @xl:col-start-2 @xl:row-start-1">
-          <HarnessIcon harness={p.kind ?? p.agent} className="size-3.5" />
-          <span className="truncate font-medium">{p.agent}</span>
-          <span aria-hidden className="text-muted-foreground">·</span>
-          <span className="min-w-0 truncate font-mono" title={p.model || "Harness default"}>{p.model || "Harness default"}</span>
-          <ChevronDownIcon className={cn("size-3.5 shrink-0 text-muted-foreground", editing && "rotate-180")} />
-        </button>
-        <div className="col-start-2 row-start-1 justify-self-end @xl:col-start-3">
-          <ActionButton available={has("burst")} label="Burst" variant="outline" icon={<ZapIcon />} onClick={onBurst} />
-        </div>
-      </div>
-      {p.model_warning && <p role="status" className="text-xs text-warning">{p.model_warning}</p>}
-      <div id={`dashboard-profile-${p.name}`} hidden={!editing}>
-        {editing && <>
-          <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
-            <span className="text-xs font-medium">Harness and model</span>
-            <Select value={scope} onValueChange={v => (v === "global" || v === "effort") && setScope(v)}>
-              <SelectTrigger size="xs" aria-label="Profile edit scope" className="w-40"><SelectValue>{scope === "global" ? "Every effort" : "This effort"}</SelectValue></SelectTrigger>
-              <SelectPopup alignItemWithTrigger={false}><SelectItem value="effort">This effort</SelectItem><SelectItem value="global">Every effort</SelectItem></SelectPopup>
-            </Select>
-          </div>
-          {settings ? <ProfileHarnessEditor effort={effort} profile={p} rows={settings} stamp={stamp} scope={scope} onEdited={onEdited} /> :
-            <p role="status" className="py-2 text-xs text-muted-foreground">Loading harnesses…</p>}
-          <code className="block break-all rounded-md bg-muted px-2 py-1.5 text-xs">{p.command}</code>
-          <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2 @3xl:grid-cols-4">
-            {PROFILE_FIELDS.map(({ field, label }) => (
-              <div key={field} className="flex min-w-0 flex-col gap-0.5">
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="min-w-0">
-                  <EditableValue
-                    onEdited={onEdited}
-                    display={field === "place" && p.dir ? `${p.place} · ${p.dir}` : undefined}
-                    target={{
-                      effort,
-                      label: `${p.name} ${label.toLowerCase()}`,
-                      value: p[field],
-                      source: p.source[field] ?? "built-in",
-                      effortKey: profileKey(p.name, field),
-                      globalKey: profileKey(p.name, field, true),
-                    }}
-                  />
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </>}
-      </div>
-    </div>
-  );
-}
-
 /** The effort settings worth seeing next to the profiles, with what each one does. */
-const EFFORT_SETTINGS: Array<{ key: string; title: string; description: string; empty?: string }> = [
-  { key: "orchestrator", title: "Orchestrator", description: "The block that receives kickoffs and every notice." },
+const EFFORT_SETTINGS: Array<{
+  key: string;
+  title: string;
+  description: string;
+  empty?: string;
+}> = [
   {
-    key: "tickets_dir",
-    title: "Tickets",
-    description: "Markdown briefs; empty means Linear when LINEAR_API_KEY is set.",
-    empty: "Linear",
+    key: "orchestrator",
+    title: "Orchestrator",
+    description: "The block that receives kickoffs and every notice.",
   },
-  { key: "recorder", title: "Recorder", description: "Who records proof videos of PRs." },
-  { key: "nudge_after", title: "Nudge after", description: "Seconds a burst sits idle before it is nudged." },
-  { key: "nudge_max", title: "Nudges", description: "Times an unfinished burst is nudged before it asks you." },
-  { key: "notify_orchestrator", title: "Notify orchestrator", description: "Type new DONE and NEEDS YOU lines into the orchestrator." },
-  { key: "merge_ready", title: "Merge ready", description: "What makes an open PR ready to merge." },
+  {
+    key: "recorder",
+    title: "Recorder",
+    description: "Who records proof videos of PRs.",
+  },
+  {
+    key: "nudge_after",
+    title: "Nudge after",
+    description: "Seconds a burst sits idle before it is nudged.",
+  },
+  {
+    key: "nudge_max",
+    title: "Nudges",
+    description: "Times an unfinished burst is nudged before it asks you.",
+  },
+  {
+    key: "notify_orchestrator",
+    title: "Notify orchestrator",
+    description: "Type new DONE and NEEDS YOU lines into the orchestrator.",
+  },
+  {
+    key: "merge_ready",
+    title: "Merge ready",
+    description: "What makes an open PR ready to merge.",
+  },
 ];
 
 function useSettingsKept(effort: string, stamp: number) {
   const last = useRef<SettingRow[] | null>(null);
   const live = useLive<SettingRow[]>(
     `${effort}#${stamp}`,
-    () => (api.settings ? api.settings(effort) : Promise.resolve(fixtures.settings.map((r) => ({ ...r })))),
+    () =>
+      api.settings
+        ? api.settings(effort)
+        : Promise.resolve(fixtures.settings.map((r) => ({ ...r }))),
     { onFocus: true }, // config changes by our own edit (stamp) or by hand (focus), not with Rex events
   );
   if (live) last.current = live;
@@ -287,16 +243,13 @@ function useSettingsKept(effort: string, stamp: number) {
 
 export function DashboardSetup({
   home,
-  profiles,
   onEdited,
 }: {
   home: EffortHome;
-  profiles: Profile[] | null;
   onEdited: () => void;
 }) {
   const [stamp, setStamp] = useState(0);
   const settings = useSettingsKept(home.name, stamp);
-  const [burstProfile, setBurstProfile] = useState<string | null>(null);
   const edited = () => {
     setStamp((n) => n + 1);
     onEdited();
@@ -308,23 +261,22 @@ export function DashboardSetup({
 
   return (
     <>
-      <SettingsSection
-        title="Setup"
-        description="Choose a profile’s harness and model for future bursts."
-      >
-        {profiles === null ? <p className="px-4 py-3 text-sm text-muted-foreground">Loading…</p> : null}
-        {profiles?.map((p) => (
-          <ProfileRow key={p.name} effort={home.name} profile={p} settings={settings} stamp={stamp} onEdited={edited} onBurst={() => setBurstProfile(p.name)} />
-        ))}
-      </SettingsSection>
       <SettingsSection title="Effort settings">
-        {settings === null ? <p className="px-4 py-3 text-sm text-muted-foreground">Loading…</p> : null}
+        {settings === null ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">Loading…</p>
+        ) : null}
         {rows.map(({ key, title, description, empty, row }) => (
           <SettingsRow
             key={key}
             title={title}
             description={description}
-            status={row.problem ? <span className="text-destructive-foreground">{row.problem}</span> : null}
+            status={
+              row.problem ? (
+                <span className="text-destructive-foreground">
+                  {row.problem}
+                </span>
+              ) : null
+            }
             control={
               <EditableValue
                 onEdited={edited}
@@ -335,22 +287,12 @@ export function DashboardSetup({
                   value: row.value,
                   source: row.source || "built-in",
                   effortKey: key,
-                  globalKey: null,
                 }}
               />
             }
           />
         ))}
       </SettingsSection>
-      {profiles ? (
-        <BurstDialog
-          home={home}
-          profiles={profiles}
-          profile={burstProfile}
-          open={burstProfile !== null}
-          onOpenChange={(o) => !o && setBurstProfile(null)}
-        />
-      ) : null}
     </>
   );
 }

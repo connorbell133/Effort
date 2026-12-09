@@ -4,7 +4,6 @@
 // ThreadDetailsPrRow.tsx); PR rows link out instead of opening a PR surface.
 import { Link } from "@tanstack/react-router";
 import {
-  CheckCircle2Icon,
   ChevronRightIcon,
   FileDiffIcon,
   GitBranchIcon,
@@ -33,7 +32,12 @@ import { Badge } from "../ui/badge";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
+import { InboxCompletion, InboxNotificationActions } from "../InboxCompletion";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { useSeenVersion, notificationArchived, notificationRead } from "~/lib/blockSeen";
+import { filterNotifications, type NotificationFilters } from "~/lib/blockSeen.logic";
 import { ThreadDetailsMeta, ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LABEL_CLASS } from "./threadDetailsPanelStyles";
 
@@ -59,22 +63,24 @@ function ChangesLink({ home, id }: { home: EffortHome; id: string }) {
 
 /** ThreadDetailsPrRow's detail layout: the title wraps to two lines, #n and status below it. */
 function PrRow({ pr, home }: { pr: PR; home: EffortHome }) {
+  const status = prStatus(pr);
   return (
     <div className="pb-1.5">
       <ThreadDetailsControl
         part="title"
         render={<a href={pr.url} target="_blank" rel="noreferrer" />}
-        aria-label={`#${pr.n} ${pr.title}`}
+        aria-label={`#${pr.n} ${pr.title} · ${status.label}`}
+        title={status.label}
       >
-        <PrStatusIcon pr={pr} />
+        <PrStatusIcon status={status} />
         <span className="line-clamp-2 min-w-0 flex-1 whitespace-normal text-left leading-4.5">{pr.title}</span>
       </ThreadDetailsControl>
       <ThreadDetailsMeta>
-        <span className="shrink-0 tabular-nums">#{pr.n}</span>
+        <span className={cn("shrink-0 tabular-nums", status.color)} title={status.label}>#{pr.n}</span>
         {pr.review ? <span className="min-w-0 truncate">{pr.review}</span> : null}
         <span className="flex-1" />
         {pr.block ? <ChangesLink home={home} id={pr.block} /> : null}
-        {pr.merge_ready ? (
+        {status.kind === "ready" ? (
           <Badge size="sm" variant="success">
             ready
           </Badge>
@@ -109,56 +115,94 @@ function OpenInRex({ id }: { id: string }) {
   );
 }
 
-const INBOX_ICON: Record<InboxItem["kind"], ReactNode> = {
+const INBOX_ICON: Record<Exclude<InboxItem["kind"], "done">, ReactNode> = {
   ask: <MessageCircleQuestionIcon className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-warning")} />,
-  done: <CheckCircle2Icon className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-success")} />,
   merge: <GitMergeIcon className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-violet-500")} />,
 };
 
 const INBOX_SECTIONS: Array<[InboxItem["kind"], string]> = [
-  ["ask", "Needs you"],
-  ["merge", "Ready to merge"],
-  ["done", "Done"],
+  ["ask", "Questions"],
+  ["merge", "Merge decisions"],
+  ["done", "Completion reports"],
 ];
 
+const NOTIFICATION_FILTERS = [
+  { key: "read", label: "Read status", options: [["all", "All"], ["unread", "Unread"], ["read", "Read"]] },
+  { key: "archive", label: "Archive status", options: [["active", "Active"], ["archived", "Archived"], ["all", "All"]] },
+  { key: "kind", label: "Notification type", options: [["all", "All types"], ["done", "Completion"], ["ask", "Question"], ["merge", "Merge"]] },
+] as const;
+
 function InboxSurface({ home }: { home: EffortHome }) {
-  if (home.inbox.length === 0) return <EmptyRow>Nothing needs you.</EmptyRow>;
-  return INBOX_SECTIONS.map(([kind, title]) => {
-    const items = home.inbox.filter((item) => item.kind === kind);
-    return (
-      <ThreadDetailsSection key={kind} headingId={`inbox-${kind}`} title={title}>
-        <div>
-          {items.map((item) => {
-            const row = (
-              <>
-                {INBOX_ICON[item.kind]}
-                <span className="line-clamp-2 min-w-0 flex-1 whitespace-normal text-left leading-4.5">{item.title}</span>
-              </>
-            );
-            return (
-              <div key={item.id} className="pb-1.5">
-                {item.block ? (
-                  <BlockLink home={home} id={item.block}>
-                    {row}
-                  </BlockLink>
-                ) : (
-                  <ThreadDetailsControl part="title" disabled>
-                    {row}
-                  </ThreadDetailsControl>
-                )}
-                <ThreadDetailsMeta className="items-start">
-                  <span className="line-clamp-3 min-w-0 flex-1 whitespace-normal">
-                    <FilePathText effort={home.name} blockId={item.block} text={item.text} />
-                  </span>
-                  {item.kind === "merge" && item.block ? <ChangesLink home={home} id={item.block} /> : null}
-                </ThreadDetailsMeta>
-              </div>
-            );
-          })}
-        </div>
-      </ThreadDetailsSection>
-    );
-  });
+  const [filters, setFilters] = useState<NotificationFilters>({ read: "all", archive: "active", kind: "all" });
+  useSeenVersion();
+  const shown = filterNotifications(home.inbox, filters,
+    (item) => notificationRead(home, item), (item) => notificationArchived(home, item));
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-1 px-2.5 pt-2 pb-1">
+        {NOTIFICATION_FILTERS.map(({ key, label, options }) => (
+          <label key={key} className="min-w-0 text-2xs text-muted-foreground">
+            {label}
+            <Select value={filters[key]} onValueChange={(value) => {
+              if (options.some(([id]) => id === value)) setFilters((previous) => ({ ...previous, [key]: value }));
+            }}>
+              <SelectTrigger size="compact" className="w-full min-w-0" aria-label={label}>
+                <SelectValue>{options.find(([id]) => id === filters[key])?.[1]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="start" alignItemWithTrigger={false}>
+                {options.map(([value, title]) => <SelectItem key={value} value={value}>{title}</SelectItem>)}
+              </SelectPopup>
+            </Select>
+          </label>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <EmptyRow>{home.inbox.length === 0 ? "No notifications yet." : "No notifications match these filters. Change Archive status to find archived notifications."}</EmptyRow>
+      ) : null}
+      {INBOX_SECTIONS.map(([kind, title]) => {
+        const items = shown.filter((item) => item.kind === kind);
+        if (!items.length) return null;
+        return (
+          <ThreadDetailsSection key={kind} headingId={`inbox-${kind}`} title={title}>
+            <div>
+              {items.map((item) => {
+                if (item.kind === "done") return <InboxCompletion key={item.id} home={home} item={item} />;
+                const row = (
+                  <>
+                    {INBOX_ICON[item.kind]}
+                    <span className="line-clamp-2 min-w-0 flex-1 whitespace-normal text-left leading-4.5">{item.title}</span>
+                  </>
+                );
+                return (
+                  <div key={item.id} className="pb-1.5">
+                    {item.block ? (
+                      <BlockLink home={home} id={item.block}>
+                        {row}
+                      </BlockLink>
+                    ) : (
+                      <ThreadDetailsControl part="title" disabled>
+                        {row}
+                      </ThreadDetailsControl>
+                    )}
+                    <ThreadDetailsMeta className="items-start">
+                      <span className="line-clamp-3 min-w-0 flex-1 whitespace-normal">
+                        <FilePathText effort={home.name} blockId={item.block} text={item.text} />
+                      </span>
+                      {item.kind === "merge" && item.block ? <ChangesLink home={home} id={item.block} /> : null}
+                    </ThreadDetailsMeta>
+                    <ThreadDetailsMeta>
+                      <span>{notificationRead(home, item) ? "Read" : "Unread"}</span>
+                    </ThreadDetailsMeta>
+                    <InboxNotificationActions home={home} item={item} />
+                  </div>
+                );
+              })}
+            </div>
+          </ThreadDetailsSection>
+        );
+      })}
+    </>
+  );
 }
 
 function WorkSurface({ home }: { home: EffortHome }) {
@@ -276,6 +320,7 @@ type BurstChildren = ReturnType<typeof blockHierarchy>["childrenOf"];
 
 function BurstRow({ home, b, depth, current, childrenOf }: { home: EffortHome; b: Block; depth: number; current: string | null; childrenOf: BurstChildren }) {
   const pr = b.prs[0];
+  const status = pr ? prStatus(pr) : null;
   return (
     <>
       <div className="pb-1" style={{ paddingInlineStart: depth * 16 }}>
@@ -289,9 +334,10 @@ function BurstRow({ home, b, depth, current, childrenOf }: { home: EffortHome; b
           <span className={cn("min-w-0 flex-1 truncate", b.unfinished && "text-warning")}>
             {b.unfinished ? `Unfinished: ${b.unfinished}` : b.now || b.task}
           </span>
-          {pr ? (
-            <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
-              <PrStatusIcon pr={pr} className="size-3" />#{pr.n}
+          {pr && status ? (
+            <span className={cn("flex shrink-0 items-center gap-0.5 tabular-nums", status.color)} title={status.label}>
+              <PrStatusIcon status={status} className="size-3" />#{pr.n}
+              <span className="sr-only"> {status.label}</span>
             </span>
           ) : null}
         </ThreadDetailsMeta>
@@ -390,6 +436,7 @@ function BurstConfig({ home, block }: { home: EffortHome; block: Block }) {
 /** A burst whose block is closed (retired, swept, or closed in Rex): read-only chat, its PRs. */
 function ArchivedBurstRow({ home, a, current }: { home: EffortHome; a: ArchivedBlock; current: string | null }) {
   const pr = a.prs[0];
+  const status = pr ? prStatus(pr) : null;
   return (
     <div className="pb-1">
       <BlockLink home={home} id={a.id} current={a.id === current}>
@@ -401,9 +448,10 @@ function ArchivedBurstRow({ home, a, current }: { home: EffortHome; a: ArchivedB
         <span className="min-w-0 flex-1 truncate">
           closed {new Date(a.closed_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}
         </span>
-        {pr ? (
-          <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
-            {pr.state === "merged" ? <GitMergeIcon aria-label="merged" className="size-3 text-violet-500" /> : null}#{pr.n}
+        {pr && status ? (
+          <span className={cn("flex shrink-0 items-center gap-0.5 tabular-nums", status.color)} title={status.label}>
+            {status.kind === "merged" ? <PrStatusIcon status={status} className="size-3" /> : null}#{pr.n}
+            <span className="sr-only"> {status.label}</span>
           </span>
         ) : null}
       </ThreadDetailsMeta>

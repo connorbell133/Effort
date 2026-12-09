@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
-import { countedTitle, inboxNotes, needsYouTotal, NOTHING_SEEN, type OnScreen } from "./notifications.logic.ts";
+import { countedTitle, attentionStatus, effortAttentionSummary, projectAttentionSummary, inboxNotes, needsYouTotal, NOTHING_SEEN, type OnScreen } from "./notifications.logic.ts";
 
 const ask = (block: string, text = "Which port?"): InboxItem => ({ id: `ask:${block}`, kind: "ask", block, title: `ASK ${block}`, text });
 const done = (block: string): InboxItem => ({ id: `done:${block}`, kind: "done", block, title: `DONE ${block}`, text: "report.md" });
@@ -69,8 +69,54 @@ test("a note says where clicking goes: the chat, or the dashboard for merge", ()
 });
 
 test("the count: needs you across efforts, in the tab title", () => {
-  assert.equal(needsYouTotal([effort("a", [ask("x"), done("y")]), effort("b", [merge(1)]), effort("c", null)]), 3);
+  assert.equal(needsYouTotal([effort("a", [ask("x"), done("y")]), effort("b", [merge(1)]), effort("c", null)]), 2);
   assert.equal(needsYouTotal(null), 0);
   assert.equal(countedTitle("rex-effort", 3), "(3) rex-effort");
   assert.equal(countedTitle("rex-effort", 0), "rex-effort");
+});
+
+test("summary separates DONE plus ask and merge on one block; mark read clears only unread", () => {
+  const at = "2026-12-08T01:00:00Z";
+  const e = effort("e", [ask("a"), merge(1, "a"), merge(2, "a"), { ...done("a"), at }]);
+  assert.deepEqual(effortAttentionSummary(e, () => undefined), { actionable: 3, unread: 1 });
+  assert.deepEqual(effortAttentionSummary(e, () => Date.parse(at)), { actionable: 3, unread: 0 });
+  assert.deepEqual(effortAttentionSummary(e, () => Date.parse(at) - 1), { actionable: 3, unread: 1 });
+});
+
+test("summary counts distinct completion events on a block against their own times", () => {
+  const at = "2026-12-08T01:00:00Z";
+  const e = effort("e", [{ ...done("a"), at }, { ...done("a"), id: "done:a:later", at: "2026-12-08T02:00:00Z" }]);
+  assert.deepEqual(effortAttentionSummary(e, () => undefined), { actionable: 0, unread: 2 });
+  assert.deepEqual(effortAttentionSummary(e, () => Date.parse(at)), { actionable: 0, unread: 1 });
+});
+
+test("missing inbox and legacy timestamps never fabricate completion counts", () => {
+  for (const inbox of [null, undefined]) {
+    const e = { ...effort("e", null), inbox, needs_you: 2, merge_ready: 1, live_bursts: 5 };
+    assert.deepEqual(effortAttentionSummary(e, () => undefined), { actionable: 2, unread: 0 });
+  }
+  const e = { ...effort("e", []), needs_you: 9 };
+  assert.deepEqual(effortAttentionSummary(e, () => undefined), { actionable: 0, unread: 0 });
+  const legacy = effort("e", [done("a")]);
+  assert.deepEqual(effortAttentionSummary(legacy, () => undefined), { actionable: 0, unread: 1 });
+  assert.deepEqual(effortAttentionSummary(legacy, () => 1), { actionable: 0, unread: 0 });
+  assert.deepEqual(effortAttentionSummary(effort("e", [{ ...done("a"), block: null }]), () => undefined), { actionable: 0, unread: 1 });
+});
+
+test("project summary includes lead and efforts, and becomes read without hiding asks", () => {
+  const lead = effort("lead", [done("lead-block")]);
+  const child = effort("child", [done("child-block"), ask("child-block")]);
+  assert.deepEqual(projectAttentionSummary([lead, child], () => undefined), { actionable: 1, unread: 2 });
+  assert.deepEqual(projectAttentionSummary([lead, child], (id) => id === "lead-block" ? 1 : undefined), { actionable: 1, unread: 1 });
+  assert.deepEqual(projectAttentionSummary([lead, child], () => 1), { actionable: 1, unread: 0 });
+  assert.deepEqual(projectAttentionSummary([], () => undefined), { actionable: 0, unread: 0 });
+});
+
+test("folder status uses actionable, problem and unread evidence; retained bursts are not Working", () => {
+  const e = { ...effort("e", [done("a")]), live_bursts: 3 };
+  assert.equal(attentionStatus(effortAttentionSummary(e, () => undefined)), "unread");
+  assert.equal(attentionStatus(effortAttentionSummary(e, () => 1)), null);
+  assert.equal(attentionStatus({ actionable: 0, unread: 1 }, true), "failed");
+  assert.equal(attentionStatus({ actionable: 1, unread: 1 }, true), "attention");
+  assert.equal(attentionStatus(effortAttentionSummary({ ...e, inbox: null, needs_you: 0 }, () => undefined)), null);
 });

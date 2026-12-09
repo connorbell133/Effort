@@ -1,3 +1,5 @@
+import { linearCredential } from "../node/linearCredential.ts";
+import { projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -18,7 +20,7 @@ import {
   type Bag,
 } from "./core.ts";
 import { branch, changedSince, fetchPrs, repoOf, ticketIds, topLevel, worktrees } from "./gitinfo.ts";
-import { linearStates, progress } from "./tickets.ts";
+import { linearProjectTickets, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
@@ -255,11 +257,15 @@ export interface CollectOptions {
   forcePoll?: boolean;
 }
 export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag> {
+  return withProjectResolution(() => collectResolved(cfg,opts));
+}
+async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   const sid = opts.sid || sessionId(cfg.session);
   const st = loadState(cfg);
   const bl = roles(cfg, opts.blocks ?? rawBlocks(sid, cfg)),
     agentBlocks = agents(bl),
     recorders = bl.filter((b) => b.role === "recorder");
+  projectIdentity(cfg,bl);
   const checkouts = new Map(bl.map((b) => repoOf(b.cwd)));
   const rc = recorderConf(cfg);
   const repos = new Set<string>([
@@ -353,6 +359,7 @@ export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag>
       agentBlocks.includes(b) && b.top ? agentBlocks.filter((o) => o !== b && o.top === b.top).map((o) => o.name) : [];
   signals(cfg, agentBlocks, st, opts.writeSignals);
   const conf = loadBurst(cfg),
+    project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
   if (Object.keys(st.compare).length !== oldCompareSize)
     updateState(cfg, (cur) => Object.assign(cur.compare, st.compare));
@@ -374,10 +381,11 @@ export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag>
     conf,
     merge: allprs.filter((p) => p.via && mergeReady(p, cfg.merge_ready, conf.check_commands)),
     merged_today: allprs.filter((p) => p.state === "MERGED" && Date.parse(p.closed) >= day),
+    project_tickets: await linearProjectTickets(project),
     progress: await progress(cfg.tickets_dir, allprs),
     compare: st.compare,
     requested: st.requested,
-    linear: !!process.env.LINEAR_API_KEY,
+    linear: !!(await linearCredential.read().catch(() => undefined)),
     recorder: rc,
     retire: retireCandidates(agentBlocks, allprs),
     repos: [...repos].sort(),
@@ -480,6 +488,9 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
       tick +
       ".",
     "",
+    ...(projectIdentity(cfg) ? [fill(loadBurst(cfg).texts.project_context, { context: JSON.stringify(projectConfig(cfg)) })] : []),
+    fill(loadBurst(cfg).texts[cfg.project_lead ? "project_lead" : "orchestrator"], { project: cfg.project?.root || "", checkout: cfg.project?.root || "" }),
+    "",
     "## Blocks",
   ];
   for (const b of d.blocks) {
@@ -551,6 +562,7 @@ function prJson(p: Bag, ready: Set<Bag>): Bag {
     url: p.url,
     title: p.title,
     state: p.state.toLowerCase(),
+    draft: p.draft ?? null,
     ci: ci[p.ci] ?? null,
     review: p.review?.toLowerCase().replaceAll("_", " ") || null,
     merge_ready: ready.has(p),
@@ -596,6 +608,7 @@ export function inbox(d: Bag): Bag[] {
     ...d.merge.map((p: Bag) => ({
       id: "pr:" + p.url,
       kind: "merge",
+      ...(p.head && p.updated ? { generation: JSON.stringify([p.head, p.updated]) } : {}),
       block: chat(p),
       title: `MERGE ${p.tickets.join(",")} · ${p.repo.split("/")[1]}#${p.n}`,
       text: p.title,
@@ -603,6 +616,7 @@ export function inbox(d: Bag): Bag[] {
     ...d.asks.map((b: Bag) => ({
       id: "ask:" + b.id,
       kind: "ask",
+      ...(b.signal?.action === "ask" && b.signal.at ? { generation: b.signal.at } : b.since ? { generation: b.since } : {}),
       block: b.id,
       title: "ASK " + b.name,
       text: b.question,
@@ -610,6 +624,7 @@ export function inbox(d: Bag): Bag[] {
     ...d.done.map((b: Bag) => ({
       id: "done:" + b.id,
       kind: "done",
+      ...(b.signal?.at ? { at: b.signal.at } : {}),
       block: b.id,
       title: "DONE " + b.name,
       text: b.done,
@@ -624,6 +639,11 @@ async function ticketRows(d: Bag): Promise<Bag[]> {
     rows.push({ id: p.id, title: p.title, state: "", parent: null, prs: urls.get(p.id) || [] });
     for (const c of p.children)
       rows.push({ id: c.id, title: c.title, state: c.stage, parent: p.id, prs: urls.get(c.id) || [] });
+  }
+  for (const ticket of d.project_tickets ?? []) {
+    const existing = rows.find(row => row.id === ticket.id);
+    if (existing) Object.assign(existing,{project:ticket.project,team:ticket.team,context_folders:ticket.context_folders});
+    else rows.push({...ticket,prs:urls.get(ticket.id) ?? []});
   }
   const covered = new Set(rows.map((t) => t.id)),
     states = await linearStates(urls.keys());
@@ -674,6 +694,10 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
 export async function board(cfg: Bag) {
   return home(cfg, await collect(cfg));
 }
+function projectSummary(cfg: Bag, blocks?: Bag[]) {
+  const project = projectIdentity(cfg, blocks);
+  return project ? { projectKey: project.key, projectName: project.name, isProjectLead: cfg.project_lead === project.key } : {};
+}
 export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: string[] = []): Bag {
   const st = loadState(cfg),
     since: string[] = (d?.blocks || []).map((b: Bag) => b.since).filter(Boolean);
@@ -684,9 +708,10 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     session: cfg.session,
     effort: !!cfg._path,
     host: "local",
+    ...projectSummary(cfg, d?.blocks),
     live,
     problems,
-    needs_you: items?.length || 0,
+    needs_you: (d?.asks.length ?? 0) + (d?.merge.length ?? 0),
     inbox: items,
     live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned).length || 0,
     merge_ready: d?.merge.length || 0,

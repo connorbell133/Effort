@@ -1,6 +1,54 @@
 // Pure rules for a block row's status beside Rex's state: a send shows Working at once, and Done means "finished
 // since you last looked" (t3code's unread), so a finished chat you have read shows nothing.
 
+import type { Block, EffortHome, InboxItem } from "../../../shared/effort.ts";
+
+export const doneReport = (inbox: readonly InboxItem[], id: string) =>
+  inbox.find((item) => item.kind === "done" && item.block === id);
+
+export function unreadCompletion(block: Pick<Block, "state" | "since">, report: InboxItem | undefined, visited: number | undefined) {
+  if (!report && block.state !== "done") return false;
+  const at = report?.at ?? block.since;
+  return at ? unread(at, visited) : visited === undefined;
+}
+
+/** Notification identity includes its generation and scope, never just its block or PR. */
+export function notificationKey(home: Pick<EffortHome, "host" | "name">, item: InboxItem): string | null {
+  const generation = item.generation || (item.at && Number.isFinite(Date.parse(item.at)) ? item.at : null);
+  if (!item.id || !generation) return null;
+  return JSON.stringify([home.host, home.name, item.kind, item.id, item.block, generation, item.text]);
+}
+
+/** Read and archive are independent; only explicit archives leave the active Inbox. */
+export function inboxNotifications(inbox: readonly InboxItem[], isArchived: (item: InboxItem) => boolean) {
+  const active: InboxItem[] = [];
+  const archived: InboxItem[] = [];
+  for (const item of inbox) {
+    (isArchived(item) ? archived : active).push(item);
+  }
+  return { active, archived };
+}
+
+export type NotificationFilters = {
+  read: "all" | "unread" | "read";
+  archive: "active" | "archived" | "all";
+  kind: "all" | InboxItem["kind"];
+};
+
+export function filterNotifications(inbox: readonly InboxItem[], filters: NotificationFilters,
+  isRead: (item: InboxItem) => boolean, isArchived: (item: InboxItem) => boolean) {
+  const groups = inboxNotifications(inbox, isArchived);
+  const items = filters.archive === "all" ? inbox : filters.archive === "archived" ? groups.archived : groups.active;
+  return items.filter((item) => (filters.kind === "all" || item.kind === filters.kind) &&
+    (filters.read === "all" || isRead(item) === (filters.read === "read")));
+}
+
+/** Completion unread counts keep the per-block visit contract, independently of notification archive. */
+export function unreadReports(inbox: readonly InboxItem[], visitedAt: (id: string) => number | undefined) {
+  return inbox.filter((item) => item.kind === "done" && (item.block === null ||
+    unreadCompletion({ state: "idle", since: null }, item, visitedAt(item.block))));
+}
+
 /** How long a send shows Working when Rex has not reported anything since. */
 export const SENT_FOR_MS = 60_000;
 

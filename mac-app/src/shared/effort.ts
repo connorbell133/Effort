@@ -13,16 +13,19 @@ export interface EffortSummary {
   session: string; // Rex session label: the display name
   effort: boolean; // false = a plain Rex session (no config); `init` makes it an effort
   host: Host;
+  projectKey?: string; // stable host + canonical checkout root; absent when ownership is unknown
+  projectName?: string;
+  isProjectLead?: boolean; // only an explicitly created dedicated project lead
   live: boolean; // the Rex session exists
   problems: string[]; // from doctor; [] = healthy
-  needs_you: number; // the inbox: asks, merge-ready PRs and DONEs
+  needs_you: number; // actionable inbox items: asks and merge-ready PRs
   live_bursts: number;
   merge_ready: number;
   last_activity: string | null; // ISO time
   orchestrator: string | null; // block id of the orchestrator; null when the session is not live or has none
   archived: string | null; // ISO time `archive` ended it; null while live or never archived. The sidebar files it under Archived.
   /**
-   * The items needs_you counts, for the app's notifications. null: not collected (the session is not live, collect
+   * Asks, merge-ready PRs and completion reports, for the app's notifications. null: not collected (the session is not live, collect
    * failed, or the portfolio is the one saved before this run); absent from an older CLI.
    */
   inbox?: InboxItem[] | null;
@@ -36,6 +39,7 @@ export interface PR {
   url: string;
   title: string;
   state: "open" | "merged" | "closed";
+  draft?: boolean | null; // absent in older payloads and archived PR summaries
   ci: "pass" | "fail" | "pending" | null;
   review: string | null; // e.g. "approved", "changes requested"
   merge_ready: boolean;
@@ -84,12 +88,19 @@ export interface Block {
 export interface InboxItem {
   id: string;
   kind: "ask" | "done" | "merge";
+  at?: string; // recorded completion time, when supplied by the engine
+  generation?: string; // question signal/activity time or merge-ready PR head/update time
   block: string | null; // block id
   title: string;
   text: string;
 }
 
 export interface Ticket {
+  /** Linear project ID and team key, when discovered through a project mapping. */
+  project?: string;
+  team?: string;
+  /** Nonexclusive folder suggestions from prefix matches; an empty list does not exclude a ticket. */
+  context_folders?: string[];
   id: string;
   title: string;
   state: string;
@@ -347,11 +358,11 @@ export interface SettingRow {
   area: string; // "Effort", "Profile <name>", "Texts", …
   key: string; // as `rex-effort config set` takes it, e.g. "burst.profiles.ui.harness"
   value: unknown;
-  source: "effort" | "global" | "built-in" | ""; // "" = a problem with no value
+  source: "project" | "effort" | "global" | "built-in" | ""; // "" = a problem with no value
   problem: string; // "" = fine
 }
 
-export type Change = { effort?: string; block?: string; portfolio?: boolean };
+export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean };
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
@@ -364,6 +375,10 @@ export interface Found {
 }
 
 export interface Bridge extends EffortActions {
+  openSetupTerminal(id: string): Promise<void>;
+  setupStatus(explicit?: boolean): Promise<import("./setup").SetupSnapshot>;
+  saveLinearKey(key: string): Promise<void>;
+  removeLinearKey(): Promise<void>;
   /**
    * portfolio and board answer the main process's last value at once and refresh it in the background. null (HTTP
    * bridge only): nothing loaded yet; a change event follows when it lands.
@@ -490,6 +505,25 @@ export function patchSummaries(list: EffortSummary[], s: EffortSummary): EffortS
   return i < 0 ? [...list, s] : list.map((e, j) => (j === i ? s : e));
 }
 
+/** Durable project settings in the global Effort home, never in a checkout. */
+export interface ProjectFolder {
+  path: string;
+  repo?: string;
+  /** Nonexclusive Linear team/ticket context; never an ownership filter. */
+  prefixes?: string[];
+}
+export interface ProjectConfig {
+  key: string;
+  host: string;
+  root: string;
+  name: string;
+  folders: ProjectFolder[];
+  /** Saved project overrides plus compatible legacy member overrides; profiles() returns final resolved values. */
+  burst: { default?: string; profiles?: Record<string, Record<string, unknown>> };
+  linear_projects: { id: string; name?: string }[];
+  conflicts: { key: string; efforts: string[] }[];
+}
+
 /** `rex-effort -e NAME profiles --json`: the burst profiles as this effort resolves them (built-in < global < effort). */
 export interface Profile {
   name: string;
@@ -507,7 +541,7 @@ export interface Profile {
   skills: string[];
   prompt: string | null; // the prompt file's name (ui.md) or path; its text: EffortActions.prompt
   /** Where each field's value comes from; fields not listed are built-in. */
-  source: Record<string, "effort" | "global" | "built-in">;
+  source: Record<string, "project" | "effort" | "global" | "built-in">;
 }
 
 /** `rex-effort -e NAME prompt FILE --json`: a profile's prompt file. */
@@ -593,6 +627,8 @@ export interface NewEffortRequest {
 
 /** `rex-effort new --json`: the effort made. */
 export interface NewEffort {
+  host?: Host;
+  orchestrator?: string | null; // first-click lead chat; absent/null until the session is visible
   name: string; // the config name: what -e and the dashboard's route take
   session: string; // the Rex session label
   path: string; // its config file
@@ -603,6 +639,9 @@ export const NEW_EFFORT_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
 
 /** Session-level actions and setup. Optional until the main process has them; the renderer then uses fixtures. */
 export interface EffortActions {
+  projectConfig?(effort: string, host?: Host): Promise<ProjectConfig>;
+  /** Dotted config keys; JSON/plain string values, null removes an override. Atomic and project scoped. */
+  projectConfigUpdate?(effort: string, changes: Record<string, string | null>, host?: Host): Promise<ProjectConfig>;
   profiles?(effort: string): Promise<Profile[]>;
   /** `rex-effort -e EFFORT config set KEY VALUE` (global: `--global`, every effort). value is JSON or a plain string. */
   configPatch?(effort: string, key: string, fields: Record<string, string>, global: boolean): Promise<void>;
@@ -636,6 +675,8 @@ export interface EffortActions {
   addNote?(effort: string, text: string): Promise<Note[]>;
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
+  /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
+  openProjectLead?(effort: string, host: Host): Promise<NewEffort>;
 }
 
 /** The keys the chat's terminal peek can press: enough to work a picker, nothing that types text. */

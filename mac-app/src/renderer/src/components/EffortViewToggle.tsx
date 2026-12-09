@@ -5,6 +5,7 @@ import { useEffect } from "react";
 
 import type { Block, InboxItem } from "../../../shared/effort";
 import { cn } from "~/lib/utils";
+import { doneReport } from "~/lib/blockSeen.logic";
 import { needsYou } from "./Sidebar.logic";
 import { TopStatusIcon, useBlockTopStatus } from "./sidebar/SidebarThreadRow";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
@@ -32,7 +33,7 @@ export function EffortViewToggle(props: {
 }) {
   const { host, effort, tab, orchestrator } = props;
   const navigate = useNavigate();
-  const status = useBlockTopStatus(orchestrator, needsYou(orchestrator, props.inbox));
+  const status = useBlockTopStatus(orchestrator, needsYou(orchestrator, props.inbox), doneReport(props.inbox, orchestrator.id));
   // On every shown tab, so a deep link counts too.
   useEffect(() => localStorage.setItem(tabKey(host, effort), tab), [host, effort, tab]);
   return (

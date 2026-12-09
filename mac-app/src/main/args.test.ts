@@ -1,3 +1,4 @@
+import { projectConfigArgs } from "./args.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { burstArgs, burstCheckArgs, effortArg, skillFlags, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args.ts";
@@ -65,4 +66,11 @@ test("run-only skills cross as --flag=VALUE, and a check starts nothing", () => 
   ]);
   for (const bad of ["proof", [""], [1], ["a\0b"]]) assert.throws(() => skillFlags("--skill", bad));
   assert.deepEqual(skillFlags("--skill", undefined), []);
+});
+
+test("project config rejects remote hosts before any local effort lookup and keeps legacy local calls", () => {
+  assert.deepEqual(projectConfigArgs("same-name"),["-e","same-name","project-config","--json"]);
+  assert.throws(() => projectConfigArgs("same-name","remote"),/remote hosts/);
+  assert.throws(() => projectConfigArgs("same-name",null,{name:"changed"}),/remote hosts/);
+  assert.deepEqual(projectConfigArgs("same-name","local",{name:"-flag"}),["-e","same-name","project-config","--json",'--update={"name":"-flag"}']);
 });

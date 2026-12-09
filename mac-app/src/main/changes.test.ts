@@ -36,3 +36,26 @@ test("coalesce: {} (refetch everything) swallows the rest; portfolio passes thro
   assert.deepEqual(coalesce([{ effort: "A", block: "b1" }, {}]), [{}]);
   assert.deepEqual(coalesce([{ portfolio: true }, { effort: "A" }]), [{ portfolio: true }, { effort: "A" }]);
 });
+
+test("coalesce preserves setup invalidation for disconnect/config signals, including a broad refresh", async () => {
+  const { sharedLoad } = await import("../shared/sharedLoad.ts");
+  for (const changes of [
+    [{ setup: true }], // Rex disconnect or config change
+    [{ setup: true }, {}],
+    [{}, { setup: true }],
+    [{ setup: true }, { portfolio: true }, { effort: "A" }],
+  ]) {
+    let connected = true;
+    const snapshot = sharedLoad(async () => ({ ready: connected }), 0, () => 1000);
+    await snapshot.refresh();
+    assert.equal(snapshot.get().value?.ready, true);
+    connected = false;
+    // The Setup consumer must bypass its 30-second age gate for an explicit invalidation.
+    for (const event of coalesce(changes)) {
+      if (event.setup) await snapshot.refresh();
+      else await snapshot.refreshIfStale(30_000);
+    }
+    assert.equal(snapshot.get().value?.ready, false, JSON.stringify(changes));
+    assert.deepEqual(coalesce(changes), [{ setup: true }]);
+  }
+});

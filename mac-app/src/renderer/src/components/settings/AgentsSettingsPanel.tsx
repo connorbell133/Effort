@@ -5,6 +5,7 @@
 // a harness's status is whether its command is on PATH and answers `--version`. Every value is `rex-effort settings --json` with where it
 // comes from, and every edit is `config set` / `config unset` at the scope picked here (burst.json or this effort),
 // so the built-in defaults are never copied into the user's config.
+import { Link } from "@tanstack/react-router";
 import {
   CopyIcon,
   FileTextIcon,
@@ -75,7 +76,7 @@ const AGENT_FIELD_HELP: Record<string, string> = {
 /** An editor's rows: flat, divided edge to edge like t3code's provider editor. */
 const EDITOR = "divide-y divide-border/50 [&>[data-slot=settings-row]]:rounded-none";
 
-const SCOPE_LABEL: Record<Scope, string> = { global: "Every effort", effort: "This effort" };
+const SCOPE_LABEL: Record<Scope, string> = { global: "Global defaults", effort: "This effort" };
 
 /** The rows, kept on screen while an edit reloads them (the key changes with each edit). */
 function useSettingRowsAfter(effort: string, stamp: number) {
@@ -763,7 +764,7 @@ export function AgentsSettingsPanel({ effort: picked }: { effort: string | null 
   if (!effort)
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for." : "Loading…"}</p>
+        <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles." : "Loading…"}</p>
       </SettingsPageContainer>
     );
   return <AgentsSettings key={effort} effort={effort} />;
@@ -817,15 +818,15 @@ function AgentsSettings({ effort }: { effort: string }) {
       <SettingsSection
         id="agents-scope"
         title="Agents"
-        description="The harnesses bursts run and the profiles that pick one. Values come from this effort's config over the global ~/.rex-effort/burst.json over the built-in defaults; edits go to the scope picked here, and resetting removes them there."
+        description="Global defaults are shared across projects. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles. Choose This effort for effort-only harness overrides."
         headerAction={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Select value={scope} onValueChange={(v) => (v === "global" || v === "effort") && setScope(v)}>
               <SelectTrigger size="sm" className="w-full min-w-40 sm:w-56" aria-label="Edit scope">
-                <SelectValue>{scope === "global" ? "Every effort (burst.json)" : `This effort`}</SelectValue>
+                <SelectValue>{scope === "global" ? "Global defaults (burst.json)" : `This effort`}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="global">Every effort (burst.json)</SelectItem>
+                <SelectItem value="global">Global defaults (burst.json)</SelectItem>
                 <SelectItem value="effort" disabled={!hasConfig}>
                   This effort{hasConfig ? "" : " (no config: run init)"}
                 </SelectItem>
@@ -841,8 +842,8 @@ function AgentsSettings({ effort }: { effort: string }) {
 
       <SettingsSection
         id="agents"
-        title="Harnesses"
-        description="burst.json agents: the command each burst starts and the flags a profile's model, effort and skills turn into."
+        title={scope === "global" ? "Global harness defaults" : "Effort harness overrides"}
+        description="CLI commands and flag templates, including the built-in Claude Code, Codex and OpenCode harnesses. Reset removes the selected scope's value to restore inheritance."
         titleAction={
           <IconAction label="Add a harness" onClick={() => setAdding({ kind: "agent", copy: null })} disabled={!canWrite}>
             <PlusIcon />
@@ -890,10 +891,13 @@ function AgentsSettings({ effort }: { effort: string }) {
         )}
       </SettingsSection>
 
+      {scope === "effort" && summary?.projectKey ? <SettingsSection title="Project burst profiles" description="Reusable profiles and the default are shared by this project's efforts. Edit them on the Project dashboard, or choose Global defaults above to edit inherited defaults.">
+        <SettingsRow title={summary.projectName ?? "Project"} control={<Button size="sm" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />
+      </SettingsSection> : (
       <SettingsSection
         id="profiles"
-        title="Profiles"
-        description="Who a burst is: an agent, a model and effort, the prompt that opens it, how it finishes and where it works."
+        title={scope === "global" ? "Global profile defaults" : "Effort profiles"}
+        description="Defaults for future bursts: harness, model, effort level, prompt, finish mode and working directory. Each value's source shows whether it is inherited or overridden."
         titleAction={
           <IconAction label="Add a profile" onClick={() => setAdding({ kind: "profile", copy: null })} disabled={!canWrite}>
             <PlusIcon />
@@ -960,6 +964,7 @@ function AgentsSettings({ effort }: { effort: string }) {
           />
         )}
       </SettingsSection>
+      )}
 
       {adding ? (
         <AddAgentDialog

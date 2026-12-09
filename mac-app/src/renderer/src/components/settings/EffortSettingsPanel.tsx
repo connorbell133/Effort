@@ -9,7 +9,7 @@ import { useEfforts, useSettingRows } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { effortSetting } from "../dashboard/projectDashboard.logic";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -102,7 +102,8 @@ export function EffortSettingsPanel({ effort: picked }: { effort: string | null 
   const gt = useGT();
   const efforts = useEfforts();
   const effort = picked ?? efforts?.find((e) => e.live)?.name ?? null;
-  const rows = useSettingRows(effort);
+  const resolved = useSettingRows(effort);
+  const rows = resolved?.filter(row => effortSetting(row.key)) ?? null;
 
   if (!effort)
     return (
@@ -119,8 +120,8 @@ export function EffortSettingsPanel({ effort: picked }: { effort: string | null 
     <SettingsPageContainer>
       <SettingsSection
         id="effort"
-        title={gt`Resolved settings`}
-        description={gt`How this effort resolves every setting: its own config over the global burst.json over the built-in defaults. Read-only here; change one with rex-effort config set.`}
+        title={gt`Effort execution settings`}
+        description={gt`Execution and lifecycle settings for the selected effort. Project profiles and context folders live on the project dashboard.`}
         headerAction={<EffortPicker effort={effort} />}
         variant="plain"
       >
@@ -135,23 +136,7 @@ export function EffortSettingsPanel({ effort: picked }: { effort: string | null 
         <p className="px-3 text-sm text-muted-foreground sm:px-4">{gt`Loading…`}</p>
       ) : (
         groupByArea(rows).map(([area, areaRows]) => {
-          const overrides = areaRows.filter((row) => row.source === "effort").length;
-          return area.startsWith("Profile") ? (
-            <FoldedSettingsSection
-              key={area}
-              id={`area-${area}`}
-              title={area}
-              summary={
-                overrides > 0
-                  ? gt`${{ count: areaRows.length }} settings · ${{ overrides }} overridden`
-                  : gt`${{ count: areaRows.length }} settings`
-              }
-            >
-              {areaRows.map((row) => (
-                <EffortSettingRow key={row.key} row={row} />
-              ))}
-            </FoldedSettingsSection>
-          ) : (
+          return (
             <SettingsSection key={area} id={`area-${area}`} title={area}>
               {areaRows.map((row) => (
                 <EffortSettingRow key={row.key} row={row} />

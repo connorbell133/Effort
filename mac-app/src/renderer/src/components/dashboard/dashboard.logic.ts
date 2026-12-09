@@ -7,16 +7,16 @@ export function effortKpis(home: EffortHome) {
   const bursts = home.blocks.filter(isAgent);
   return {
     working: home.blocks.filter((b) => hasChat(b) && b.state === "working").length,
-    needsYou: home.inbox.length,
+    needsYou: needsYou(home).length,
     done: bursts.filter((b) => b.state === "done").length,
     mergeReady: home.prs.filter((p) => p.state === "open" && p.merge_ready).length,
     liveBursts: bursts.length,
   };
 }
 
-const INBOX_ORDER: InboxItem["kind"][] = ["ask", "merge", "done"];
+const INBOX_ORDER: InboxItem["kind"][] = ["ask", "merge"];
 
-/** Asks first, then merge-ready PRs, then DONE notices; each kind keeps the inbox's own order. */
+/** Asks first, then merge-ready PRs; each kind keeps the inbox's own order. */
 export function needsYou(home: EffortHome): InboxItem[] {
   return INBOX_ORDER.flatMap((kind) => home.inbox.filter((i) => i.kind === kind));
 }

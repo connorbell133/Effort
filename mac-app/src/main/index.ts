@@ -12,6 +12,10 @@ process.env.REX_EFFORT_BY = "app"; // who the effort's action log says ran what 
 // A second instance can keep its own localStorage. Set the path before Electron becomes ready.
 if (process.env.REX_EFFORT_USER_DATA) app.setPath("userData", process.env.REX_EFFORT_USER_DATA);
 
+// Private bridge services opt in with REX_EFFORT_WINDOWLESS_BRIDGE=1; normal desktop launches keep their windows.
+const windowlessBridge = process.env.REX_EFFORT_WINDOWLESS_BRIDGE === "1";
+if (windowlessBridge) app.setActivationPolicy("prohibited");
+
 function open() {
   const win = new BrowserWindow({
     width: 1280,
@@ -79,7 +83,7 @@ ipcMain.handle("desktop:notify", (e, id: unknown, title: unknown, body: unknown)
 
 app.whenReady().then(() => {
   registerBridge();
-  open();
+  if (!windowlessBridge) open();
 });
-app.on("activate", () => BrowserWindow.getAllWindows().length || open());
+app.on("activate", () => !windowlessBridge && (BrowserWindow.getAllWindows().length || open()));
 app.on("window-all-closed", () => process.platform === "darwin" || app.quit());

@@ -18,7 +18,8 @@ type Props = {
   profile: Profile;
   rows: SettingRow[];
   stamp: number;
-  scope: Scope;
+  scope: Scope | "project";
+  projectHost?: string;
   onEdited: () => void;
 };
 
@@ -41,7 +42,7 @@ export function ProfileHarnessEditor(props: Props) {
   />;
 }
 
-function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onEdited }: Props & {
+function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onEdited, projectHost }: Props & {
   fields: ReturnType<typeof profileFields>; agent: string; model: string;
 }) {
   const [nextAgent, setAgent] = useState(agent);
@@ -58,12 +59,17 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
   const models = catalog.value ?? [];
   const listed = models.find(m => m.id === nextModel);
   const global = scope === "global";
+  const project = scope === "project";
   const dirty = nextAgent !== agent || nextModel !== model;
   const key = `burst.profiles.${profile.name}`;
   const apply = async (reset?: "agent" | "model") => {
     setBusy(true);
     try {
-      if (reset) await api.configUnset!(effort, `${key}.${reset}`, global);
+      if (project) {
+        const fields = nextAgent === agent ? { model: nextModel } : { agent: nextAgent, model: nextModel };
+        await api.projectConfigUpdate!(effort, reset ? { [`${key}.${reset}`]: null } :
+          Object.fromEntries(Object.entries(fields).map(([field, value]) => [`${key}.${field}`, value])), projectHost);
+      } else if (reset) await api.configUnset!(effort, `${key}.${reset}`, global);
       else await api.configPatch!(effort, key, nextAgent === agent ? { model: nextModel } : { agent: nextAgent, model: nextModel }, global);
       onEdited();
     } catch (err) {
@@ -78,8 +84,8 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
       title, inheritanceMuted: source === "built-in",
       inheritance: <SettingInheritance source={source} value={field === "agent" ? agent : model || "Harness default"} />,
       resetAction: source === scope && <SettingResetButton ariaLabel={`Reset ${title}`}
-        tooltip={global ? "Remove from burst.json" : "Remove this effort's override"}
-        disabled={busy || dirty || !api.configUnset} onClick={() => void apply(field)} />,
+        tooltip={global ? "Remove from burst.json" : project ? "Remove this project's override" : "Remove this effort's override"}
+        disabled={busy || dirty || (project ? !api.projectConfigUpdate : !api.configUnset)} onClick={() => void apply(field)} />,
     };
   };
   const warning = !dirty && (global ? fields.model?.problem : profile.model_warning ?? fields.model?.problem);
@@ -91,7 +97,7 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
     nextModel && !listed && !warning ? "This model is outside the harness catalog." : "";
   const modelLabel = listed?.label ?? (nextModel || "Harness default");
   const pick = (id: string) => { setModel(id); setOpen(false); };
-  const disabled = busy || !api.configPatch;
+  const disabled = busy || (project ? !api.projectConfigUpdate : !api.configPatch);
   return (
     <>
       {global && (profile.source.agent === "effort" || profile.source.model === "effort") &&
@@ -139,7 +145,7 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
       } />
       {dirty && <div className="flex items-center justify-end gap-2 px-4 py-2">
         <Button size="xs" variant="ghost-muted" disabled={busy} onClick={() => { setAgent(agent); setModel(model); }}>Cancel</Button>
-        <Button size="xs" disabled={disabled || Boolean(nextModel && !listed)} onClick={() => void apply()}>{global ? "Save for every effort" : "Save for this effort"}</Button>
+        <Button size="xs" disabled={disabled || Boolean(nextModel && !listed)} onClick={() => void apply()}>{global ? "Save for every effort" : project ? "Save for this project" : "Save for this effort"}</Button>
       </div>}
     </>
   );
