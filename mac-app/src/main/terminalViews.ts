@@ -13,6 +13,7 @@ export class TerminalViews {
       const start = await connect(target);
       if (this.views.get(owner) !== view) throw Error("Terminal view closed.");
       view.stream = start();
+      return view.stream.identity;
     } catch (error) {
       if (this.views.get(owner) === view) this.release(owner);
       throw error;

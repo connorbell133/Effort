@@ -1,12 +1,12 @@
 export type TerminalPacket =
   | { kind: "snapshot" | "output"; bytes: Uint8Array }
-  | { kind: "grid"; columns: number; rows: number };
+  | { kind: "grid"; columns: number; rows: number; owned: boolean };
 
 export interface TerminalTarget { effort: string; block: string; host: string }
 export interface NativeTerminal {
-  open(id: string, target: TerminalTarget): Promise<void>;
+  open(id: string, target: TerminalTarget): Promise<{ block: string; session: string }>;
   read(id: string): Promise<TerminalPacket>;
   input(id: string, data: string | Uint8Array): Promise<void>;
-  resize(id: string, columns: number, rows: number): Promise<{ columns: number; rows: number }>;
+  resize(id: string, columns: number, rows: number): Promise<{ columns: number; rows: number; owned: boolean }>;
   close(id: string): Promise<void>;
 }

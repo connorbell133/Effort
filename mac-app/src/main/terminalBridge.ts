@@ -37,7 +37,10 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
       return "bytes" in packet ? { ...packet, bytes: Uint8Array.from(packet.bytes) } : packet;
     },
     input: (id, text) => views.get(owner, id).input(text),
-    resize: (id, columns, rows) => views.get(owner, id).resize(columns, rows),
+    resize: async (id, columns, rows) => {
+      const actual = await views.get(owner, id).resize(columns, rows);
+      return { columns: actual.columns, rows: actual.rows, owned: Boolean(actual.owner) };
+    },
     close: async (id) => views.release(owner, id),
   });
   for (const method of ["open", "read", "input", "resize", "close"] as const) {

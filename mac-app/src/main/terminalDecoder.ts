@@ -59,8 +59,8 @@ export class TerminalDecoder {
         return;
       }
       const msg = JSON.parse(bytes.toString("utf8", start + this.prefix.length, end));
-      if (msg.type === "resize" && Number.isSafeInteger(msg.cols) && Number.isSafeInteger(msg.rows))
-        emit({ kind: "grid", columns: msg.cols, rows: msg.rows });
+      if (msg.type === "resize" && Number.isSafeInteger(msg.cols) && Number.isSafeInteger(msg.rows) && msg.cols > 0 && msg.rows > 0)
+        emit({ kind: "grid", columns: msg.cols, rows: msg.rows, owned: Boolean(msg.owner) });
       at = end + 2;
     }
   }

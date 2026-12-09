@@ -183,6 +183,8 @@ export default function ChatView(props: ChatViewProps) {
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
   const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
   const isOrchestrator = block.id === home.orchestrator;
+  const teamLeadId = isOrchestrator && listed?.isProjectLead ? block.id : undefined;
+  const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
   // null = the effort's dashboard.
   const openBlock = (id: string | null) =>
     id === null
@@ -214,7 +216,7 @@ export default function ChatView(props: ChatViewProps) {
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           data-chat-column
           style={{ "--chat-header-height": "var(--workspace-topbar-height)" } as CSSProperties}
         >
@@ -233,7 +235,7 @@ export default function ChatView(props: ChatViewProps) {
             <ChatHeader
               effortName={home.session}
               hostLabel={hostLabel}
-              blockTitle={blockTitle(block, orchestrator)}
+              blockTitle={conversationName}
               harness={chat ? block.harness ?? models?.harness ?? null : null}
               parentLink={
                 // Only bursts have someone who started them; a service or shell sits right under the effort.
@@ -247,7 +249,7 @@ export default function ChatView(props: ChatViewProps) {
               onOpenEffort={() => openBlock(null)}
               onOpenInRex={closed ? null : () => void openInRex(block.id)}
               rightPanelOpen={rightPanelOpen && !sheet}
-              teamLeadId={isOrchestrator && listed?.isProjectLead ? block.id : undefined}
+              teamLeadId={teamLeadId}
               pageToggle={
                 isOrchestrator && !listed?.isProjectLead ? (
                   <EffortViewToggle host={host} effort={effort} tab="orchestrator" orchestrator={block} inbox={home.inbox} />
@@ -266,7 +268,7 @@ export default function ChatView(props: ChatViewProps) {
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
             {terminalOpen && <Suspense fallback={<div className="absolute inset-0 p-3" role="status">Loading terminal…</div>}>
-              <LiveTerminal key={block.id} effort={effort} block={block.id} name={block.name} />
+              <LiveTerminal key={block.id} effort={effort} block={block.id} name={conversationName} />
             </Suspense>}
             <div data-chat-canvas inert={terminalOpen} aria-hidden={terminalOpen || undefined} className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", terminalOpen && "invisible")}>
               <div data-workspace-area="conversation" className="relative flex min-h-0 flex-1 flex-col bg-background">
@@ -324,7 +326,7 @@ export default function ChatView(props: ChatViewProps) {
                     <>
                     <LiveCards effort={home.name} blockId={block.id} channel={models?.channel} />
                     {nativeTerminal ? null : peek ? (
-                      <TerminalPeek effort={home.name} blockId={block.id} blockName={block.name} onClose={() => setPeek(false)} />
+                      <TerminalPeek effort={home.name} blockId={block.id} blockName={conversationName} onClose={() => setPeek(false)} />
                     ) : api.capture ? (
                       <div className="flex justify-end pb-1">
                         <Button size="xs" variant="ghost-muted" onClick={() => setPeek(true)}>
@@ -341,7 +343,7 @@ export default function ChatView(props: ChatViewProps) {
                             key={block.id}
                             effort={home.name}
                             blockId={block.id}
-                            blockName={block.name}
+                            blockName={conversationName}
                             harness={live?.harness ?? null}
                             channel={models?.channel}
                             disabled={null}

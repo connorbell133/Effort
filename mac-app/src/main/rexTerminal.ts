@@ -28,7 +28,9 @@ export class RexTerminal {
   private buffered = 0;
   private reader?: { resolve(packet: TerminalPacket): void; reject(error: Error): void };
   private ready = false;
+  private latestGrid?: Extract<TerminalPacket, { kind: "grid" }>;
   private deadline: NodeJS.Timeout;
+  get identity() { return { block: this.target.block_id, session: this.target.session_id }; }
   private target: { session_id: string; block_id: string };
   constructor(socketPath: string, session: string, block: string) {
     this.target = { session_id: session, block_id: block };
@@ -89,6 +91,7 @@ export class RexTerminal {
     };
   }
   private enqueue(packet: TerminalPacket) {
+    if (packet.kind === "grid") this.latestGrid = packet;
     if (packet.kind === "snapshot") { clearTimeout(this.deadline); this.ready = true; }
     if (this.reader) {
       this.reader.resolve(packet);
@@ -122,7 +125,11 @@ export class RexTerminal {
   }
   async resize(columns: number, rows: number) {
     if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 1000)) throw Error("Invalid terminal size.");
+    const before = this.latestGrid;
     const current = await this.call("size", {});
+    // A signed owner change can arrive while the control socket is answering size.
+    const latest = this.latestGrid;
+    if (latest !== before && latest?.owned) return { columns: latest.columns, rows: latest.rows, owner: true };
     if (current.owner || (current.columns === columns && current.rows === rows)) return current;
     await this.call("resize", { columns, rows });
     return this.call("size", {});

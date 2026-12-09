@@ -62,7 +62,7 @@ export const ChatHeader = memo(function ChatHeader({
     <div className={cn("flex min-w-0 flex-1 items-center gap-2 sm:gap-3", rightPanelOpen ? "pr-10" : "pr-10 sm:pr-24")}>
       {teamLeadId ? (
         <div className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
-          <h2 className="truncate text-sm font-medium">Team Lead</h2>
+          <h2 className="truncate text-sm font-medium">{blockTitle}</h2>
           <SharedTooltipTrigger
             render={
               <Button

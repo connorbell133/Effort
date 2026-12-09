@@ -207,7 +207,7 @@ The dashboard nests bursts under whoever started them. The orchestrator receives
 
 Effort reads Claude Code and Codex transcripts into a chat view, including tool activity and recorded output. The Session panel shows context usage, tokens, compactions, and native subagents where the harness records them. The Changes panel shows branch changes alongside uncommitted and untracked files.
 
-On this Mac, switch a live conversation between **Chat** and **Terminal** to use the existing local Rex block. Click inside to type or paste. Shift+Tab returns to the view controls. Reconnect restores the current screen after a disconnect. Browser and remote views retain screen capture and navigation keys. **Open in Rex** selects the block in a connected Rex app and requires Remote Control. Runnable shell snippets can start in a **new shell block in the agent’s directory**, so you can run a command beside the agent.
+On this Mac, switch a live conversation between **Chat** and **Terminal** to use the existing local Rex block. The full Rex grid fits beside open panels. Click inside to type or paste and fit an unowned grid to the available space. Shift+Tab returns to the view controls. Reconnect restores the current screen after a disconnect. Browser and remote views retain screen capture and navigation keys. **Open in Rex** selects the block in a connected Rex app and requires Remote Control. Runnable shell snippets can start in a **new shell block in the agent’s directory**, so you can run a command beside the agent.
 
 Open a linked HTML file in chat to interact with it in the File panel. For an HTML code block, select **Preview HTML**. Self-contained artifacts can run inline JavaScript and offer downloads.
 
