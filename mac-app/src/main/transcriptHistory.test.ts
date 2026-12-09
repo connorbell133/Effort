@@ -5,7 +5,24 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathCandidates } from "../shared/fileLinks.ts";
 import { fileRoots, findTexts } from "./files.ts";
-import { chatSlice, chatImage } from "./transcriptHistory.ts";
+import { chatSlice, chatImage, recordedHistory } from "./transcriptHistory.ts";
+
+test("overlapping reads share one history lookup and the next read sees a new session", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "effort-history-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "effort");
+  mkdirSync(dir);
+  const state = join(dir, "state.json");
+  const block = "block:history";
+  const record = (session: string) =>
+    writeFileSync(state, JSON.stringify({ transcripts: { [block]: { session_id: session } } }));
+  record("original");
+  const pending = recordedHistory(root, block);
+  assert.equal(recordedHistory(root, block), pending);
+  assert.equal((await pending)?.sessions[0]?.session, "original");
+  record("replacement");
+  assert.equal((await recordedHistory(root, block))?.sessions[0]?.session, "replacement");
+});
 
 test("a successor pages and updates one chat through a prior block and two harness changes", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "switch-chat-"));
