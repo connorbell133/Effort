@@ -725,12 +725,14 @@ class Signals(unittest.TestCase):
         x = a(screen_done="/r/a.md")
         effort.signals(cfg, [x], effort.load_state(cfg))  # a view: it stands, nothing is written
         self.assertEqual((x["done"], x["signal"]["via"], effort.actions(cfg)), ("/r/a.md", "screen", []))
+        generation = effort.inbox({"done": [x], "asks": [], "merge": []})[0]["generation"]
         err = io.StringIO()
         with mock.patch.object(sys, "stderr", err):
             for _ in range(2):
                 effort.signals(cfg, [a(screen_done="/r/a.md")], effort.load_state(cfg), write=True)
         self.assertIn("a printed DONE: instead of running `rex-effort done`", err.getvalue())
         self.assertEqual([(r["action"], r["text"], r["via"]) for r in effort.actions(cfg)], [("done", "/r/a.md", "screen")])
+        self.assertEqual(effort.actions(cfg)[0]["generation"], generation)
         # an old state that pushed / dismissed it by text stays quiet after the upgrade
         y = a(screen_done="/r/a.md")
         effort.signals(cfg, [y], {**effort.load_state(cfg), "pushed": {}})

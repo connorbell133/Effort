@@ -34,7 +34,8 @@ foldable Efforts and Bursts groups, including empty groups. There is no project 
 their lead; deep links, reload and Back sync the selector. Other sessions and Archived stay accessible in the chooser.
 Effort titles open their orchestrators; each effort's fold keeps its bursts. Project Bursts shows direct lead bursts
 and descendants only. **Mark all read** beside a Bursts count clears unread completions for that group on this
-device, including bursts hidden by filters. The lead's Dashboard keeps services and other lead blocks reachable.
+device, including bursts hidden by filters. Completions detected from a printed `DONE:` marker stay read across
+refresh and recording. The lead's Dashboard keeps services and other lead blocks reachable.
 Tiny muted Bot, parallelogram, lightning and terminal marks identify the lead, real efforts, bursts and plain sessions respectively;
 group labels have no glyph.
 Burst rows keep lightning on the left and show their registered effective harness quietly before status; full names

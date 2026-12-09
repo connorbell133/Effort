@@ -43,7 +43,7 @@ export function InboxCompletion({ home, item }: { home: EffortHome; item: InboxI
   const params = { host: home.host, effort: home.name, block: id ?? "" };
   const openFile = (path: string) => {
     if (!id) return;
-    markVisited(id);
+    markVisited({ id, generation: item.generation });
     if (fileLinks) fileLinks.open(path, id);
     else void navigate({ to: "/$host/$effort/$block", params, search: { file: path } });
   };
@@ -65,7 +65,7 @@ export function InboxCompletion({ home, item }: { home: EffortHome; item: InboxI
               if (file) {
                 event.preventDefault();
                 openFile(file);
-              } else markVisited(id);
+              } else markVisited({ id, generation: item.generation });
             }}
             render={<Link to="/$host/$effort/$block" params={params} search={file ? { file } : {}} />}
           >

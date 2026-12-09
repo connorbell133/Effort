@@ -1,9 +1,10 @@
 // When you last looked at a block (localStorage) and when you last sent to it (this page), for the row status rules in
 // blockSeen.logic.ts, plus independent per-generation notification preferences. One store notifies every row.
 import type { EffortHome, InboxItem } from "../../../shared/effort.ts";
-import { notificationKey, unreadCompletion } from "./blockSeen.logic.ts";
+import { notificationKey, unreadCompletion, type CompletionVisit } from "./blockSeen.logic.ts";
 
 const VISITED = "rex-effort:visited:";
+const VISITED_GENERATION = "rex-effort:visited-generation:";
 const ARCHIVED = "rex-effort:notification-archived:";
 const READ = "rex-effort:notification-read:";
 const sent = new Map<string, number>();
@@ -25,9 +26,13 @@ export function unmarkSent(blockId: string) {
   bump();
 }
 
-export function markVisited(...blockIds: string[]) {
+export function markVisited(...blocks: { id: string; generation?: string }[]) {
+  const at = String(Date.now());
   try {
-    for (const id of blockIds) localStorage.setItem(VISITED + id, String(Date.now()));
+    for (const { id, generation } of blocks) {
+      localStorage.setItem(VISITED + id, at);
+      if (generation) localStorage.setItem(VISITED_GENERATION + id, generation);
+    }
   } catch {
     // private mode: unread just stays
   }
@@ -38,6 +43,7 @@ export function markVisited(...blockIds: string[]) {
 export function markUnread(blockId: string) {
   try {
     localStorage.removeItem(VISITED + blockId);
+    localStorage.removeItem(VISITED_GENERATION + blockId);
   } catch {
     // private mode: nothing was stored
   }
@@ -46,14 +52,16 @@ export function markUnread(blockId: string) {
 
 export const sentAt = (blockId: string) => sent.get(blockId);
 
-export function visitedAt(blockId: string): number | undefined {
+export const visitedAt: CompletionVisit = (blockId, report) => {
   try {
+    if (report?.generation && localStorage.getItem(VISITED_GENERATION + blockId) !== report.generation)
+      return undefined;
     const v = localStorage.getItem(VISITED + blockId);
     return v ? Number(v) : undefined;
   } catch {
     return undefined;
   }
-}
+};
 
 type NotificationHome = Pick<EffortHome, "host" | "name">;
 
@@ -83,14 +91,14 @@ export const setNotificationArchived = (home: NotificationHome, item: InboxItem,
 
 export function notificationRead(home: NotificationHome, item: InboxItem): boolean {
   return item.kind === "done"
-    ? item.block !== null && !unreadCompletion({ state: "idle", since: null }, item, visitedAt(item.block))
+    ? item.block !== null && !unreadCompletion({ state: "idle", since: null }, item, visitedAt(item.block, item))
     : preference(READ, home, item);
 }
 
 export function setNotificationRead(home: NotificationHome, item: InboxItem, on: boolean) {
   if (item.kind !== "done") return setPreference(READ, home, item, on);
   if (item.block === null) return;
-  if (on) markVisited(item.block);
+  if (on) markVisited({ id: item.block, generation: item.generation });
   else markUnread(item.block);
 }
 

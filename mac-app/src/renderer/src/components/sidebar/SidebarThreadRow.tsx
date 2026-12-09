@@ -60,7 +60,7 @@ export function useBlockTopStatus(block: Block, needsYou = false, report?: Inbox
     case "exited":
       return { label: gt`Exited`, icon: "failed", className: "text-error-foreground" };
     default:
-      return unreadCompletion(block, report, visitedAt(block.id))
+      return unreadCompletion(block, report, visitedAt(block.id, report))
         ? { label: gt({ context: "thread status" })`Unread`, icon: "done", className: "text-success-foreground" }
         : null;
   }

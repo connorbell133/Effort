@@ -156,6 +156,9 @@ function EffortFolderRows({
   const leadTree = mode !== "effort" ? projectLeadTree(home.blocks, home.orchestrator) : null;
   const { agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
   const unreadIds = unreadAgentIds(agents, home.inbox, visitedAt);
+  const markBlocksRead = (ids: Iterable<string>) => markVisited(...Array.from(ids, (id) => ({
+    id, generation: doneReport(home.inbox, id)?.generation,
+  })));
   const effortMatches = !!query && `${effort.name} ${effort.session}`.toLowerCase().includes(query);
   const matches = (block: Block) => !query || effortMatches || block.name.toLowerCase().includes(query);
   // Searching turns the Show preset off: every match shows (all of them when the effort's name matches).
@@ -228,7 +231,7 @@ function EffortFolderRows({
     if (mine && selection.ids.has(block.id) && selection.ids.size > 1) {
       const n = selectedBlocks.length;
       return [
-        { label: `Mark ${n} read`, icon: <CheckCheckIcon />, onClick: () => markVisited(...selectedBlocks.map((b) => b.id)) },
+        { label: `Mark ${n} read`, icon: <CheckCheckIcon />, onClick: () => markBlocksRead(selectedBlocks.map((b) => b.id)) },
         { label: "Clear selection", icon: <XIcon />, onClick: clearSelection },
         "separator",
         {
@@ -241,11 +244,12 @@ function EffortFolderRows({
       ];
     }
     const verb = closeVerb(block);
-    const isUnread = unreadCompletion(block, doneReport(home.inbox, block.id), visitedAt(block.id));
+    const report = doneReport(home.inbox, block.id);
+    const isUnread = unreadCompletion(block, report, visitedAt(block.id, report));
     return [
       { label: "Open in Rex", icon: <RexIcon />, onClick: () => void openInRex(block.id) },
       isUnread
-        ? { label: "Mark read", icon: <CheckCheckIcon />, onClick: () => markVisited(block.id) }
+        ? { label: "Mark read", icon: <CheckCheckIcon />, onClick: () => markBlocksRead([block.id]) }
         : { label: "Mark unread", icon: <MailIcon />, onClick: () => markUnread(block.id) },
       { label: "Copy block id", icon: <CopyIcon />, onClick: () => copyId(block.id) },
       ...(verb
@@ -282,7 +286,7 @@ function EffortFolderRows({
     label: "Mark all read",
     icon: <CheckCheckIcon aria-hidden />,
     disabled: unreadIds.size === 0,
-    onClick: () => markVisited(...unreadIds),
+    onClick: () => markBlocksRead(unreadIds),
   };
   const agentsActions = [
     {
@@ -312,7 +316,7 @@ function EffortFolderRows({
           aria-label="Mark read"
           title="Mark read"
           disabled={!selectedBlocks.length}
-          onClick={() => markVisited(...selectedBlocks.map((b) => b.id))}
+          onClick={() => markBlocksRead(selectedBlocks.map((b) => b.id))}
         >
           <CheckCheckIcon />
         </Button>

@@ -1,6 +1,7 @@
 import { linearCredential } from "../node/linearCredential.ts";
 import { projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
@@ -74,13 +75,17 @@ export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actio
     const mine = log.filter((a) => a.by === b.id && ["done", "ask"].includes(a.action) && typeof a.text === "string");
     for (const kind of ["done", "ask"]) {
       const text = b["screen_" + kind];
+      const previous = mine.findLast((a) => a.action === kind);
       if (
         !text ||
         mine.some((a) => a.action === kind && !a.via) ||
-        mine.findLast((a) => a.action === kind)?.text === text
+        previous?.text === text
       )
         continue;
-      const fields = { by: b.id, block: b.id, name: b.name, text, via: "screen" };
+      const fields: Bag = { by: b.id, block: b.id, name: b.name, text, via: "screen" };
+      // A read-only snapshot and the writer must identify the same marker without using observation time.
+      if (kind === "done")
+        fields.generation = createHash("sha256").update(JSON.stringify([previous?.at ?? null, text])).digest("hex");
       if (write)
         console.error(
           `rex-effort: ${b.name} printed ${cfg[kind + "_marker"]} instead of running rex-effort ${kind}: recorded from its screen`,
@@ -625,6 +630,7 @@ export function inbox(d: Bag): Bag[] {
       id: "done:" + b.id,
       kind: "done",
       ...(b.signal?.at ? { at: b.signal.at } : {}),
+      ...(b.signal?.generation ? { generation: b.signal.generation } : {}),
       block: b.id,
       title: "DONE " + b.name,
       text: b.done,

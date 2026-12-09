@@ -2,6 +2,7 @@
 import datetime as dt
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import re
@@ -876,6 +877,9 @@ def signals(cfg, agent_blocks, st, write=False, log=None):
             if last and last["text"] == text:
                 continue
             fields = {"block": b["id"], "name": b["name"], "text": text, "via": "screen"}
+            if kind == "done":
+                identity = json.dumps([last["at"] if last else None, text], ensure_ascii=False, separators=(",", ":"))
+                fields["generation"] = hashlib.sha256(identity.encode()).hexdigest()
             if write:
                 print(f"rex-effort: {b['name']} printed {cfg[kind + '_marker']} instead of running `rex-effort {kind}`: "
                       f"recorded from its screen", file=sys.stderr)
@@ -1446,7 +1450,11 @@ def inbox(d):
             generation = generation.isoformat()
         out.append({"id": f"ask:{b['id']}", "kind": "ask", **({"generation": generation} if generation else {}),
                     "block": b["id"], "title": f"ASK {b['name']}", "text": b["question"]})
-    out += [{"id": f"done:{b['id']}", "kind": "done", **({"at": b["signal"]["at"]} if (b.get("signal") or {}).get("at") else {}), "block": b["id"], "title": f"DONE {b['name']}", "text": b["done"]} for b in d["done"]]
+    for b in d["done"]:
+        sig = b.get("signal") or {}
+        event = {key: sig[key] for key in ("at", "generation") if sig.get(key)}
+        out.append({"id": f"done:{b['id']}", "kind": "done", **event,
+                    "block": b["id"], "title": f"DONE {b['name']}", "text": b["done"]})
     return out
 
 

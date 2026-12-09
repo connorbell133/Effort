@@ -65,7 +65,7 @@ test("read and archive persist independently, revive new events and never resolv
     assert.equal(notificationArchived(home, { ...item, text: "Another question or PR title" }), false);
   }
   setNotificationArchived(home, report, true);
-  markVisited(report.block); // Viewing a report uses this same visit contract.
+  markVisited({ id: report.block }); // Viewing a report uses this same visit contract.
   assert.equal(notificationArchived(home, report), true);
   const freshReport = { ...report, at: "2026-12-08T02:00:00Z" };
   assert.equal(notificationArchived(home, freshReport), false);
@@ -93,6 +93,20 @@ test("read and archive persist independently, revive new events and never resolv
   assert.deepEqual(summary(), { actionable: 2, unread: 3 });
   assert.deepEqual(inbox, original);
   assert.deepEqual(unreadReports(inbox, visitedAt), [report, legacy, unknown]);
+
+  const screen = { ...report, generation: "screen-1" };
+  setNotificationArchived(home, screen, true);
+  markVisited({ id: screen.block, generation: screen.generation });
+  const refreshed = { ...screen, at: "2026-12-08T01:01:00Z" };
+  assert.equal(reloaded.notificationRead(home, refreshed), true);
+  assert.equal(reloaded.notificationArchived(home, refreshed), true);
+  assert.deepEqual(unreadReports([refreshed], reloaded.visitedAt), []);
+  const newScreen = { ...refreshed, generation: "screen-2" };
+  assert.deepEqual(unreadReports([newScreen], reloaded.visitedAt), [newScreen]);
+  assert.equal(reloaded.notificationArchived(home, newScreen), false);
+  reloaded.setNotificationRead(home, refreshed, false);
+  assert.equal(notificationRead(home, refreshed), false);
+  assert.equal(notificationArchived(home, refreshed), true);
 });
 
 test("store subscribers see sends, visits and unread changes, and stop after unsubscribe", (t) => {
@@ -109,7 +123,7 @@ test("store subscribers see sends, visits and unread changes, and stop after uns
   unmarkSent("subscription-test");
   assert.equal(sentAt("subscription-test"), undefined);
   // Missing storage is safe in Node and private mode; subscribers still update.
-  markVisited("subscription-test");
+  markVisited({ id: "subscription-test" });
   markUnread("subscription-test");
   assert.equal(calls, 4);
   t.mock.timers.tick(15_000);
