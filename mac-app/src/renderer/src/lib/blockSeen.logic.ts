@@ -6,8 +6,11 @@ import type { Block, EffortHome, InboxItem } from "../../../shared/effort.ts";
 export const doneReport = (inbox: readonly InboxItem[], id: string) =>
   inbox.find((item) => item.kind === "done" && item.block === id);
 
+export type CompletionVisit = (id: string, report?: InboxItem) => number | undefined;
+
 export function unreadCompletion(block: Pick<Block, "state" | "since">, report: InboxItem | undefined, visited: number | undefined) {
   if (!report && block.state !== "done") return false;
+  if (report?.generation) return visited === undefined;
   const at = report?.at ?? block.since;
   return at ? unread(at, visited) : visited === undefined;
 }
@@ -44,9 +47,9 @@ export function filterNotifications(inbox: readonly InboxItem[], filters: Notifi
 }
 
 /** Completion unread counts keep the per-block visit contract, independently of notification archive. */
-export function unreadReports(inbox: readonly InboxItem[], visitedAt: (id: string) => number | undefined) {
+export function unreadReports(inbox: readonly InboxItem[], visitedAt: CompletionVisit) {
   return inbox.filter((item) => item.kind === "done" && (item.block === null ||
-    unreadCompletion({ state: "idle", since: null }, item, visitedAt(item.block))));
+    unreadCompletion({ state: "idle", since: null }, item, visitedAt(item.block, item))));
 }
 
 /** How long a send shows Working when Rex has not reported anything since. */

@@ -155,6 +155,23 @@ test("a timestamped DONE report remains in the inbox without raising needs_you",
   assert.equal(s.inbox[0].text, "Ready");
 });
 
+test("a screen completion keeps its generation across read-only refreshes and recording", () => {
+  const fixture = { ...cfg, state: join(scratch, "screen-done/state.json") };
+  const report = (text: string, write = false, since: string | null = null) => {
+    const b = { ...blocks()[0], screen_done: text, since };
+    signals(fixture, [b], loadState(fixture), write);
+    return inbox({ asks: [], done: [b], merge: [] })[0];
+  };
+  const first = report("Ready");
+  assert.ok(first.generation);
+  assert.equal(report("Ready", false, base.since).generation, first.generation);
+  assert.equal(report("Ready", true).generation, first.generation);
+  assert.equal(report("Ready").generation, first.generation);
+  const next = report("Revised", true);
+  assert.notEqual(next.generation, first.generation);
+  assert.notEqual(report("Ready").generation, first.generation);
+});
+
 test("notification generations follow question signals and PR revisions, with conservative legacy fallback", () => {
   const ask = { id: "a", name: "burst", question: "Which port?", since: base.since, signal: { action: "ask", at: "signal-1" } };
   const d = { asks: [ask], merge: [pr()], done: [] };

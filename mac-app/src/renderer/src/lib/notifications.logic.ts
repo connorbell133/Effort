@@ -1,6 +1,6 @@
 // Which inbox items become system notifications: pure, so the rules are tested (notifications.ts shows them).
 import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
-import { unreadReports } from "./blockSeen.logic.ts";
+import { unreadReports, type CompletionVisit } from "./blockSeen.logic.ts";
 
 export type NoteKind = InboxItem["kind"];
 
@@ -81,7 +81,7 @@ export type AttentionSummary = { actionable: number; unread: number };
 /** Visits clear completion reports only; asks and merge decisions remain actionable until resolved. */
 export function effortAttentionSummary(
   effort: EffortSummary,
-  visitedAt: (blockId: string) => number | undefined,
+  visitedAt: CompletionVisit,
 ): AttentionSummary {
   return {
     actionable: attentionCount(effort),
@@ -92,7 +92,7 @@ export function effortAttentionSummary(
 /** Pass the dedicated lead and ordinary efforts together to include every project event. */
 export function projectAttentionSummary(
   efforts: readonly EffortSummary[],
-  visitedAt: (blockId: string) => number | undefined,
+  visitedAt: CompletionVisit,
 ): AttentionSummary {
   return efforts.reduce((total, effort) => {
     const summary = effortAttentionSummary(effort, visitedAt);

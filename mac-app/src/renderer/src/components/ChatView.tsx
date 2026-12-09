@@ -138,14 +138,15 @@ export default function ChatView(props: ChatViewProps) {
   const fileLinks = useMemo(() => ({ known: knownFiles, open: openFile }), [knownFiles, openFile]);
   usePageTitle(block?.name, home?.session);
   const report = home && block ? doneReport(home.inbox, block.id) : undefined;
+  const generation = report?.generation;
   // Looking at it reads it: its Done (unread) clears, now and whenever it finishes again while open.
   useEffect(() => {
     if (!block) return;
-    const seen = () => document.visibilityState === "visible" && markVisited(block.id);
+    const seen = () => document.visibilityState === "visible" && markVisited({ id: block.id, generation });
     seen();
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
-  }, [block?.id, block?.since, block?.state, report?.at, report?.text]);
+  }, [block?.id, block?.since, block?.state, generation, report?.at, report?.text]);
 
   if (!home || (!block && props.blockId && archived === null)) {
     // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
