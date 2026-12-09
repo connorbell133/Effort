@@ -10,7 +10,6 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
-  <a href="#see-it-in-action">Terminal demo</a> ·
   <a href="#install-effort-skills">Install skills</a> ·
   <a href="#use-it-from-your-phone">Remote access</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
@@ -18,33 +17,20 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/effort-dashboard.png" width="100%" alt="Effort dashboard showing an orchestrator and pull requests in a sample project" />
+  <img src="docs/assets/effort-team-lead.png" width="100%" alt="Effort’s Team Lead conversation with Chat and Terminal controls, worker reports, and session details" />
   <br />
-  <sub>Effort dashboard with sample project data.</sub>
+  <sub>Team Lead conversation with worker reports and orchestration activity.</sub>
 </p>
 
 Run Claude Code and Codex side by side on your Mac. Give a project to an orchestrator, let it delegate work to agents in [Rex](https://www.superlogical.com/rex) terminals, and open the questions, reports, and pull requests that come back to your Inbox.
 
-## See it in action
+## Try your first task
 
 Try asking your orchestrator:
 
 > Have a researcher read this repository’s README and setup files. Report the first command a new contributor could get stuck on, the file and line that explain why, and one correction. If the commands work, report what you verified. Leave the checkout untouched.
 
 Open the researcher’s block to follow its conversation. Choose **Terminal** to use the same process on your Mac, then **Chat** to return. When the report arrives, choose **View report** in the Inbox.
-
-<p align="center">
-  <a href="docs/assets/chat-terminal.webm?raw=true">
-    <img src="docs/assets/chat-terminal-preview.png" width="680" alt="Sample data showing a researcher’s conversation and its Terminal control. Select to open the WebM demo." />
-  </a>
-</p>
-
-<p align="center">
-  <a href="docs/assets/chat-terminal.webm?raw=true"><strong>Watch Chat → Terminal → Chat (WebM)</strong></a> ·
-  <a href="docs/assets/chat-terminal-preview.png">Open the still preview</a>
-  <br />
-  <sub>Recorded in the built Effort renderer with a simulated worker and terminal.</sub>
-</p>
 
 ## What you get
 
