@@ -89,7 +89,7 @@ export interface InboxItem {
   id: string;
   kind: "ask" | "done" | "merge";
   at?: string; // recorded completion time, when supplied by the engine
-  generation?: string; // question signal/activity time or merge-ready PR head/update time
+  generation?: string; // screen completion identity, question signal/activity time, or merge-ready PR head/update time
   block: string | null; // block id
   title: string;
   text: string;
