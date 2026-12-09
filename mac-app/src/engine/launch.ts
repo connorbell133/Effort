@@ -1,3 +1,6 @@
+import { linearCredential } from "../node/linearCredential.ts";
+import { projectConfig, projectIdentity } from "./projectConfig.ts";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -84,7 +87,7 @@ function standing() {
   } else if (!existsSync(path)) initConfig(name, name);
   return loadConfig(path);
 }
-function newEffort(name: string, a: Bag) {
+async function newEffort(name: string, a: Bag) {
   const repo = resolve(expand(a.repo || process.cwd()));
   if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
     throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
@@ -94,36 +97,56 @@ function newEffort(name: string, a: Bag) {
     throw Error("an effort named " + name + " exists");
   if (!directory(repo)) throw Error(repo + " is not a directory");
   const path = realpathSync(repo),
-    cmd = command(loadBurst({}), { agent: a.agent || "claude", model: a.model, effort: a.level });
-  rex(
-    "api",
-    "call",
-    "session.create",
-    JSON.stringify({
-      label: name,
-      initial_windows: [
-        {
-          window_label: "Orchestrator",
-          layout: {
-            block: {
-              flavor: "com.superlogical.terminal.shell",
-              label: "Orchestrator",
-              options: { command: supervisorCommand(cmd), cwd: path, login: true, interactive: true },
+    project = a.project || projectIdentity({ checkout: path }),
+    c = loadBurst({ project }),
+    context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
+    first = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
+      "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator) + (context ? "\n\n" + context : ""),
+    p = { agent: a.agent || "claude", model: a.model, effort: a.level };
+  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first));
+  if (a.projectLead && kind(c, p, "claude") === "codex" && !thread)
+    throw Error("Codex could not start a thread on its daemon; the project lead was not created");
+  let created: Bag;
+  try {
+    created = JSON.parse(
+      rex(
+        "api",
+        "call",
+        "session.create",
+        JSON.stringify({
+          label: name,
+          initial_windows: [
+            {
+              window_label: "Orchestrator",
+              layout: {
+                block: {
+                  flavor: "com.superlogical.terminal.shell",
+                  label: "Orchestrator",
+                  options: { command: supervisorCommand(cmd), cwd: path, login: true, interactive: true },
+                },
+              },
             },
-          },
-        },
-      ],
-    }),
-  );
+          ],
+        }),
+      ),
+    );
+  } catch (error) {
+    if (thread) await interruptThread(thread.session_id);
+    throw error;
+  }
   const config = initConfig(name),
     raw = readJson(config);
   raw.orchestrator = "Orchestrator";
+  raw.project = project && { host: project.host, root: project.root };
+  if (a.projectLead) raw.project_lead = project.key;
   if (a.agent) raw.agent_cmd = a.agent;
   writeJson(config, raw);
   const made = loadConfig(config);
+  const orchestrator = created.initial_windows?.[0]?.block_ids?.[0] ?? null;
+  if (thread && orchestrator) updateState(made, (st) => putTranscript(st, orchestrator, thread, "codex"));
   if (made.board_window) {
     const board = openBoard(made);
-    if (!a.json) console.log(board);
+    if (!a.json && !a.quiet) console.log(board);
   }
   let here = made;
   if (process.env.REX_BLOCK)
@@ -134,8 +157,35 @@ function newEffort(name: string, a: Bag) {
       /* outside an effort */
     }
   record(here, "new", { effort: made.name, session: name, path: config, repo: path });
-  if (a.json) json({ name: basename(config, ".json"), session: name, path: config });
-  else console.log(config);
+  const result = { name: basename(config, ".json"), session: name, path: config, host: "local", ...(a.projectLead ? { orchestrator } : {}) };
+  if (a.json) json(result);
+  else if (!a.quiet) console.log(config);
+  return result;
+}
+/** The lock covers lookup and normal launch, including CLI callers in other processes. */
+export async function openProjectLead(cfg: Bag, host: unknown) {
+  if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
+  if (!cfg._path) throw Error("Project leads require a configured effort");
+  const release = await acquireLock(join(effortHome, "project-leads.lock"));
+  try {
+    const project = projectIdentity(cfg);
+    if (!project) throw Error("This effort has no known project checkout");
+    if (project.host !== host) throw Error("Project host does not match the requested host");
+    for (const file of configFiles()) {
+      const candidate = loadConfig(file);
+      if (candidate.project_lead === project.key && projectIdentity(candidate)?.key === project.key) {
+        const orchestrator = !loadState(candidate).closed && sessions().some((s) => s.label === candidate.session) &&
+          roles(candidate, rawBlocks(sessionId(candidate.session), candidate)).find((b) => b.role === "orchestrator" && b.state !== "exited");
+        if (!orchestrator) throw Error("The dedicated project lead is archived or not running: " + candidate.name);
+        return { name: candidate.name, session: candidate.session, path: file, host, orchestrator: orchestrator.id };
+      }
+    }
+    const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
+    const name = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
+    return await newEffort(name, { repo: project.root, project, projectLead: true, agent: cfg.agent_cmd || undefined, quiet: true });
+  } finally {
+    release!();
+  }
 }
 function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
@@ -146,6 +196,7 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
     "## rex-effort conventions (added by burst)",
     fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
   ];
+  if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
   if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
   return out.join("\n") + "\n";
@@ -335,7 +386,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
 async function ticketText(cfg: Bag, id: string) {
   const assets = join(dirname(cfg.state), "briefs");
   let result = await brief(id, cfg.tickets_dir, assets);
-  if (!result && !process.env.LINEAR_API_KEY && existsSync(join(effortHome, ".env.onepass"))) {
+  if (!result && !(await linearCredential.read()) && existsSync(join(effortHome, ".env.onepass"))) {
     try {
       const data = execFileSync(
         "dev-env",
@@ -377,6 +428,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
+  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host));
   if (cmd === "open") {
     console.log(openBoard(cfg));
     return;

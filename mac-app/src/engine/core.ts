@@ -30,6 +30,8 @@ export const defaults: Bag = {
   ticket: "\\b[A-Z][A-Z0-9]+-\\d+\\b",
   since_days: 14,
   repos: [],
+  project: null,
+  project_lead: null,
   orchestrator: null,
   ask_marker: "NEEDS YOU:",
   kickoff: "Work through {ticket} and all its subtickets.",

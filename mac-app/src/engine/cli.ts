@@ -1,3 +1,4 @@
+import { projectConfig, projectConfigUpdate, withProjectResolution } from "./projectConfig.ts";
 import { readFileSync } from "node:fs";
 import { help, parse, schema } from "./args.ts";
 import {
@@ -27,6 +28,10 @@ export async function main(argv: string[]) {
   const [cmd, ...raw] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") return console.log(help());
   if (!Object.hasOwn(schema, cmd)) throw Error("unknown command: " + cmd);
+  if (["serve", "tui", "supervise", "live"].includes(cmd)) return execute(cmd, raw, effort);
+  return withProjectResolution(() => execute(cmd, raw, effort));
+}
+async function execute(cmd: string, raw: string[], effort: string) {
   const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
   if ((cmd === "supervise" ? raw.length === 1 : true) && before.some((s) => s === "--help" || s === "-h"))
     return console.log(help(cmd));
@@ -69,6 +74,7 @@ export async function main(argv: string[]) {
   if (cmd === "done" || cmd === "ask") return console.log(signal(cfg, cmd, a.text.join(" ")));
   if (cmd === "note") return console.log(note(cfg, a));
   if (cmd === "config") return console.log(config(cfg, a));
+  if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
   if (cfg.session && !["settings", "profiles", "prompt"].includes(cmd)) {
     try {
       scope(cfg);
@@ -76,7 +82,7 @@ export async function main(argv: string[]) {
       /* Offline effort commands can read state and archives. */
     }
   }
-  if (["open", "new", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
+  if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
   if (cmd === "tui") return (await import("./boardTui.ts")).tuiCommand(cfg);
   if (cmd === "detach") {

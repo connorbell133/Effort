@@ -16,7 +16,13 @@ Start one agent block with `rex-effort burst`. The argument is a task in words, 
    - A ticket id: `rex-effort burst DEMO-123 --repo … --base …`. The brief is the ticket's own text and images, from the
      effort's ticket source; the block is named after the ticket. Add nothing unless the ticket leaves out something the agent needs.
    - A task: if one line says it all, pass it as the prompt. Otherwise write a brief file (goal, what done means, what is out of
-     scope, how to verify) and pass `--brief FILE`.
-4. Run it, then report the block name and profile in one line. Do not wait for it; the engine (serve) types its DONE or NEEDS YOU (`rex-effort done` / `ask` in that block) into your block.
+     scope, dependencies, acceptance evidence and how to verify) and pass `--brief FILE`.
+4. Run it, then report the block name and profile in one line. The engine (serve) types its DONE or NEEDS YOU
+   (`rex-effort done` / `ask` in that block) into your block. Continue coordinating independent work; start dependent work only
+   after its inputs are accepted. Read its report and verification evidence before accepting DONE.
+
+Use bursts for substantive implementation, investigation, reviews and fixes, including integration fixes. Keep status reads,
+briefs, instructions, evidence checks and decisions in the orchestrator. If a worker is blocked, recover it, reassign the work
+in an isolated checkout, or report the blocker; do not silently implement its task yourself.
 
 Do not build the task yourself, and do not start a second block for the same checkout with `--dir`.

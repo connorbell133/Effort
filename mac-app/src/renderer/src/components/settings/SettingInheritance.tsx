@@ -13,6 +13,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export type SettingSource = Exclude<SettingRow["source"], "">;
 
 const LAYERS: ReadonlyArray<{ key: SettingSource; label: string }> = [
+  { key: "project", label: "This project" },
   { key: "effort", label: "This effort" },
   { key: "global", label: "Global (burst.json)" },
   { key: "built-in", label: "Built-in" },
@@ -21,7 +22,7 @@ const LAYERS: ReadonlyArray<{ key: SettingSource; label: string }> = [
 export function SettingInheritance({ source, value }: { source: SettingSource; value: string }) {
   const gt = useGT();
   const summary =
-    source === "effort"
+    source === "project" ? gt`Shared by this project's efforts` : source === "effort"
       ? gt`Overridden for this effort`
       : source === "global"
         ? gt`Inherited from the global burst.json`

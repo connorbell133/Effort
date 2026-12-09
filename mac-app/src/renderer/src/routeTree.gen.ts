@@ -11,13 +11,16 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
+import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
+import { Route as ChatProjectsProjectKeyRouteImport } from './routes/_chat.projects.$projectKey'
 import { Route as ChatSettingsIndexRouteImport } from './routes/_chat.settings.index'
 import { Route as ChatSettingsAgentsRouteImport } from './routes/_chat.settings.agents'
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
 import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.settings.archived'
 import { Route as ChatSettingsEffortRouteImport } from './routes/_chat.settings.effort'
 import { Route as ChatSettingsNotificationsRouteImport } from './routes/_chat.settings.notifications'
+import { Route as ChatSettingsSetupRouteImport } from './routes/_chat.settings.setup'
 import { Route as ChatHostEffortIndexRouteImport } from './routes/_chat.$host.$effort.index'
 import { Route as ChatHostEffortBlockRouteImport } from './routes/_chat.$host.$effort.$block'
 
@@ -30,9 +33,19 @@ const ChatIndexRoute = ChatIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ChatRoute,
 } as any)
+const ChatNewRoute = ChatNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatSettingsRoute = ChatSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatProjectsProjectKeyRoute = ChatProjectsProjectKeyRouteImport.update({
+  id: '/projects/$projectKey',
+  path: '/projects/$projectKey',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatSettingsIndexRoute = ChatSettingsIndexRouteImport.update({
@@ -66,6 +79,11 @@ const ChatSettingsNotificationsRoute =
     path: '/notifications',
     getParentRoute: () => ChatSettingsRoute,
   } as any)
+const ChatSettingsSetupRoute = ChatSettingsSetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatHostEffortIndexRoute = ChatHostEffortIndexRouteImport.update({
   id: '/$host/$effort/',
   path: '/$host/$effort/',
@@ -79,23 +97,29 @@ const ChatHostEffortBlockRoute = ChatHostEffortBlockRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
+  '/new': typeof ChatNewRoute
   '/settings': typeof ChatSettingsRouteWithChildren
+  '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/effort': typeof ChatSettingsEffortRoute
   '/settings/notifications': typeof ChatSettingsNotificationsRoute
+  '/settings/setup': typeof ChatSettingsSetupRoute
   '/settings/': typeof ChatSettingsIndexRoute
   '/$host/$effort/$block': typeof ChatHostEffortBlockRoute
   '/$host/$effort/': typeof ChatHostEffortIndexRoute
 }
 export interface FileRoutesByTo {
+  '/new': typeof ChatNewRoute
   '/': typeof ChatIndexRoute
+  '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/effort': typeof ChatSettingsEffortRoute
   '/settings/notifications': typeof ChatSettingsNotificationsRoute
+  '/settings/setup': typeof ChatSettingsSetupRoute
   '/settings': typeof ChatSettingsIndexRoute
   '/$host/$effort/$block': typeof ChatHostEffortBlockRoute
   '/$host/$effort': typeof ChatHostEffortIndexRoute
@@ -103,13 +127,16 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_chat': typeof ChatRouteWithChildren
+  '/_chat/new': typeof ChatNewRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/': typeof ChatIndexRoute
+  '/_chat/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
   '/_chat/settings/agents': typeof ChatSettingsAgentsRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/_chat/settings/archived': typeof ChatSettingsArchivedRoute
   '/_chat/settings/effort': typeof ChatSettingsEffortRoute
   '/_chat/settings/notifications': typeof ChatSettingsNotificationsRoute
+  '/_chat/settings/setup': typeof ChatSettingsSetupRoute
   '/_chat/settings/': typeof ChatSettingsIndexRoute
   '/_chat/$host/$effort/$block': typeof ChatHostEffortBlockRoute
   '/_chat/$host/$effort/': typeof ChatHostEffortIndexRoute
@@ -118,36 +145,45 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/new'
     | '/settings'
+    | '/projects/$projectKey'
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/effort'
     | '/settings/notifications'
+    | '/settings/setup'
     | '/settings/'
     | '/$host/$effort/$block'
     | '/$host/$effort/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/new'
     | '/'
+    | '/projects/$projectKey'
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/effort'
     | '/settings/notifications'
+    | '/settings/setup'
     | '/settings'
     | '/$host/$effort/$block'
     | '/$host/$effort'
   id:
     | '__root__'
     | '/_chat'
+    | '/_chat/new'
     | '/_chat/settings'
     | '/_chat/'
+    | '/_chat/projects/$projectKey'
     | '/_chat/settings/agents'
     | '/_chat/settings/appearance'
     | '/_chat/settings/archived'
     | '/_chat/settings/effort'
     | '/_chat/settings/notifications'
+    | '/_chat/settings/setup'
     | '/_chat/settings/'
     | '/_chat/$host/$effort/$block'
     | '/_chat/$host/$effort/'
@@ -173,11 +209,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatIndexRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/new': {
+      id: '/_chat/new'
+      path: '/new'
+      fullPath: '/new'
+      preLoaderRoute: typeof ChatNewRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/settings': {
       id: '/_chat/settings'
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof ChatSettingsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/projects/$projectKey': {
+      id: '/_chat/projects/$projectKey'
+      path: '/projects/$projectKey'
+      fullPath: '/projects/$projectKey'
+      preLoaderRoute: typeof ChatProjectsProjectKeyRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/settings/': {
@@ -222,6 +272,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsNotificationsRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/setup': {
+      id: '/_chat/settings/setup'
+      path: '/setup'
+      fullPath: '/settings/setup'
+      preLoaderRoute: typeof ChatSettingsSetupRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/$host/$effort/': {
       id: '/_chat/$host/$effort/'
       path: '/$host/$effort'
@@ -245,6 +302,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsArchivedRoute: typeof ChatSettingsArchivedRoute
   ChatSettingsEffortRoute: typeof ChatSettingsEffortRoute
   ChatSettingsNotificationsRoute: typeof ChatSettingsNotificationsRoute
+  ChatSettingsSetupRoute: typeof ChatSettingsSetupRoute
   ChatSettingsIndexRoute: typeof ChatSettingsIndexRoute
 }
 
@@ -254,6 +312,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsArchivedRoute: ChatSettingsArchivedRoute,
   ChatSettingsEffortRoute: ChatSettingsEffortRoute,
   ChatSettingsNotificationsRoute: ChatSettingsNotificationsRoute,
+  ChatSettingsSetupRoute: ChatSettingsSetupRoute,
   ChatSettingsIndexRoute: ChatSettingsIndexRoute,
 }
 
@@ -262,15 +321,19 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 )
 
 interface ChatRouteChildren {
+  ChatNewRoute: typeof ChatNewRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatIndexRoute: typeof ChatIndexRoute
+  ChatProjectsProjectKeyRoute: typeof ChatProjectsProjectKeyRoute
   ChatHostEffortBlockRoute: typeof ChatHostEffortBlockRoute
   ChatHostEffortIndexRoute: typeof ChatHostEffortIndexRoute
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
+  ChatNewRoute: ChatNewRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatIndexRoute: ChatIndexRoute,
+  ChatProjectsProjectKeyRoute: ChatProjectsProjectKeyRoute,
   ChatHostEffortBlockRoute: ChatHostEffortBlockRoute,
   ChatHostEffortIndexRoute: ChatHostEffortIndexRoute,
 }

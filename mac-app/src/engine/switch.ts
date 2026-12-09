@@ -117,7 +117,7 @@ async function prepare(
       checkout: path,
       handoff: join(state, "handoff.md"),
       skills: join(root, "skills"),
-    });
+    }) + "\n\n" + (cfg.project_lead ? fill(c.texts.project_lead, { project: cfg.project?.root, checkout: path }) : c.texts.orchestrator);
   } else {
     first = fill(c.texts.switch_agent, {
       role: b.role,

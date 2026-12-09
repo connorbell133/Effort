@@ -83,9 +83,9 @@ export function ticketIds(pattern: string, text: string): string[] {
 }
 
 const LIST =
-  "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nnumber title url state isDraft closedAt headRefName headRefOid repository{nameWithOwner}}}}}";
+  "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nnumber title url state isDraft closedAt updatedAt headRefName headRefOid repository{nameWithOwner}}}}}";
 const OPEN =
-  "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nid url title isDraft headRefName reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}";
+  "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nid url title isDraft headRefName headRefOid updatedAt reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}";
 const DETAILS =
   "query($b:[ID!]!,$c:[ID!]!){b:nodes(ids:$b){... on PullRequest{url body}}\nc:nodes(ids:$c){... on PullRequest{url comments(last:10){nodes{body url}}}}}";
 
@@ -251,7 +251,8 @@ export async function fetchPrs(
       draft: o?.isDraft ?? n.isDraft,
       closed: n.closedAt ?? null,
       branch: n.headRefName,
-      head: n.headRefOid,
+      head: o?.headRefOid ?? n.headRefOid,
+      updated: o?.updatedAt ?? n.updatedAt,
       review: o?.reviewDecision || "",
       ci: o?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state || "",
       tickets: [...new Set(found.map((t) => t.toUpperCase()))].sort(),

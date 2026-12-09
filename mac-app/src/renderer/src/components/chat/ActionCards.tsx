@@ -24,6 +24,7 @@ import { StateDot } from "../BlockStateDot";
 import { HarnessIcon } from "../HarnessIcon";
 import { ToolImageBlockContext } from "./ToolImages";
 import { actionTitle, cardBlock, reportPath, sweepItems, type CardBlock } from "./ActionCards.logic";
+import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
 import { ThreadDetailsMeta } from "./ThreadDetailsSection";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -115,6 +116,7 @@ function ActionCard({ a, home }: { a: EffortAction; home: EffortHome | null }) {
   switch (a.action) {
     case "burst": {
       const b = cardBlock(home, a.effort, a.block, a.name);
+      const status = b.pr ? prStatus(b.pr) : null;
       return (
         <Card title={title} icon={<SparklesIcon className="size-3" />}>
           <BlockRow b={b} host={host}>
@@ -129,9 +131,10 @@ function ActionCard({ a, home }: { a: EffortAction; home: EffortHome | null }) {
               </span>
             ) : null}
             <span className="flex-1" />
-            {b.pr ? (
-              <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
-                <PrStatusIcon pr={b.pr} className="size-3" />#{b.pr.n}
+            {b.pr && status ? (
+              <span className={cn("flex shrink-0 items-center gap-0.5 tabular-nums", status.color)} title={status.label}>
+                <PrStatusIcon status={status} className="size-3" />#{b.pr.n}
+                <span className="sr-only"> {status.label}</span>
               </span>
             ) : null}
           </ThreadDetailsMeta>

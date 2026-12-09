@@ -83,6 +83,6 @@ export const archivedAsBlock = (a: ArchivedBlock): Block => ({
   brief: null,
   report: a.report,
   branch: a.branch,
-  harness: null,
+  harness: a.kind ?? null,
   since: a.closed_at,
 });

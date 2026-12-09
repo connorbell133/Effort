@@ -2,7 +2,7 @@
 // narrow layouts (maximizing is dropped); it owns the active tab, kept per effort. Session (the open block's harness
 // session) is first and the default; a tab the human picks becomes the effort's default from then on.
 import { ActivityIcon, BoxesIcon, FileDiffIcon, FileTextIcon, InboxIcon, ListTodoIcon, ZapIcon } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useState } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 
 import type { Block, EffortHome } from "../../../../shared/effort";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
@@ -16,6 +16,10 @@ import { RightPanelSurfaceContent } from "./RightPanelSurfaceContent";
 import { openTab, PANEL_TABS, type PanelTab, storedPick } from "./panelTab.logic";
 import { SessionSurface } from "./SessionSurface";
 import { ScrollArea } from "../ui/scroll-area";
+import { FileLinksContext } from "~/lib/fileLinks";
+import { usePanelTab } from "./usePanelTab";
+import { useSeenVersion, notificationArchived } from "~/lib/blockSeen";
+import { inboxNotifications } from "~/lib/blockSeen.logic";
 
 export interface ChatRightPanelProps {
   home: EffortHome;
@@ -32,7 +36,7 @@ export interface ChatRightPanelProps {
   initialTab?: PanelTab;
   /** The file open in the File tab (a path a chat linked to), or null. */
   file?: string | null;
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (path: string, blockId?: string) => void;
   onCloseFile?: () => void;
 }
 
@@ -44,14 +48,14 @@ const ChangesSurface = lazy(() => import("./ChangesSurface").then((m) => ({ defa
 const tabKey = (effort: string) => `rex-effort:right-panel-tab-v2:${effort}`;
 
 export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutControls, initialTab, file, onOpenFile, onCloseFile }: ChatRightPanelProps) {
+  useSeenVersion();
+  const inbox = inboxNotifications(home.inbox, (item) => notificationArchived(home, item)).active;
   const diff = useDiffState(home.name, block?.id ?? null);
   // A pick holds for this block (and this file, this link); another block opens on openTab's choice again.
-  const [picked, setPicked] = useState<{ key: string; tab: PanelTab | "file" } | null>(null);
   const key = `${home.name}\n${block?.id ?? ""}\n${initialTab ?? ""}\n${file ?? ""}`;
-  const active =
-    picked?.key === key
-      ? picked.tab
-      : openTab({ file: !!file, initialTab, closed: block?.state === "closed", stored: localStorage.getItem(tabKey(home.name)) });
+  const { active, select, openFile } = usePanelTab(key,
+    openTab({ file: !!file, initialTab, closed: block?.state === "closed", stored: localStorage.getItem(tabKey(home.name)) }),
+    onOpenFile);
   const hasChanges = !!diff.value?.source || active === "changes";
   const inlineSize = usePreviewPanelInlineSize({ widthStorageKey: `rex-effort:right-panel-width:${home.name}` });
   const openPrs = home.prs.filter((p) => p.state === "open").length;
@@ -64,11 +68,11 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
       {...(sheet ? { layoutControls } : {})}
       activeTabId={active}
       onActivate={(id) => {
-        if (id === "file") return setPicked({ key, tab: "file" });
+        if (id === "file") return select("file");
         const tab = PANEL_TABS.find((s) => s === id) ?? "session";
         const keep = storedPick(tab);
         if (keep) localStorage.setItem(tabKey(home.name), keep);
-        setPicked({ key, tab });
+        select(tab);
       }}
       tabs={[
         // First, so a long tab strip never scrolls the open file out of sight.
@@ -78,8 +82,8 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
           id: "inbox",
           title: "Inbox",
           icon: InboxIcon,
-          count: home.inbox.length,
-          attention: home.inbox.some((i) => i.kind === "ask"),
+          count: inbox.length,
+          attention: inbox.some((i) => i.kind === "ask"),
         },
         { id: "work", title: "Work", icon: ListTodoIcon, count: openPrs },
         { id: "blocks", title: "Blocks", icon: BoxesIcon, count: others },
@@ -88,7 +92,7 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
       ]}
     >
       {active === "file" && file && block && onOpenFile ? (
-        <FileViewer key={file} effort={home.name} blockId={block.id} path={file} onOpen={onOpenFile} />
+        <FileViewer key={file} effort={home.name} blockId={block.id} path={file} onOpen={openFile} />
       ) : active === "session" ? (
         <ScrollArea scrollFade className="min-h-0 flex-1">
           {/* keyed by block: another block's session never shows while this one loads */}
@@ -101,7 +105,9 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
           <ChangesSurface key={block?.id} state={diff} />
         </Suspense>
       ) : (
-        <RightPanelSurfaceContent surface={active === "file" ? "inbox" : active} home={home} block={block} />
+        <FileLinksContext.Provider value={{ open: openFile }}>
+          <RightPanelSurfaceContent surface={active === "file" ? "inbox" : active} home={home} block={block} />
+        </FileLinksContext.Provider>
       )}
     </RightPanelTabs>
   );

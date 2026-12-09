@@ -1,3 +1,6 @@
+import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
+import { clearLinearCaches } from "./tickets.ts";
+import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
@@ -338,6 +341,9 @@ class Live {
     if (!this.retired) void this.mark(false, true);
   }
   async step(layout: boolean, full: boolean, ids: Set<string>) {
+    return withProjectResolution(() => this.resolvedStep(layout,full,ids));
+  }
+  private async resolvedStep(layout: boolean, full: boolean, ids: Set<string>) {
     const cfg = this.cfg;
     if (!this.lease) {
       const held = await holdEngine(cfg, "serve");
@@ -374,6 +380,7 @@ class Live {
       roles(cfg, bl);
     }
     if (this.retired) return;
+    projectIdentity(cfg, bl);
     const d =
       full || !this.d
         ? await collect(cfg, {
@@ -472,7 +479,7 @@ export class ServiceModel {
   async tick() {
     if (!this.link.up) return;
     const files = configFiles().sort(),
-      key = JSON.stringify([...files, join(effortHome, "burst.json")].map((f) => [f, stamp(f)]));
+      key = JSON.stringify([...files, ...projectFiles(), join(effortHome, "burst.json")].map((f) => [f, stamp(f)]));
     if (key !== this.files) {
       this.files = key;
       let sessions: Bag[];
@@ -559,6 +566,12 @@ export class ServiceModel {
         if (!q.method) throw Error("missing method");
         return this.link.request(q.op, { args, method: q.method, ...(q.op === "block" ? { block: q.block } : {}) });
       }
+      case "linear-credential-changed":
+        await Promise.all([...this.lives.values()].map(lv => lv.running));
+        retryLinearCredentialAccess();
+        clearLinearCaches();
+        await Promise.all([...this.lives.values()].map(lv => lv.mark(false, true)));
+        return { ok: true };
       case "poll":
         for (const lv of this.lives.values())
           if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) lv.poked = true;

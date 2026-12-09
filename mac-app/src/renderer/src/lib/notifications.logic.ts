@@ -1,5 +1,6 @@
 // Which inbox items become system notifications: pure, so the rules are tested (notifications.ts shows them).
 import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
+import { unreadReports } from "./blockSeen.logic.ts";
 
 export type NoteKind = InboxItem["kind"];
 
@@ -66,8 +67,42 @@ export function inboxNotes(
 }
 
 /** Needs you across every effort: the dock badge and the tab title's count. */
+export const attentionCount = (effort: EffortSummary): number =>
+  effort.inbox?.filter((item) => item.kind !== "done").length ?? effort.needs_you;
+
 export const needsYouTotal = (efforts: readonly EffortSummary[] | null): number =>
-  (efforts ?? []).reduce((n, e) => n + e.needs_you, 0);
+  (efforts ?? []).reduce((n, e) => n + attentionCount(e), 0);
 
 /** The tab title with the count in front, as mail apps do: "(3) rex-effort". */
 export const countedTitle = (title: string, count: number): string => (count > 0 ? `(${count}) ${title}` : title);
+
+export type AttentionSummary = { actionable: number; unread: number };
+
+/** Visits clear completion reports only; asks and merge decisions remain actionable until resolved. */
+export function effortAttentionSummary(
+  effort: EffortSummary,
+  visitedAt: (blockId: string) => number | undefined,
+): AttentionSummary {
+  return {
+    actionable: attentionCount(effort),
+    unread: unreadReports(effort.inbox ?? [], visitedAt).length,
+  };
+}
+
+/** Pass the dedicated lead and ordinary efforts together to include every project event. */
+export function projectAttentionSummary(
+  efforts: readonly EffortSummary[],
+  visitedAt: (blockId: string) => number | undefined,
+): AttentionSummary {
+  return efforts.reduce((total, effort) => {
+    const summary = effortAttentionSummary(effort, visitedAt);
+    return { actionable: total.actionable + summary.actionable, unread: total.unread + summary.unread };
+  }, { actionable: 0, unread: 0 });
+}
+
+/** Summary data has no working-state evidence; retained bursts alone cannot imply Working. */
+export function attentionStatus(summary: AttentionSummary, hasProblems = false): "attention" | "failed" | "unread" | null {
+  if (summary.actionable > 0) return "attention";
+  if (hasProblems) return "failed";
+  return summary.unread > 0 ? "unread" : null;
+}

@@ -1,6 +1,6 @@
 import type { SettingRow } from "./effort";
 
-export type Source = "effort" | "global" | "built-in";
+export type Source = "project" | "effort" | "global" | "built-in";
 
 export interface Valued {
   value: unknown;

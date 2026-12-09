@@ -1,0 +1,265 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import {
+  configFiles,
+  effortHome,
+  loadConfig,
+  rawBlocks,
+  readJson,
+  sessionId,
+  withLock,
+  writeJson,
+  type Bag,
+} from "./core.ts";
+import { projectOf } from "./project.ts";
+import type { ProjectConfig } from "../shared/effort.ts";
+
+const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
+const directory = join(effortHome, "projects");
+const pathOf = (key: string) => join(directory, createHash("sha256").update(key).digest("hex") + ".json");
+const unsafeKeys = ["__proto__", "constructor", "prototype"];
+const profileFields = new Set([
+  "agent", "model", "effort", "until", "place", "dir", "shared", "skills", "prompt", "proof", "plugin", "tools",
+]);
+type Resolution = {
+  records?: Bag[];
+  members?: Bag[];
+  identities: Map<string, ReturnType<typeof projectOf>>;
+  configs: Map<string, ProjectConfig>;
+};
+const resolution = new AsyncLocalStorage<Resolution>();
+
+/** One command/poll sees one resolution snapshot; no stale process-wide config cache. */
+export function withProjectResolution<T>(fn: () => T): T {
+  return resolution.getStore() ? fn() : resolution.run({ identities: new Map(), configs: new Map() }, fn);
+}
+
+function invalidateResolution() {
+  const cache = resolution.getStore();
+  if (!cache) return;
+  cache.records = undefined;
+  cache.identities.clear();
+  cache.configs.clear();
+}
+
+export function projectFiles(): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory).filter(f => f.endsWith(".json")).sort().map(f => join(directory, f));
+}
+
+function stored(): Bag[] {
+  const cache = resolution.getStore();
+  if (cache?.records) return cache.records;
+  const records = projectFiles().map(f => readJson(f));
+  if (cache) cache.records = records;
+  return records;
+}
+
+/** The named config often has no checkout. Read the actual orchestrator cwd, never this process's cwd. */
+export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
+  const cache = resolution.getStore();
+  const cacheKey = JSON.stringify([cfg.project, cfg.checkout, cfg.orchestrator, cfg.session]);
+  if (!blocks && cache?.identities.has(cacheKey)) return cache.identities.get(cacheKey)!;
+  let project = projectOf(cfg, blocks);
+  if (!project && !blocks && cfg.orchestrator && cfg.session) {
+    try {
+      const live = rawBlocks(sessionId(cfg.session), cfg);
+      project = projectOf(cfg, live.map(b => ({
+        ...b,
+        role: b.name === cfg.orchestrator ? "orchestrator" : "",
+      })));
+    } catch {
+      /* Offline legacy efforts have unknown ownership until their session is available. */
+    }
+  }
+  if (!project) {
+    cache?.identities.set(cacheKey, null);
+    return null;
+  }
+  const matches = stored().filter(saved => {
+    if (saved.host !== project.host) return false;
+    return saved.key === project.key || saved.folders?.some((folder: Bag) =>
+      projectOf({ project: { host: saved.host, root: folder.path } })?.key === project.key,
+    );
+  });
+  if (matches.length > 1) throw Error("Project folder belongs to multiple projects: " + project.root);
+  const saved = matches[0];
+  const result = saved ? { key: saved.key, host: saved.host, root: saved.root, name: saved.name } : project;
+  cache?.identities.set(cacheKey, result);
+  return result;
+}
+
+function flat(value: Bag, prefix = "", out: Bag = {}): Bag {
+  for (const [key, child] of Object.entries(value)) {
+    if (unsafeKeys.includes(key)) continue;
+    const path = prefix ? prefix + "." + key : key;
+    if (object(child) && Object.keys(child).length) flat(child, path, out);
+    else out[path] = child;
+  }
+  return out;
+}
+
+function put(data: Bag, key: string, value: unknown) {
+  const parts = key.split(".");
+  let node = data;
+  const parents = [node];
+  for (const part of parts.slice(0, -1)) {
+    node[part] ??= {};
+    if (!object(node[part])) throw Error("Not an object: " + key);
+    node = node[part];
+    parents.push(node);
+  }
+  if (value === undefined) {
+    delete node[parts.at(-1)!];
+    for (let i = parents.length - 1; i > 0 && !Object.keys(parents[i]!).length; i--) {
+      delete parents[i - 1]![parts[i - 1]!];
+    }
+  } else node[parts.at(-1)!] = value;
+}
+
+export const projectOwnedKey = (key: string) =>
+  key === "burst.default" || key === "burst.profiles" || key.startsWith("burst.profiles.");
+
+export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), includeLegacyFields = false): ProjectConfig {
+  if (!identity) throw Error("This effort has no known project checkout");
+  const cache = resolution.getStore();
+  const cacheKey = identity.key + ":" + includeLegacyFields;
+  if (cache?.configs.has(cacheKey)) return structuredClone(cache.configs.get(cacheKey)!);
+  const saved = existsSync(pathOf(identity.key)) ? readJson(pathOf(identity.key)) : {};
+  if (Object.keys(saved).length) validate(saved);
+  const result: ProjectConfig = {
+    ...identity,
+    name: saved.name ?? identity.name,
+    folders: saved.folders ?? [{ path: identity.root }],
+    burst: {},
+    linear_projects: saved.linear_projects ?? [],
+    conflicts: [],
+  };
+  const candidates = new Map<string, Bag[]>();
+  const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
+  if (cache) cache.members = [...members];
+  if (!members.some(member => member._path === cfg._path)) members.push(cfg);
+  const overrides = flat(saved.burst ?? {}, "burst");
+  for (const member of members) {
+    const owner = member._path && member._path === cfg._path ? identity : projectIdentity(member);
+    if (owner?.key !== identity.key) continue;
+    for (const [key, value] of Object.entries(flat(member.burst ?? {}, "burst"))) {
+      if (!projectOwnedKey(key)) continue;
+      const retired = saved.legacy_resolved?.some((prefix: string) => key === prefix || key.startsWith(prefix + "."));
+      if (retired) continue;
+      const parts = key.split(".");
+      const [, group, name, field] = parts;
+      if (group === "profiles") {
+        if (!name || ["orchestrator", "project_lead"].includes(name)) continue;
+        if (!includeLegacyFields && (parts.length !== 4 || !profileFields.has(field!))) continue;
+      }
+      const entries = candidates.get(key) ?? [];
+      entries.push({ effort: member.name ?? member.session ?? "current", value });
+      candidates.set(key, entries);
+    }
+  }
+  for (const [key, entries] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
+    if (Object.hasOwn(overrides, key)) continue;
+    if (entries.every(entry => JSON.stringify(entry.value) === JSON.stringify(entries[0]!.value))) {
+      put(result, key, entries[0]!.value);
+    } else result.conflicts.push({ key, efforts: entries.map(entry => entry.effort).sort() });
+  }
+  for (const [key, value] of Object.entries(overrides)) put(result, key, value);
+  cache?.configs.set(cacheKey, structuredClone(result));
+  return result;
+}
+
+function validate(data: Bag) {
+  if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 128) {
+    throw Error("name: expected 1-128 characters");
+  }
+  if (!Array.isArray(data.folders) || !data.folders.length) {
+    throw Error("folders: at least one context folder is required");
+  }
+  for (const folder of data.folders) {
+    if (!object(folder) || Object.keys(folder).some(key => !["path", "repo", "prefixes"].includes(key))) {
+      throw Error("folders: expected path, optional repo and prefixes");
+    }
+    if (typeof folder.path !== "string" || !isAbsolute(folder.path)) throw Error("folders: expected absolute path");
+    if (folder.repo !== undefined && (typeof folder.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(folder.repo))) {
+      throw Error("repo: expected owner/repo");
+    }
+    if (folder.prefixes !== undefined) {
+      const valid = Array.isArray(folder.prefixes) && folder.prefixes.every((prefix: unknown) =>
+        typeof prefix === "string" && /^[A-Z][A-Z0-9]*(?:-\d+)?$/.test(prefix),
+      );
+      if (!valid) throw Error("prefixes: expected Linear team keys or ticket identifiers");
+    }
+  }
+  if (!Array.isArray(data.linear_projects)) throw Error("linear_projects: expected an array");
+  for (const mapping of data.linear_projects) {
+    if (!object(mapping) || Object.keys(mapping).some(key => !["id", "name"].includes(key))) {
+      throw Error("linear_projects: expected project id and optional name");
+    }
+    if (typeof mapping.id !== "string" || !/^[\w-]+$/.test(mapping.id)) throw Error("linear_projects: invalid project id");
+    if (mapping.name !== undefined && typeof mapping.name !== "string") throw Error("linear_projects: invalid name");
+  }
+  if (!object(data.burst) || Object.keys(data.burst).some(key => !["default", "profiles"].includes(key))) {
+    throw Error("unsupported project burst setting");
+  }
+  if (data.burst.default !== undefined && typeof data.burst.default !== "string") throw Error("default: expected profile name");
+  if (data.burst.profiles !== undefined && !object(data.burst.profiles)) throw Error("profiles: expected an object");
+  for (const [name, profile] of Object.entries(data.burst.profiles ?? {})) {
+    const reserved = ["orchestrator", "project_lead", ...unsafeKeys].includes(name);
+    if (!/^[\w-]+$/.test(name) || reserved || !object(profile)) throw Error("invalid burst profile: " + name);
+    for (const [key, value] of Object.entries(profile)) {
+      if (!profileFields.has(key)) throw Error("unsupported profile field: " + key);
+      let valid = typeof value === "string";
+      if (key === "skills") valid = Array.isArray(value) && value.every(skill => typeof skill === "string");
+      if (["shared", "proof"].includes(key)) valid = typeof value === "boolean";
+      if (!valid) throw Error("invalid profile field: " + key);
+      if (key === "place" && !["dir", "worktree"].includes(value as string)) throw Error("place: expected dir or worktree");
+    }
+  }
+}
+
+export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>): ProjectConfig {
+  if (!object(changes) || !Object.keys(changes).length) throw Error("expected project changes");
+  return withLock(join(effortHome, "projects.lock"), () => {
+    // Another writer may have changed folder ownership before this lock was acquired.
+    invalidateResolution();
+    const current = projectConfig(cfg);
+    const path = pathOf(current.key);
+    const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
+    delete data.conflicts;
+    for (const [key, raw] of Object.entries(changes)) {
+      if (!["name", "folders", "linear_projects"].includes(key) && !projectOwnedKey(key)) {
+        throw Error("unsupported project key: " + key);
+      }
+      if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
+      if (raw !== null && typeof raw !== "string") throw Error("expected config string or null");
+      let value: unknown = raw;
+      if (raw === null) value = undefined;
+      else {
+        try { value = JSON.parse(raw); } catch { /* plain config string */ }
+      }
+      put(data, key, value);
+      if (projectOwnedKey(key)) data.legacy_resolved = [...new Set([...(data.legacy_resolved ?? []), key])];
+    }
+    data.name ??= current.root.split("/").at(-1) || current.root;
+    data.folders ??= [{ path: current.root }];
+    data.linear_projects ??= [];
+    data.burst ??= {};
+    validate(data);
+    for (const folder of data.folders) {
+      const key = projectOf({ project: { host: data.host, root: folder.path } })?.key;
+      const collision = stored().some(other => {
+        if (other.key === data.key || other.host !== data.host) return false;
+        return other.key === key || other.folders.some((entry: Bag) =>
+          projectOf({ project: { host: data.host, root: entry.path } })?.key === key,
+        );
+      });
+      if (collision) throw Error("Folder already belongs to another project: " + folder.path);
+    }
+    writeJson(path, data);
+    invalidateResolution();
+    return projectConfig(cfg);
+  });
+}

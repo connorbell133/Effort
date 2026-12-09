@@ -77,7 +77,10 @@ test("a switch to a harness that cannot use a launched skill is refused before a
   }
 });
 
-test("after the same folder is linked where Codex looks, the switch commits in place with the skill delivered natively", async () => {
+for (const [agent, orchestrator] of [
+  ["codex", false], ["codex", true], ["claude", true], ["claude-lean", true], ["opencode", true],
+] as const) {
+test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orchestrator" : "agent"} prompt`, async () => {
   // A short root: a Unix socket path is limited to about 104 bytes.
   const dir = realpathSync(mkdtempSync("/tmp/rxsw-")),
     home = join(dir, "h"),
@@ -98,7 +101,10 @@ test("after the same folder is linked where Codex looks, the switch commits in p
     mkdirSync(join(home, ".agents/skills"), { recursive: true });
     symlinkSync(skill, join(home, ".agents/skills/proof")); // the user's explicit, shared install
     const codex = { cmd: "codex", kind: "codex", thread: { approvalPolicy: "never" }, resume: "/bin/sh -c 'exec sleep 60' stub {thread}" };
-    writeFileSync(config, JSON.stringify({ session: "session:fixture", state, burst: { agents: { codex } } }));
+    writeFileSync(config, JSON.stringify({ session: "session:fixture", state, orchestrator: orchestrator ? "blk" : null,
+      burst: { agents: { codex }, ...(agent === "claude-lean" ? { texts: {
+        switch_orchestrator: "Custom switch. You are the orchestrator of Rex session {session} in {checkout}. Read {handoff}. Skills: {skills}.",
+      } } : {}) } }));
     const record = { name: "proof", spec: "proof", path: skill, source: join(home, ".claude/skills"), scope: "config", delivery: "plugin", seen: null };
     writeFileSync(
       state,
@@ -122,16 +128,23 @@ test("after the same folder is linked where Codex looks, the switch commits in p
             buf = buf.slice(i + 1);
             const reply = (o: Bag) => peer.write(JSON.stringify(o) + "\n");
             if (m === "status") reply({ running: true });
-            else if (m === "prepare") reply({ prepared: !!trial && trial.exitCode === null });
+            else if (m === "prepare") reply({ prepared: agent !== "codex" || !!trial && trial.exitCode === null });
             else if (m === "commit") {
               const st = JSON.parse(readFileSync(decision[0]!, "utf8"));
               reply({ committed: st.generation?.[bid] === decision[1] });
             } else if (m === "rollback") reply({ committed: false });
             else if (m.argv) {
               started.push(m.argv);
+              if (agent.startsWith("claude")) {
+                const st = JSON.parse(readFileSync(state, "utf8"));
+                st.starting[m.decision[1]] = { session_id: "claude-new", transcript_path: join(dir, "claude.jsonl") };
+                writeFileSync(state, JSON.stringify(st));
+              }
               decision = m.decision;
-              trial = spawn(m.argv[0], m.argv.slice(1), { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } });
-              stubs.push(trial);
+              if (agent === "codex") {
+                trial = spawn(m.argv[0], m.argv.slice(1), { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } });
+                stubs.push(trial);
+              }
               reply({ started: true });
             }
           }
@@ -184,13 +197,13 @@ test("after the same folder is linked where Codex looks, the switch commits in p
       if(args[0]==="do") out={blocks:[block],view:{windows:[]}};
       else if(args.includes("process")) out={foreground:{name:"sh"}};
       else if(args.includes("format")) out={content:""};
-      else if(args.includes("program_status")) out={records:[{app:"codex",state:"idle"}]};
+      else if(args.includes("program_status")) out={records:[{app:${JSON.stringify(agent.startsWith("claude") ? "claude" : agent)},state:"idle"}]};
       console.log(JSON.stringify(out));`,
     );
     chmodSync(fake, 0o700);
     const program = `import {launchCommand} from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
       import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
-      await launchCommand("switch",{name:"blk",agent:"codex"},loadConfig(${JSON.stringify(config)}),true);`;
+      await launchCommand("switch",{name:"blk",agent:${JSON.stringify(agent)}},loadConfig(${JSON.stringify(config)}),true);`;
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
       env: { PATH: dir, HOME: home, REX_EFFORT_HOME: join(home, ".rex-effort"), REX_EFFORT_STATE: dir },
     });
@@ -198,26 +211,55 @@ test("after the same folder is linked where Codex looks, the switch commits in p
     assert.equal(stdout.trim(), bid); // the same Rex block: supervised, swapped in place
     const st = JSON.parse(readFileSync(state, "utf8"));
     const sp = st.spawned[bid];
-    assert.deepEqual([sp.kind, sp.agent, sp.model, sp.model_source], ["codex", "codex", null, "default"]);
-    assert.deepEqual(sp.skills, [{ ...record, delivery: "native", seen: join(home, ".agents/skills/proof") }]);
-    assert.equal(st.transcripts[bid].session_id, "thr-new");
-    assert.equal(st.transcripts[bid].previous[0].session_id, "old-claude"); // the Claude transcript is kept
+    const expectedKind = agent.startsWith("claude") ? "claude" : agent;
+    assert.deepEqual([sp.kind, sp.agent, sp.model, sp.model_source], [expectedKind, agent,
+      expectedKind === "claude" ? "sonnet" : null, expectedKind === "claude" ? "profile" : "default"]);
+    if (expectedKind === "claude") {
+      assert.deepEqual(sp.skills, [{ ...record, delivery: "plugin", seen: null }]);
+      const argv = started[0]!;
+      const bundle = argv[argv.lastIndexOf("--plugin-dir") + 1]!;
+      assert.equal(realpathSync(join(bundle, "skills/proof")), skill);
+    } else {
+      assert.deepEqual(sp.skills, [{ ...record, delivery: "native", seen: join(home, ".agents/skills/proof") }]);
+    }
+    assert.equal(st.transcripts[bid].previous[0].session_id, "old-claude");
     assert.match(st.generation[bid], /^[0-9a-f]{32}$/);
-    assert.deepEqual(started, [["env", "REX_EFFORT_GENERATION=" + st.generation[bid], "/bin/sh", "-c", "exec sleep 60", "stub", "thr-new"]]);
-    const start = daemonSeen.find((r) => r.method === "thread/start")!;
-    assert.equal(start.params.cwd, work);
-    const turn = daemonSeen.find((r) => r.method === "turn/start")!;
-    assert.match(turn.params.input[0].text, new RegExp(join(skill, "SKILL.md").replaceAll("/", "\\/")));
+    let prompt: string;
+    if (agent === "codex") {
+      assert.equal(st.transcripts[bid].session_id, "thr-new");
+      assert.deepEqual(started, [["env", "REX_EFFORT_GENERATION=" + st.generation[bid], "/bin/sh", "-c", "exec sleep 60", "stub", "thr-new"]]);
+      assert.equal(daemonSeen.find((r) => r.method === "thread/start")!.params.cwd, work);
+      prompt = daemonSeen.find((r) => r.method === "turn/start")!.params.input[0].text;
+    } else {
+      prompt = started[0]!.at(-1)!;
+      assert.equal(started[0]!.at(-2), agent === "opencode" ? "--prompt" : "--");
+    }
+    if (expectedKind !== "claude") assert.ok(prompt.includes(join(skill, "SKILL.md")));
+    if (orchestrator) {
+      if (agent === "claude-lean") assert.match(prompt, /^Custom switch/);
+      assert.match(prompt, /orchestrator of Rex session session:fixture/);
+      assert.ok(prompt.includes(work));
+      assert.ok(prompt.includes(join(dir, "handoff.md")));
+      assert.match(prompt, /implementation, investigation, reviews and fixes/);
+      assert.match(prompt, /recover or reassign/);
+      assert.match(prompt, /Never merge a PR/);
+      assert.match(readFileSync(join(dir, "handoff.md"), "utf8"), /rex-effort burst/);
+    } else {
+      assert.match(prompt, /Continue as agent block blk/);
+      assert.doesNotMatch(prompt, /implementation, investigation, reviews and fixes/);
+    }
     const calls = readFileSync(rexLog, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l));
     assert.ok(!calls.some((c) => ["window", "send-key"].includes(c[0]) || (c[0] === "block" && c[1] === "close")));
     const action = readFileSync(join(dir, "actions.jsonl"), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)).find((a) => a.action === "switch");
-    assert.deepEqual([action.block, action.from, action.to], [bid, "claude", "codex"]);
+    assert.deepEqual([action.block, action.from, action.to], [bid, "claude", expectedKind]);
   } finally {
     for (const c of stubs) c.kill();
     for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+}
 
 function listen(path: string, onPeer: (s: Socket) => void): Promise<Server> {
   const server = createServer(onPeer);

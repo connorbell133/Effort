@@ -73,19 +73,21 @@ function HighlightedCode({ code, language, children }: { code: string; language:
   return html === null ? children : <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+function renderPre({ node: _node, children, ...props }: React.ComponentProps<"pre"> & { node?: unknown }, allowPreview: boolean) {
+  const codeBlock = extractCodeBlock(children);
+  if (!codeBlock) return <pre {...props}>{children}</pre>;
+  const language = extractFenceLanguage(codeBlock.className);
+  return (
+    <MarkdownCodeBlock allowPreview={allowPreview} code={codeBlock.code} language={language} fenceTitle={null}>
+      <HighlightedCode code={codeBlock.code} language={language}>
+        <pre {...props}>{children}</pre>
+      </HighlightedCode>
+    </MarkdownCodeBlock>
+  );
+}
+
 const COMPONENTS: Components = {
-  pre({ node: _node, children, ...props }) {
-    const codeBlock = extractCodeBlock(children);
-    if (!codeBlock) return <pre {...props}>{children}</pre>;
-    const language = extractFenceLanguage(codeBlock.className);
-    return (
-      <MarkdownCodeBlock code={codeBlock.code} language={language} fenceTitle={null}>
-        <HighlightedCode code={codeBlock.code} language={language}>
-          <pre {...props}>{children}</pre>
-        </HighlightedCode>
-      </MarkdownCodeBlock>
-    );
-  },
+  pre: (props) => renderPre(props, true),
   code: InlineCode, // itself, not a wrapper: extractCodeBlock knows a fenced block by this type
   table({ node: _node, ...props }) {
     return <MarkdownTable {...props} />;
@@ -150,14 +152,18 @@ function MarkdownImage({ node: _node, src, ...props }: React.ComponentProps<"img
 /** remark: plain-text paths the chat's files map knows become links. */
 const remarkFileLinks = (known: ReadonlyMap<string, string>) => (tree: MdNode) => linkFilePaths(tree, known);
 
+const SOURCE_COMPONENTS: Components = { ...COMPONENTS, pre: (props) => renderPre(props, false) };
+
 function ChatMarkdown({
   text,
   className,
   inline = false,
+  sourceOnly = false,
 }: {
   text: string;
   className?: string;
   inline?: boolean;
+  sourceOnly?: boolean;
 }) {
   const Root = inline ? "span" : "div";
   const known = useFileLinks()?.known;
@@ -169,7 +175,7 @@ function ChatMarkdown({
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={known?.size ? [remarkGfm, [remarkFileLinks, known]] : [remarkGfm]} components={COMPONENTS}>
+      <ReactMarkdown remarkPlugins={known?.size ? [remarkGfm, [remarkFileLinks, known]] : [remarkGfm]} components={sourceOnly ? SOURCE_COMPONENTS : COMPONENTS}>
         {text}
       </ReactMarkdown>
     </Root>

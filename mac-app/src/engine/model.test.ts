@@ -1,3 +1,6 @@
+import { linearCredential } from "../node/linearCredential.ts";
+import { mock as credentialMock } from "node:test";
+credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
@@ -10,7 +13,7 @@ process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
 const { defaults, loadState, updateState } = await import("./core.ts");
-const { collect, home, patchBlocks, signals, triage, handoff, handoffText } = await import("./model.ts");
+const { collect, home, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
@@ -52,6 +55,7 @@ const pr = (over: Bag = {}): Bag => ({
   closed: null,
   branch: "feature",
   head: "1".repeat(40),
+  updated: "2026-12-09T01:00:00Z",
   ci: "SUCCESS",
   review: "APPROVED",
   tickets: ["DEV-2"],
@@ -66,7 +70,7 @@ before(() => {
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("board links PRs and tickets to their effort, recomputing signals on Rex events without another fetch", async () => {
-  const rows = [pr(), pr({ n: 6, url: "other", tickets: ["OTHER-123"] })];
+  const rows = [pr(), pr({ n: 6, url: "other", draft: true, tickets: ["OTHER-123"] })];
   let fetches = 0;
   const d = await collect(cfg, {
     sid: "session:fixture",
@@ -92,6 +96,8 @@ test("board links PRs and tickets to their effort, recomputing signals on Rex ev
     ],
   );
   assert.equal(h.prs[1].via, null);
+  assert.deepEqual(h.prs.map((p: Bag) => p.draft), [false, true]);
+  assert.equal(h.blocks.find((b: Bag) => b.id === "agent-1")?.prs[0]?.draft, false);
   assert.equal(rows[0].block, undefined);
   const fresh = blocks();
   fresh[0].screen_ask = "Can I proceed?";
@@ -131,10 +137,93 @@ test("offline close previews preserve records, apply files dead bursts and final
   const saved = await handoff(cfg, false);
   assert.equal(saved.final, true);
   assert.match(saved.text, /# Handoff: fixture/);
+  assert.match(saved.text, /implementation, investigation, reviews and fixes/);
+  assert.match(saved.text, /recover or reassign/);
 });
 test("sweep protects checked-out blocks, dirty worktrees, and unpublished commits", () => {
   assert.match(sweepable(true, "", ["busy", "busy"])!, /^busy still works/);
   assert.match(sweepable(true, "?? a", [])!, /uncommitted/);
   assert.match(sweepable(false, "", [])!, /not in the merged PR/);
   assert.equal(sweepable(true, "", []), null);
+});
+
+test("a timestamped DONE report remains in the inbox without raising needs_you", () => {
+  const d = { asks: [], done: [{ id: "b", name: "burst", done: "Ready", signal: { at: base.since } }], merge: [], blocks: [], agent_blocks: [] };
+  assert.equal(inbox(d)[0]?.at, base.since);
+  const s = summary(cfg, true, d);
+  assert.equal(s.needs_you, 0);
+  assert.equal(s.inbox[0].text, "Ready");
+});
+
+test("notification generations follow question signals and PR revisions, with conservative legacy fallback", () => {
+  const ask = { id: "a", name: "burst", question: "Which port?", since: base.since, signal: { action: "ask", at: "signal-1" } };
+  const d = { asks: [ask], merge: [pr()], done: [] };
+  const generations = () => inbox(d).map((item) => item.generation);
+  const revision = (head: string, updated = d.merge[0].updated) => JSON.stringify([head.repeat(40), updated]);
+  assert.deepEqual(generations(), [revision("1"), "signal-1"]);
+  ask.signal.at = "signal-2";
+  d.merge[0].head = "2".repeat(40);
+  assert.deepEqual(generations(), [revision("2"), "signal-2"]);
+  d.merge[0].updated = "2026-12-09T02:00:00Z"; // A reopened or changed PR can keep the same head SHA.
+  assert.equal(generations()[0], revision("2"));
+  ask.signal.action = "done"; // A stale completion signal is not the new status question's identity.
+  assert.deepEqual(generations(), [revision("2"), base.since]);
+  delete d.merge[0].updated;
+  assert.equal(generations()[0], undefined);
+  assert.equal(inbox({ asks: [{ id: "a", name: "old", question: "Legacy" }], merge: [], done: [] })[0].generation, undefined);
+});
+
+test("handoff uses the effort's configured orchestrator guidance", async () => {
+  const text = await handoffText({ ...cfg, burst: { texts: { orchestrator: "Custom coordinator guidance." } } },
+    { blocks: [], prs: [], asks: [] });
+  assert.match(text, /Custom coordinator guidance/);
+  assert.doesNotMatch(text, /Delegate substantive/);
+});
+
+test("portfolio emits real ownership without promoting ordinary efforts", () => {
+  const d = { asks: [], done: [], merge: [], blocks: [{ role: "orchestrator", cwd: scratch }], agent_blocks: [] };
+  const member = summary(cfg, true, d);
+  assert.equal(member.projectName, scratch.split("/").at(-1));
+  assert.equal(member.isProjectLead, false);
+  const lead = { ...cfg, project: { host: "local", root: scratch }, project_lead: member.projectKey };
+  assert.equal(summary(lead, false).projectKey, member.projectKey);
+  assert.equal(summary(lead, false).isProjectLead, true);
+  assert.equal(summary(cfg, false).projectKey, undefined);
+});
+
+test("dedicated lead handoffs keep the configured project role and context", async () => {
+  const text = await handoffText({ ...cfg, project_lead: "owned", project: { host: "local", root: scratch },
+    burst: { texts: { project_lead: "Lead {project} from {checkout}." } } }, { blocks: [], prs: [], asks: [] });
+  assert.ok(text.includes(`Lead ${scratch} from ${scratch}.`));
+  assert.doesNotMatch(text, /Delegate substantive|\{project\}|\{checkout\}/);
+});
+
+test("Board CLI projection includes mapped Linear project issues without excluding unmatched teams", async (t) => {
+  const old = process.env.LINEAR_API_KEY;
+  process.env.LINEAR_API_KEY = "fixture-board-project";
+  const projectCfg = {...cfg,project:{host:"local",root:scratch}};
+  const {projectConfigUpdate} = await import("./projectConfig.ts");
+  projectConfigUpdate(projectCfg,{
+    linear_projects:'[{"id":"board-project-uuid"}]',
+    folders:JSON.stringify([{path:scratch,prefixes:["ABC"]}]),
+  });
+  const requested: string[] = [];
+  t.mock.method(globalThis,"fetch",async (_: string | URL, options: RequestInit) => {
+    const request = JSON.parse(String(options.body));
+    if (!request.variables) return Response.json({data:{}});
+    requested.push(request.variables.id);
+    return Response.json({data:{project:{issues:{nodes:[
+      {identifier:"ABC-10",title:"Suggested folder",team:{key:"ABC"},state:{name:"Todo"}},
+      {identifier:"OTHER-11",title:"Unmatched is retained",team:{key:"OTHER"},state:{name:"Todo"}},
+    ],pageInfo:{hasNextPage:false}}}}});
+  });
+  try {
+    const d = await collect(projectCfg,{sid:"session:fixture",blocks:blocks(),engine:null,prs:()=>[]});
+    const result = await home(projectCfg,d);
+    assert.deepEqual(requested,["board-project-uuid"]);
+    assert.deepEqual(result.tickets.find((ticket: Bag) => ticket.id === "ABC-10").context_folders,[scratch]);
+    assert.deepEqual(result.tickets.find((ticket: Bag) => ticket.id === "OTHER-11").context_folders,[]);
+  } finally {
+    if (old === undefined) delete process.env.LINEAR_API_KEY; else process.env.LINEAR_API_KEY = old;
+  }
 });

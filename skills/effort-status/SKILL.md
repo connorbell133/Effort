@@ -12,6 +12,7 @@ description: Say where the current rex-effort session stands - which blocks are 
    - **Needs you**: each ask, with the question and your recommended answer; each PR that is ready to merge, with its link.
    - **Stuck**: each block that stopped short, why, and what you will do about it.
    - **Working**: one line per block: what it is on.
-   - **Done**: blocks that finished, with the report path or PR.
+   - **Done**: accepted results, with the report path or PR and the verification evidence you checked. If evidence is missing,
+     say what is still needed and send that work back to a worker. A DONE notice alone is not acceptance.
 
 Lead with the one thing the human should do next. Never merge a PR yourself.

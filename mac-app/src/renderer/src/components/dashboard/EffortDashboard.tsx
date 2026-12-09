@@ -6,7 +6,6 @@ import {
   BotIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CheckCircle2Icon,
   FileDiffIcon,
   GitMergeIcon,
   LayoutDashboardIcon,
@@ -29,10 +28,14 @@ import { FileLinksContext, FilePathText } from "~/lib/fileLinks";
 import { LoadError } from "../LoadError";
 import { cn } from "~/lib/utils";
 import { isElectron } from "../../env";
+import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
 import { NoActiveThreadState } from "../NoActiveThreadState";
-import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { HarnessIcon } from "../HarnessIcon";
+import { useSeenVersion, visitedAt } from "../../lib/blockSeen";
+import { doneReport, unreadReports } from "../../lib/blockSeen.logic";
+import { InboxCompletion } from "../InboxCompletion";
 import { TopStatusIcon, useBlockTopStatus } from "../sidebar/SidebarThreadRow";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -108,8 +111,8 @@ function Kpis({ home, lastActivity }: { home: EffortHome; lastActivity: string |
   );
 }
 
-export function StatePill({ block }: { block: Block }) {
-  const status = useBlockTopStatus(block);
+export function StatePill({ block, report }: { block: Block; report?: InboxItem }) {
+  const status = useBlockTopStatus(block, false, report);
   if (!status) return <span className="text-xs text-muted-foreground capitalize">{block.state}</span>;
   return (
     <span className={cn("inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap", status.className)}>
@@ -144,16 +147,22 @@ function OpenInRexButton({ id, name }: { id: string; name: string }) {
 }
 
 function PrChip({ pr }: { pr: PR }) {
+  const status = prStatus(pr);
   return (
     <a
       href={pr.url}
       target="_blank"
       rel="noreferrer"
-      title={`${pr.title}${pr.review ? ` · ${pr.review}` : ""}`}
+      title={`${pr.title} · ${status.label}`}
+      aria-label={`PR #${pr.n} ${pr.title} · ${status.label}`}
       onClick={(e) => e.stopPropagation()}
-      className="inline-flex shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground"
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground",
+        status.color ?? "hover:text-foreground",
+        "hover:underline focus-visible:underline",
+      )}
     >
-      <PrStatusIcon pr={pr} className="size-3.5" />#{pr.n}
+      <PrStatusIcon status={status} className="size-3.5" />#{pr.n}
     </a>
   );
 }
@@ -162,9 +171,8 @@ const blockParams = (home: EffortHome, id: string) => ({ host: home.host, effort
 
 // ---------- Needs you ----------
 
-const INBOX_ICON: Record<InboxItem["kind"], ReactNode> = {
+const INBOX_ICON: Record<Exclude<InboxItem["kind"], "done">, ReactNode> = {
   ask: <MessageCircleQuestionIcon className="size-4 shrink-0 text-warning" />,
-  done: <CheckCircle2Icon className="size-4 shrink-0 text-success" />,
   merge: <GitMergeIcon className="size-4 shrink-0 text-violet-500" />,
 };
 
@@ -212,20 +220,24 @@ function ReplyBox({ home, block }: { home: EffortHome; block: Block }) {
   );
 }
 
-function NeedsYouSection({ home }: { home: EffortHome }) {
+function InboxSection({ home, reports = false }: { home: EffortHome; reports?: boolean }) {
   const navigate = useNavigate();
-  const items = needsYou(home);
+  useSeenVersion();
   const byId = new Map(home.blocks.map((b) => [b.id, b]));
+  const items = reports ? unreadReports(home.inbox, visitedAt) : needsYou(home);
+  if (reports && !items.length) return null;
   return (
     <SettingsSection
-      title="Needs you"
-      titleAction={items.length ? <Badge variant="warning">{items.length}</Badge> : null}
+      title={reports ? "Unread reports" : "Needs you"}
+      titleAction={items.length ? <Badge variant={reports ? "secondary" : "warning"}>{items.length}</Badge> : null}
     >
       {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
       {items.map((item) => {
+        if (item.kind === "done") return <InboxCompletion key={item.id} home={home} item={item} />;
         const block = item.block ? byId.get(item.block) : undefined;
         const pr =
           item.kind === "merge" ? home.prs.find((p) => p.merge_ready && (p.block === item.block || item.title.includes(`#${p.n}`))) : undefined;
+        const status = pr ? prStatus(pr) : null;
         return (
           <div key={item.id} data-slot="settings-row" className="flex gap-3 px-3 py-3 sm:px-4">
             <span className="flex h-5 items-center">{INBOX_ICON[item.kind]}</span>
@@ -253,9 +265,10 @@ function NeedsYouSection({ home }: { home: EffortHome }) {
                   </Button>
                 ) : null}
                 {pr ? (
-                  <Button size="xs" variant="outline" render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
-                    <GitMergeIcon />
+                  <Button size="xs" variant="outline" render={<a href={pr.url} target="_blank" rel="noreferrer" />} title={status?.label} className={status?.color}>
+                    {status ? <PrStatusIcon status={status} /> : null}
                     Open #{pr.n}
+                    <span className="sr-only"> {status?.label}</span>
                   </Button>
                 ) : null}
               </div>
@@ -269,7 +282,7 @@ function NeedsYouSection({ home }: { home: EffortHome }) {
                   <FilePathText effort={home.name} blockId={item.block} text={item.text} />
                 </FileLinksContext.Provider>
               </p>
-              {block && item.kind !== "merge" ? <ReplyBox home={home} block={block} /> : null}
+              {block && item.kind === "ask" ? <ReplyBox home={home} block={block} /> : null}
             </div>
           </div>
         );
@@ -320,7 +333,7 @@ function BlocksSection({ home }: { home: EffortHome }) {
               </Link>
               {b.profile ? <span className="shrink-0 text-xs text-muted-foreground">{b.profile}</span> : null}
             </div>
-            <StatePill block={b} />
+            <StatePill block={b} report={doneReport(home.inbox, b.id)} />
             {/* Phones: name, state and PR on the first line; what it is doing below, under the name. */}
             <div className="col-span-full row-start-2 min-w-0 space-y-0.5 ps-[calc(var(--depth)+1.5rem)] sm:col-span-1 sm:row-start-auto sm:ps-0">
               <p className={cn("truncate text-xs", b.unfinished ? "text-warning-foreground" : "text-foreground/80")} title={now}>
@@ -380,14 +393,16 @@ function Progress({ counts }: { counts: Record<Stage, number> }) {
 }
 
 function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent?: boolean }) {
+  const status = prStatus(pr);
   return (
     <div className={cn("flex min-w-0 items-center gap-2 py-0.5 text-xs", indent && "ps-6")}>
-      <a href={pr.url} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2 hover:text-foreground">
-        <PrStatusIcon pr={pr} className="size-3.5" />
-        <span className="shrink-0 font-mono text-muted-foreground tabular-nums">#{pr.n}</span>
+      <a href={pr.url} target="_blank" rel="noreferrer" title={status.label} className="flex min-w-0 flex-1 items-center gap-2 hover:text-foreground">
+        <PrStatusIcon status={status} className="size-3.5" />
+        <span className={cn("shrink-0 font-mono text-muted-foreground tabular-nums", status.color)}>#{pr.n}</span>
+        <span className="sr-only"> {status.label}</span>
         <span className="min-w-0 truncate text-foreground/80">{pr.title}</span>
         {pr.review ? <span className="shrink-0 text-muted-foreground">{pr.review}</span> : null}
-        {pr.merge_ready ? (
+        {status.kind === "ready" ? (
           <Badge size="sm" variant="success">
             ready
           </Badge>
@@ -523,7 +538,7 @@ function ServicesSection({ home }: { home: EffortHome }) {
                 >
                   {b.name}
                 </Link>
-                <StatePill block={b} />
+                <StatePill block={b} report={doneReport(home.inbox, b.id)} />
               </div>
               {b.now ? (
                 <p className="truncate text-xs text-muted-foreground" title={b.now}>
@@ -555,10 +570,11 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const { value: home, error, retry } = useEffortHomeState(effort);
   const summary = useEfforts()?.find((e) => e.name === effort && e.host === host);
   const [stamp, setStamp] = useState(0);
-  const profiles = useProfiles(effort, stamp);
+  const profiles = useProfiles(host === "local" ? effort : null, stamp);
   // The Rex session label is what the user reads; the route keeps the config name.
   const label = home?.session ?? summary?.session ?? effort;
   const orchestrator = home?.blocks.find((b) => b.id === home.orchestrator) ?? null;
+  const pageToggle = orchestrator && !summary?.isProjectLead;
   usePageTitle(label);
 
   if (summary?.archived)
@@ -598,10 +614,10 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
           <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">
             {/* Phones keep the toggle whole: the effort's name is in the sidebar and the page title. */}
-            <WorkspaceBreadcrumbItem className={cn("shrink", orchestrator && "max-sm:hidden")}>
+            <WorkspaceBreadcrumbItem className={cn("shrink", pageToggle && "max-sm:hidden")}>
               <WorkspaceBreadcrumbText title={host === "local" ? "This Mac" : host}>{label}</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbItem>
-            {orchestrator ? (
+            {pageToggle ? (
               <WorkspaceBreadcrumbItem current>
                 <h1 className="sr-only">Dashboard</h1>
                 <EffortViewToggle host={host} effort={effort} tab="dashboard" orchestrator={orchestrator} inbox={home!.inbox} />
@@ -621,15 +637,20 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
         </WorkspacePageHeader>
         {home ? (
           <SettingsPageContainer width="expanded">
+            <SettingsSection title={label} description="Effort dashboard · Current work toward this outcome." variant="plain">
+              {summary?.projectKey && <SettingsRow title={summary.projectName ?? "Project"} description="Shared context folders and burst profiles" control={<Button size="xs" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />}
+              {orchestrator?.task && <p className="whitespace-pre-wrap px-3 py-3 text-sm sm:px-4">{orchestrator.task}</p>}
+            </SettingsSection>
             <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} />
-            <NeedsYouSection home={home} />
+            <InboxSection home={home} />
+            <InboxSection home={home} reports />
             <BlocksSection home={home} />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               {/* A new effort starts on the first page. */}
               <WorkSection key={`${home.host}/${home.name}`} home={home} />
               <ServicesSection home={home} />
             </div>
-            <DashboardSetup home={home} profiles={profiles} onEdited={() => setStamp((n) => n + 1)} />
+            {host === "local" && <DashboardSetup home={home} onEdited={() => setStamp((n) => n + 1)} />}
             <HandoffSection effort={effort} />
           </SettingsPageContainer>
         ) : (

@@ -100,7 +100,7 @@ answering its trust dialog does.
 JSON for the Mac app (`mac-app/`; the shapes are `mac-app/src/shared/effort.ts`, every one with `host`, `"local"` for now):
 
     rex-effort portfolio --json      # EffortSummary[]: every config in ~/.rex-effort/efforts, live or not, with doctor's problems
-                                     # and needs_you (its inbox: asks, merge-ready PRs, DONEs) with the items in `inbox`
+                                     # and needs_you (asks and merge-ready PRs); `inbox` also includes completion reports
                                      # (null when not collected), which the app's notifications read,
                                      # then every live Rex session without one (effort: false; -e LABEL init makes it an effort)
     rex-effort -e NAME board --json  # EffortHome: blocks, inbox (ask / done / merge), PRs, tickets; never acts (no nudges, no notices);
@@ -161,7 +161,8 @@ A block's signal is its last `done` / `ask`. It stops standing when:
 - for one read off a screen, an ask the screen no longer shows open.
 
 The Board's `d` takes an ask or a DONE out of the inbox only (`answered` / `done_seen`, keyed by the signal's time, so
-the same words said again are news); the app's Done (unread) is the chat not visited since the block's last activity.
+the same words said again are news). The app shows a DONE report under **Unread messages** until you open its chat
+on that device. The recorded signal time distinguishes a later report from one you already read.
 The engine (serve, or a Board while no serve runs) acts on the log append it already watches: it types each standing
 signal into the orchestrator once (`texts.notice_done` / `notice_ask`; a DONE only once its finish checks pass), with the
 signal's time in `state.json` `pushed` under the state lock, so exactly once across serve restarts and a Board engine,
@@ -269,6 +270,18 @@ the scrollback it saved under `archive/`, report and PRs, and when. Transcripts 
 chat stays readable. `close` also marks the effort closed: doctor then takes its missing session as meant, and the
 config stays, so the app lists the effort as closed with its archive.
 
+The Project dashboard (`/projects/<projectKey>`, using the raw backend project key) opens without creating a lead.
+The project sidebar lists Team lead first, Dashboard second, then the Efforts and Bursts folds. Dashboard opens without creating a lead and only its route selects that row. Team lead selects only its conversation. Shared main uses the sidebar Team lead and Dashboard leaves instead of a project header toggle; named efforts keep Dashboard | Orchestrator. The picker also offers a separate Dashboard link before a lead exists. Chooser synchronization never starts a lead; explicit item presses, including keyboard commits, do.
+It shows project-wide asks and merge decisions separately from unread completion reports, plus named effort links.
+Project setup edits the project name, context folders with optional repository and Linear prefixes, Linear project mappings,
+and shared burst profiles/default through `projectConfig` / `projectConfigUpdate`. The profile model picker and Reset
+operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
+not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
+
+The Effort dashboard keeps one effort's current work, asks, unread reports, bursts, linked tickets and PRs. It links back
+to its Project dashboard for shared setup; effort settings retain execution controls. Archive effort is an explicit action
+in More actions, with the existing preview and confirmation. No completion automatically archives an effort.
+
 The effort dashboard ends with its Handoff: the notes (newest first, add one inline) and the handoff as markdown, with
 its time and a copy button. It is written when the page opens, on Regenerate and after a note, not on every Rex event (it
 runs a collect); an archived effort shows its last handoff and notes, read only. The sidebar's + beside the search starts
@@ -331,7 +344,7 @@ dictation still works in every box.
 A file an agent names in its chat (an absolute, `~/` or cwd-relative path, in text, `inline code` or a markdown link)
 is a link when it is there: the bridge's `findFiles` checks a chat's paths in one batch. A click opens it in the right
 panel's File tab (a sheet on a phone; `?file=PATH` in the block's URL): markdown rendered, with a rendered / source
-toggle, its relative links and images read the same way; any other text file as highlighted source. The report in a
+toggle, its relative links and images read the same way. HTML files open in an isolated preview with a source toggle. HTML fences in chat have a Preview HTML button. Inline scripts, CSS, embedded images and local downloads work. External resources and access to the Effort bridge are restricted. Truncated HTML and other text files open as highlighted source. The report in a
 DONE inbox item (right panel or dashboard) and an archived block's report (its read-only chat, Settings → Archived) open
 there too. The bridge's `readFile` serves only real paths (symlinks resolved) inside the block's cwd or its git
 checkout (never the home folder itself), the effort's state dir and the configured prompts directory (`$REX_EFFORT_HOME/prompts`, default `~/.rex-effort/prompts`); text up to 1 MiB (cut
@@ -430,6 +443,26 @@ line (its profile's) when the list lacks it. The current model and effort come f
 assistant turn's model, what `/model`, `/effort` and `/fast` printed; Codex: the rollout's last `turn_context`), else the block's `--model` / `--effort`, else the harness's saved
 defaults (`~/.claude/settings.json`, `~/.codex/config.toml`). The chip shows a pick at once and settles on what the
 transcript records.
+
+The sidebar's project selector above Search uses real project identity, qualified by host. It shows one project
+without a project folder level; matching project names do not merge unrelated checkouts. Duplicate names show
+their host and checkout in the chooser. Other sessions and Archived remain accessible there. Each project has a
+**Team lead** row: it opens the dedicated lead or starts one through the normal launch path. It is one agent leaf,
+with a Bot icon, no chevron and no children. An existing ordinary effort is never promoted to lead. The selected
+project shows Team lead, **Dashboard**, **Efforts**, then **Bursts** at the first depth. The two groups fold independently even
+when empty. Project Bursts holds only that lead's direct bursts and their nested bursts; named efforts keep their
+own orchestrator and bursts. The lead's Dashboard keeps services and other lead blocks reachable. Tiny muted
+parallelograms identify real efforts, lightning identifies bursts independently of harness, and plain sessions use a
+terminal mark. Group labels have no glyph.
+True bursts retain the left lightning mark and show their registered effective harness as muted trailing metadata
+before status. It replaces secondary profile text when known; row tooltips/accessibility labels and the existing chat
+model picker expose full names. Unknown harnesses use the existing named generic mark; absent harnesses omit it.
+Named efforts sit in the Efforts section, even when their title matches the project name. Click an effort title
+to open its orchestrator and fold the previously selected named effort; its separate chevron expands or folds its
+blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
+Selecting a project opens its team lead. Ordering stays stable as activity changes, and following an effort link,
+reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
+drawer work the same way. A failed lead launch leaves existing work in place and shows an error.
 
 Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): an effort row has Open in Rex, Sweep
 finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by
@@ -572,7 +605,7 @@ starts). Each harness there has a Kind dropdown
 (Claude Code, Codex, opencode); changing it writes only `kind`. Add harness starts from a kind, which fills in the
 built-in harness of that kind's command, flags and dialogs for you to edit, or from a copy of one you have.
 
-In Profiles or the dashboard’s Setup section, choose a harness and pick a model from its kind’s catalog.
+In global Profiles or the Project dashboard’s Burst profiles, choose a harness and pick a model from its kind’s catalog.
 Save applies the choice to future bursts at the selected scope. Harness default omits the model override at launch.
 The editor saves a harness change and its model together with `config patch KEY OBJECT`, which updates just those fields.
 Reset removes a field from the selected scope and restores its inherited value. A warning names any model the CLI would substitute.

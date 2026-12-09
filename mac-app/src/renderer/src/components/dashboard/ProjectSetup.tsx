@@ -1,0 +1,534 @@
+import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
+import type {
+  Profile,
+  ProjectConfig,
+  ProjectFolder,
+  SettingRow,
+} from "../../../../shared/effort";
+import { api } from "~/lib/api";
+import { HarnessIcon } from "../HarnessIcon";
+import { ProfileHarnessEditor } from "../settings/ProfileHarnessEditor";
+import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { toastManager } from "../ui/toast";
+import { EditableValue } from "./DashboardSetup";
+import { editText } from "./dashboard.logic";
+
+function FolderFields({
+  folder,
+  index,
+  onChange,
+  onRemove,
+}: {
+  folder: ProjectFolder;
+  index: number;
+  onChange: (folder: ProjectFolder) => void;
+  onRemove: () => void;
+}) {
+  const [prefixText, setPrefixText] = useState(
+    folder.prefixes?.join(", ") ?? "",
+  );
+  useEffect(() => {
+    if (
+      JSON.stringify(
+        prefixText
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean),
+      ) !== JSON.stringify(folder.prefixes ?? [])
+    )
+      setPrefixText(folder.prefixes?.join(", ") ?? "");
+  }, [folder.prefixes]);
+  return (
+    <div className="space-y-3 px-3 py-3 sm:px-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-medium">Context folder {index + 1}</h3>
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={`Remove context folder ${index + 1}`}
+          onClick={onRemove}
+        >
+          <Trash2Icon />
+        </Button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5 sm:col-span-2">
+          <Label htmlFor={`folder-${index}`}>Folder path</Label>
+          <Input
+            id={`folder-${index}`}
+            value={folder.path}
+            onChange={(e) => onChange({ ...folder, path: e.target.value })}
+            placeholder="/absolute/path"
+            required
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`repo-${index}`}>Git repository (optional)</Label>
+          <Input
+            id={`repo-${index}`}
+            value={folder.repo ?? ""}
+            onChange={(e) => onChange({ ...folder, repo: e.target.value })}
+            placeholder="owner/repository"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`prefix-${index}`}>Linear prefixes (optional)</Label>
+          <Input
+            id={`prefix-${index}`}
+            value={prefixText}
+            onChange={(e) => {
+              setPrefixText(e.target.value);
+              onChange({
+                ...folder,
+                prefixes: e.target.value
+                  .split(",")
+                  .map((p) => p.trim())
+                  .filter(Boolean),
+              });
+            }}
+            placeholder="APP, WEB"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProjectProfile({
+  effort,
+  profile,
+  settings,
+  stamp,
+  onEdited,
+  hasOverride,
+  host,
+}: {
+  effort: string;
+  profile: Profile;
+  settings: SettingRow[];
+  stamp: number;
+  onEdited: () => void;
+  hasOverride: boolean;
+  host: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const reset = async () => {
+    setBusy(true);
+    try { await api.projectConfigUpdate!(effort, { [`burst.profiles.${profile.name}`]: null }, host); onEdited(); }
+    catch (e) { toastManager.add({ type: "error", title: "Could not reset project profile", description: String(e) }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="px-3 py-3 sm:px-4">
+      <button
+        type="button"
+        className="flex w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`Edit ${profile.name} profile`}
+        aria-description={`${profile.agent}, ${profile.model || "Harness default"}`}
+        aria-expanded={open}
+        aria-controls={`project-profile-${profile.name}`}
+        onClick={() => setOpen(!open)}
+      >
+        <HarnessIcon
+          harness={profile.kind ?? profile.agent}
+          className="size-3.5"
+        />
+        <span className="font-medium">{profile.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {profile.agent} · {profile.model || "Harness default"}
+          {profile.default ? " · default" : ""}
+        </span>
+        <ChevronDownIcon className="size-3.5 shrink-0" />
+      </button>
+      {open && (
+        <div id={`project-profile-${profile.name}`} className="mt-3 space-y-3">
+          {hasOverride && <div className="flex justify-end"><Button size="xs" variant="ghost-muted" disabled={busy || profile.default || !api.projectConfigUpdate} onClick={() => void reset()}><Trash2Icon />Reset project profile</Button></div>}
+          <ProfileHarnessEditor
+            effort={effort}
+            profile={profile}
+            rows={settings}
+            stamp={stamp}
+            scope="project"
+            projectHost={host}
+            onEdited={onEdited}
+          />
+          {(
+            [
+              ["effort", "Effort level"],
+              ["until", "Finish mode"],
+              ["place", "Place"],
+              ["dir", "Directory"],
+              ["skills", "Skills"],
+              ["prompt", "Prompt"],
+            ] as const
+          ).map(([field, label]) => (
+            <SettingsRow
+              key={field}
+              title={label}
+              control={
+                <EditableValue
+                  onEdited={onEdited}
+                  target={{
+                    effort,
+                    label: `${profile.name} ${label.toLowerCase()}`,
+                    value: profile[field],
+                    source: profile.source[field] ?? "built-in",
+                    effortKey: `burst.profiles.${profile.name}.${field}`,
+                    project: true,
+                    host,
+                  }}
+                />
+              }
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ProjectSetup({
+  config,
+  effort,
+  profiles,
+  settings,
+  stamp,
+  onEdited,
+}: {
+  config: ProjectConfig;
+  effort: string;
+  profiles: Profile[] | null;
+  settings: SettingRow[] | null;
+  stamp: number;
+  onEdited: () => void;
+}) {
+  const [name, setName] = useState(config.name);
+  const [baseline, setBaseline] = useState(config);
+  const [folders, setFolders] = useState(config.folders);
+  const [linear, setLinear] = useState(config.linear_projects);
+  const [busy, setBusy] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const save = async (changes: Record<string, string | null>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.projectConfigUpdate!(effort, changes, config.host);
+      if (
+        changes.name !== undefined ||
+        changes.folders !== undefined ||
+        changes.linear_projects !== undefined
+      ) {
+        setName(saved.name);
+        setFolders(saved.folders);
+        setLinear(saved.linear_projects);
+        setBaseline(saved);
+      }
+      onEdited();
+      toastManager.add({ type: "success", title: "Project setup saved" });
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const dirty =
+    name !== baseline.name ||
+    JSON.stringify(folders) !== JSON.stringify(baseline.folders) ||
+    JSON.stringify(linear) !== JSON.stringify(baseline.linear_projects);
+  useEffect(() => {
+    if (!dirty) {
+      setName(config.name);
+      setFolders(config.folders);
+      setLinear(config.linear_projects);
+      setBaseline(config);
+    }
+  }, [config]);
+  return (
+    <>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save({
+            ...(name !== baseline.name ? { name } : {}),
+            ...(JSON.stringify(folders) !== JSON.stringify(baseline.folders)
+              ? {
+                  folders: JSON.stringify(
+                    folders.map((f) => ({
+                      path: f.path.trim(),
+                      ...(f.repo?.trim() ? { repo: f.repo.trim() } : {}),
+                      ...(f.prefixes?.length ? { prefixes: f.prefixes } : {}),
+                    })),
+                  ),
+                }
+              : {}),
+            ...(JSON.stringify(linear) !==
+            JSON.stringify(baseline.linear_projects)
+              ? { linear_projects: JSON.stringify(linear) }
+              : {}),
+          });
+        }}
+        className="space-y-8"
+      >
+        <fieldset disabled={busy} className="min-w-0 space-y-8">
+          <SettingsSection
+            title="Project setup"
+            description={`Shared by every effort in ${config.name}. Folders are on ${config.host === "local" ? "this Mac" : config.host}.`}
+          >
+            <SettingsRow
+              title="Project name"
+              control={
+                <Input
+                  aria-label="Project name"
+                  value={name}
+                  required
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full sm:w-64"
+                />
+              }
+            />
+            <SettingsRow title="Project root" description={config.root} />
+          </SettingsSection>
+          <SettingsSection
+            title="Context folders"
+            description="Optional repositories and Linear prefixes give agents context. Prefixes do not restrict which tickets an effort can use."
+            headerAction={
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setFolders([...folders, { path: "" }])}
+              >
+                <PlusIcon />
+                Add folder
+              </Button>
+            }
+          >
+            {folders.map((folder, i) => (
+              <FolderFields
+                key={i}
+                folder={folder}
+                index={i}
+                onChange={(value) =>
+                  setFolders(folders.map((f, n) => (n === i ? value : f)))
+                }
+                onRemove={() => setFolders(folders.filter((_, n) => n !== i))}
+              />
+            ))}
+            {!folders.length && (
+              <p className="px-4 py-3 text-sm text-muted-foreground">
+                No context folders.
+              </p>
+            )}
+          </SettingsSection>
+          <SettingsSection
+            title="Linear projects"
+            description="Optional Linear project IDs used as ticket context."
+            headerAction={
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setLinear([...linear, { id: "" }])}
+              >
+                <PlusIcon />
+                Add mapping
+              </Button>
+            }
+          >
+            {linear.map((project, i) => (
+              <SettingsRow
+                key={i}
+                title={`Linear project ${i + 1}`}
+                control={
+                  <div className="flex w-full flex-wrap gap-2">
+                    <Input
+                      aria-label={`Linear project ${i + 1} ID`}
+                      required
+                      value={project.id}
+                      onChange={(e) =>
+                        setLinear(
+                          linear.map((p, n) =>
+                            n === i ? { ...p, id: e.target.value } : p,
+                          ),
+                        )
+                      }
+                      placeholder="Project ID"
+                    />
+                    <Input
+                      aria-label={`Linear project ${i + 1} name`}
+                      value={project.name ?? ""}
+                      onChange={(e) =>
+                        setLinear(
+                          linear.map((p, n) =>
+                            n === i ? { ...p, name: e.target.value } : p,
+                          ),
+                        )
+                      }
+                      placeholder="Display name (optional)"
+                    />
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={`Remove Linear project ${i + 1}`}
+                      onClick={() =>
+                        setLinear(linear.filter((_, n) => n !== i))
+                      }
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </div>
+                }
+              />
+            ))}
+            {!linear.length && (
+              <p className="px-4 py-3 text-sm text-muted-foreground">
+                No Linear project mappings.
+              </p>
+            )}
+          </SettingsSection>
+          {error && (
+            <p
+              role="alert"
+              className="px-4 text-sm text-destructive-foreground"
+            >
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 px-3 sm:px-4">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy || !dirty}
+              onClick={() => {
+                setName(config.name);
+                setFolders(config.folders);
+                setLinear(config.linear_projects);
+                setBaseline(config);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busy || !dirty || !api.projectConfigUpdate}
+            >
+              {busy ? "Saving…" : "Save project setup"}
+            </Button>
+          </div>
+        </fieldset>
+      </form>
+      <SettingsSection
+        title="Burst profiles"
+        description="Reusable profiles for future bursts across this project. Running agents keep their current harness and model."
+      >
+        <SettingsRow
+          title="Default profile"
+          control={
+            <EditableValue
+              onEdited={onEdited}
+              target={{
+                effort,
+                label: "Default profile",
+                value:
+                  config.burst.default ??
+                  profiles?.find((p) => p.default)?.name,
+                source: settings?.find(row => row.key === "burst.default")?.source || "built-in",
+                effortKey: "burst.default",
+                project: true,
+                host: config.host,
+              }}
+            />
+          }
+        />
+        {profiles && settings ? (
+          profiles.map((profile) => (
+            <ProjectProfile
+              key={profile.name}
+              effort={effort}
+              profile={profile}
+              hasOverride={Boolean(config.burst.profiles?.[profile.name])}
+              host={config.host}
+              settings={settings}
+              stamp={stamp}
+              onEdited={onEdited}
+            />
+          ))
+        ) : (
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            {config.conflicts.length ? "Resolve the legacy conflicts below to load shared profiles." : "Loading profiles…"}
+          </p>
+        )}
+        <form
+          className="flex flex-wrap gap-2 px-3 py-3 sm:px-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (
+              /^[A-Za-z0-9_-]+$/.test(profileName) &&
+              !profiles?.some((p) => p.name === profileName)
+            )
+              void save({
+                [`burst.profiles.${profileName}`]: editText({
+                  agent:
+                    profiles?.find((p) => p.default)?.agent ??
+                    profiles?.[0]?.agent ??
+                    "claude",
+                  until: "report",
+                  place: "worktree",
+                }),
+              }).then((saved) => {
+                if (saved) setProfileName("");
+              });
+          }}
+        >
+          <Input
+            aria-label="New profile name"
+            value={profileName}
+            onChange={(e) => setProfileName(e.target.value)}
+            placeholder="New profile name"
+            pattern="[A-Za-z0-9_-]+"
+            className="w-full sm:w-64"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={
+              busy ||
+              !profileName ||
+              profiles?.some((p) => p.name === profileName)
+            }
+          >
+            <PlusIcon />
+            Add profile
+          </Button>
+        </form>
+      </SettingsSection>
+      {config.conflicts.length > 0 && (
+        <SettingsSection
+          title="Legacy profile conflicts"
+          description="Member efforts have different saved values. Save a shared project value to resolve each conflict."
+        >
+          {config.conflicts.map((c) => (
+            <SettingsRow
+              key={c.key}
+              title={c.key}
+              description={c.efforts.join(", ")}
+              control={<EditableValue onEdited={onEdited} target={{ effort, host: config.host, label: `Shared value for ${c.key}`, value: "", source: "effort", effortKey: c.key, project: true }} />}
+            />
+          ))}
+        </SettingsSection>
+      )}
+    </>
+  );
+}

@@ -11,7 +11,7 @@ test("every subscriber shares one load; a later subscriber reuses a fresh value"
   const offs = [1, 2, 3, 4].map(() => store.subscribe(() => {}));
   await tick();
   assert.equal(runs, 1);
-  assert.deepEqual(store.get(), { value: 1, error: null });
+  assert.deepEqual(store.get(), { value: 1, error: null, loading: false });
   await store.refreshIfStale(10_000); // focus as the page opens: the value is fresh
   assert.equal(runs, 1);
   offs.forEach((off) => off());
@@ -51,11 +51,11 @@ test("a failed load keeps the last value beside its error; refresh recovers", as
   await tick();
   fail = true;
   await store.refresh();
-  assert.deepEqual(store.get(), { value: "ok", error: "portfolio: rate limited" });
+  assert.deepEqual(store.get(), { value: "ok", error: "portfolio: rate limited", loading: false });
   fail = false;
   await store.refresh();
-  assert.deepEqual(store.get(), { value: "ok", error: null });
-  assert.equal(notified, 3);
+  assert.deepEqual(store.get(), { value: "ok", error: null, loading: false });
+  assert.equal(notified, 6);
   off();
 });
 
@@ -135,5 +135,24 @@ test("a patch retries a subscribed board after HTTP returned pending", async () 
   store.patch(v => v);
   await tick();
   assert.equal(store.get().value, "board");
+  off();
+});
+
+test("loading notifies at both boundaries without clearing the last snapshot or error", async () => {
+  let resolve!: (value: string) => void;
+  let reject!: (error: Error) => void;
+  const store = sharedLoad(() => new Promise<string>((yes,no) => {resolve=yes;reject=no;}),0);
+  const seen: ReturnType<typeof store.get>[] = [];
+  const off = store.subscribe(() => seen.push(store.get()));
+  assert.deepEqual(store.get(),{value:null,error:null,loading:true});
+  resolve("7/8"); await tick();
+  const failed = store.refresh();
+  assert.deepEqual(store.get(),{value:"7/8",error:null,loading:true});
+  reject(new Error("offline")); await failed;
+  const retry = store.refresh();
+  assert.deepEqual(store.get(),{value:"7/8",error:"offline",loading:true});
+  resolve("8/8"); await retry;
+  assert.deepEqual(seen.map(s=>s.loading),[true,false,true,false,true,false]);
+  assert.deepEqual(store.get(),{value:"8/8",error:null,loading:false});
   off();
 });

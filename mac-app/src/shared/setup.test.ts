@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {setupPresentation,setupMissing, type SetupItem} from "./setup.ts";
+const item:SetupItem={id:"rex",label:"Rex",required:true,state:"ready",detail:"",evidence:"v1.0.1"};
+test("green completed setup requires current proof; required gaps are red, optional gaps yellow",()=>{
+  assert.deepEqual(setupPresentation(item),{tone:"success",label:"Complete",evidence:"v1.0.1"});
+  assert.equal(setupPresentation({...item,state:"unknown"}).tone,"danger");
+  assert.equal(setupPresentation({...item,required:false,state:"missing"}).tone,"warning");
+  assert.equal(setupPresentation({...item,evidence:undefined}).tone,"danger");
+  assert.equal(setupPresentation(item,true).tone,"danger");
+  assert.equal(setupMissing([item,{...item,required:false,state:"unknown"}]),0);
+});
+test("sidebar shows only failing checks; Settings retains the complete snapshot",async()=>{
+  const {setupIssues}=await import("./setup.ts");
+  const items=[item,{...item,id:"auth",required:false,state:"unknown" as const},{...item,id:"plugin",required:false,state:"missing" as const},{...item,id:"linear",required:false,state:"optional" as const}];
+  assert.deepEqual(setupIssues(items).map(i=>i.id),["auth","plugin"]);
+  assert.equal(setupIssues([{...item,evidence:undefined}]).length,1,"ready without proof remains unverified");
+  assert.equal(items.length,4,"sidebar filtering must not remove Settings rows");
+});
+
+test("setup progress keeps 7/8 through stale refresh and failure, but accepts real probe changes", async () => {
+  const {setupProgress} = await import("./setup.ts");
+  const {sharedLoad} = await import("./sharedLoad.ts");
+  type Snapshot = import("./setup.ts").SetupSnapshot;
+  let resolve!: (value: Snapshot) => void;
+  let reject!: (error: Error) => void;
+  const store = sharedLoad(() => new Promise<Snapshot>((yes, no) => {resolve=yes;reject=no;}), 0);
+  const progress = (stale = false) => {
+    const s = store.get();
+    return setupProgress(s.value, s.error, stale, s.loading);
+  };
+  assert.deepEqual(setupProgress(null,"unavailable",false,false),{complete:null,total:0,status:"Check failed · Status unknown"});
+  const snapshot: Snapshot = {checkedAt:new Date().toISOString(),items:[...Array.from({length:7},(_,i)=>({...item,id:String(i)})),{...item,id:"skills",required:false,state:"missing"}],canManageLinearKey:false,canOpenSetupTerminal:false,linearSource:"none",engineRefreshPending:false};
+  assert.equal(setupProgress(snapshot, null, true, false).complete,7,"stale 7/8 must not render 0/8");
+  const initial = store.refresh();
+  assert.equal(progress().complete,null,"initial unknown is not measured zero");
+  assert.equal(progress().status,"Checking…");
+  resolve(snapshot); await initial;
+  assert.deepEqual(progress(),{complete:7,total:8,status:""});
+  assert.equal(progress(true).complete,7,"aging a retained 7/8 snapshot must not reset it to zero");
+  const refresh = store.refresh();
+  assert.equal(progress(true).complete,7);
+  assert.equal(progress().status,"","fresh manual/focus refresh must leave the last result unchanged");
+  assert.equal(progress(true).status,"");
+  resolve(snapshot); await refresh;
+  assert.deepEqual(progress(),{complete:7,total:8,status:""});
+  const failed = store.refresh(); reject(new Error("unavailable")); await failed;
+  assert.deepEqual(progress(),{complete:7,total:8,status:""});
+  const changed = store.refresh();
+  resolve({...snapshot,items:snapshot.items.map(i=>({...i,state:"ready",evidence:"verified"}))}); await changed;
+  assert.deepEqual(progress(),{complete:8,total:8,status:""});
+  store.patch(s=>({...s,items:s.items.map((i,n)=>n===0?{...i,id:"rex-link",state:"unknown"}:i)}));
+  assert.equal(progress().complete,8,"connection invalidation retains only the last checked count");
+  assert.equal(progress().status,"");
+  assert.notEqual(setupPresentation(store.get().value!.items[0]!).tone,"success","invalidated connection cannot appear healthy");
+  assert.equal(progress(true).status,"");
+  const disconnected = store.refresh();
+  resolve({...snapshot,items:snapshot.items.map((i,n)=>n===0?{...i,id:"rex-link",state:"unknown",evidence:undefined}:i)}); await disconnected;
+  assert.equal(progress().complete,6,"fresh disconnected probe updates the count honestly");
+  assert.equal(progress().status,"");
+});

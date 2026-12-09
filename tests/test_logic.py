@@ -118,6 +118,19 @@ class Burst(unittest.TestCase):
         self.assertIn("mine", conf["profiles"])
         self.assertEqual(burst.STARTER["profiles"]["backend"]["model"], "sonnet")  # the starter is not mutated
 
+    def test_orchestrator_role_is_inherited_with_existing_text_overrides(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "burst.json")
+            with open(path, "w") as f:
+                json.dump({"texts": {"switch_orchestrator": "My switch context"}}, f)
+            conf = burst.load({"burst": {"texts": {"new_orchestrator": "My new context"}}}, path)
+            self.assertEqual(conf["texts"]["switch_orchestrator"], "My switch context")
+            self.assertEqual(conf["texts"]["new_orchestrator"], "My new context")
+            self.assertIn("rex-effort burst", conf["texts"]["orchestrator"])
+            self.assertIn("recover or reassign", conf["texts"]["orchestrator"])
+            with open(path) as f:
+                self.assertNotIn("orchestrator", json.load(f)["texts"])
+
     def test_starter_stays_under_an_old_global_file(self):
         path = os.path.join(tempfile.mkdtemp(), "burst.json")
         with open(path, "w") as f:
@@ -988,7 +1001,7 @@ class Doctor(unittest.TestCase):
 # keys of mac-app/src/shared/effort.ts: the JSON must carry exactly these
 KEYS = {
     "EffortSummary": {"name", "session", "effort", "host", "live", "problems", "needs_you", "live_bursts", "merge_ready", "last_activity", "orchestrator", "archived", "inbox"},
-    "PR": {"repo", "n", "url", "title", "state", "ci", "review", "merge_ready", "tickets", "block", "via"},
+    "PR": {"repo", "n", "url", "title", "state", "draft", "ci", "review", "merge_ready", "tickets", "block", "via"},
     "Block": {"id", "name", "role", "state", "folder", "placed", "host", "cwd", "ports", "holds", "now", "task", "ticket", "prs",
               "parent", "profile", "until", "checks", "unfinished", "transcript", "brief", "report", "branch", "harness", "since"},
     "InboxItem": {"id", "kind", "block", "title", "text"},
@@ -1005,15 +1018,31 @@ KEYS = {
 
 
 class MacJson(unittest.TestCase):
+    def test_notification_generations_follow_questions_and_pr_revisions(self):
+        ask = {"id": "a", "name": "burst", "question": "Which port?", "since": "status-1", "signal": {"action": "ask", "at": "signal-1"}}
+        merge = pr(repo="o/r", url="url", title="Fix", tickets=[], updated="pr-1")
+        d = {"asks": [ask], "merge": [merge], "done": []}
+        self.assertEqual([i["generation"] for i in effort.inbox(d)], ['["h","pr-1"]', "signal-1"])
+        ask["signal"]["at"], merge["head"] = "signal-2", "head-2"
+        self.assertEqual([i["generation"] for i in effort.inbox(d)], ['["head-2","pr-1"]', "signal-2"])
+        merge["updated"] = "pr-2"
+        self.assertEqual(effort.inbox(d)[0]["generation"], '["head-2","pr-2"]')
+        del merge["updated"]
+        self.assertNotIn("generation", effort.inbox(d)[0])
+        ask["signal"]["action"] = "done"
+        self.assertEqual(effort.inbox(d)[1]["generation"], "status-1")
+        del ask["since"]
+        self.assertNotIn("generation", effort.inbox(d)[1])
+
     def collected(self):
         orch = block("Orchestrator", "orchestrator", state="idle", placed=True, cwd="/repo", now="", question="", tickets=[], prs=[])
         a = block("a", state="idle", cwd="/wt/a", now="writing", question="ok to drop the table?", done="", tickets=["DEMO-1"],
                   task="fix it", spawn={"parent": None, "profile": "backend", "until": "green", "checks": ["pr", "green"]},
                   unfinished="", ports=[5190], holds=["db:x"])
         b = block("b", state="done", cwd="/wt/b", now="", question="", done="/r/b.md", tickets=[], task="", spawn={}, prs=[])
-        p1 = pr(repo="o/r", url="https://github.com/o/r/pull/7", title="DEMO-1 fix", review="CHANGES_REQUESTED", tickets=["DEMO-1"], block=a, via="burst")
+        p1 = pr(repo="o/r", url="https://github.com/o/r/pull/7", title="DEMO-1 fix", draft=False, review="CHANGES_REQUESTED", tickets=["DEMO-1"], block=a, via="burst")
         p2 = pr(n=8, repo="o/r", url="https://github.com/o/r/pull/8", title="DEMO-2 other", ci="", review="", tickets=["DEMO-2"],
-                block=None, state="MERGED", via="ticket")
+                block=None, state="MERGED", draft=True, via="ticket")
         a["prs"] = [p1]
         return {"blocks": [orch, a, b], "agent_blocks": [orch, a, b], "prs": [p1, p2], "merge": [p1], "asks": [a], "done": [b],
                 "progress": [{"id": "DEMO-0", "title": "Parent", "children": [{"id": "DEMO-1", "title": "Child", "stage": "review", "pr": p1}]}],
@@ -1067,6 +1096,7 @@ class MacJson(unittest.TestCase):
         self.assertEqual((b["profile"], b["checks"], b["unfinished"]), (None, [], None))
         p7 = a["prs"][0]
         self.assertEqual(set(p7), KEYS["PR"])
+        self.assertEqual([p["draft"] for p in h["prs"]], [False, True])
         self.assertEqual((p7["state"], p7["ci"], p7["review"], p7["merge_ready"], p7["block"]),
                          ("open", "pass", "changes requested", True, "block:a"))
         p8 = h["prs"][1]
@@ -1074,7 +1104,7 @@ class MacJson(unittest.TestCase):
         self.assertEqual([(i["kind"], i["block"]) for i in h["inbox"]], [("merge", "block:a"), ("ask", "block:a"), ("done", "block:b")])
         self.assertEqual(len({i["id"] for i in h["inbox"]}), 3)  # an ask and a merge from one block stay apart
         for i in h["inbox"]:
-            self.assertEqual(set(i), KEYS["InboxItem"])
+            self.assertEqual(set(i) - {"at", "generation"}, KEYS["InboxItem"])
         self.assertEqual([(t["id"], t["parent"], t["state"]) for t in h["tickets"]],
                          [("DEMO-0", None, ""), ("DEMO-1", "DEMO-0", "review"), ("DEMO-2", None, "")])
         self.assertEqual(h["tickets"][1]["prs"], ["https://github.com/o/r/pull/7"])
@@ -1160,7 +1190,7 @@ class MacJson(unittest.TestCase):
         self.assertEqual(len(gone["problems"]), 1)
         self.assertIn("no Rex session named 'Gone'", gone["problems"][0])
         self.assertEqual((live["live"], live["problems"], live["host"]), (True, [], "local"))
-        self.assertEqual((live["needs_you"], live["live_bursts"], live["merge_ready"]), (3, 1, 1))  # merge, ask, done: the inbox
+        self.assertEqual((live["needs_you"], live["live_bursts"], live["merge_ready"]), (2, 1, 1))  # merge and ask need attention
         self.assertEqual([i["kind"] for i in live["inbox"]], ["merge", "ask", "done"])  # the items, for the app's notifications
         self.assertEqual((gone["inbox"], plain["inbox"]), (None, None))  # not collected: unknown, not empty
         self.assertEqual(live["last_activity"], since.isoformat())
@@ -2343,23 +2373,26 @@ class LiveModel(unittest.TestCase):
 
     def test_the_poller_asks_for_open_prs_and_the_full_list_only_when_it_must(self):
         asked = []
-        state = {"open": ["u1"]}
+        state = {"open": ["u1"], "head": "h", "updated": "2026-12-09T01:00:00Z"}
 
         def search(query, q, cache=None):
             asked.append("open" if query is gitinfo.OPEN else "list")
             if query is gitinfo.OPEN:
                 return [{"id": u, "url": u, "title": "DEMO-1", "headRefName": "b", "isDraft": False, "reviewDecision": None,
-                         "commits": {"nodes": []}} for u in state["open"]]
+                         "headRefOid": state["head"], "updatedAt": state["updated"], "commits": {"nodes": []}} for u in state["open"]]
             return [{"number": 1, "title": "DEMO-1 x", "url": u, "state": "OPEN" if u in state["open"] else "MERGED", "isDraft": True,
-                     "closedAt": None, "headRefName": "b", "headRefOid": "h", "repository": {"nameWithOwner": "o/r"}} for u in ("u1", "u2")]
+                     "closedAt": None, "headRefName": "b", "headRefOid": "h", "updatedAt": "2026-12-09T01:00:00Z",
+                     "repository": {"nameWithOwner": "o/r"}} for u in ("u1", "u2")]
         memo = {"full": 600}
         with mock.patch.object(gitinfo, "search", search), mock.patch.object(gitinfo, "gql", return_value=[{"data": {"b": [], "c": []}}]):
             got = gitinfo.prs({"o/r"}, effort.DEFAULTS["ticket"], 14, None, memo=memo)
             self.assertEqual(sorted(asked), ["list", "open"])
             self.assertFalse(got[0]["draft"])  # the open query's isDraft is newer than the list's
             asked.clear()
-            gitinfo.prs({"o/r"}, effort.DEFAULTS["ticket"], 14, None, memo=memo)
+            state.update(head="new-head", updated="2026-12-09T02:00:00Z")
+            got = gitinfo.prs({"o/r"}, effort.DEFAULTS["ticket"], 14, None, memo=memo)
             self.assertEqual(asked, ["open"])  # the list is kept: same open PRs
+            self.assertEqual((got[0]["head"], got[0]["updated"]), ("new-head", state["updated"]))
             state["open"] = []  # u1 merged: the list is asked again at once
             asked.clear()
             got = gitinfo.prs({"o/r"}, effort.DEFAULTS["ticket"], 14, None, memo=memo)

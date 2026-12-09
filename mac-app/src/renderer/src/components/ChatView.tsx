@@ -10,6 +10,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { usePageTitle } from "~/hooks/usePageTitle";
 import { api, useArchived, useEfforts, useEffortHome, useModels } from "~/lib/api";
+import { doneReport } from "~/lib/blockSeen.logic";
 import { markSent, markVisited } from "~/lib/blockSeen";
 import { RunCommandContext } from "./chat/runCommand";
 import { discardSend, loadEarlier, retrySend, sendMessage, useChat } from "~/lib/chat";
@@ -127,15 +128,16 @@ export default function ChatView(props: ChatViewProps) {
   const models = useModels(live && chat ? live.id : null, live?.harness ?? null);
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   // The open file lives in the URL: back closes it, and a link from the dashboard or settings opens it here.
-  const showFile = (path: string | null) =>
-    block && void navigate({ to: "/$host/$effort/$block", params: { host, effort, block: block.id }, search: path ? { file: path } : {} });
-  const openFile = useStableCallback((path: string) => {
+  const showFile = (path: string | null, target = block?.id) =>
+    target && void navigate({ to: "/$host/$effort/$block", params: { host, effort, block: target }, search: path ? { file: path } : {} });
+  const openFile = useStableCallback((path: string, target?: string) => {
     setRightPanelOpen(true);
-    showFile(path);
+    showFile(path, target);
   });
   // Stable, so the memoized messages re-render only when the links change.
   const fileLinks = useMemo(() => ({ known: knownFiles, open: openFile }), [knownFiles, openFile]);
   usePageTitle(block?.name, home?.session);
+  const report = home && block ? doneReport(home.inbox, block.id) : undefined;
   // Looking at it reads it: its Done (unread) clears, now and whenever it finishes again while open.
   useEffect(() => {
     if (!block) return;
@@ -143,7 +145,7 @@ export default function ChatView(props: ChatViewProps) {
     seen();
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
-  }, [block?.id, block?.since, block?.state]);
+  }, [block?.id, block?.since, block?.state, report?.at, report?.text]);
 
   if (!home || (!block && props.blockId && archived === null)) {
     // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
@@ -225,6 +227,7 @@ export default function ChatView(props: ChatViewProps) {
               effortName={home.session}
               hostLabel={hostLabel}
               blockTitle={blockTitle(block, orchestrator)}
+              harness={chat ? block.harness ?? models?.harness ?? null : null}
               parentLink={
                 // Only bursts have someone who started them; a service or shell sits right under the effort.
                 isOrchestrator || block.profile === null
@@ -237,8 +240,9 @@ export default function ChatView(props: ChatViewProps) {
               onOpenEffort={() => openBlock(null)}
               onOpenInRex={closed ? null : () => void api.openInRex(block.id)}
               rightPanelOpen={rightPanelOpen && !sheet}
+              teamLeadId={isOrchestrator && listed?.isProjectLead ? block.id : undefined}
               pageToggle={
-                isOrchestrator ? (
+                isOrchestrator && !listed?.isProjectLead ? (
                   <EffortViewToggle host={host} effort={effort} tab="orchestrator" orchestrator={block} inbox={home.inbox} />
                 ) : undefined
               }

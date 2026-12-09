@@ -12,7 +12,7 @@ const ask = (id: string, kind: InboxItem["kind"]) => ({ id, kind }) as InboxItem
 const home = (h: Partial<EffortHome>) =>
   ({ orchestrator: "o", blocks: [], inbox: [], prs: [], tickets: [], ...h }) as EffortHome;
 
-test("effortKpis counts working agents, the whole inbox, done bursts, open merge-ready PRs and bursts", () => {
+test("effortKpis counts working agents, actionable inbox items, done bursts, open merge-ready PRs and bursts", () => {
   const k = effortKpis(
     home({
       blocks: [b("o", "orchestrator", "working"), b("a", "agent", "working"), b("d", "agent", "done"), b("s", "service", "working")],
@@ -20,12 +20,12 @@ test("effortKpis counts working agents, the whole inbox, done bursts, open merge
       prs: [pr(1, "open", true), pr(2, "merged", true), pr(3, "open")],
     }),
   );
-  assert.deepEqual(k, { working: 2, needsYou: 3, done: 1, mergeReady: 1, liveBursts: 2 });
+  assert.deepEqual(k, { working: 2, needsYou: 2, done: 1, mergeReady: 1, liveBursts: 2 });
 });
 
-test("needsYou puts asks first, then merge-ready, then DONEs", () => {
+test("needsYou puts asks first, then merge-ready and leaves DONEs out", () => {
   const order = needsYou(home({ inbox: [ask("d1", "done"), ask("m1", "merge"), ask("a1", "ask"), ask("a2", "ask")] }));
-  assert.deepEqual(order.map((i) => i.id), ["a1", "a2", "m1", "d1"]);
+  assert.deepEqual(order.map((i) => i.id), ["a1", "a2", "m1"]);
 });
 
 test("agentRows puts the orchestrator first and nests bursts; otherBlocks orders services, recorders, shells", () => {

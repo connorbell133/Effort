@@ -1,9 +1,17 @@
+import { openSetupTerminal, setupAction } from "./setupTerminal";
+import { loadBurst } from "../engine/burst";
+import { effortHome } from "./effortPaths";
+import { pathToFileURL } from "node:url";
+import { collectSetup } from "./setup";
+import { trustedCredentialFrame } from "./setupBoundary";
+import { desktopSetupMethods, publicHandlers } from "../shared/setup";
+import { manageLinearKey, retryLinearCredentialAccess } from "../node/linearCredential";
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
-import { burstArgs, burstCheckArgs, effortArg, effortArgs, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args";
+import { dirname, join } from "node:path";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args";
 import { TERMINAL_KEYS } from "../shared/effort";
 import type {
   ArchivedBlock,
@@ -43,6 +51,37 @@ function readEffort<T>(command: string, name: string): Promise<T> {
   return rex.viaServe(command, { effort }, async () => JSON.parse(await cli("rex-effort", "-e", effort, command, "--json")));
 }
 
+let credentialRefreshPending = false;
+let setupLoad: ReturnType<typeof collectSetup> | null = null;
+let setupLoadedAt = 0;
+let setupRunning = false;
+let credentialRefresh: Promise<void> | null = null;
+async function refreshCredentialEngine() {
+  if (credentialRefresh) return credentialRefresh;
+  if (!credentialRefreshPending || !rex.up()) return;
+  credentialRefresh = (async () => {
+    try { credentialRefreshPending = !(await rex.refreshLinearCredential()); } catch { /* retain pending for reconnect/check again */ }
+  })().finally(() => { credentialRefresh = null; });
+  return credentialRefresh;
+}
+async function setupStatus(explicit = false) {
+  if (explicit === true) { retryLinearCredentialAccess(); setupLoad = null; credentialRefreshPending = true; }
+  if (setupLoad && (setupRunning || Date.now() - setupLoadedAt < 2000)) return setupLoad;
+  setupLoadedAt = Date.now();
+  setupRunning = true;
+  setupLoad = refreshCredentialEngine().then(() => collectSetup(rex.up(), credentialRefreshPending)).then(snapshot => ({
+    ...snapshot,
+    items: snapshot.items.map(item => item.id === "rex-link" && !rex.up() ? {...item, state: "unknown" as const, detail: "Effort link disconnected. Check again after reconnecting."} : item),
+  })).finally(() => { setupRunning = false; });
+  return setupLoad;
+}
+async function changeLinearKey(key: unknown, remove: boolean) {
+  await manageLinearKey(key, remove);
+  credentialRefreshPending = true;
+  setupLoad = null;
+  await refreshCredentialEngine();
+  rex.changed({setup:true});
+}
 /** Every setting with no effort's own: what a new effort starts with, and the global ones (model favourites). */
 const globalSettings = async (): Promise<SettingRow[]> => JSON.parse(await cli("rex-effort", "settings", "--global", "--json"));
 let favoriteWrites: Promise<unknown> = Promise.resolve();
@@ -267,6 +306,15 @@ async function effortGlossary(effort: string, blockId: string | null): Promise<s
 
 // IPC and HTTP serve the same request handlers.
 const handlers = {
+  setupStatus,
+  openSetupTerminal: async (id: string) => {
+    const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
+    const selected = harness.kind || profile.agent || "claude";
+    const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
+    await openSetupTerminal(setupAction(id,kind,dirname(app.getAppPath()),effortHome(),process.env.GH_HOST || "github.com"),file => shell.openPath(file));
+  },
+  saveLinearKey: (key: string) => changeLinearKey(key, false),
+  removeLinearKey: () => changeLinearKey(undefined, true),
   // From serve's model (milliseconds); the process path (a collect and gh calls per effort) only while serve is down.
   portfolio: rex.portfolio,
   board: (effort: string) => readEffort<EffortHome>("board", effort),
@@ -388,19 +436,26 @@ const handlers = {
   },
   settings: async (effort: string, global?: boolean): Promise<SettingRow[]> =>
     global ? globalSettings() : JSON.parse(await cli("rex-effort", ...effortArgs(effort, "settings", "--json"))),
+  projectConfig: async (effort: string, host?: string) =>
+    JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host))),
+  projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string) => {
+    const result = JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host, changes)));
+    rex.changed({});
+    return result;
+  },
   profiles: async (effort: string): Promise<Profile[]> =>
     JSON.parse(await cli("rex-effort", ...effortArgs(effort, "profiles", "--json"))),
   configPatch: async (effort: string, key: string, fields: Record<string, string>, global: boolean) => {
     await cli("rex-effort", ...effortArgs(effort, "config", "patch", key, JSON.stringify(fields), ...(global ? ["--global"] : [])));
-    rex.changed({ effort });
+    setupLoad = null; rex.changed({setup:true});
   },
   configSet: async (effort: string, key: string, value: string, global?: boolean) => {
     await cli("rex-effort", ...effortArgs(effort, "config", "set", key, value, ...(global ? ["--global"] : [])));
-    rex.changed({ effort });
+    setupLoad = null; rex.changed({setup:true});
   },
   configUnset: async (effort: string, key: string, global?: boolean) => {
     await cli("rex-effort", ...effortArgs(effort, "config", "unset", key, ...(global ? ["--global"] : [])));
-    rex.changed({ effort });
+    setupLoad = null; rex.changed({setup:true});
   },
   prompt: async (effort: string, name: string): Promise<PromptFile> =>
     JSON.parse(await cli("rex-effort", ...effortArgs(effort, "prompt", "--json", "--", name))),
@@ -446,6 +501,13 @@ const handlers = {
     rex.changed({ portfolio: true }); // serve's model takes the new config within a second; its {summary} patch follows
     return out;
   },
+  openProjectLead: async (effort: string, host: string): Promise<NewEffort> => {
+    if (host !== "local") throw new Error("Project leads on remote hosts are not supported yet");
+    const output = await cli("rex-effort", ...effortArgs(effort, "project-lead", "--host", host, "--json"));
+    const result: NewEffort = JSON.parse(output.trim().split("\n").at(-1)!);
+    rex.changed({ portfolio: true });
+    return result;
+  },
   favorites: async (): Promise<string[]> => favoritesFrom(await globalSettings()),
   // One write at a time, each on the list as the last one left it: two quick stars both land.
   favorite: (kind: unknown, model: unknown, on: unknown): Promise<string[]> => {
@@ -472,6 +534,8 @@ const handlers = {
 
 export function registerBridge() {
   rex.subscribe((event) => {
+    if ("setup" in event) setupLoad = null;
+    if (credentialRefreshPending && rex.up()) void refreshCredentialEngine();
     for (const win of BrowserWindow.getAllWindows()) {
       if ("patch" in event) win.webContents.send("rexEffort:patch", event.patch);
       else win.webContents.send("rexEffort:change", event);
@@ -483,12 +547,19 @@ export function registerBridge() {
     disposeModel();
   });
   for (const [name, handler] of Object.entries(handlers) as [string, (...a: unknown[]) => Promise<unknown>][])
-    ipcMain.handle(`rexEffort:${name}`, (_e, ...args) => handler(...args));
+    ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {
+      if (desktopSetupMethods.has(name)) {
+        const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
+        if (!trustedCredentialFrame(e.senderFrame, e.sender.mainFrame, e.senderFrame?.url ?? "", expected)) throw Error("Setup actions require the trusted desktop main frame");
+      }
+      return handler(...args);
+    });
   const port = Number(process.env.REX_EFFORT_HTTP_PORT) || 5199;
   // Over HTTP, portfolio and board never wait for a CLI run: a phone's browser drops a request held ~30 s (iOS
   // Safari when the page loses focus). serve down: 202 now; its coming up is a change event ({}), and the page asks again.
   const http = {
-    ...handlers,
+    ...publicHandlers(handlers),
+    setupStatus: async (explicit = false) => ({...await setupStatus(explicit), canManageLinearKey: false, canOpenSetupTerminal: false}),
     portfolio: async () => (rex.up() ? handlers.portfolio() : PENDING),
     board: async (effort: string) => (rex.up() ? handlers.board(effort) : PENDING),
   };

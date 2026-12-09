@@ -1404,7 +1404,7 @@ CI = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "pending
 
 def pr_json(pr, ready):
     return {"repo": pr["repo"], "n": pr["n"], "url": pr["url"], "title": pr["title"], "state": pr["state"].lower(),
-            "ci": CI.get(pr["ci"]), "review": pr["review"].lower().replace("_", " ") or None, "merge_ready": ready,
+            "draft": pr.get("draft"), "ci": CI.get(pr["ci"]), "review": pr["review"].lower().replace("_", " ") or None, "merge_ready": ready,
             "tickets": pr["tickets"], "block": chat_of(pr), "via": pr.get("via")}
 
 
@@ -1437,10 +1437,16 @@ def block_json(b, ready, transcripts):
 
 def inbox(d):
     """What needs the human: merge-ready PRs, asks, DONEs (the inbox command and the board JSON)."""
-    out = [{"id": f"pr:{p['url']}", "kind": "merge", "block": chat_of(p),
+    out = [{"id": f"pr:{p['url']}", "kind": "merge", **({"generation": json.dumps([p["head"], p["updated"]], separators=(",", ":"))} if p.get("head") and p.get("updated") else {}), "block": chat_of(p),
             "title": f"MERGE {','.join(p['tickets'])} · {p['repo'].split('/')[1]}#{p['n']}", "text": p["title"]} for p in d["merge"]]
-    out += [{"id": f"ask:{b['id']}", "kind": "ask", "block": b["id"], "title": f"ASK {b['name']}", "text": b["question"]} for b in d["asks"]]
-    out += [{"id": f"done:{b['id']}", "kind": "done", "block": b["id"], "title": f"DONE {b['name']}", "text": b["done"]} for b in d["done"]]
+    for b in d["asks"]:
+        sig = b.get("signal") or {}
+        generation = sig.get("at") if sig.get("action") == "ask" and sig.get("at") else b.get("since")
+        if isinstance(generation, dt.datetime):
+            generation = generation.isoformat()
+        out.append({"id": f"ask:{b['id']}", "kind": "ask", **({"generation": generation} if generation else {}),
+                    "block": b["id"], "title": f"ASK {b['name']}", "text": b["question"]})
+    out += [{"id": f"done:{b['id']}", "kind": "done", **({"at": b["signal"]["at"]} if (b.get("signal") or {}).get("at") else {}), "block": b["id"], "title": f"DONE {b['name']}", "text": b["done"]} for b in d["done"]]
     return out
 
 
@@ -1490,7 +1496,7 @@ def summary(cfg, live, d=None, problems=()):
     spawned = st["spawned"]
     since = [b["since"] for b in (d or {}).get("blocks", []) if b.get("since")]
     return {"name": cfg["name"], "session": cfg["session"], "effort": "_path" in cfg, "host": host(), "live": live, "problems": list(problems),
-            "needs_you": len(inbox(d)) if d else 0,  # what the dashboard's Needs you lists
+            "needs_you": len(d["asks"]) + len(d["merge"]) if d else 0,  # what the dashboard's Needs you lists
             "inbox": inbox(d) if d else None,  # those items, for the app's notifications; None = not collected
             "live_bursts": sum(b["id"] in spawned for b in d["blocks"]) if d else 0,
             "merge_ready": len(d["merge"]) if d else 0, "last_activity": max(since).isoformat() if since else None,

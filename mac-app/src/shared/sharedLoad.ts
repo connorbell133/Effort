@@ -1,6 +1,7 @@
 import { serial } from "./serial.ts";
 
 export interface Loaded<T> {
+  loading: boolean;
   value: T | null; // the last value loaded; kept when a later load fails
   error: string | null; // the last load's error, null once one succeeds
 }
@@ -16,7 +17,7 @@ export interface Loaded<T> {
  * Shaped for React's useSyncExternalStore (subscribe, get).
  */
 export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () => Date.now()) {
-  let state: Loaded<T> = { value: null, error: null };
+  let state: Loaded<T> = { value: null, error: null, loading: false };
   let loadedAt = -Infinity;
   const subs = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -24,6 +25,8 @@ export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () 
   let duringLoad: Patch[] | null = null;
   const refresh = serial(async () => {
     duringLoad = [];
+    state = { ...state, loading: true };
+    for (const s of subs) s();
     try {
       let value: T | null = await load();
       for (const apply of duringLoad) {
@@ -33,14 +36,15 @@ export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () 
           return;
         }
       }
-      state = { value, error: null };
+      state = { value, error: null, loading: true };
       loadedAt = now();
     } catch (e) {
       state = { ...state, error: e instanceof Error ? e.message : String(e) };
     } finally {
       duringLoad = null;
+      state = { ...state, loading: false };
+      for (const s of subs) s();
     }
-    for (const s of subs) s();
   });
   const refreshIfStale = (ms: number) => (duringLoad || now() - loadedAt < ms ? Promise.resolve() : refresh());
   const patch = (fn: Patch) => {

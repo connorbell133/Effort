@@ -30,11 +30,13 @@ export function SidebarSectionHeader(props: {
   parentRowId: string;
   menu?: readonly SectionMenuGroup[];
   actions?: readonly SectionAction[];
+  /** Project peers align with Team lead; effort-local groups keep their existing inset. */
+  projectLevel?: boolean;
 }) {
   const { menu, actions = [] } = props;
   const changed = menu?.some((g) => g.value !== g.defaultValue) ?? false;
   return (
-    <li className="relative h-8 list-none ps-7">
+    <li className={cn("relative h-8 list-none", !props.projectLevel && "ps-7")}>
       <CollapsibleSectionHeader
         data-sidebar-row={props.rowId}
         data-sidebar-parent={props.parentRowId}

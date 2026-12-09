@@ -1,5 +1,5 @@
 // Ported from t3code apps/web/src/components/Sidebar.logic.ts: only the tree order, filter and sort rex-effort needs.
-import type { Block, InboxItem } from "../../../shared/effort";
+import type { Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
 
 import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
 
@@ -37,9 +37,9 @@ export function sidebarTree(
   return { agents, groups };
 }
 
-/** A block needs you: it asks or is blocked, said DONE with checks unmet, or has an inbox item (ask, DONE, merge). */
+/** A block needs you: it asks or is blocked, or has an ask or merge-ready PR. */
 export const needsYou = (b: Block, inbox: readonly InboxItem[]) =>
-  b.state === "blocked" || b.state === "asking" || !!b.unfinished || inbox.some((i) => i.block === b.id);
+  b.state === "blocked" || b.state === "asking" || inbox.some((i) => i.block === b.id && i.kind !== "done");
 
 export type AgentShow = "active" | "needs-you" | "all";
 export type AgentSort = "status" | "recent" | "name";
@@ -70,7 +70,8 @@ export function agentRows(
 ): { rows: AgentRow[]; hidden: number; rest: Block[] } {
   const { parentOf, childrenOf } = blockHierarchy(agents);
   const ny = new Map(agents.map((b) => [b.id, needsYou(b, opts.inbox)]));
-  const active = (b: Block) => !!opts.unread?.(b) || !finished(b);
+  const completed = new Set(finishedAgents(agents, opts.inbox).map((b) => b.id));
+  const active = (b: Block) => !!opts.unread?.(b) || (!completed.has(b.id) && !finished(b));
   const selfShown = (b: Block, show: AgentShow) =>
     opts.query
       ? b.name.toLowerCase().includes(opts.query)
@@ -114,3 +115,60 @@ export const finishedAgents = (agents: readonly Block[], inbox: readonly InboxIt
       !b.unfinished &&
       !b.prs.some((p) => p.state === "open"),
   );
+
+/** Project identity is host-qualified; summaries without an identity stay ungrouped. */
+export type SidebarProject = { key: string; host: string; name: string; lead: EffortSummary | null; efforts: EffortSummary[] };
+export function projectGroups(efforts: readonly EffortSummary[]) {
+  const projects = new Map<string, SidebarProject>();
+  const ungrouped: EffortSummary[] = [];
+  const order = (a: EffortSummary, b: EffortSummary) => a.session.localeCompare(b.session) || a.name.localeCompare(b.name);
+  for (const e of [...efforts].sort(order)) {
+    if (!e.projectKey) { ungrouped.push(e); continue; }
+    const key = JSON.stringify([e.host, e.projectKey]);
+    let project = projects.get(key);
+    if (!project) {
+      project = { key, host: e.host, name: e.projectName || e.projectKey, lead: null, efforts: [] };
+      projects.set(key, project);
+    }
+    // A duplicate lead stays accessible as its own effort rather than losing its blocks.
+    if (e.isProjectLead && !project.lead) project.lead = e;
+    else project.efforts.push(e);
+  }
+  return { projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key)), ungrouped };
+}
+
+/** Deep links select their host-qualified project, or the shelf that owns an ungrouped/archived session. */
+export function sidebarScopeForRoute(efforts: readonly EffortSummary[], host: string | undefined, name: string | undefined, projectKey?: string) {
+  const effort = projectKey ? efforts.find((e) => e.projectKey === projectKey && !e.archived) : efforts.find((e) => e.host === host && e.name === name);
+  return !effort ? null : effort.archived ? "*archived" : effort.projectKey ? JSON.stringify([effort.host, effort.projectKey]) : "*sessions";
+}
+
+export function projectLocation(project: SidebarProject) {
+  const key = project.lead?.projectKey ?? project.efforts[0]?.projectKey ?? "";
+  try {
+    const identity: unknown = JSON.parse(key);
+    if (Array.isArray(identity) && typeof identity[1] === "string") return identity[1];
+  } catch { /* Legacy identities can be plain checkout paths. */ }
+  return key;
+}
+
+/** Null parents are direct orchestrator bursts in legacy records; hand-started agents stay on the lead's Board. */
+export function projectLeadTree(blocks: readonly Block[], orchestrator: string | null) {
+  const quick = new Set(blocks.filter((b) => b.id !== orchestrator && b.profile != null && (b.parent === null || b.parent === orchestrator)).map((b) => b.id));
+  for (let before = -1; before !== quick.size;) {
+    before = quick.size;
+    for (const b of blocks) if (b.profile != null && b.parent && quick.has(b.parent)) quick.add(b.id);
+  }
+  return { quick: blocks.filter((b) => quick.has(b.id)), other: blocks.filter((b) => !quick.has(b.id)) };
+}
+
+/** A new lead opens its conversation immediately, before the portfolio's next refresh. */
+export async function projectLeadRoute(
+  made: NewEffort,
+  memberHost: string,
+  board: (name: string) => Promise<Pick<EffortHome, "orchestrator"> | null>,
+) {
+  const block = made.orchestrator ?? (await board(made.name))?.orchestrator;
+  if (!block) throw new Error("The team lead is still starting. Open Team lead again in a moment.");
+  return { host: made.host ?? memberHost, effort: made.name, block };
+}

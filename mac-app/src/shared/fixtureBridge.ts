@@ -7,6 +7,10 @@ import * as fixtures from "./fixtures.ts";
 const listeners = new Set<Parameters<Bridge["onChange"]>[0]>();
 const fixtureUploads = new Map<string, string>();
 export const fixtureBridge: Bridge = {
+  setupStatus: async () => ({checkedAt:new Date().toISOString(),items:[{id:"sample",label:"Sample setup",required:true,state:"unknown",detail:"Connect to the desktop app to check setup."}],linearSource:"none",canManageLinearKey:false,canOpenSetupTerminal:false,engineRefreshPending:false}),
+  openSetupTerminal: async () => {throw Error("Open setup commands in the native desktop app")},
+  saveLinearKey: async () => {throw Error("Unavailable in sample data")},
+  removeLinearKey: async () => {throw Error("Unavailable in sample data")},
   portfolio: async () => fixtures.portfolio,
   board: async (effort) => fixtures.board(effort),
   transcript: async (blockId) => [...fixtures.transcript(blockId)],

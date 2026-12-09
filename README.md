@@ -28,6 +28,146 @@ Each agent runs in a Rex terminal block. Open its conversation, inspect its term
 
 > **Early development.** Run from source on macOS. Claude Code and Codex have integrated chat views; other harnesses have different levels of support.
 
+Projects use an explicit host and canonical checkout root, so worktrees share ownership and repositories with the
+same folder name stay separate. New efforts save their project root; existing live efforts derive it from the
+orchestrator's checkout. Unknown ownership stays ungrouped.
+
+Use the sidebar’s Team lead and Dashboard links to switch project pages. The Team Lead header’s adjacent copy icon copies the full Rex block ID (`block:<uuid>`), with no identifier shown in the header.
+The project selector above Search shows one project's **Team lead**, **Dashboard**, **Efforts**, then **Bursts**,
+without a project folder level. Switching projects opens the chosen lead; direct links, reload and Back keep the
+selector in sync.
+Other sessions and Archived remain available in the chooser. Team lead opens one agent conversation; Efforts and
+Bursts fold independently, even when empty. Effort titles open their orchestrators, with each effort's bursts inside
+its own fold. Project Bursts contains only direct lead bursts and their descendants. The lead's Dashboard keeps
+services and hand-started agents accessible. Tiny muted marks identify destinations: Bot for the lead, an outlined
+parallelogram for real efforts, lightning for bursts and a terminal for plain sessions. Group labels have no glyph.
+Burst rows also show their registered harness as a small muted mark before status, replacing secondary profile text
+when known. The row tooltip and accessible name identify it; the chat's model picker keeps full harness/model detail.
+
+The project sidebar can explicitly create or open a dedicated project lead through
+`rex-effort -e EFFORT project-lead --host local --json`. It uses normal effort launch, records its own project ownership,
+and never promotes an existing ordinary effort. Concurrent requests create one lead. An archived or stopped lead
+returns an error instead of opening a dead conversation; remote lead launch is currently unsupported.
+Codex leads start a persistent daemon thread and record its exact rollout against the new Rex block, so Team lead
+opens the normal chat with structured sends and live responses. If the daemon is unavailable, Codex lead creation
+fails before creating a session. New Codex orchestrators also use this lifecycle when the daemon is available.
+An older live lead can recover its chat by recording its own verified thread and rollout through the existing
+transcript recorder; never choose a rollout by checkout alone, restart the lead, or copy another block's metadata.
+
+When asked to create a separate effort for a known project, the Team Lead uses the project checkout, host, and
+applicable defaults. It asks only about a decision that blocks the start and creates the effort as soon as the goal
+and first useful milestone are clear. It uses `rex-effort burst` for worker tasks in its current effort.
+
+The lead labels the original human request separately from scope, milestones, acceptance evidence, and constraints
+it adds. It quotes only available human wording, labels paraphrases and inferences, and includes its source host,
+effort name, and full Rex block ID. After `rex-effort new CHILD --repo CHECKOUT --json` returns, the lead runs
+`rex-effort -e CHILD config` with the returned child name and writes `briefs/team-lead-kickoff.md` beside the
+resolved `state` file. It resolves the child's orchestrator from `rex-effort -e CHILD board --json` and
+immediately sends the absolute path and source identity with
+`rex-effort -e CHILD send CHILD_BLOCK_ID "…"`. The handoff is pending until the child replies with its goal and first
+action. Launch and delivery are separate steps, so the child may start before the kickoff arrives.
+
+The child reads a supplied absolute kickoff path first, then uses explicit kickoff text if supplied without a path.
+With neither, it runs `rex-effort -e "SESSION_LABEL" config` before asking for an objective. Once the result has
+`_path`, it checks for `briefs/team-lead-kickoff.md` beside the resolved `state` file. The child replies to the
+identified source and preserves attribution in acknowledgments, worker briefs, and reports. Parent coordination
+keeps its source attribution even when delivered with the user role. The child honors newer human steering and
+work already under way. If a delegated kickoff is missing or unreadable, including while the config is being
+created, the child requests it from the explicit source if available and waits for the handoff. A manually
+created effort without a kickoff or objective waits for the human.
+
+| Effort config | Purpose |
+| --- | --- |
+| `project` | Saved ownership `{ "host": "local", "root": "/absolute/repo" }`; default `null`. |
+| `project_lead` | Engine-written dedicated lead project key; default `null`. Do not use to promote an ordinary effort. |
+
+Project settings are durable user state in `~/.rex-effort/projects/<sha256-project-key>.json`
+(or `$REX_EFFORT_HOME/projects/`), outside repositories. Identity is the original host and canonical root;
+adding context folders or renaming the project keeps the key. Efforts launched from any member folder use
+that project, as does its dedicated lead. Legacy live efforts use their actual orchestrator cwd, including
+worktrees; an offline legacy effort without saved ownership remains unknown.
+
+| Project setting | Default and purpose |
+| --- | --- |
+| `name` | Original root basename; display name shared by member efforts. |
+| `folders` | `[{"path":"/original/root"}]`; one or more absolute context folders on the project host. Each supports optional `repo: "owner/repo"` and `prefixes: ["TEAM", "TEAM-123"]`. |
+| `burst.profiles` | `{}`; reusable burst profile overrides, with the existing profile fields. Orchestrator and project-lead profiles are unsupported. |
+| `burst.default` | Inherits the global/built-in burst default. |
+| `linear_projects` | `[]`; relevant Linear project mappings, each `{ "id": "project-id", "name": "optional label" }`. No credentials. |
+| `texts.project_context` (global/effort burst wording) | Formats shared project context with `{context}` in launches, burst briefs and handoffs. |
+
+Read with `rex-effort -e EFFORT project-config --json`. Update atomically with:
+
+```sh
+rex-effort -e EFFORT project-config --update '{"name":"My project","burst.profiles.backend.model":"gpt-6.2-astra","linear_projects":"[{\"id\":\"linear-project-id\"}]"}' --json
+```
+
+The bridge exposes `projectConfig(effort, host?)` and `projectConfigUpdate(effort, changes, host?)`;
+non-local hosts are rejected before any local effort lookup, while omitted host means local. Changes map dotted
+keys to JSON/plain strings, or `null` to reset. Arrays replace as a whole. Existing non-global
+`config set/patch/unset burst.profiles…` and `burst.default` also edit the project when ownership is known.
+`--global` still edits personal defaults. Profile and setting sources explicitly report `project`.
+Effort tickets, lifecycle, outcome checks, harness definitions and wording stay effort-owned.
+
+In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults
+edits shared harness and profile defaults in `~/.rex-effort/burst.json`; This effort edits effort harness overrides.
+For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles.
+Project profiles choose from the available harnesses; project-local harness definitions are unsupported.
+Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
+
+Precedence for project profiles/default: built-in, global, compatible legacy member overrides, explicit project
+overrides. Legacy files remain untouched. Differing legacy values appear in `conflicts` as dotted keys and
+member effort names; profile resolution/launch fails until those keys are explicitly set or reset on the project.
+An edited/reset key retires its old legacy values from resolution, so resetting subsequently inherits global/built-in
+values rather than reviving hidden effort overrides. Removing the project file restores the original legacy resolution.
+Unfamiliar legacy profile fields remain available to the runtime and settings renderer; the project DTO/files accept only supported profile fields.
+No migration runs on read; project files are written only on explicit updates.
+
+Mapped Linear project IDs drive paginated project issue queries for the Board/CLI ticket list (cached for five minutes).
+Issue team keys and exact ticket prefixes suggest zero or more `context_folders`; unmatched issues remain in the list.
+Folder prefixes and mappings are also shared context in agent briefs and handoffs, never ticket ownership filters. Mappings are edited by ID; remote project discovery, synchronization and
+remote project-lead launch are unsupported. Linear issue/state lookup and authentication continue through the existing
+`LINEAR_API_KEY` mechanism; credentials never enter the project contract or project files.
+
+## Setup on this Mac
+
+Settings → Setup checks Rex installation and connection, GitHub CLI authentication, and the global default profile's
+standard harness and Effort commands. The compact checklist above sidebar Settings opens this page before an effort
+exists. Completed rows use the same green circle check as completed bursts and show proof: tool versions, verified
+identity checks or a live connection. Incomplete required Rex/GitHub rows are red; optional harness/plugin and Linear
+rows are yellow until verified. **Check again** retries status checks; failed or unknown checks stay visible. Custom harness wrappers require
+manual verification in Agents. Checks never log in, install plugins, run agents or restart services. GitHub authentication
+does not establish permissions for every repository.
+
+Setup rows have a compact terminal action. The sidebar shows only failing or unverified checks; Settings shows all
+checks and their proof. Setup guide progress keeps the last successful result unchanged during refresh or a failed request, without refresh
+or stale notices. Initial checks show unknown progress until a snapshot arrives. New results update the checks;
+required connection invalidation still removes verified connection health immediately. Full Settings keeps its
+loading, stale and failed-check indications alongside retained proof. A small Setup guide progress card opens a checklist narrower than the sidebar. Unconfigured
+optional integrations stay in Settings. **Dismiss** hides an optional issue reminder on this device and removes it
+from the guide workload and warning indicator; it does not verify or configure anything. Required checks cannot be dismissed. Hidden rows
+keep their status and proof in Settings → Setup, where **Show reminder** restores them. Dismissal survives rechecks
+and reloads and applies to the specific target (for example Claude authentication, not Codex authentication). In the native macOS app the action
+opens a private `.command` file in the system terminal, displays the command and waits for Enter before running it.
+No effort or working Rex server is needed to open it. Browser/mobile offers **Copy setup command** instead; native
+terminal launch is restricted to the trusted desktop main frame. Commands cover installation, sign-in, connecting
+Rex, installing/enabling the Effort plugin or linking the Codex skill, and opening Linear's key settings. Actual Linear
+keys are entered only in the existing password form, never the terminal. Recheck after finishing a setup action.
+
+Linear is optional. In the native macOS app, enter a **Linear API key** and choose **Save key**. A bounded read-only
+identity query must pass before replacement. Keys are stored in macOS Keychain, scoped to the canonical global
+Effort home (`REX_EFFORT_HOME`), never in settings JSON. Saved keys take precedence over `LINEAR_API_KEY` for
+both CLI and engine; **Remove saved key** reveals any inherited environment fallback and does not revoke the remote
+key. The input never displays a stored key and clears on submission. Failed validation preserves the saved key;
+an unverified storage operation is reported as indeterminate. Unlock/allow Keychain access and use **Check again**
+after a denied check; background refreshes do not repeatedly retry denied access.
+
+Browser/mobile exposes status only; enter keys in the native desktop app. Other platforms keep environment-only
+Linear support. The active engine refreshes after save/remove; disconnected or older engines show refresh pending
+until reconnection (an older engine needs updating). No key is passed to the engine or placed in child environments.
+To reproduce native storage verification with isolated synthetic credentials, run
+`node mac-app/scripts/check-linear-keychain.ts` on macOS; this never changes the default/search-list keychains.
+
 ## Why Effort
 
 | When you need to… | Effort gives you… |
@@ -44,6 +184,8 @@ Each agent runs in a Rex terminal block. Open its conversation, inspect its term
 
 A **profile** chooses the harness, model, reasoning effort, prompt, skills, and finish mode. A **burst** starts one task using that profile. Code tasks can get a new branch and worktree; reading and research can run in an existing directory.
 
+The dashboard shows completion reports under **Unread reports**. The notification panel's default **Inbox** shows both read and unread **Active** notifications. Each notification has a separate action footer: the outlined **Mark read** / **Mark unread** button changes read status only; **Archive** / **Restore** independently hides or restores that event in Active. Read status and **View report** stay in the metadata row, separate from these buttons. Compact filters select read status (**All / Unread / Read**), archive status (**Active / Archived / All**) and type (**All types / Completion / Question / Merge**). The Inbox tab count includes all nonarchived notifications, independently of the selected filters. **View report** opens a linked report in its owning block’s File tab; text-only reports offer **Open conversation**. Viewing either marks the completion read without archiving it. Opening Inbox or changing filters marks nothing read. Read and archive preferences persist on that device independently; existing visits never migrate to archives. Completion read state retains the per-block visit semantics used by the sidebar’s unread counts, including unread archived notifications. Questions and merge decisions remain actionable until resolved, even when their notifications are read or archived. Archives identify the exact event (completion time, question signal/activity time or PR head/update time, plus notification content and effort/host); a new event or revision appears active. Older notifications without a reliable generation remain visible with Archive unavailable. A missing block identity disables completion read controls but does not hide the report. Archived notifications are separate from archived Rex blocks/efforts and never delete reports. Retained bursts and unmet finish checks alone do not mean Working or Needs you.
+
 The dashboard nests bursts under whoever started them. The orchestrator receives their DONE and NEEDS YOU notices, and you can open a burst directly to inspect its work or reply.
 
 ### Go from conversation to the actual process
@@ -52,9 +194,13 @@ Effort reads Claude Code and Codex transcripts into a chat view, including tool 
 
 For prompts that exist only in the terminal, open **Terminal** to see the block’s screen and send navigation keys. **Open in Rex** gives you the full terminal. Runnable shell snippets can start in a **new shell block in the agent’s directory**, so you can run a command beside the agent.
 
+Open a linked HTML file in chat to interact with it in the File panel. For an HTML code block, select **Preview HTML**. Self-contained artifacts can run inline JavaScript and offer downloads.
+
 ### Finish against checks
 
 A burst saying DONE does not override its configured completion checks. If checks remain unmet, the engine can nudge an idle agent with what is missing and eventually surface a request for help.
+
+In the Mac app, burst PR numbers and their indicators are green when ready to merge, orange while CI is queued or running, red for failed CI or requested changes, and purple once merged. Closed PRs and open PRs with unconfirmed readiness use a neutral color, including drafts without a CI or review signal. The tooltip gives the status in words.
 
 PR merge readiness is configurable. The starter gates require a non-draft PR, passing checks, approval, and current proof. Recorder agents can capture proof for PRs when you configure that workflow. Effort opens the PR’s merge page; you perform the merge.
 
@@ -68,6 +214,13 @@ PR merge readiness is configurable. The starter gates require a non-draft PR, pa
 - **The Mac app’s bridge** serves the browser UI. Tailscale Serve makes it reachable by authorized devices on your tailnet.
 
 An **effort** coordinates work in one Rex session. Its **orchestrator** is the main agent. A **burst** is a delegated agent block. A **folder** groups block labels; it is not a separate Rex resource.
+
+The default orchestrator assigns substantive implementation, investigation, reviews and fixes to real `rex-effort burst`
+blocks in that session. It briefs workers, coordinates dependencies, monitors progress, checks reports and verification
+evidence, integrates accepted results and handles decisions. Routine status reads, instructions and notes stay simple.
+Blocked work is recovered, reassigned or reported; the orchestrator does not silently take over the worker's task.
+A DONE notice still needs its evidence assessed, and substantive review or integration fixes go back to bursts.
+The human owns PR merges. This role is prompt guidance, not runtime tool enforcement.
 
 ## Quickstart
 
@@ -112,6 +265,20 @@ The PATH change applies to this shell. For future terminals, add the checkout’
 
 Resolve missing commands, prompts, or skills reported by Settings. Built-in defaults live in `starter/burst.json`; personal overrides live in `~/.rex-effort/burst.json`.
 
+Orchestrator guidance is composed into new-effort prompts, harness-switch prompts and regenerated handoffs (including
+resume after compaction). Existing saved handoffs gain current guidance when regenerated with `rex-effort handoff`.
+Configure these globally under `texts` in `~/.rex-effort/burst.json`, or per effort under `burst.texts`:
+
+| Setting | Purpose |
+| --- | --- |
+| `texts.project_lead` | Dedicated project lead role; placeholders `{project}`, `{checkout}`. |
+| `texts.orchestrator` | Shared delegation, coordination, evidence acceptance and blocked-worker guidance. |
+| `texts.new_orchestrator` | New-effort context; placeholders `{session}`, `{checkout}`, `{skills}`. |
+| `texts.switch_orchestrator` | Switch context; placeholders `{session}`, `{checkout}`, `{handoff}`, `{skills}`. |
+
+The shared role is appended to both context texts, so existing context overrides still receive it. Overrides stay in the
+user's files; built-in defaults are read underneath them on every run.
+
 For Claude Code chat history and orchestrator skills, install the plugin **before starting the effort**. Run these commands inside Claude Code, using the absolute path of this checkout:
 
 ```text
@@ -131,7 +298,7 @@ From the same shell:
 pnpm --dir mac-app live
 ```
 
-This builds and launches the Electron app, rebuilding when source files change. In the sidebar, choose **New effort**, enter a name and the absolute path of your project checkout, and pick an installed harness and model.
+This builds and launches the Electron app, rebuilding when source files change. The default page (`/`) is a compact **project picker** from the real portfolio. Search projects by name, host or checkout path; selecting one opens its dedicated team lead conversation. Opening home never selects the last project or starts a lead. Sessions without known project ownership remain available under **Other sessions**. The explicit **New effort +** action and the sidebar **+** open `/new`, including on mobile: enter a name and an absolute checkout path, then pick an installed harness and model. Both pages stay open as activity changes; direct effort and chat links still open the selected work.
 
 **Checkpoint:** the effort dashboard opens, the orchestrator appears, and **Engine** shows **Running**. If the page says **Sample data**, it is showing fixtures rather than your live session.
 

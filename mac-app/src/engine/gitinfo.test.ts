@@ -39,23 +39,29 @@ if (existsSync(dir+'/down')) process.exit(1)
 const args=process.argv.slice(2),query=args.find(a=>a.startsWith('query='))
 appendFileSync(dir+'/calls',args.join(' ')+'\\n')
 const url='https://github.com/owner/r/pull/1', title='fix', headRefName='topic'
-const node={id:'P1',number:1,url,title,headRefName,state:'OPEN',isDraft:false,closedAt:null,headRefOid:'a'.repeat(40),repository:{nameWithOwner:'owner/r'}}
+const node={id:'P1',number:1,url,title,headRefName,state:'OPEN',isDraft:false,closedAt:null,updatedAt:'2026-12-09T01:00:00Z',headRefOid:'a'.repeat(40),repository:{nameWithOwner:'owner/r'}}
 if (query.includes('query($b:')) {
  console.log(JSON.stringify({data:{b:args.includes('b[]=P1')?[{url,body:'DEV-77'}]:[],c:args.includes('c[]=P1')?[{url,comments:{nodes:[{body:'Head '+'a'.repeat(40)+'\\nattachment!',url:url+'#c'}]}}]:[]}}))
 } else {
  const open=query.includes('reviewDecision')
  const item=open?{...node,reviewDecision:'APPROVED',commits:{nodes:[{commit:{statusCheckRollup:{state:'SUCCESS'}}}]}}:node
+ if (open && existsSync(dir+'/updated')) {
+  if (query.includes('headRefOid')) item.headRefOid='b'.repeat(40)
+  if (query.includes('updatedAt')) item.updatedAt='2026-12-09T02:00:00Z'
+ }
  console.log(JSON.stringify([{data:{search:{nodes:[]}}},{data:{search:{nodes:[item]}}}]))
 }`,
     );
     chmodSync(fake, 0o755);
     process.env.PATH = temp + ":" + oldPath;
     const cache: { dir: string; ttl: number; stale?: string; at?: number } = { dir: cacheDir, ttl: 60 };
+    const memo = {};
     const lookup = () =>
-      fetchPrs(new Set(["owner/r"]), "[A-Z]+-[0-9]+", 7, "attachment!", new Set(), cache, new Set(["DEV-77"]));
+      fetchPrs(new Set(["owner/r"]), "[A-Z]+-[0-9]+", 7, "attachment!", new Set(), cache, new Set(["DEV-77"]), memo);
     const [pr] = await lookup();
     assert.deepEqual(pr.tickets, ["DEV-77"]);
     assert.equal(pr.ci, "SUCCESS");
+    assert.equal(pr.updated, "2026-12-09T01:00:00Z");
     assert.equal(pr.review, "APPROVED");
     assert.equal(pr.rec.sha, "a".repeat(40));
     const calls = readFileSync(join(temp, "calls"), "utf8");
@@ -70,6 +76,12 @@ if (query.includes('query($b:')) {
     assert.deepEqual(await lookup(), [pr]);
     assert.equal(cache.at, at);
     assert.match(cache.stale!, /PRs from 60m ago/);
+    rmSync(join(temp, "down"));
+    writeFileSync(join(temp, "updated"), "");
+    cache.ttl = 0;
+    const [updated] = await lookup();
+    assert.deepEqual([updated.head, updated.updated], ["b".repeat(40), "2026-12-09T02:00:00Z"]);
+    assert.equal(readFileSync(join(temp, "calls"), "utf8").match(/repository\{nameWithOwner\}/g)?.length, 1);
   } finally {
     process.env.PATH = oldPath;
     rmSync(temp, { recursive: true, force: true });

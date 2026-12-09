@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Block, InboxItem } from "../../../shared/effort";
+import type { Block, EffortSummary, InboxItem } from "../../../shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
-import { agentRows, closeVerb, finishedAgents, needsYou, sidebarTree } from "./Sidebar.logic.ts";
+import { agentRows, closeVerb, finishedAgents, needsYou, sidebarTree, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute } from "./Sidebar.logic.ts";
 
 const b = (id: string, role: Block["role"], profile: string | null = null, parent: string | null = null) =>
   ({ id, name: id, role, profile, parent }) as Block;
@@ -63,12 +63,16 @@ test("agentRows nests by parent: orphans and cycle members at the top level", ()
   assert.deepEqual(rows(agents).rows, ["notes:0", "old-orch:0", "a:0", "b:1", "c:2", "orphan:0", "x:0", "y:0"]);
 });
 
-test("needsYou: an asking or blocked state, an unfinished DONE, or an inbox item", () => {
+test("needsYou: an asking or blocked state, or an actionable inbox item", () => {
   assert.equal(needsYou(s("a", "blocked"), []), true);
   assert.equal(needsYou(s("a", "asking"), []), true);
-  assert.equal(needsYou(s("a", "done", { unfinished: "ci" }), []), true);
+  assert.equal(needsYou(s("a", "done", { unfinished: "ci" }), []), false);
   assert.equal(needsYou(s("a", "idle"), [inboxFor("a")]), true);
   assert.equal(needsYou(s("a", "idle"), [inboxFor("b")]), false);
+  const report = { ...inboxFor("a"), kind: "done" } as const;
+  assert.equal(needsYou(s("a", "done"), [report]), false);
+  assert.equal(needsYou(s("a", "done"), [report, inboxFor("a")]), true);
+  assert.equal(rows([s("a", "idle")], { show: "active", inbox: [report] }).rows.length, 0);
   assert.equal(needsYou(s("a", "working"), []), false);
 });
 
@@ -143,13 +147,16 @@ test("closeVerb: agents retire, services and shells stop, the orchestrator and B
   );
 });
 
-test("archivedAsBlock reads as a closed block with its transcript and PRs", () => {
-  const blk = archivedAsBlock({
-    id: "block:x", name: "x", role: "agent", profile: "ui", task: "t", cwd: "/w", transcript: "/t.jsonl", screen: null,
-    report: null, prs: [{ repo: "o/r", n: 7, url: "u", state: "merged" }], branch: null, closed_at: "2026-12-07T12:00:00Z",
-  });
+test("archivedAsBlock preserves the recorded harness along with the transcript and PRs", () => {
+  const archived = {
+    id: "block:x", name: "x", role: "agent" as const, profile: "ui", task: "t", cwd: "/w", transcript: "/t.jsonl", screen: null,
+    report: null, prs: [{ repo: "o/r", n: 7, url: "u", state: "merged" as const }], branch: null, closed_at: "2026-12-07T12:00:00Z",
+  };
+  const blk = archivedAsBlock({ ...archived, kind: "codex" });
   assert.equal(blk.state, "closed");
   assert.equal(blk.transcript, "/t.jsonl");
+  assert.equal(blk.harness, "codex");
+  assert.equal(archivedAsBlock(archived).harness, null);
   assert.deepEqual([blk.prs[0]!.n, blk.prs[0]!.state, blk.since], [7, "merged", "2026-12-07T12:00:00Z"]);
 });
 
@@ -165,4 +172,118 @@ test("agentRows keeps an unread Done block under Active", () => {
   const done = s("d", "done");
   assert.equal(rows([done], { show: "active" }).rows.length, 0);
   assert.equal(rows([done], { show: "active", unread: () => true }).rows.length, 1);
+});
+
+const effort = (name: string, extra: Partial<EffortSummary> = {}): EffortSummary => ({
+  name, session: name, host: "local", live: true, effort: true, archived: null, problems: [], needs_you: 0,
+  live_bursts: 0, merge_ready: 0, last_activity: null, orchestrator: null, ...extra,
+});
+
+test("projects use host and root identity, never their display name or ordinary effort position", () => {
+  const a = effort("Ordinary", { projectKey: "/a/repo", projectName: "repo" });
+  const lead = effort("Dedicated", { ...a, name: "Dedicated", session: "Dedicated", isProjectLead: true });
+  const other = effort("Other", { projectKey: "/b/repo", projectName: "repo" });
+  const remote = { ...a, host: "dev" };
+  const unknown = effort("Plain session", { effort: false });
+  const { projects, ungrouped } = projectGroups([a, unknown, other, remote, lead]);
+  assert.equal(projects.length, 3);
+  assert.equal(projects.find((p) => p.lead)?.lead, lead);
+  assert.deepEqual(projects.find((p) => p.lead)?.efforts, [a]);
+  assert.equal(projects.filter((p) => !p.lead).length, 2);
+  assert.deepEqual(ungrouped, [unknown]);
+  assert.deepEqual(projectGroups([a]).projects[0]?.lead, null);
+});
+
+test("portfolio activity reordering does not move projects or their effort siblings", () => {
+  const a = effort("A", { projectKey: "/a", projectName: "A" });
+  const b = effort("B", { projectKey: "/a", projectName: "A" });
+  const c = effort("C", { projectKey: "/b", projectName: "B" });
+  assert.deepEqual(projectGroups([c, b, a]), projectGroups([a, c, b]));
+  const secondLead = { ...b, isProjectLead: true };
+  const firstLead = { ...a, isProjectLead: true };
+  const p = projectGroups([secondLead, firstLead]).projects[0]!;
+  assert.equal(p.lead, firstLead);
+  assert.deepEqual(p.efforts, [secondLead]);
+});
+
+test("project Bursts include only a dedicated lead's direct bursts and their descendants", () => {
+  const leadBlocks = [b("orch", "orchestrator"), b("manual", "agent"), b("direct", "agent", "ui"),
+    b("explicit", "agent", "ui", "orch"), b("child", "agent", "ui", "direct"),
+    b("manual-child", "agent", "ui", "manual"), b("orphan", "agent", "ui", "gone"),
+    b("cycle-a", "agent", "ui", "cycle-b"), b("cycle-b", "agent", "ui", "cycle-a"),
+    b("service", "service")];
+  const tree = projectLeadTree(leadBlocks, "orch");
+  assert.equal(ids(tree.quick), "direct,explicit,child");
+  assert.equal(ids(tree.other), "orch,manual,manual-child,orphan,cycle-a,cycle-b,service");
+  assert.deepEqual(leadBlocks.map((b) => b.id), ["orch", "manual", "direct", "explicit", "child", "manual-child", "orphan", "cycle-a", "cycle-b", "service"]);
+});
+
+test("a lead-only project still exists with an empty named Efforts group", () => {
+  const lead = effort("Dedicated", { projectKey: "/repo", projectName: "repo", isProjectLead: true });
+  const { projects, ungrouped } = projectGroups([lead]);
+  assert.equal(projects.length, 1);
+  assert.equal(projects[0]!.lead, lead);
+  assert.deepEqual(projects[0]!.efforts, []);
+  assert.deepEqual(ungrouped, []);
+});
+
+test("sidebar selector follows deep links by host, including plain sessions and archived efforts", () => {
+  const local = effort("Same", { projectKey: "/repo" });
+  const remote = { ...local, host: "dev" };
+  const plain = effort("Plain", { effort: false });
+  const archived = effort("Old", { ...local, name: "Old", archived: "2026-12-08" });
+  const all = [local, remote, plain, archived];
+  assert.equal(sidebarScopeForRoute(all, "dev", "Same"), JSON.stringify(["dev", "/repo"]));
+  assert.equal(sidebarScopeForRoute(all, "local", "Same"), JSON.stringify(["local", "/repo"]));
+  assert.equal(sidebarScopeForRoute(all, "local", "Plain"), "*sessions");
+  assert.equal(sidebarScopeForRoute(all, "local", "Old"), "*archived");
+  assert.equal(sidebarScopeForRoute(all, undefined, undefined), null);
+  assert.equal(sidebarScopeForRoute(all, "missing", "Same"), null);
+});
+
+test("duplicate project labels can show their checkout without exposing the composite UI key", () => {
+  const location = (projectKey: string) => projectLocation(projectGroups([effort("A", { projectKey })]).projects[0]!);
+  assert.equal(location(JSON.stringify(["dev", "/checkout/repo"])), "/checkout/repo");
+  assert.equal(location("/legacy/repo"), "/legacy/repo");
+  assert.equal(location("{}"), "{}");
+});
+
+test("project burst partition keeps descendants once, in board order, and other lead blocks available", () => {
+  const child = b("child", "agent", "ui", "direct");
+  const direct = b("direct", "agent", "ui", "orch");
+  const board = [child, b("manual", "agent"), b("service", "service"), direct, b("orch", "orchestrator")];
+  const { quick, other } = projectLeadTree(board, "orch");
+  assert.deepEqual(quick, [child, direct]);
+  assert.equal(new Set([...quick, ...other]).size, board.length);
+  assert.equal(ids(sidebarTree(other, "orch").agents), "manual");
+  assert.equal(ids(sidebarTree(other, "orch").groups[0]!.blocks), "service");
+});
+
+test("first-click lead routing uses the returned orchestrator and host before portfolio refresh", async () => {
+  const route = await projectLeadRoute({ name: "dedicated", session: "Dedicated", path: "/fixture/lead.json", host: "local", orchestrator: "new-lead" }, "dev", async () => {
+    assert.fail("The returned orchestrator needs no board lookup");
+  });
+  assert.deepEqual(route, { host: "local", effort: "dedicated", block: "new-lead" });
+});
+
+test("lead routing falls back to its own board and never sends an unavailable lead to the dashboard", async () => {
+  assert.deepEqual(await projectLeadRoute({ name: "dedicated", session: "Dedicated", path: "/fixture/lead.json" }, "dev", async (name) => {
+    assert.equal(name, "dedicated"); return { orchestrator: "ready-lead" };
+  }), { host: "dev", effort: "dedicated", block: "ready-lead" });
+  await assert.rejects(projectLeadRoute({ name: "dedicated", session: "Dedicated", path: "/fixture/lead.json", orchestrator: null }, "local", async () => ({ orchestrator: null })), /still starting/);
+});
+
+test("unmet finish checks do not enter Needs you; a real ask or merge decision still does", () => {
+  const agent = s("a", "idle", { unfinished: "CI pending", prs: [openPr] });
+  assert.equal(needsYou(agent, []), false);
+  assert.deepEqual(rows([agent], { show: "needs-you" }).rows, []);
+  assert.equal(needsYou(agent, [inboxFor("a")]), true);
+  assert.equal(needsYou(agent, [{ ...inboxFor("a"), kind: "merge" }]), true);
+});
+
+
+test("project dashboard deep links select the project without a lead or an effort route", () => {
+  const member = effort("ordinary", { projectKey: JSON.stringify(["local", "/repo"]) });
+  assert.equal(sidebarScopeForRoute([member], undefined, undefined, member.projectKey), JSON.stringify([member.host, member.projectKey]));
+  assert.equal(sidebarScopeForRoute([member], undefined, undefined, JSON.stringify([member.host, member.projectKey])), null);
 });

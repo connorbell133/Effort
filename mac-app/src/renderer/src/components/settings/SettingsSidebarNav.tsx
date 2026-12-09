@@ -17,6 +17,7 @@ import {
 } from "../ui/sidebar";
 
 export type SettingsPath =
+  | "/settings/setup"
   | "/settings/appearance"
   | "/settings/notifications"
   | "/settings/agents"
@@ -24,6 +25,7 @@ export type SettingsPath =
   | "/settings/archived";
 
 export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
+  "/settings/setup": msg("Setup"),
   "/settings/appearance": msg("Appearance"),
   "/settings/notifications": msg("Notifications"),
   "/settings/agents": msg("Agents"),
@@ -33,6 +35,7 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
 
 const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, ComponentType<{ className?: string }>>> =
   {
+    "/settings/setup": ZapIcon,
     "/settings/appearance": PaletteIcon,
     "/settings/notifications": BellIcon,
     "/settings/agents": BotIcon,
@@ -42,7 +45,7 @@ const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, ComponentType<{ clas
 
 const SETTINGS_NAV_GROUPS: ReadonlyArray<{ heading: string; paths: readonly SettingsPath[] }> = [
   { heading: msg("This device"), paths: ["/settings/appearance", "/settings/notifications"] },
-  { heading: msg("Effort"), paths: ["/settings/agents", "/settings/effort", "/settings/archived"] },
+  { heading: msg("Effort"), paths: ["/settings/setup", "/settings/agents", "/settings/effort", "/settings/archived"] },
 ];
 
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {

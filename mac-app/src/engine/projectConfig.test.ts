@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+test("project settings share legacy profiles across efforts, preserve data and resolve conflicts explicitly", () => {
+  const home = mkdtempSync(join(tmpdir(), "effort-project-config-"));
+  try {
+    mkdirSync(join(home, "efforts"));
+    const folder = join(home, "repo");
+    mkdirSync(folder);
+    for (const name of ["one", "two"]) {
+      writeFileSync(join(home, "efforts", name + ".json"), JSON.stringify({
+        session: name,
+        project: { host: "local", root: folder },
+        tickets: [name],
+        agent_cmd: name === "one" ? "codex" : "opencode",
+        burst: { profiles: { backend: { model: name }, custom: { model: "shared-custom" } }, texts: { read: name } },
+      }));
+    }
+    const module = new URL("./projectConfig.ts", import.meta.url).href;
+    const burst = new URL("./burst.ts", import.meta.url).href;
+    const core = new URL("./core.ts", import.meta.url).href;
+    const program = `import assert from 'node:assert/strict';
+      import {projectConfig,projectConfigUpdate,withProjectResolution} from ${JSON.stringify(module)};
+      import {loadBurst,profiles,settings} from ${JSON.stringify(burst)};
+      import {loadConfig} from ${JSON.stringify(core)};
+      const a = loadConfig("one"), b = loadConfig("two");
+      assert.deepEqual(projectConfig(a).conflicts,[{key:'burst.profiles.backend.model',efforts:['one','two']}]);
+      assert.throws(()=>loadBurst(a),/conflict/i);
+      const before=projectConfig(a);
+      const after = projectConfigUpdate(a, {
+        name: "Shared",
+        "burst.profiles.backend.model": "shared",
+        folders: JSON.stringify([
+          { path: ${JSON.stringify(folder)} },
+          { path: ${JSON.stringify(join(home, "other"))}, prefixes: ["ABC"] },
+        ]),
+        linear_projects: '[{"id":"linear-id","name":"Work"}]',
+      });
+      assert.equal(after.key,before.key);
+      assert.deepEqual(after.conflicts,[]);
+      for (const cfg of [a, b]) {
+        assert.equal(loadBurst(cfg).profiles.backend.model,'shared');
+        assert.equal(profiles(cfg).find(p=>p.name==='backend').source.model,'project');
+        assert.equal(settings(cfg).find(r=>r.key==='burst.profiles.backend.model').source,'project');
+        assert.equal(projectConfig(cfg).name,'Shared');
+        assert.equal(profiles(cfg).find(p=>p.name==='custom').agent,'claude');
+      }
+      assert.equal(loadBurst(a).texts.read,'one');
+      assert.deepEqual(a.tickets,['one']);
+      assert.equal(projectConfig({project:{host:'local',root:${JSON.stringify(join(home,'other'))}}}).key,before.key);
+      assert.notEqual(projectConfig({project:{host:'remote',root:${JSON.stringify(folder)}}}).key,before.key);
+      assert.throws(()=>projectConfigUpdate(a,{'folders':'[{"path":"relative"}]'}),/absolute/);
+      assert.throws(()=>projectConfigUpdate(a,{'burst.profiles.backend.api_key':'secret'}),/profile|unsupported/i);
+      assert.throws(()=>projectConfigUpdate(a,{'__proto__.bad':'bad'}),/unsupported|invalid/i);
+      assert.equal(projectConfig(a).name,'Shared');
+      projectConfigUpdate(a,{'burst.profiles.backend.model':null});
+      assert.equal(projectConfig(b).conflicts.length,0);
+      assert.notEqual(loadBurst(b).profiles.backend.model,'one');
+      assert.notEqual(loadBurst(b).profiles.backend.model,'two');
+      withProjectResolution(() => {
+        const cached=projectConfig(a);
+        assert.equal(cached.name,'Shared');
+        const saved=projectConfigUpdate(a,{'name':'Fresh within scope','burst.profiles.backend.model':'fresh-model'});
+        assert.equal(saved.name,'Fresh within scope');
+        assert.equal(saved.burst.profiles.backend.model,'fresh-model');
+        assert.equal(projectConfig(b).name,'Fresh within scope');
+        assert.equal(loadBurst(b).profiles.backend.model,'fresh-model');
+      });
+    `;
+    execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") },
+      stdio: "pipe",
+    });
+    assert.equal(JSON.parse(readFileSync(join(home,"efforts/one.json"),"utf8")).burst.profiles.backend.model,"one");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("normal CLI resolves legacy live cwd/worktrees and shares edits and resets with a dedicated lead", (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "effort-project-cli-")));
+  try {
+    const repo = join(home, "repo"), tree = join(home, "tree");
+    mkdirSync(repo);
+    mkdirSync(join(home, "efforts"));
+    const git = (...args: string[]) => execFileSync("git",["-C",repo,...args],{stdio:"pipe"});
+    git("init", "-q");
+    git("-c","user.name=Fixture","-c","user.email=fixture@example.com","commit","--allow-empty","-qm","fixture");
+    git("worktree","add","-qb","tree",tree);
+    writeFileSync(join(home, "efforts/legacy.json"), JSON.stringify({
+      session: "Legacy",
+      orchestrator: "Orchestrator",
+      tickets: ["OUTSIDE-1"],
+      burst: { profiles: { backend: { model: "legacy", unfamiliar: { setting: "retained" } } } },
+    }));
+    writeFileSync(join(home,"efforts/lead.json"),JSON.stringify({session:"Lead",project:{host:"local",root:repo},project_lead:JSON.stringify(["local",repo])}));
+    writeFileSync(join(home,"burst.json"),JSON.stringify({profiles:{backend:{model:"global"}}}));
+    writeFileSync(join(home,"rex"),`#!${process.execPath}
+      const a=process.argv.slice(2);
+      require("node:fs").appendFileSync(${JSON.stringify(join(home,"calls"))},JSON.stringify(a)+"\\n");
+      console.log(JSON.stringify(a[1]==='-s'?{blocks:[{block:{creator_name:'com.superlogical.terminal',block_id:'block:fixture',label:'Orchestrator'},process:{foreground:{cwd:${JSON.stringify(tree)}}}}],view:{windows:[]}}:{sid:'session:legacy'}));`);
+    chmodSync(join(home,"rex"),0o700);
+    const cli = fileURLToPath(new URL("../../../bin/rex-effort",import.meta.url));
+    const env = {
+      ...process.env,
+      PATH: home + ":/usr/bin:/bin",
+      REX_EFFORT_HOME: home,
+      REX_EFFORT_STATE: join(home, "state"),
+      REX_BLOCK: "block:wrong",
+      REX_SESSION: "session:wrong",
+    };
+    const invoke = (effort: string,...args: string[]) => execFileSync(process.execPath,[cli,"-e",effort,...args],{env,encoding:"utf8"});
+    const projectModule = new URL("./projectConfig.ts",import.meta.url).href;
+    const burstModule = new URL("./burst.ts",import.meta.url).href;
+    const coreModule = new URL("./core.ts",import.meta.url).href;
+    const measured = execFileSync(process.execPath,["--input-type=module","-e",`
+      import assert from 'node:assert/strict';
+      import {withProjectResolution,projectConfig,projectIdentity} from ${JSON.stringify(projectModule)};
+      import {loadBurst,settings,profiles} from ${JSON.stringify(burstModule)};
+      import {loadConfig} from ${JSON.stringify(coreModule)};
+      const cfg=loadConfig('legacy');
+      const started=performance.now();
+      withProjectResolution(() => {
+        for (let i = 0; i < 25; i++) {
+          assert.equal(loadBurst(cfg).profiles.backend.unfamiliar.setting,'retained');
+          assert.ok(settings(cfg).some(r=>r.key==='burst.profiles.backend.unfamiliar.setting'));
+          assert.equal(profiles(cfg).find(p=>p.name==='backend').model,'legacy');
+          assert.equal(projectConfig(cfg).burst.profiles.backend.unfamiliar,undefined);
+        }
+      });
+      console.log(JSON.stringify({milliseconds:performance.now()-started}));
+    `],{env,encoding:"utf8"});
+    t.diagnostic(`25 settings + profiles + burst resolutions: ${Math.round(JSON.parse(measured).milliseconds)} ms; one legacy Rex snapshot`);
+    const scans = readFileSync(join(home,"calls"),"utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(scans.filter(args => args[0] === 'do' && args[1] === '-s').length,1,
+      "25 repeated profile/settings/burst resolutions within a poll share one legacy Rex snapshot");
+    const before = JSON.parse(invoke("legacy","project-config","--json"));
+    assert.equal(before.root,repo);
+    assert.equal(before.key,JSON.parse(invoke("lead","project-config","--json")).key);
+    invoke("legacy","config","patch","burst.profiles.backend",'{"agent":"codex","model":"gpt-project"}');
+    const read = () => JSON.parse(invoke("lead","profiles","--json")).find((p: {name:string}) => p.name === "backend");
+    assert.equal(read().model, "gpt-project");
+    assert.equal(read().source.model, "project");
+    invoke("lead","config","unset","burst.profiles.backend.model");
+    assert.equal(read().model, "global");
+    assert.equal(read().source.model, "global");
+    invoke("legacy", "project-config", "--update", JSON.stringify({
+      folders: JSON.stringify([
+        { path: repo, prefixes: ["ABC"] },
+        { path: join(home, "docs"), repo: "org/docs", prefixes: ["ABC", "OTHER-1"] },
+      ]),
+      linear_projects: '[{"id":"linear-project"}]',
+    }));
+    const after = JSON.parse(invoke("lead","project-config","--json"));
+    assert.equal(after.folders.length, 2);
+    assert.equal(after.key, before.key);
+    assert.deepEqual(after.linear_projects,[{id:"linear-project"}]);
+    assert.deepEqual(JSON.parse(invoke("legacy","config")).tickets,["OUTSIDE-1"]);
+    assert.equal(JSON.parse(readFileSync(join(home,"efforts/legacy.json"),"utf8")).burst.profiles.backend.model,"legacy");
+    assert.equal(JSON.parse(readFileSync(join(home,"burst.json"),"utf8")).profiles.backend.model,"global");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

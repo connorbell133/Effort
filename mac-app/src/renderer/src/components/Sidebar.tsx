@@ -1,21 +1,20 @@
-// Ported from t3code apps/web/src/components/Sidebar.tsx: the "boring sidebar" with project folders, reduced to
-// what rex-effort has: hosts (shelf headers) → efforts (project folders; the row stands for the effort and its
-// orchestrator) → blocks in collapsible sections: Agents (bursts and hand-started agents nested by parent, with a
-// Show / Sort menu), Services, Shells, Recorders. Dropped: drafts, pinned / working / snoozed / settled
-// shelves, drag and drop, project scope, thread search over messages (search filters names here), jump hints,
-// context menus, rename, settle / snooze, provider stacks, file drops and the add-project flow.
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
-import { unread } from "~/lib/blockSeen.logic";
+import { doneReport, unreadCompletion } from "~/lib/blockSeen.logic";
+import { attentionStatus, effortAttentionSummary } from "~/lib/notifications.logic";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { openPickerProject } from "./ProjectPicker.logic";
 import {
   ArchiveIcon,
+  BotIcon,
   BrushCleaningIcon,
   CheckCheckIcon,
   CopyIcon,
   ListChecksIcon,
+  LayoutDashboardIcon,
   MailIcon,
   PowerIcon,
   SquareArrowOutUpRightIcon,
+  TerminalIcon,
   XIcon,
   ZapIcon,
 } from "lucide-react";
@@ -30,19 +29,22 @@ import { keepOnly, rangeTo, toggle } from "../lib/blockSelection.logic";
 import { isMacPlatform } from "../lib/utils";
 import { LoadError } from "./LoadError";
 import { useGT } from "../lib/i18n";
-import { lastEffortTab } from "./EffortViewToggle";
 import {
   agentRows,
   closeVerb,
   finishedAgents,
+  projectGroups,
+  projectLocation,
+  projectLeadTree,
+  type SidebarProject,
   needsYou,
   sidebarTree,
+  sidebarScopeForRoute,
   type AgentShow,
   type AgentSort,
 } from "./Sidebar.logic";
 import { UpkeepDialog, type Upkeep } from "./dashboard/DashboardActions";
 import { CloseBlocksDialog, type CloseRequest } from "./sidebar/CloseBlocksDialog";
-import { NewEffortDialog } from "./sidebar/NewEffortDialog";
 import type { RowAction } from "./sidebar/SidebarRowMenu";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -51,11 +53,14 @@ import { SidebarProjectFolderHeader, sidebarFolderRowId } from "./sidebar/Sideba
 import { SidebarSectionHeader, type SectionMenuGroup } from "./sidebar/SidebarSectionHeader";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarThreadRow } from "./sidebar/SidebarThreadRow";
+import { EffortIcon } from "./sidebar/EffortIcon";
 import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
-import { SidebarContent, SidebarGroup } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { Skeleton } from "./ui/skeleton";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 
 const FOLDERS_EXPANDED_KEY = "rex-effort:sidebar:folders-expanded";
+const PROJECT_GROUPS_COLLAPSED_KEY = "rex-effort:sidebar:projects-collapsed";
 const HOSTS_COLLAPSED_KEY = "rex-effort:sidebar:hosts-collapsed";
 /** The Archived efforts shelf's key in HOSTS_COLLAPSED_KEY (a host is never named so). */
 const ARCHIVED_SHELF = "*archived";
@@ -111,12 +116,18 @@ function EffortFolderRows({
   activeBlockId,
   agentsView,
   agentsMenu,
+  mode = "effort",
+  parentRowId,
+  sectionKey,
 }: {
   effort: EffortSummary;
   query: string;
   activeBlockId: string | null;
   agentsView: AgentsView;
   agentsMenu: readonly SectionMenuGroup[];
+  mode?: "effort" | "quick";
+  parentRowId?: string;
+  sectionKey?: string;
 }) {
   useSeenVersion(); // re-filter when a chat is opened (read) or a block finishes
   const navigate = useNavigate();
@@ -126,7 +137,7 @@ function EffortFolderRows({
   const [making, setMaking] = useState(false);
   // Closed blocks leave the selection.
   useEffect(() => {
-    if (home) setSelection((s) => (s.effort === effort.name ? keepOnly(s, new Set(home.blocks.map((b) => b.id))) : s));
+    if (home) setSelection((s) => (s.effort === effortKey(effort) ? keepOnly(s, new Set(home.blocks.map((b) => b.id))) : s));
   }, [home, effort.name]);
   const [groupsCollapsed, setGroupCollapsed] = usePersistedRecord(GROUPS_COLLAPSED_KEY);
   if (error)
@@ -140,8 +151,9 @@ function EffortFolderRows({
       <li className="list-none px-2.5 ps-9 py-2 text-xs text-sidebar-muted-foreground">Loading…</li>
     );
   }
-  const { agents, groups } = sidebarTree(home.blocks, home.orchestrator);
-  const effortMatches = !!query && effort.name.toLowerCase().includes(query);
+  const leadTree = mode !== "effort" ? projectLeadTree(home.blocks, home.orchestrator) : null;
+  const { agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
+  const effortMatches = !!query && `${effort.name} ${effort.session}`.toLowerCase().includes(query);
   const matches = (block: Block) => !query || effortMatches || block.name.toLowerCase().includes(query);
   // Searching turns the Show preset off: every match shows (all of them when the effort's name matches).
   const { rows, rest } = agentRows(agents, {
@@ -150,10 +162,10 @@ function EffortFolderRows({
     show: effortMatches ? "all" : agentsView.show,
     query: effortMatches ? "" : query,
     activeId: activeBlockId,
-    unread: (b) => b.state === "done" && unread(b.since, visitedAt(b.id)),
+    unread: (b) => unreadCompletion(b, doneReport(home.inbox, b.id), visitedAt(b.id)),
   });
-  const shownGroups = groups.map((g) => ({ ...g, blocks: g.blocks.filter(matches) })).filter((g) => g.blocks.length > 0);
-  const folderRow = sidebarFolderRowId(effortKey(effort));
+  const shownGroups = (mode === "quick" ? [] : groups).map((g) => ({ ...g, blocks: g.blocks.filter(matches) })).filter((g) => g.blocks.length > 0);
+  const folderRow = parentRowId ?? sidebarFolderRowId(effortKey(effort));
   // A plain Rex session: its blocks, and the one action that makes it an effort.
   const makeEffort =
     !effort.effort && api.init ? (
@@ -176,11 +188,11 @@ function EffortFolderRows({
     ) : null;
   const open = (id: string) =>
     void navigate({ to: "/$host/$effort/$block", params: { host: effort.host, effort: effort.name, block: id } });
-  const agentsKey = `${effortKey(effort)}:agents`;
+  const agentsKey = sectionKey ?? `${effortKey(effort)}:agents`;
   // Searching opens every section with a match.
   const agentsOpen = !!query || !(groupsCollapsed[agentsKey] ?? false);
   // Completed starts folded.
-  const completedKey = `${effortKey(effort)}:completed`;
+  const completedKey = `${effortKey(effort)}:${mode === "quick" ? "quick:" : ""}completed`;
   const completedOpen = !(groupsCollapsed[completedKey] ?? true);
   const groupOpen = (g: (typeof shownGroups)[number]) =>
     !!query || !(groupsCollapsed[`${effortKey(effort)}:${g.key}`] ?? g.blocks.length > GROUP_OPEN_MAX);
@@ -189,14 +201,14 @@ function EffortFolderRows({
     ...(agentsOpen ? rows.map((r) => r.block.id) : []),
     ...shownGroups.flatMap((g) => (groupOpen(g) ? g.blocks.map((b) => b.id) : [])),
   ];
-  const mine = selection.effort === effort.name;
+  const mine = selection.effort === effortKey(effort);
   const selectedBlocks = mine ? home.blocks.filter((b) => selection.ids.has(b.id)) : [];
   // t3code's rules: cmd-click toggles, shift-click selects a range, a tap in Select mode toggles; a plain click opens.
   const onActivate = (block: Block, event: MouseEvent | KeyboardEvent) => {
     if (isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey)
-      return setSelection((s) => toggle(s, effort.name, block.id, activeBlockId));
-    if (event.shiftKey) return setSelection((s) => rangeTo(s, effort.name, block.id, ordered, activeBlockId));
-    if (selecting === effort.name) return setSelection((s) => toggle(s, effort.name, block.id));
+      return setSelection((s) => toggle(s, effortKey(effort), block.id, activeBlockId));
+    if (event.shiftKey) return setSelection((s) => rangeTo(s, effortKey(effort), block.id, ordered, activeBlockId));
+    if (selecting === effortKey(effort)) return setSelection((s) => toggle(s, effortKey(effort), block.id));
     clearSelection();
     open(block.id);
   };
@@ -226,7 +238,7 @@ function EffortFolderRows({
       ];
     }
     const verb = closeVerb(block);
-    const isUnread = unread(block.since, visitedAt(block.id));
+    const isUnread = unreadCompletion(block, doneReport(home.inbox, block.id), visitedAt(block.id));
     return [
       { label: "Open in Rex", icon: <SquareArrowOutUpRightIcon />, onClick: () => void api.openInRex(block.id) },
       isUnread
@@ -238,22 +250,23 @@ function EffortFolderRows({
         : []),
     ];
   };
-  const row = (block: Block, depth: number, receded = false) => (
+  const row = (block: Block, depth: number, receded = false, parent = folderRow) => (
     <SidebarThreadRow
       key={block.id}
       block={block}
       depth={depth}
       receded={receded}
       needsYou={needsYou(block, home.inbox)}
+      report={doneReport(home.inbox, block.id)}
       isActive={block.id === activeBlockId}
       selected={mine && selection.ids.has(block.id)}
-      navigationParent={folderRow}
+      navigationParent={parent}
       onActivate={onActivate}
       actions={actionsOf(block)}
     />
   );
   const closeDialog = closing ? <CloseBlocksDialog key="close-dialog" request={closing} onClose={() => setClosing(null)} /> : null;
-  if (agents.length === 0 && shownGroups.length === 0 && !query) {
+  if (mode !== "quick" && agents.length === 0 && shownGroups.length === 0 && !query) {
     return [
       <li key="empty" className="list-none px-2.5 ps-9 py-2 text-xs text-sidebar-muted-foreground">
         {effort.live ? "No blocks" : "Session gone"}
@@ -270,13 +283,13 @@ function EffortFolderRows({
       onClick: () => retire(finished),
     },
     { label: "Mark all read", icon: <CheckCheckIcon />, onClick: () => markVisited(...agents.map((b) => b.id)) },
-    selecting === effort.name
+    selecting === effortKey(effort)
       ? { label: "Done selecting", icon: <XIcon />, onClick: clearSelection }
-      : { label: "Select…", icon: <ListChecksIcon />, onClick: () => setSelecting(effort.name) },
+      : { label: "Select…", icon: <ListChecksIcon />, onClick: () => setSelecting(effortKey(effort)) },
   ];
   // While some rows are selected (or in Select mode): what to do with them, at the foot of the folder.
   const selectionBar =
-    mine && (selection.ids.size > 0 || selecting === effort.name) ? (
+    mine && (selection.ids.size > 0 || selecting === effortKey(effort)) ? (
       <li
         key="selection"
         className="sticky bottom-0 z-[2] mx-1 my-1 flex list-none items-center gap-1 rounded-lg border border-sidebar-border bg-sidebar px-2 py-1 shadow-xs"
@@ -308,11 +321,12 @@ function EffortFolderRows({
       </li>
     ) : null;
   const agentsSection =
-    agents.length > 0 && (!query || rows.length > 0)
+    (agents.length > 0 || mode === "quick") && (mode === "quick" || !query || rows.length > 0)
       ? [
           <SidebarSectionHeader
             key="group:agents"
             label="Bursts"
+            projectLevel={mode === "quick"}
             count={rows.length}
             expanded={agentsOpen}
             onToggle={() => setGroupCollapsed(agentsKey, agentsOpen)}
@@ -321,13 +335,14 @@ function EffortFolderRows({
             menu={agentsMenu}
             actions={agentsActions}
           />,
-          ...(agentsOpen ? rows.map((r) => row(r.block, r.depth, r.receded)) : []),
+          ...(agentsOpen ? rows.map((r) => row(r.block, r.depth, r.receded, `group:${agentsKey}`)) : []),
           // What the Show preset leaves out, folded under the live ones: every burst stays one click away.
           ...(agentsOpen && rest.length > 0
             ? [
                 <li key="group:completed" className="relative h-7 list-none ps-9 pe-2">
                   <CollapsibleSectionHeader
                     data-sidebar-row={`group:${completedKey}`}
+                    data-sidebar-parent={`group:${agentsKey}`}
                     expanded={completedOpen}
                     tone="muted"
                     onClick={() => setGroupCollapsed(completedKey, completedOpen)}
@@ -336,7 +351,7 @@ function EffortFolderRows({
                     {agentsView.show === "active" ? "Completed" : "Other"}
                   </CollapsibleSectionHeader>
                 </li>,
-                ...(completedOpen ? rest.map((b) => row(b, 1, false)) : []),
+                ...(completedOpen ? rest.map((b) => row(b, 1, false, `group:${completedKey}`)) : []),
               ]
             : []),
         ]
@@ -357,7 +372,7 @@ function EffortFolderRows({
           rowId={`group:${key}`}
           parentRowId={folderRow}
         />,
-        ...(open ? g.blocks.map((b) => row(b, 0)) : []),
+        ...(open ? g.blocks.map((b) => row(b, 0, false, `group:${key}`)) : []),
       ];
     }),
     selectionBar,
@@ -366,15 +381,19 @@ function EffortFolderRows({
 }
 
 export default function Sidebar() {
+  useSeenVersion();
   const gt = useGT();
   const navigate = useNavigate();
+  const { setOpenMobile } = useSidebar();
   const { value: efforts, error: effortsError, retry: retryEfforts } = useEffortsState();
-  const params = useParams({ strict: false }) as { host?: string; effort?: string; block?: string };
+  const params = useParams({ strict: false }) as { host?: string; effort?: string; block?: string; projectKey?: string };
   const routeEffortKey = params.host && params.effort ? `${params.host}:${params.effort}` : null;
   const [expanded, setExpanded] = usePersistedRecord(FOLDERS_EXPANDED_KEY);
+  const [projectsCollapsed, setProjectCollapsed] = usePersistedRecord(PROJECT_GROUPS_COLLAPSED_KEY);
+  const [selectedScope, setSelectedScope] = useState<string | null>(null);
   const [hostsCollapsed, setHostCollapsed] = usePersistedRecord(HOSTS_COLLAPSED_KEY);
+  const [groupsCollapsed, setGroupCollapsed] = usePersistedRecord(GROUPS_COLLAPSED_KEY);
   const [searchQuery, setSearchQuery] = useState("");
-  const [newEffort, setNewEffort] = useState(false);
   const [agentsView, setAgentsView] = useAgentsView();
   const agentsMenu: SectionMenuGroup[] = [
     {
@@ -442,50 +461,125 @@ export default function Sidebar() {
   // orchestrator's page, whose block is no row).
   const activeBlockId = params.block ?? null;
 
-  const current = (efforts ?? []).filter((e) => !e.archived);
+  const current: EffortSummary[] = (efforts ?? []).filter((e) => !e.archived);
   const archivedEfforts = (efforts ?? []).filter((e) => e.archived).sort((a, b) => b.archived!.localeCompare(a.archived!));
-  const hosts = [...new Set(current.map((e) => e.host))];
+  const hosts = [...new Set(current.map((e) => e.host))].sort((a, b) => Number(b === "local") - Number(a === "local") || a.localeCompare(b));
   // Archived starts folded; a search looks inside it anyway.
   const archivedOpen = query.length > 0 || !(hostsCollapsed[ARCHIVED_SHELF] ?? true);
 
-  const effortRows = (effort: EffortSummary) => {
-    const open = isOpen(effort);
-    // Searching hides closed folders whose name does not match; open ones filter their rows.
-    if (query && !open && !effort.name.toLowerCase().includes(query)) return [];
+  const { projects, ungrouped } = projectGroups(current);
+  const routeScope = sidebarScopeForRoute(efforts ?? [], params.host, params.effort, params.projectKey);
+  const selectedProject = projects.find((p) => p.key === selectedScope);
+  const selectedLabel = selectedProject?.name ?? (selectedScope === "*sessions" ? "Other sessions" : selectedScope === "*archived" ? "Archived" : "Choose project");
+  useEffect(() => {
+    if (routeScope) setSelectedScope(routeScope);
+    if (routeScope === "*archived") setHostCollapsed(ARCHIVED_SHELF, false);
+  }, [routeEffortKey, routeScope]);
+  const [openingLead, setOpeningLead] = useState<string | null>(null);
+  // A route change reveals its own ancestry; a chevron can still fold it manually afterwards.
+  useEffect(() => {
+    if (!routeEffortKey) return;
+    setExpanded(routeEffortKey, true);
+    const project = projects.find((p) => [p.lead, ...p.efforts].some((e) => e && effortKey(e) === routeEffortKey));
+    if (project) {
+      if (project.lead && effortKey(project.lead) === routeEffortKey) {
+        if (params.block && params.block !== project.lead.orchestrator) setGroupCollapsed(`${project.key}:bursts`, false);
+      } else setProjectCollapsed(`${project.key}:efforts`, false);
+      setHostCollapsed(project.host, false);
+    }
+  }, [routeEffortKey, params.block, projects.map((p) => p.key).join("\n")]);
+
+  const openEffort = (e: Pick<EffortSummary, "name" | "host" | "orchestrator">) => {
+    const previous = current.find((p) => effortKey(p) === routeEffortKey);
+    if (previous && previous.projectKey && !previous.isProjectLead && effortKey(previous) !== effortKey(e))
+      setExpanded(effortKey(previous), false);
+    setExpanded(effortKey(e), true);
+    setOpenMobile(false);
+    if (e.orchestrator) void navigate({ to: "/$host/$effort/$block", params: { host: e.host, effort: e.name, block: e.orchestrator } });
+    else void navigate({ to: "/$host/$effort", params: { host: e.host, effort: e.name } });
+  };
+  const openLead = async (project: SidebarProject, reason = "item-press") => {
+    if (openingLead !== null) return;
+    setOpeningLead(project.key);
+    try {
+      const route = await openPickerProject(project, api, reason);
+      if (!route) return;
+      void refreshEfforts();
+      openEffort({ name: route.effort, host: route.host, orchestrator: route.block });
+    } catch (e) {
+      toastManager.add({ type: "error", title: "Could not open the team lead", description: String(e) });
+    } finally { setOpeningLead(null); }
+  };
+
+  const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {
+    const open = !!query || isOpen(effort);
     const key = effortKey(effort);
-    // The row stands for the effort and its orchestrator: current on either page.
-    const onEffortPage =
-      key === routeEffortKey && (!params.block || (effort.orchestrator !== null && params.block === effort.orchestrator));
+    const summary = effortAttentionSummary(effort, visitedAt);
+    const onEffortPage = key === routeEffortKey && (!params.block || params.block === effort.orchestrator);
     return [
       <SidebarProjectFolderHeader
         key={`folder:${key}`}
-        effort={effort}
+        title={effort.session}
+        icon={effort.effort ? <EffortIcon /> : <TerminalIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
+        rowId={sidebarFolderRowId(key)}
+        parentRowId={parentRowId}
+        live={effort.live}
+        colorKey={effort.name}
+        dot={attentionStatus(summary, effort.problems.length > 0)}
+        summary={summary}
+        problems={effort.problems}
         collapsed={!open}
         active={onEffortPage}
         hiddenCount={effort.live_bursts}
         actions={effortActions(effort)}
-        // A click opens the effort's last-used page (and its folder); on either page it folds.
-        onToggle={(e) => {
-          if (onEffortPage) return setExpanded(key, !open);
-          setExpanded(key, true);
-          if (e.orchestrator && lastEffortTab(e.host, e.name) === "orchestrator")
-            void navigate({
-              to: "/$host/$effort/$block",
-              params: { host: e.host, effort: e.name, block: e.orchestrator },
-            });
-          else void navigate({ to: "/$host/$effort", params: { host: e.host, effort: e.name } });
-        }}
+        onOpen={() => openEffort(effort)}
+        onToggle={() => setExpanded(key, !open)}
       />,
-      open ? (
-        <EffortFolderRows
-          key={`rows:${key}`}
-          effort={effort}
-          query={query}
-          activeBlockId={key === routeEffortKey ? activeBlockId : null}
-          agentsView={agentsView}
-          agentsMenu={agentsMenu}
-        />
-      ) : null,
+      open ? <EffortFolderRows key={`rows:${key}`} effort={effort} query={folderQuery}
+        activeBlockId={key === routeEffortKey ? activeBlockId : null}
+        agentsView={agentsView} agentsMenu={agentsMenu} /> : null,
+    ];
+  };
+  const projectRows = (project: SidebarProject) => {
+    const rowId = `project:${project.key}`;
+    const projectMatches = !!query && project.name.toLowerCase().includes(query);
+    const lead = project.lead;
+    const leadSummary = lead ? effortAttentionSummary(lead, visitedAt) : undefined;
+    const effortsKey = `${project.key}:efforts`;
+    const effortsOpen = !!query || !(projectsCollapsed[effortsKey] ?? false);
+    const burstsKey = `${project.key}:bursts`;
+    const burstsOpen = !!query || !(groupsCollapsed[burstsKey] ?? false);
+    return [
+      <li key={`${rowId}:children`} className="list-none">
+        <ul aria-label={project.name} className="flex flex-col gap-px">
+          <SidebarProjectFolderHeader title={openingLead === project.key ? "Starting team lead…" : "Team lead"}
+            icon={<BotIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
+            rowId={`${rowId}:lead`} parentRowId={rowId} collapsed={false} hiddenCount={0}
+            active={!!lead && effortKey(lead) === routeEffortKey && params.block === lead.orchestrator}
+            live={lead?.live} dot={leadSummary ? attentionStatus(leadSummary, !!lead?.problems.length) : null}
+            summary={leadSummary} problems={lead?.problems}
+            actions={lead ? effortActions(lead) : []}
+            disabled={openingLead !== null || (!lead && !api.openProjectLead)}
+            onOpen={() => void openLead(project)} />
+          <SidebarProjectFolderHeader title="Dashboard"
+            icon={<LayoutDashboardIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
+            rowId={`${rowId}:dashboard`} parentRowId={rowId} collapsed={false} hiddenCount={0}
+            active={params.projectKey === (lead ?? project.efforts[0])?.projectKey}
+            onOpen={() => { const projectKey = (lead ?? project.efforts[0])?.projectKey; if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey } }); } }} />
+          <SidebarSectionHeader label="Efforts" count={project.efforts.length} projectLevel
+            expanded={effortsOpen} onToggle={() => setProjectCollapsed(effortsKey, effortsOpen)}
+            rowId={`group:${effortsKey}`} parentRowId={rowId} />
+          {effortsOpen ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
+            {project.efforts.flatMap((e) => effortRows(e, `group:${effortsKey}`, projectMatches ? "" : query))}
+          </ul></li> : null}
+          {lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
+            query={projectMatches ? "" : query} activeBlockId={effortKey(lead) === routeEffortKey ? activeBlockId : null}
+            agentsView={agentsView} agentsMenu={agentsMenu} /> : <SidebarSectionHeader label="Bursts" count={0}
+            projectLevel
+            expanded={burstsOpen} onToggle={() => setGroupCollapsed(burstsKey, burstsOpen)}
+            rowId={`group:${burstsKey}`} parentRowId={rowId} />}
+        </ul>
+      </li>,
     ];
   };
 
@@ -495,14 +589,40 @@ export default function Sidebar() {
       <SidebarContent
         className="min-h-full"
         fixedHeader={
-          <SidebarGroup className="z-[1]">
+          <SidebarGroup className="z-[1] gap-1">
+            <Select value={selectedScope} onValueChange={(key, details) => {
+              if (!key) return;
+              setSelectedScope(key);
+              setSearchQuery("");
+              const project = projects.find((p) => p.key === key);
+              if (project) void openLead(project, details.reason);
+            }}>
+              <SelectTrigger variant="ghost" aria-label="Project" data-sidebar-row={selectedProject ? `project:${selectedProject.key}` : undefined}
+                className="h-8 w-full min-w-0 px-2 text-sm text-sidebar-foreground">
+                <SelectValue>{selectedLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projects.map((p) => <SelectItem key={p.key} value={p.key}>
+                  <span className="block truncate">{p.name}</span>
+                  {projects.filter((other) => other.name === p.name).length > 1 || p.host !== "local"
+                    ? <span className="block truncate text-xs text-muted-foreground">{hostLabel(p.host)} · {projectLocation(p)}</span> : null}
+                </SelectItem>)}
+                {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
+                {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
+              </SelectPopup>
+            </Select>
             <SidebarThreadHeader
               searchInputRef={searchInputRef}
               searchQuery={searchQuery}
               onSearchQueryChange={setSearchQuery}
               isSearching={query.length > 0}
               onClearSearch={() => setSearchQuery("")}
-              {...(api.newEffort ? { onNewEffort: () => setNewEffort(true) } : {})}
+              {...(api.newEffort ? {
+                onNewEffort: () => {
+                  setOpenMobile(false);
+                  void navigate({ to: "/new" });
+                },
+              } : {})}
             />
           </SidebarGroup>
         }
@@ -528,8 +648,10 @@ export default function Sidebar() {
             </ul>
           ) : null}
           <ul role="presentation" className="relative flex flex-1 flex-col gap-px">
-            {hosts.map((host) => {
-              const hostEfforts = current.filter((e) => e.host === host);
+            {selectedProject ? projectRows(selectedProject) : null}
+            {selectedScope === "*sessions" ? hosts.map((host) => {
+              const hostEfforts = ungrouped.filter((e) => e.host === host);
+              if (!hostEfforts.length) return null;
               const collapsed = hostsCollapsed[host] ?? false;
               return [
                 hosts.length > 1 || host !== "local" ? (
@@ -545,10 +667,12 @@ export default function Sidebar() {
                     </CollapsibleSectionHeader>
                   </li>
                 ) : null,
-                ...(collapsed ? [] : hostEfforts.flatMap(effortRows)),
+                ...(collapsed && !query ? [] : [
+                  ...ungrouped.filter((e) => e.host === host).flatMap((e) => effortRows(e)),
+                ]),
               ];
-            })}
-            {archivedEfforts.length ? (
+            }) : null}
+            {selectedScope === "*archived" && archivedEfforts.length ? (
               <li key="shelf:archived" className="relative mx-0.5 mt-3 h-8 list-none">
                 <CollapsibleSectionHeader
                   data-sidebar-row={`shelf:${ARCHIVED_SHELF}`}
@@ -561,11 +685,10 @@ export default function Sidebar() {
                 </CollapsibleSectionHeader>
               </li>
             ) : null}
-            {archivedOpen ? archivedEfforts.flatMap(effortRows) : null}
+            {selectedScope === "*archived" && archivedOpen ? archivedEfforts.flatMap((e) => effortRows(e)) : null}
           </ul>
         </SidebarGroup>
       </SidebarContent>
-      <NewEffortDialog open={newEffort} onOpenChange={setNewEffort} />
       {upkeep ? <UpkeepDialog kind={upkeep.kind} effort={upkeep.effort} onClose={() => setUpkeep(null)} /> : null}
       <SidebarChromeFooter />
     </>

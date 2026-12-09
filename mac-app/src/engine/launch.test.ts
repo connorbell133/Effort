@@ -1,3 +1,6 @@
+import { linearCredential } from "../node/linearCredential.ts";
+import { mock as credentialMock } from "node:test";
+credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
@@ -10,6 +13,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { burstArgs, burstCheckArgs } from "../main/args.ts";
 import { address } from "./supervisor.ts";
+import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
 
 test("burst writes a ticket brief, answers startup once and detaches only the new block in the target session", async () => {
@@ -164,4 +168,169 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   assert.throws(() => run(["-e", "target", "burst", "-p", "read", "--name", "Legacy", "--", "task"]), launchedAt(root));
   const settings = JSON.parse(run(["-e", "target", "settings", "--json"], checkout));
   assert.match(settings.find((s: Bag) => s.key === "burst.profiles.tree.skills").problem, /no SKILL.md/);
+});
+
+for (const [agent, custom] of [
+  ["claude", false], ["claude-lean", false], ["codex", false], ["opencode", false], ["codex", true],
+] as const) {
+  test(`new effort delivers the orchestrator role to ${agent}${custom ? " with custom context" : ""}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rex-effort-new-"));
+    try {
+      const log = join(dir, "calls"), fake = join(dir, "rex");
+      if (custom) writeFileSync(join(dir, "burst.json"), JSON.stringify({ texts: {
+        new_orchestrator: "Custom kickoff. You are the orchestrator of Rex session {session} in {checkout}. Skills: {skills}.",
+      } }));
+      writeFileSync(fake, `#!${process.execPath}
+        const args=process.argv.slice(2);
+        require("node:fs").appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
+        console.log(JSON.stringify(args[0]==="session" ? {sessions:[]} : {}));`);
+      chmodSync(fake, 0o700);
+      const program = `import {launchCommand} from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
+        await launchCommand("new", {name:"Fixture Effort",repo:${JSON.stringify(dir)},agent:${JSON.stringify(agent)}}, {});`;
+      execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+        env: { PATH: dir, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+      });
+      const calls = readFileSync(log, "utf8").trim().split("\n").map((s) => JSON.parse(s));
+      const create = calls.find((args) => args[2] === "session.create");
+      const argv = JSON.parse(create[3]).initial_windows[0].layout.block.options.command;
+      const prompt = argv.at(-1);
+      if (custom) {
+        assert.match(prompt, /^Custom kickoff/);
+        assert.doesNotMatch(prompt, /team-lead-kickoff\.md/);
+      } else {
+        assert.match(prompt, /If an absolute kickoff path is supplied, read it first/);
+        assert.match(prompt, /rex-effort -e "Fixture Effort" config/);
+        assert.match(prompt, /_path.*briefs\/team-lead-kickoff\.md beside the resolved state file/);
+        assert.match(prompt, /delegated kickoff.*wait for the explicit handoff/);
+        assert.match(prompt, /manual effort without an objective, wait for the human/);
+      }
+      assert.match(prompt, /orchestrator of Rex session Fixture Effort/);
+      assert.match(prompt, /rex-effort burst/);
+      assert.match(prompt, /implementation, investigation, reviews and fixes/);
+      assert.match(prompt, /recover or reassign/);
+      assert.match(prompt, /Never merge a PR/);
+      assert.doesNotMatch(prompt, /\{(?:session|checkout|skills)\}/);
+      assert.ok(argv.includes(agent === "claude-lean" ? "claude" : agent));
+      assert.equal(argv.at(-2), agent === "opencode" ? "--prompt" : "--");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("project lead creation is intentional, durable and concurrent-safe, with clean Board stdout and no dead routes", async (t) => {
+  const dir = realpathSync(mkdtempSync("/tmp/rex-project-lead-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "repo"), tree = join(dir, "tree"), config = join(dir, "efforts/legacy.json"), db = join(dir, "sessions.json"), log = join(dir, "calls");
+  mkdirSync(repo); mkdirSync(join(dir, "efforts"));
+  const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
+  git("init", "-q");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "test");
+  git("worktree", "add", "-qb", "tree", tree);
+  const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
+  const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
+  let refuseThread = false;
+  const socketDir = join(dir, ".codex/app-server-control");
+  mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+  const server = createServer((peer) => {
+    let head = true, buf: Buffer = Buffer.alloc(0);
+    peer.on("data", (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      if (head) {
+        const end = buf.indexOf("\r\n\r\n");
+        if (end < 0) return;
+        buf = buf.subarray(end + 4); head = false;
+        peer.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+      }
+      const { frames, rest } = unframe(buf); buf = rest;
+      for (const [, payload] of frames) {
+        const m = JSON.parse(payload.toString());
+        if (m.id === undefined) continue;
+        seen.push(m);
+        const result = m.method === "initialize" ? { userAgent: "fixture", codexHome: join(dir, ".codex") }
+          : m.method === "thread/start" && !refuseThread ? { thread: { id: thread, path: rollout } }
+          : m.method === "thread/read" ? { thread: { turns: [{ id: "first", status: "inProgress" }] } } : {};
+        const text = Buffer.from(JSON.stringify({ id: m.id, result }));
+        const reply = () => peer.write(Buffer.concat([Buffer.from([0x81, text.length < 126 ? text.length : 126]), ...(text.length < 126 ? [] : [Buffer.from([text.length >> 8, text.length & 255])]), text]));
+        if (m.method === "thread/start") setTimeout(reply, 200);
+        else reply();
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(join(socketDir, "app-server-control.sock"), resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  writeFileSync(config, legacy);
+  writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
+  writeFileSync(join(dir, "rex"), `#!${process.execPath}
+    const fs=require('node:fs'), a=process.argv.slice(2), db=${JSON.stringify(db)};
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a)+'\\n');
+    const sessions=JSON.parse(fs.readFileSync(db)); let out={};
+    if(a[0]==='session' && a[1]==='list') out={sessions};
+    else if(a[0]==='session' && a[1]==='inspect') out={windows:[{window_id:'window:orchestrator',label:'Orchestrator'}]};
+    else if(a[0]==='window') out={window_id:'window:board'};
+    else if(a[0]==='api' && a[2]==='session.create') {
+      if(fs.existsSync(${JSON.stringify(join(dir, "fail-create"))})) {console.error('fixture create failed');process.exit(1);}
+      const spec=JSON.parse(a[3]); sessions.push({label:spec.label,session_id:'session:lead'});
+      fs.writeFileSync(db,JSON.stringify(sessions));
+      out={session_id:'session:lead',initial_windows:[{block_ids:['block:lead']}]};
+    } else if(a[0]==='do') {
+      if(a[1]==='-s') out={blocks:a[2]==='session:lead' && fs.existsSync(${JSON.stringify(join(dir, "stopped"))})?[]:[{
+        block:{creator_name:'com.superlogical.terminal',block_id:'block:lead',label:'Orchestrator'},
+        status:{records:[{app:'claude'}]}, process:{foreground:{cwd:${JSON.stringify(tree)}}}
+      }],view:{windows:[]}};
+      else { const args=JSON.parse(a.at(-1)); out={sid:sessions.find(s=>s.label===args.name)?.session_id}; }
+    }
+    console.log(JSON.stringify(out));`);
+  chmodSync(join(dir, "rex"), 0o700);
+  const core = new URL("./core.ts", import.meta.url).href, cli = new URL("./cli.ts", import.meta.url).href;
+  const program = `import {defaults} from ${JSON.stringify(core)}; defaults.board_window=true; import {main} from ${JSON.stringify(cli)}; await main(['-e','legacy','project-lead','--host','local','--json']);`;
+  const env = { ...process.env, HOME: dir, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
+  const invoke = (code = program) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env });
+  const projectModule = new URL("./projectConfig.ts", import.meta.url).href;
+  await invoke(`import {loadConfig} from ${JSON.stringify(core)}; import {projectConfigUpdate} from ${JSON.stringify(projectModule)}; projectConfigUpdate(loadConfig('legacy'), {'name':'Shared repo','folders':${JSON.stringify(JSON.stringify([{path:repo,prefixes:['ABC']}]))},'linear_projects':'[{"id":"linear-fixture"}]','burst.profiles.backend.model':'gpt-project'});`);
+  const results = await Promise.all([invoke(), invoke()]);
+  const made = JSON.parse(results[0]!.stdout);
+  assert.deepEqual(JSON.parse(results[1]!.stdout), made);
+  assert.equal(made.host, "local");
+  assert.notEqual(made.name, "legacy");
+  assert.match(made.session, /^Shared-repo lead-[a-f0-9]{8}$/);
+  assert.equal(made.orchestrator, "block:lead");
+  assert.equal(readFileSync(config, "utf8"), legacy);
+  const lead = JSON.parse(readFileSync(made.path, "utf8"));
+  assert.equal(lead.project.root, repo);
+  assert.equal(lead.project_lead, JSON.stringify(["local", repo]));
+  const calls = readFileSync(log, "utf8").trim().split("\n").map((s) => JSON.parse(s));
+  const created = calls.filter((a) => a[2] === "session.create");
+  assert.equal(created.length, 1);
+  assert.equal(calls.filter((a) => a[0] === "window").length, 1);
+  assert.equal(seen.filter((m) => m.method === "thread/start").length, 1);
+  assert.equal(seen.filter((m) => m.method === "turn/start").length, 1);
+  const firstTurn = seen.find((m) => m.method === "turn/start")!.params.input[0].text;
+  assert.match(firstTurn, /dedicated project lead/);
+  assert.match(firstTurn, /rex-effort -e CHILD config.*returned child effort name.*briefs\/team-lead-kickoff\.md beside the resolved state file/);
+  assert.match(firstTurn, /Keep the handoff pending until the child replies with the goal and its first action/);
+  assert.match(firstTurn, /linear-fixture/);
+  assert.match(firstTurn, /gpt-project/);
+  assert.match(firstTurn, /ABC/);
+  const spec = JSON.parse(created[0][3]);
+  assert.deepEqual(spec.initial_windows[0].layout.block.options.command.slice(-3), ["codex", "resume", thread]);
+  const state = JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8"));
+  assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
+  const again = await invoke();
+  assert.deepEqual(JSON.parse(again.stdout), made);
+  await assert.rejects(invoke(program.replace("'local'", "'remote'")), /remote hosts are not supported/);
+  writeFileSync(join(dir, "stopped"), "");
+  await assert.rejects(invoke(), /archived or not running/);
+  writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
+  await assert.rejects(invoke(), /archived or not running/);
+  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  refuseThread = true;
+  rmSync(made.path);
+  await assert.rejects(invoke(), /project lead was not created/);
+  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  refuseThread = false;
+  writeFileSync(join(dir, "fail-create"), "");
+  await assert.rejects(invoke(), /fixture create failed/);
+  assert.deepEqual(seen.find((m) => m.method === "turn/interrupt")!.params, { threadId: thread, turnId: "first" });
+  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
 });

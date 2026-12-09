@@ -11,7 +11,8 @@ export interface FileLinks {
   known?: ReadonlyMap<string, string>;
   /** A document: the folder its relative links and images are read from. */
   dir?: string;
-  open(path: string): void;
+  /** Inbox reports can belong to a different block than the enclosing chat. */
+  open(path: string, blockId?: string): void;
   /** A document's local image as a data URL. */
   image?(path: string): Promise<string>;
 }

@@ -79,10 +79,10 @@ def worktrees(checkout):
 # review cost GitHub about 35 ms a PR (2.5 s of 3.5 for 73 PRs), so those are asked for open PRs only.
 LIST = """query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){
 pageInfo{hasNextPage endCursor}nodes{... on PullRequest{
-number title url state isDraft closedAt headRefName headRefOid repository{nameWithOwner}}}}}"""
+number title url state isDraft closedAt updatedAt headRefName headRefOid repository{nameWithOwner}}}}}"""
 OPEN = """query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){
 pageInfo{hasNextPage endCursor}nodes{... on PullRequest{
-id url title isDraft headRefName reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}"""
+id url title isDraft headRefName headRefOid updatedAt reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}"""
 # Bodies (a ticket named only there) of open PRs that name none elsewhere; comments (the proof) of open PRs the effort
 # owns. A body that makes its PR the effort's costs one more ask, for that PR's comments.
 DETAILS = """query($b:[ID!]!,$c:[ID!]!){b:nodes(ids:$b){... on PullRequest{url body}}
@@ -190,7 +190,8 @@ def prs(repos, ticket_re, since_days, proof_marker=None, branches=(), cache=None
                 proof = {"sha": sha.group(0), "url": c["url"]}
         out.append({"repo": n["repository"]["nameWithOwner"], "n": n["number"], "url": n["url"], "title": n["title"],
                     "state": n["state"], "draft": o.get("isDraft", n["isDraft"]), "closed": parse_ts(n["closedAt"]),
-                    "branch": n["headRefName"], "head": n["headRefOid"], "review": o.get("reviewDecision") or "",
+                    "branch": n["headRefName"], "head": o.get("headRefOid") or n["headRefOid"],
+                    "updated": o.get("updatedAt") or n.get("updatedAt"), "review": o.get("reviewDecision") or "",
                     "ci": roll.get("state", ""), "tickets": sorted({x.upper() for x in t}), "rec": proof})
     return out
 

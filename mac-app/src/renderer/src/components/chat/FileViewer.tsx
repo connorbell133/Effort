@@ -1,5 +1,5 @@
 // The right panel's File tab: a file a chat links to, read through the bridge's readFile. Markdown renders with the
-// chat's renderer (its relative links and images read through the same rule), and flips to source; any other text
+// chat's renderer, HTML opens in an isolated artifact preview, and both flip to source. Any other text
 // file is highlighted source. The subheader and its states are t3code's file surface chrome (fileSurfaceChrome.tsx,
 // DiffFilePathCopyButton.tsx); the explorer, breadcrumbs, editing, find and every non-text preview are dropped.
 import { CheckIcon, CodeIcon, CopyIcon, EyeIcon } from "lucide-react";
@@ -8,6 +8,7 @@ import { useState } from "react";
 import { baseName, dirOf, fenced, isMarkdownPath, languageOf } from "../../../../shared/fileLinks";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { api, useLiveState } from "~/lib/api";
+import { HtmlArtifact } from "./HtmlArtifact";
 import { RunCommandContext } from "./runCommand";
 import { FileLinksContext } from "~/lib/fileLinks";
 import ChatMarkdown from "../ChatMarkdown";
@@ -39,6 +40,7 @@ export function FileViewer({ effort, blockId, path, onOpen }: { effort: string; 
   const [source, setSource] = useState(false);
   const real = file.value?.path ?? path;
   const markdown = isMarkdownPath(real);
+  const html = /\.html?$/i.test(real) && !file.value?.truncated;
   const text = file.value?.kind === "text" ? file.value.text : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-file-viewer>
@@ -48,7 +50,7 @@ export function FileViewer({ effort, blockId, path, onOpen }: { effort: string; 
           <MiddleTruncate value={dirOf(real)} className="min-w-0 font-mono text-2xs text-muted-foreground" showTitle />
         </div>
         <CopyPathButton path={real} />
-        {markdown ? (
+        {markdown || html ? (
           <ToggleGroup aria-label="View" value={[source ? "source" : "rendered"]} onValueChange={(v) => v[0] && setSource(v[0] === "source")}>
             <ToggleGroupItem value="rendered" aria-label="Rendered">
               <EyeIcon className="size-3.5" />
@@ -75,6 +77,8 @@ export function FileViewer({ effort, blockId, path, onOpen }: { effort: string; 
         <div role="status" aria-label="Loading file" className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
           {file.value ? <p className="text-xs">Not a text file.</p> : <Spinner className="size-5" />}
         </div>
+      ) : html && !source ? (
+        <HtmlArtifact html={text} title={baseName(real)} className="min-h-0 w-full flex-1 border-0 bg-white" />
       ) : (
         <ScrollArea scrollFade className="min-h-0 flex-1">
           {/* A script's source is for reading here: no ▶ that would run it. */}
@@ -96,7 +100,7 @@ export function FileViewer({ effort, blockId, path, onOpen }: { effort: string; 
             ) : (
               // Implementation note: Shiki highlights the whole file at once; a 1 MiB file takes a moment.
               <FileLinksContext.Provider value={null}>
-                <ChatMarkdown text={fenced(text, languageOf(real))} className="px-3 py-1" />
+                <ChatMarkdown sourceOnly text={fenced(text, languageOf(real))} className="px-3 py-1" />
               </FileLinksContext.Provider>
             )}
           </RunCommandContext.Provider>

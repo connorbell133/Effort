@@ -4,14 +4,15 @@ type Methods = Required<Omit<Bridge, "onChange" | "onPatch">>;
 export type BridgeMethod = keyof Methods;
 
 const names = [
+  "openSetupTerminal", "setupStatus", "saveLinearKey", "removeLinearKey",
   "portfolio", "board", "transcript", "transcriptSlice", "toolImage", "send",
   "upload", "file", "findFiles", "readFile", "openInRex", "commands",
   "diff", "capture", "models", "key", "switchTargets", "switchHarness", "switchCheck", "burstCheck", "profileModels",
   "newTargets", "favorites", "favorite", "live", "session", "approve",
-  "run", "settings", "profiles", "configPatch", "configSet", "configUnset",
+  "run", "settings", "profiles", "projectConfig", "projectConfigUpdate", "configPatch", "configSet", "configUnset",
   "prompt", "promptSet", "which", "burst", "sweep", "retire",
   "doctor", "closeBlock", "archived", "closeEffort", "init", "handoff",
-  "notes", "addNote", "newEffort", "poll", "dictate", "dictation",
+  "notes", "addNote", "newEffort", "openProjectLead", "poll", "dictate", "dictation",
 ] as const satisfies readonly BridgeMethod[];
 
 /** Only these request channels cross the bridge. Subscriptions use their transport’s event stream. */
