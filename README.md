@@ -41,6 +41,7 @@ Bursts fold independently, even when empty. Effort titles open their orchestrato
 its own fold. Project Bursts contains only direct lead bursts and their descendants. **Mark all read** beside a
 Bursts count clears unread completions for that group on this device, including bursts hidden by filters. This
 includes completions detected from a printed `DONE:` marker, which stay read as the engine refreshes or records them.
+Each **Completed** group starts collapsed and remembers its own disclosure setting across navigation and parent folds.
 The lead's Dashboard keeps services and hand-started agents accessible. Tiny muted marks identify destinations: Bot for the lead, an outlined
 parallelogram for real efforts, lightning for bursts and a terminal for plain sessions. Group labels have no glyph.
 Burst rows also show their registered harness as a small muted mark before status, replacing secondary profile text
