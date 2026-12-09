@@ -1,6 +1,7 @@
 // Ported from t3code apps/web/src/components/Sidebar.logic.ts: only the tree order, filter and sort rex-effort needs.
 import type { Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
 
+import { doneReport, unreadCompletion } from "../lib/blockSeen.logic.ts";
 import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
 
 export type GroupKey = "services" | "shells" | "recorders";
@@ -35,6 +36,14 @@ export function sidebarTree(
     blocks: rest.filter((b) => !agents.includes(b) && roles.includes(b.role)),
   })).filter((g) => g.blocks.length > 0);
   return { agents, groups };
+}
+
+export function unreadAgentIds(
+  agents: readonly Block[],
+  inbox: readonly InboxItem[],
+  visitedAt: (id: string) => number | undefined,
+): Set<string> {
+  return new Set(agents.filter((b) => unreadCompletion(b, doneReport(inbox, b.id), visitedAt(b.id))).map((b) => b.id));
 }
 
 /** A block needs you: it asks or is blocked, or has an ask or merge-ready PR. */

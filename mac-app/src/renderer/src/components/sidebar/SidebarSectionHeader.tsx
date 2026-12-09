@@ -30,11 +30,13 @@ export function SidebarSectionHeader(props: {
   parentRowId: string;
   menu?: readonly SectionMenuGroup[];
   actions?: readonly SectionAction[];
+  quickAction?: SectionAction;
   /** Project peers align with Team lead; effort-local groups keep their existing inset. */
   projectLevel?: boolean;
 }) {
-  const { menu, actions = [] } = props;
+  const { menu, actions = [], quickAction } = props;
   const changed = menu?.some((g) => g.value !== g.defaultValue) ?? false;
+  const countInset = menu && quickAction ? "me-14 max-sm:me-16" : menu || quickAction ? "me-7 max-sm:me-8" : undefined;
   return (
     <li className={cn("relative h-8 list-none", !props.projectLevel && "ps-7")}>
       <CollapsibleSectionHeader
@@ -43,14 +45,21 @@ export function SidebarSectionHeader(props: {
         expanded={props.expanded}
         tone="muted"
         onClick={props.onToggle}
-        accessory={<span className={cn("font-normal tabular-nums", menu && "me-7")}>{props.count}</span>}
+        accessory={<span className={cn("font-normal tabular-nums", countInset)}>{props.count}</span>}
       >
         {props.label}
       </CollapsibleSectionHeader>
-      {menu ? (
+      {menu || quickAction ? (
         // Left of the chevron; always shown, so it works on touch.
-        <span className="absolute inset-y-0 right-6 flex items-center">
-          <Menu>
+        <span className="absolute inset-y-0 end-6 flex items-center gap-1">
+          {quickAction ? (
+            <Button size="icon-xs" variant="ghost-muted" className="disabled:pointer-events-auto"
+              aria-label={quickAction.label} title={quickAction.label}
+              disabled={quickAction.disabled} onClick={quickAction.onClick}>
+              {quickAction.icon}
+            </Button>
+          ) : null}
+          {menu ? <Menu>
             <MenuTrigger
               aria-label={`${props.label}: show, sort and actions`}
               title={menu.map((g) => `${g.label}: ${g.options.find((o) => o.value === g.value)?.label}`).join(" · ")}
@@ -80,7 +89,7 @@ export function SidebarSectionHeader(props: {
                 </MenuItem>
               ))}
             </MenuPopup>
-          </Menu>
+          </Menu> : null}
         </span>
       ) : null}
     </li>

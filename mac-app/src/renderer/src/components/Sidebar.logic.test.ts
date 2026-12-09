@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortSummary, InboxItem } from "../../../shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
-import { agentRows, closeVerb, finishedAgents, needsYou, sidebarTree, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute } from "./Sidebar.logic.ts";
+import { agentRows, closeVerb, finishedAgents, needsYou, sidebarTree, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
 
 const b = (id: string, role: Block["role"], profile: string | null = null, parent: string | null = null) =>
   ({ id, name: id, role, profile, parent }) as Block;
@@ -172,6 +172,32 @@ test("agentRows keeps an unread Done block under Active", () => {
   const done = s("d", "done");
   assert.equal(rows([done], { show: "active" }).rows.length, 0);
   assert.equal(rows([done], { show: "active", unread: () => true }).rows.length, 1);
+});
+
+test("bulk read targets unread completions of the current Bursts group", () => {
+  const since = "2026-12-08T01:00:00Z";
+  const blocks = [
+    s("lead", "done", { role: "orchestrator", since }),
+    s("direct", "done", { since }),
+    s("child", "idle", { parent: "direct" }),
+    s("read", "done", { since }),
+    s("asking", "asking"),
+    s("manual", "done", { parent: "elsewhere", since }),
+    s("service", "done", { role: "service", profile: null, since }),
+  ];
+  const inbox: InboxItem[] = [
+    { id: "done:child", kind: "done", block: "child", at: since, title: "DONE child", text: "Finished" },
+    { id: "ask:asking", kind: "ask", block: "asking", at: since, title: "NEEDS YOU", text: "Review this" },
+    { id: "done:retired", kind: "done", block: "retired", at: since, title: "DONE retired", text: "Finished" },
+  ];
+  const groups = (scope: Block[]) => sidebarTree(scope, "lead").agents;
+  const quick = groups(projectLeadTree(blocks, "lead").quick);
+  const visitedAt = (id: string) => id === "read" ? Date.parse(since) : undefined;
+  assert.deepEqual([...unreadAgentIds(quick, inbox, visitedAt)], ["direct", "child"]);
+  assert.deepEqual([...unreadAgentIds(groups(blocks), inbox, visitedAt)], ["direct", "child", "manual"]);
+  assert.equal(unreadAgentIds(quick, inbox, () => Date.parse(since)).size, 0);
+  const next = { ...inbox[0]!, at: "2026-12-08T02:00:00Z" };
+  assert.deepEqual([...unreadAgentIds(quick, [next, ...inbox], () => Date.parse(since))], ["child"]);
 });
 
 const effort = (name: string, extra: Partial<EffortSummary> = {}): EffortSummary => ({
