@@ -29,6 +29,7 @@ export class RexTerminal {
   private reader?: { resolve(packet: TerminalPacket): void; reject(error: Error): void };
   private ready = false;
   private gridRevision = 0;
+  private receivedPackets = 0;
   private permittedRevision?: number;
   private latestGrid?: Extract<TerminalPacket, { kind: "grid" }>;
   private deadline: NodeJS.Timeout;
@@ -93,6 +94,7 @@ export class RexTerminal {
     };
   }
   private enqueue(packet: TerminalPacket) {
+    this.receivedPackets++;
     if (packet.kind === "grid") { this.latestGrid = packet; this.gridRevision++; }
     if (packet.kind === "snapshot") { clearTimeout(this.deadline); this.ready = true; }
     if (this.reader) {
@@ -125,15 +127,15 @@ export class RexTerminal {
     if (typeof text !== "string" || Buffer.byteLength(text) > 1 << 20) throw Error("Invalid or oversized terminal input.");
     await this.call("write", { data: text });
   }
-  async size() {
+  async size(permit = true) {
     const revision = this.gridRevision;
     const current = await this.call("size", {});
     const latest = this.latestGrid;
     const size = latest && this.gridRevision !== revision
       ? { columns: latest.columns, rows: latest.rows, owned: latest.owned }
       : { columns: current.columns, rows: current.rows, owned: Boolean(current.owner) };
-    this.permittedRevision = size.owned ? undefined : this.gridRevision;
-    return { ...size, revision: this.gridRevision };
+    this.permittedRevision = permit && !size.owned ? this.gridRevision : undefined;
+    return { ...size, revision: this.gridRevision, through: this.receivedPackets };
   }
   async resize(columns: number, rows: number, revision: number) {
     if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 1000)) throw Error("Invalid terminal size.");
@@ -142,7 +144,8 @@ export class RexTerminal {
       return null;
     this.permittedRevision = undefined;
     await this.call("resize", { columns, rows });
-    return this.call("size", {});
+    const size = await this.size(false);
+    return { columns: size.columns, rows: size.rows, owner: size.owned, revision: size.revision, through: size.through };
   }
   close(reason = "Terminal view closed.") {
     if (this.ended) return;

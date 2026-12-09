@@ -41,8 +41,14 @@ test("passive, owned and hidden layouts stay local; pending resize follows only 
     t.after(()=>original?Object.defineProperty(globalThis,name,original):Reflect.deleteProperty(globalThis,name));
   }
   const settle = async () => { tick?.(); tick=undefined; await new Promise(r=>setImmediate(r)); };
+  const displayable: boolean[] = [];
   const layout=observeTerminalLayout(viewport as unknown as HTMLElement,frame as unknown as HTMLIFrameElement,
-    term as unknown as GespenstTerminal,grid,(c,r,stillCurrent)=>{current=stillCurrent; requests.push([c,r]);return new Promise(res=>{finish=res})}, error => assert.fail(String(error)));
+    term as unknown as GespenstTerminal,grid,(c,r,stillCurrent)=>{current=stillCurrent; requests.push([c,r]);return new Promise(res=>{finish=res})}, error => assert.fail(String(error)), visible => displayable.push(visible));
+  assert(!displayable.includes(true), "snapshot and first nonzero viewport are insufficient");
+  layout.confirm({ columns: 120, rows: 50, owned: false, revision: 0, through: 2 });
+  assert.equal(displayable.at(-1), false, "queued VT must be rendered before reveal");
+  layout.redrawn();
+  assert.equal(displayable.at(-1), true);
   assert.deepEqual(requests,[]);
   layout.grid(120,50,true);
   doc.activeElement=frame; inner.dispatchEvent(new Event("focusin")); await settle();
@@ -113,7 +119,7 @@ test("a stale resize retries a fresh permission only while focused and unowned",
         layout.grid(columns, 25, owned);
       }
       const transport = Object.assign(Object.create(RexTerminal.prototype), {
-        gridRevision: 0, packets: [], buffered: 0,
+        gridRevision: 0, receivedPackets: 1, packets: [], buffered: 0,
         async call(method: string, args: { columns?: number; rows?: number }) {
           calls.push(method);
           if (method === "resize") {

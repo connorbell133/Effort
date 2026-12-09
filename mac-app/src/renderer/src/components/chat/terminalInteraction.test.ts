@@ -51,7 +51,7 @@ test("size lookup released after blur cannot write to the PTY", async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const api = {
-    async size() { await gate; return { columns: 120, rows: 25, owned: false, revision: 1 }; },
+    async size() { await gate; return { columns: 120, rows: 25, owned: false, revision: 1, through: 1 }; },
     async resize(): Promise<never> { assert.fail("wrote after blur"); },
   };
   const pending = resizeFocusedTerminal(api, "fixture", 80, 25, () => focused, () => assert.fail("dispatched after blur"));

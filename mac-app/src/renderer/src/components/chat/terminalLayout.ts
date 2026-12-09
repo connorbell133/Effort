@@ -24,6 +24,13 @@ export function observeTerminalLayout(
   const doc = frame.contentDocument!;
   let active = true, owned = false, serial = 0, scheduled = 0, lastRequest = "";
   let effective = "", usable = false;
+  let pending = false, needsRedraw = false;
+  let expected: Grid | undefined;
+  let verified = false, expectedRevision = 0;
+  // Packet one is the restored snapshot. Control replies fence data already received by main.
+  let applied = 1, through = 1;
+  const matches = (target: Grid) => target.columns === grid.columns && target.rows === grid.rows;
+  const publish = () => fitted(usable && verified && !pending && !needsRedraw && !expected && applied >= through);
   let dpr = window.devicePixelRatio;
   const frameFocused = () => active && usable && !document.hidden && document.hasFocus() &&
     document.activeElement === frame && term.element.contains(doc.activeElement);
@@ -50,25 +57,34 @@ export function observeTerminalLayout(
     const revision = serial;
     viewport.dataset.requestedGrid = key;
     viewport.dataset.requestCount = String(Number(viewport.dataset.requestCount || 0) + 1);
+    pending = true;
+    publish();
     const ack = await resize(columns, rows, () => {
       const now = measure();
       return frameFocused() && !owned && now?.columns === columns && now.rows === rows;
     });
     if (!active) return;
+    pending = false;
     if (!ack) {
       lastRequest = "";
       // Main invalidated our size revision before the write. Recheck the settled viewport and owner.
       if (ack === null && frameFocused() && !owned) schedule();
+      else publish();
       return;
     }
     viewport.dataset.resizeAck = ack.columns + "x" + ack.rows;
     viewport.dataset.ackCount = String(Number(viewport.dataset.ackCount || 0) + 1);
     effective = viewport.dataset.resizeAck;
     if (serial !== revision && viewport.dataset.grid !== effective) lastRequest = "";
-    if (serial === revision) {
+    through = Math.max(through, ack.through ?? 0);
+    const replyRevision = ack.revision ?? revision;
+    if (serial <= replyRevision) {
+      expected = serial === replyRevision && matches(ack) ? undefined : ack;
+      expectedRevision = replyRevision;
       owned = ack.owned;
       viewport.dataset.gridOwned = String(owned);
     }
+    publish();
   });
   function paint() {
     if (!active) return;
@@ -76,8 +92,8 @@ export function observeTerminalLayout(
     if (dpr !== window.devicePixelRatio) { dpr = window.devicePixelRatio; term.resize(); }
     const layout = desired = measure();
     const visible = !!layout && !document.hidden;
-    if (visible !== usable) { usable = visible; fitted(usable); }
-    if (!visible || !layout) { lastRequest = ""; return; }
+    usable = visible;
+    if (!visible || !layout) { lastRequest = ""; publish(); return; }
     const width = layout.width + "px", height = layout.height + "px", transform = `scale(${layout.scale})`;
     if (frame.style.width !== width) frame.style.width = width;
     if (frame.style.height !== height) frame.style.height = height;
@@ -85,18 +101,27 @@ export function observeTerminalLayout(
     const key = grid.columns + "x" + grid.rows;
     if (viewport.dataset.grid !== key) viewport.dataset.grid = key;
     void request().catch(fail);
+    publish();
   }
   function schedule() {
     if (active && !scheduled) scheduled = requestAnimationFrame(() => { scheduled = 0; paint(); });
   }
-  const refocus = () => { lastRequest = ""; schedule(); };
-  const observer = new ResizeObserver(schedule);
+  const refocus = () => { lastRequest = ""; paint(); };
+  const observer = new ResizeObserver(paint);
   observer.observe(viewport);
+  const canvas = doc.querySelector?.(".gespenst__text");
+  const backing = canvas && new MutationObserver(paint);
+  if (canvas && backing) {
+    observer.observe(canvas);
+    backing.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+  }
+  observer.observe(frame);
   const abort = new AbortController();
   const options = { signal: abort.signal };
   doc.addEventListener("focusin", refocus, options);
   window.addEventListener("resize", schedule, options);
   document.addEventListener("visibilitychange", refocus, options);
+  doc.fonts?.addEventListener("loading", paint, options);
   doc.fonts?.addEventListener("loadingdone", () => { term.resize(); schedule(); }, options);
   function watchZoom() {
     window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => {
@@ -107,7 +132,23 @@ export function observeTerminalLayout(
   paint();
   return {
     focused,
+    confirm(size: Grid & { owned: boolean; revision: number; through: number }) {
+      through = Math.max(through, size.through);
+      verified = true;
+      if (serial <= size.revision) {
+        owned = size.owned;
+        viewport.dataset.gridOwned = String(owned);
+        expected = matches(size) && serial === size.revision ? undefined : size;
+        expectedRevision = size.revision;
+      }
+      paint();
+    },
+    redrawn() {
+      applied++;
+      if (needsRedraw || applied === through) { needsRedraw = false; publish(); }
+    },
     grid(columns: number, rows: number, external: boolean) {
+      applied++;
       serial++;
       const key = columns + "x" + rows;
       if (external !== owned || (effective && key !== effective && key !== viewport.dataset.grid)) lastRequest = "";
@@ -115,15 +156,18 @@ export function observeTerminalLayout(
       owned = external;
       viewport.dataset.gridOwned = String(owned);
       if (columns !== grid.columns || rows !== grid.rows) {
+        needsRedraw = true;
         grid.columns = columns; grid.rows = rows;
         term.resize();
       }
+      if (expected && (serial > expectedRevision || (serial === expectedRevision && matches(expected)))) expected = undefined;
       paint();
     },
     close() {
       active = false;
       cancelAnimationFrame(scheduled);
       observer.disconnect();
+      backing?.disconnect();
       abort.abort();
     },
   };

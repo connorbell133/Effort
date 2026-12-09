@@ -4,12 +4,13 @@ import terminalCss from "@gespenst/core/style.css?inline";
 import effortMark from "../../assets/effort-mark.svg";
 import { Button } from "../ui/button";
 import { resizeFocusedTerminal, terminalInput } from "./terminalInteraction";
+import { terminalFrame, fittedSurface } from "./terminalFrame";
 import { observeTerminalLayout } from "./terminalLayout";
 
 const frameHtml = `<!doctype html><meta charset="utf-8"><style>${terminalCss}
 html,body{color-scheme:dark;background:#1d1f21;margin:0;width:100%;height:100%;overflow:clip}</style><body></body>`;
 
-function TerminalLoading() {
+function TerminalLoading({ connecting }: { connecting: boolean }) {
   const fill = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -37,7 +38,7 @@ function TerminalLoading() {
         <span ref={fill} className="block size-full origin-left rounded-full bg-muted-foreground/70 [transform:scaleX(.04)] motion-reduce:[transform:scaleX(.6)]" />
       </span>
     </div>
-    <span className="sr-only">Connecting to Rex…</span>
+    <span className="sr-only">{connecting ? "Connecting to Rex…" : "Fitting terminal…"}</span>
   </div>;
 }
 
@@ -48,7 +49,7 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
   const [attempt, retry] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [initial, setInitial] = useState(true);
+  const [entered, setEntered] = useState(false);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!doc) return;
@@ -77,13 +78,26 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
     doc.addEventListener("keydown", onKey, true);
     const id = crypto.randomUUID();
     let active = true;
-    let paintFrame = 0;
+    let presentation: ReturnType<typeof terminalFrame> | undefined;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let showing = false;
+    function watch() {
+      clearTimeout(watchdog);
+      if (!showing && !document.hidden) watchdog = setTimeout(() => fail(Error(
+        "The terminal frame did not settle. Reconnect to read the current Rex screen."
+      )), 15000);
+    }
+    document.addEventListener("visibilitychange", watch);
+    watch();
     let term: GespenstTerminal | undefined;
     let layout: ReturnType<typeof observeTerminalLayout> | undefined;
     const dispose = () => {
       if (!active) return;
       active = false;
-      cancelAnimationFrame(paintFrame);
+      clearTimeout(watchdog);
+      document.removeEventListener("visibilitychange", watch);
+      presentation?.close();
+      frame.style.opacity = "0";
       delete frame.dataset.painted;
       layout?.close();
       doc.removeEventListener("keydown", onKey, true);
@@ -97,7 +111,7 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
       setReady(false);
       setError(String(reason instanceof Error ? reason.message : reason).replace(/^Error invoking remote method '[^']+': Error: /, ""));
     };
-    setInitial(true);
+    setEntered(false);
     setNotice("");
     setError("");
     setReady(false);
@@ -138,32 +152,41 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
       if (!active) { instance.dispose(); return; }
       mark("metricsReady");
       term = instance;
+      let paintedRows = 0, synchronized = false;
+      instance.on("viewportChange", ({ state }) => {
+        paintedRows = state.viewportLength;
+        synchronized = !!state.modes?.synchronizedOutputMode;
+        mark("emulatorPaint");
+        presentation?.painted();
+      });
       await instance.restore(bytes);
       if (!active) return;
       mark("restored");
-      // restore() queues a draw. Await the emulator's render completion before enabling its input.
-      await instance.writeAsync(new Uint8Array());
-      if (!active) return;
-      mark("emulatorPaint");
-      frame.dataset.painted = "";
+      presentation = terminalFrame(
+        () => fittedSurface(outer, frame, instance, grid),
+        () => instance.writeAsync(new Uint8Array()),
+        visible => {
+          showing = visible;
+          frame.style.opacity = visible ? "1" : "0";
+          frame.toggleAttribute("data-painted", visible);
+          if (visible) { setEntered(true); mark("fit"); }
+          setReady(visible);
+          watch();
+        }, fail, () => paintedRows === grid.rows && !synchronized);
       layout = observeTerminalLayout(outer, frame, instance, grid,
         async (columns, rows, current) => {
           mark("sizeStart");
           const ack = await resizeFocusedTerminal(api, id, columns, rows, current, () => mark("resizeWrite"));
           if (ack) mark("sizeAck");
           return ack;
-        }, fail, usable => {
-          setReady(usable);
-          if (usable && !("fit" in timing)) {
-            setInitial(false);
-            mark("fit");
-            paintFrame = requestAnimationFrame(() => {
-              mark("beforePaint");
-              paintFrame = requestAnimationFrame(() => mark("afterPaintOpportunity"));
-            });
-          }
-        });
-      instance.on("input", terminalInput(layout.focused, text => api.input(id, text), message => {
+        }, fail, usable => presentation!.update(usable));
+      // Size is read-only on passive opens. Read the ordered stream while the control reply is in flight.
+      void api.size(id).then(size => {
+        if (!active) return;
+        mark("sizeConfirmed");
+        layout!.confirm(size);
+      }).catch(fail);
+      instance.on("input", terminalInput(() => !!layout?.focused() && presentation!.ready(), text => api.input(id, text), message => {
         if (active) setNotice(message);
       }));
 
@@ -171,24 +194,27 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
         const p = await api.read(id);
         if (!active) return;
         if (p.kind === "grid") layout.grid(p.columns, p.rows, p.owned);
-        else if (p.kind === "output") await instance.writeAsync(new Uint8Array(p.bytes));
+        else if (p.kind === "output" && p.bytes.length) {
+          await instance.writeAsync(new Uint8Array(p.bytes));
+          if (active) layout.redrawn();
+        }
       }
     }
     void attach().catch(fail);
     return dispose;
   }, [attempt, block, effort, doc, clicked]);
-  const busy = initial && !error;
+  const busy = !ready && !error;
   return <section aria-label={`${name} live terminal`} className={`absolute inset-0 isolate flex min-w-0 flex-col p-2 ${busy ? "bg-card" : "bg-background"}`}>
-    {busy && <TerminalLoading />}
+    {busy && <TerminalLoading connecting={!entered} />}
     <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border ${busy ? "bg-card" : "bg-[#1d1f21]"}`}>
-      <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-zinc-300">
+      <div className="flex min-h-8 items-center justify-between gap-2 px-3 py-2 text-xs text-zinc-300">
         <span role="status">{error || notice || (busy ? "" : name)}</span>
         {error && !error.includes("Block closed.") ? <Button size="xs" onClick={() => retry(n => n + 1)}>Reconnect</Button>
           : ready ? <span>Shift + Tab to controls</span> : null}
       </div>
-      <div ref={viewport} data-terminal-role={role} data-terminal-block={block} data-terminal-effort={effort} aria-busy={busy} inert={!ready}
+      <div ref={viewport} data-terminal-role={role} data-terminal-block={block} data-terminal-effort={effort} aria-busy={busy} inert={!entered || !!error}
         className="relative min-h-0 min-w-0 flex-1 overflow-clip font-mono">
-        <iframe ref={surface} srcDoc={frameHtml} onLoad={e => setDocument(e.currentTarget.contentDocument)} title={`${name} terminal`} className="invisible absolute left-0 top-0 block size-full origin-top-left border-0 bg-[#1d1f21] data-[painted]:visible" />
+        <iframe ref={surface} srcDoc={frameHtml} onLoad={e => setDocument(e.currentTarget.contentDocument)} title={`${name} terminal`} className="absolute left-0 top-0 block size-full origin-top-left border-0 bg-[#1d1f21] pointer-events-none opacity-0 data-[painted]:pointer-events-auto data-[painted]:opacity-100" />
       </div>
     </div>
   </section>;
