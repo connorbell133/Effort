@@ -12,6 +12,7 @@ interface Entry {
   chat: Chat | null;
   pending: PendingSend[];
   update: () => Promise<void>;
+  enqueue: (load: () => Promise<void>) => Promise<void>;
   earlier: Promise<void> | null;
   error: string | null;
 }
@@ -27,25 +28,33 @@ const set = (blockId: string, e: Entry, patch: Partial<Entry>) => {
 function entry(blockId: string): Entry {
   let e = entries.get(blockId);
   if (!e) {
+    // A history page and a refresh must use the range left by the previous request.
+    let queued = Promise.resolve();
+    const enqueue = (load: () => Promise<void>) => (queued = queued.catch(() => {}).then(load));
     e = {
       chat: null,
       pending: [],
       earlier: null,
       error: null,
-      update: serial(async () => {
+      enqueue,
+      update: serial(() => enqueue(async () => {
         const held = entries.get(blockId)!;
         try {
-          const s = await api.transcriptSlice(blockId, held.chat ? { log: held.chat.log, rev: held.chat.rev } : {});
+          const previous = held.chat;
+          const s = await api.transcriptSlice(blockId, previous ? {
+            log: previous.log, rev: previous.rev, start: previous.start, continuity: previous.continuity,
+          } : {});
           const now = entries.get(blockId)!;
-          const chat = applySlice(now.chat, s);
+          const updated = applySlice(now.chat, s);
+          const chat = listeners.get(blockId)?.size ? updated : tailOf(updated, TRANSCRIPT_PAGE);
           // A send the transcript has taken drops out; one never recorded (a picker's command) after ten minutes.
-          const left = unrecorded(now.pending, chat).filter((p) => p.state !== "sent" || Date.now() - p.at < 600_000);
+          const left = unrecorded(now.pending, updated).filter((p) => p.state !== "sent" || Date.now() - p.at < 600_000);
           if (chat !== now.chat || left.length !== now.pending.length || now.error)
             set(blockId, now, { chat, pending: left.length === now.pending.length ? now.pending : left, error: null });
         } catch (err) {
           set(blockId, entries.get(blockId)!, { error: err instanceof Error ? err.message : String(err) });
         }
-      }),
+      })),
     };
     entries.set(blockId, e);
   }
@@ -118,15 +127,23 @@ export function loadEarlier(blockId: string): Promise<void> {
   const e = entries.get(blockId);
   if (!e?.chat || e.chat.start === 0) return Promise.resolve();
   if (e.earlier) return e.earlier;
-  const held = e.chat;
-  const p = api
-    .transcriptSlice(blockId, { log: held.log, before: held.start })
-    .then((s) => {
+  const p = e.enqueue(async () => {
+    const held = entries.get(blockId)!.chat;
+    try {
+      if (!held?.start || !listeners.get(blockId)?.size) return;
+      const s = await api.transcriptSlice(blockId, {
+        log: held.log, rev: held.rev, before: held.start, continuity: held.continuity,
+      });
       const now = entries.get(blockId)!;
-      set(blockId, now, { chat: s.log === now.chat?.log ? applySlice(now.chat, s, true) : now.chat, earlier: null });
-      if (s.log !== now.chat?.log) void now.update(); // the file was replaced meanwhile: start over
-    })
-    .catch(() => set(blockId, entries.get(blockId)!, { earlier: null }));
+      if (!listeners.get(blockId)?.size) return;
+      if (s.log === now.chat?.log || s.restored) set(blockId, now, { chat: applySlice(now.chat, s, true) });
+      else void now.update(); // the file was replaced meanwhile: start over
+    } catch {
+      // The earlier page remains available to retry.
+    } finally {
+      set(blockId, entries.get(blockId)!, { earlier: null });
+    }
+  });
   set(blockId, e, { earlier: p });
   return p;
 }
