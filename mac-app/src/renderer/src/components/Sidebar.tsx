@@ -40,6 +40,7 @@ import {
   needsYou,
   sidebarTree,
   sidebarScopeForRoute,
+  unreadAgentIds,
   type AgentShow,
   type AgentSort,
 } from "./Sidebar.logic";
@@ -153,6 +154,7 @@ function EffortFolderRows({
   }
   const leadTree = mode !== "effort" ? projectLeadTree(home.blocks, home.orchestrator) : null;
   const { agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
+  const unreadIds = unreadAgentIds(agents, home.inbox, visitedAt);
   const effortMatches = !!query && `${effort.name} ${effort.session}`.toLowerCase().includes(query);
   const matches = (block: Block) => !query || effortMatches || block.name.toLowerCase().includes(query);
   // Searching turns the Show preset off: every match shows (all of them when the effort's name matches).
@@ -162,7 +164,7 @@ function EffortFolderRows({
     show: effortMatches ? "all" : agentsView.show,
     query: effortMatches ? "" : query,
     activeId: activeBlockId,
-    unread: (b) => unreadCompletion(b, doneReport(home.inbox, b.id), visitedAt(b.id)),
+    unread: (b) => unreadIds.has(b.id),
   });
   const shownGroups = (mode === "quick" ? [] : groups).map((g) => ({ ...g, blocks: g.blocks.filter(matches) })).filter((g) => g.blocks.length > 0);
   const folderRow = parentRowId ?? sidebarFolderRowId(effortKey(effort));
@@ -275,6 +277,12 @@ function EffortFolderRows({
     ];
   }
   const finished = finishedAgents(agents, home.inbox);
+  const markAllRead = {
+    label: "Mark all read",
+    icon: <CheckCheckIcon aria-hidden />,
+    disabled: unreadIds.size === 0,
+    onClick: () => markVisited(...unreadIds),
+  };
   const agentsActions = [
     {
       label: `Retire finished (${finished.length})`,
@@ -282,7 +290,7 @@ function EffortFolderRows({
       disabled: !finished.length || !api.closeBlock,
       onClick: () => retire(finished),
     },
-    { label: "Mark all read", icon: <CheckCheckIcon />, onClick: () => markVisited(...agents.map((b) => b.id)) },
+    markAllRead,
     selecting === effortKey(effort)
       ? { label: "Done selecting", icon: <XIcon />, onClick: clearSelection }
       : { label: "Select…", icon: <ListChecksIcon />, onClick: () => setSelecting(effortKey(effort)) },
@@ -334,6 +342,7 @@ function EffortFolderRows({
             parentRowId={folderRow}
             menu={agentsMenu}
             actions={agentsActions}
+            quickAction={markAllRead}
           />,
           ...(agentsOpen ? rows.map((r) => row(r.block, r.depth, r.receded, `group:${agentsKey}`)) : []),
           // What the Show preset leaves out, folded under the live ones: every burst stays one click away.

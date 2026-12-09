@@ -33,8 +33,9 @@ The project selector above Search shows one project's Team lead leaf first, Dash
 foldable Efforts and Bursts groups, including empty groups. There is no project folder level. Switching projects opens
 their lead; deep links, reload and Back sync the selector. Other sessions and Archived stay accessible in the chooser.
 Effort titles open their orchestrators; each effort's fold keeps its bursts. Project Bursts shows direct lead bursts
-and descendants only. The lead's Dashboard keeps services and other lead blocks reachable. Tiny muted Bot,
-parallelogram, lightning and terminal marks identify the lead, real efforts, bursts and plain sessions respectively;
+and descendants only. **Mark all read** beside a Bursts count clears unread completions for that group on this
+device, including bursts hidden by filters. The lead's Dashboard keeps services and other lead blocks reachable.
+Tiny muted Bot, parallelogram, lightning and terminal marks identify the lead, real efforts, bursts and plain sessions respectively;
 group labels have no glyph.
 Burst rows keep lightning on the left and show their registered effective harness quietly before status; full names
 are available in row tooltips/accessibility labels and the chat model picker, without inferring from profile names.

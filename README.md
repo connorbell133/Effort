@@ -38,8 +38,9 @@ without a project folder level. Switching projects opens the chosen lead; direct
 selector in sync.
 Other sessions and Archived remain available in the chooser. Team lead opens one agent conversation; Efforts and
 Bursts fold independently, even when empty. Effort titles open their orchestrators, with each effort's bursts inside
-its own fold. Project Bursts contains only direct lead bursts and their descendants. The lead's Dashboard keeps
-services and hand-started agents accessible. Tiny muted marks identify destinations: Bot for the lead, an outlined
+its own fold. Project Bursts contains only direct lead bursts and their descendants. **Mark all read** beside a
+Bursts count clears unread completions for that group on this device, including bursts hidden by filters.
+The lead's Dashboard keeps services and hand-started agents accessible. Tiny muted marks identify destinations: Bot for the lead, an outlined
 parallelogram for real efforts, lightning for bursts and a terminal for plain sessions. Group labels have no glyph.
 Burst rows also show their registered harness as a small muted mark before status, replacing secondary profile text
 when known. The row tooltip and accessible name identify it; the chat's model picker keeps full harness/model detail.
