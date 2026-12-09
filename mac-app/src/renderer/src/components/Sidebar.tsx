@@ -619,7 +619,7 @@ export default function Sidebar() {
                 className="h-8 w-full min-w-0 px-2 text-sm text-sidebar-foreground">
                 <SelectValue>{selectedLabel}</SelectValue>
               </SelectTrigger>
-              <SelectPopup>
+              <SelectPopup alignItemWithTrigger={false} className="max-w-(--anchor-width)">
                 {projects.map((p) => <SelectItem key={p.key} value={p.key}>
                   <span className="block truncate">{p.name}</span>
                   {projects.filter((other) => other.name === p.name).length > 1 || p.host !== "local"

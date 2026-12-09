@@ -36,7 +36,7 @@ Use the sidebar’s Team lead and Dashboard links to switch project pages. The T
 The project selector above Search shows one project's **Team lead**, **Dashboard**, **Efforts**, then **Bursts**,
 without a project folder level. Switching projects opens the chosen lead; direct links, reload and Back keep the
 selector in sync.
-Other sessions and Archived remain available in the chooser. Team lead opens one agent conversation; Efforts and
+The chooser opens below the selector and includes Other sessions and Archived. Team lead opens one agent conversation; Efforts and
 Bursts fold independently, even when empty. Effort titles open their orchestrators, with each effort's bursts inside
 its own fold. Project Bursts contains only direct lead bursts and their descendants. **Mark all read** beside a
 Bursts count clears unread completions for that group on this device, including bursts hidden by filters. This
