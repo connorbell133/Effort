@@ -1,3 +1,4 @@
+import { RexIcon } from "../RexIcon";
 import { openInRex } from "~/lib/openInRex";
 // Ported from t3code apps/web/src/components/chat/RightPanelSurfaceContent.tsx: its surfaces (browser, terminal, diff,
 // files, devices, side chats, PRs) are replaced by the effort's four: Inbox, Work, Blocks, Bursts. Rows are t3code's
@@ -12,7 +13,6 @@ import {
   LayoutDashboardIcon,
   MessageCircleQuestionIcon,
   ServerIcon,
-  SquareArrowOutUpRightIcon,
   TerminalIcon,
   TicketIcon,
   VideoIcon,
@@ -111,7 +111,7 @@ function OpenInRex({ id }: { id: string }) {
       render={<ThreadDetailsControl part="icon" aria-label="Open in Rex" onClick={() => void openInRex(id)} />}
       label="Open in Rex"
     >
-      <SquareArrowOutUpRightIcon className="size-3.5 text-muted-foreground" />
+      <RexIcon />
     </SharedTooltipTrigger>
   );
 }

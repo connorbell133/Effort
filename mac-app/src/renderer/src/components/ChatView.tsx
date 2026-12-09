@@ -2,6 +2,7 @@
 // thread runtime, drafts, providers, approvals, terminals, preview, find, branch toolbar, thread details,
 // handoff, revert and every dialog host are dropped. The layout stays: chat column with the titlebar header,
 // the timeline, the composer floating over its foot, and the right panel beside the column.
+import { RexIcon } from "./RexIcon";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
@@ -18,7 +19,7 @@ import { discardSend, loadEarlier, retrySend, sendMessage, useChat } from "~/lib
 import { FileLinkChip, FileLinksContext, useKnownFiles } from "~/lib/fileLinks";
 import { toastManager } from "./ui/toast";
 import { Button } from "./ui/button";
-import { ArchiveIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
+import { ArchiveIcon, TerminalIcon } from "lucide-react";
 import LiveTerminal from "./chat/LiveTerminal";
 import { TerminalPeek } from "./chat/TerminalPeek";
 import { LiveCards } from "./chat/LiveCards";
@@ -385,9 +386,8 @@ export default function ChatView(props: ChatViewProps) {
                     ) : (
                       // A shell or service is a terminal, not a chat: work in it in Rex.
                       <div className="flex justify-center pb-1">
-                        <Button size="lg" variant="outline" onClick={() => void openInRex(block.id)}>
-                          <SquareArrowOutUpRightIcon />
-                          Open in Rex
+                        <Button size="icon" variant="outline" title="Open in Rex" aria-label="Open in Rex" onClick={() => void openInRex(block.id)}>
+                          <RexIcon />
                         </Button>
                       </div>
                     )}

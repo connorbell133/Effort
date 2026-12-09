@@ -1,3 +1,4 @@
+import { RexIcon } from "./RexIcon";
 import { openInRex } from "~/lib/openInRex";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { doneReport, unreadCompletion } from "~/lib/blockSeen.logic";
@@ -14,7 +15,6 @@ import {
   LayoutDashboardIcon,
   MailIcon,
   PowerIcon,
-  SquareArrowOutUpRightIcon,
   TerminalIcon,
   XIcon,
   ZapIcon,
@@ -243,7 +243,7 @@ function EffortFolderRows({
     const verb = closeVerb(block);
     const isUnread = unreadCompletion(block, doneReport(home.inbox, block.id), visitedAt(block.id));
     return [
-      { label: "Open in Rex", icon: <SquareArrowOutUpRightIcon />, onClick: () => void openInRex(block.id) },
+      { label: "Open in Rex", icon: <RexIcon />, onClick: () => void openInRex(block.id) },
       isUnread
         ? { label: "Mark read", icon: <CheckCheckIcon />, onClick: () => markVisited(block.id) }
         : { label: "Mark unread", icon: <MailIcon />, onClick: () => markUnread(block.id) },
@@ -437,7 +437,7 @@ export default function Sidebar() {
     return [
       {
         label: "Open in Rex",
-        icon: <SquareArrowOutUpRightIcon />,
+        icon: <RexIcon />,
         disabled: !e.live || !e.orchestrator,
         onClick: () => e.orchestrator && void openInRex(e.orchestrator),
       },

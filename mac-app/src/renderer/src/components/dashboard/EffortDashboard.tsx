@@ -1,3 +1,4 @@
+import { RexIcon } from "../RexIcon";
 import { openInRex } from "~/lib/openInRex";
 // The effort's own page: the Board (rex_effort/tui.py) laid out as a t3code workspace page (UsagePage's header,
 // breadcrumb and metrics row; settings sections and rows for the groups). Everything comes from `board --json`;
@@ -13,7 +14,6 @@ import {
   MessageCircleQuestionIcon,
   SendHorizontalIcon,
   ServerIcon,
-  SquareArrowOutUpRightIcon,
   TerminalIcon,
   TicketIcon,
   VideoIcon,
@@ -142,7 +142,7 @@ function OpenInRexButton({ id, name }: { id: string; name: string }) {
       }
       label="Open in Rex"
     >
-      <SquareArrowOutUpRightIcon />
+      <RexIcon />
     </SharedTooltipTrigger>
   );
 }
