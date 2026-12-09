@@ -163,12 +163,15 @@ async function newEffort(name: string, a: Bag) {
   return result;
 }
 /** The lock covers lookup and normal launch, including CLI callers in other processes. */
-export async function openProjectLead(cfg: Bag, host: unknown) {
+export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string) {
   if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
-  if (!cfg._path) throw Error("Project leads require a configured effort");
+  if (checkout !== undefined) {
+    if (!isAbsolute(checkout) || checkout.includes("\0") || !directory(checkout))
+      throw Error("Choose an existing project directory");
+  } else if (!cfg._path) throw Error("Project leads require a configured effort");
   const release = await acquireLock(join(effortHome, "project-leads.lock"));
   try {
-    const project = projectIdentity(cfg);
+    const project = projectIdentity(checkout === undefined ? cfg : { checkout });
     if (!project) throw Error("This effort has no known project checkout");
     if (project.host !== host) throw Error("Project host does not match the requested host");
     for (const file of configFiles()) {
@@ -428,7 +431,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
-  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host));
+  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host, a.repo));
   if (cmd === "open") {
     console.log(openBoard(cfg));
     return;

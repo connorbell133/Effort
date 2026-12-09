@@ -28,6 +28,7 @@ In the Mac app, a live orchestrator or agent without recorded chat history shows
 The native sidebar groups known projects by host and canonical checkout root, including worktrees. New efforts save
 `project: {host, root}`; legacy live efforts infer it from the orchestrator cwd. Same-named folders stay distinct.
 Only an explicit project selection, sidebar action or `rex-effort -e EFFORT project-lead --host local --json` creates a dedicated lead.
+On the Mac app, choose **Add project…** from the sidebar project dropdown, even when it has no projects yet. Select an existing local checkout to open its team lead. The checkout stays in the dropdown and choosing it again reuses the lead. The equivalent CLI command is `rex-effort project-lead --repo /absolute/checkout --json`.
 Use the sidebar’s Team lead and Dashboard links to switch project pages. The Team Lead header’s adjacent copy icon copies the full Rex block ID (`block:<uuid>`), with no identifier shown in the header.
 The project selector above Search shows one project's Team lead leaf first, Dashboard leaf second, then independently
 foldable Efforts and Bursts groups, including empty groups. There is no project folder level. Switching projects opens

@@ -95,7 +95,11 @@ export function ProjectPicker() {
           ) : null}
           {opening ? <p role="status" className="text-xs text-muted-foreground">Opening team lead…</p> : null}
           {efforts && !loadError && !projects.length && !ungrouped.length ? (
-            <p role="status" className="text-sm text-muted-foreground">{query.trim() ? "No projects or sessions match your search." : "No projects yet. Start a new effort in your project checkout."}</p>
+            <p role="status" className="text-sm text-muted-foreground">
+              {query.trim() ? "No projects or sessions match your search." : window.desktopBridge?.addProject
+                ? "No projects yet. Choose Add project… from the sidebar project dropdown."
+                : "No projects yet. Start a new effort in your project checkout."}
+            </p>
           ) : null}
           {ungrouped.length ? (
             <section aria-labelledby="picker-sessions" className="space-y-2 border-t border-border pt-4">

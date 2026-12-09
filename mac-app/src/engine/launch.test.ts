@@ -318,6 +318,13 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
   const again = await invoke();
   assert.deepEqual(JSON.parse(again.stdout), made);
+  const fromCheckout = (path: string) => program.replace(
+    "['-e','legacy','project-lead','--host','local','--json']",
+    JSON.stringify(["project-lead", "--repo=" + path, "--json"]),
+  );
+  assert.deepEqual(JSON.parse((await invoke(fromCheckout(tree))).stdout), made);
+  await assert.rejects(invoke(fromCheckout("relative/path")), /existing project directory/);
+  await assert.rejects(invoke(fromCheckout(join(dir, "missing"))), /existing project directory/);
   await assert.rejects(invoke(program.replace("'local'", "'remote'")), /remote hosts are not supported/);
   writeFileSync(join(dir, "stopped"), "");
   await assert.rejects(invoke(), /archived or not running/);
@@ -332,5 +339,15 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   writeFileSync(join(dir, "fail-create"), "");
   await assert.rejects(invoke(), /fixture create failed/);
   assert.deepEqual(seen.find((m) => m.method === "turn/interrupt")!.params, { threadId: thread, turnId: "first" });
+  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  rmSync(join(dir, "fail-create"));
+  rmSync(join(dir, "stopped"));
+  rmSync(config);
+  writeFileSync(db, "[]");
+  const [added, repeated] = (await Promise.all([invoke(fromCheckout(tree)), invoke(fromCheckout(repo))]))
+    .map(({ stdout }) => JSON.parse(stdout));
+  assert.deepEqual(added, repeated);
+  assert.equal(added.orchestrator, "block:lead");
+  assert.deepEqual(JSON.parse(readFileSync(added.path, "utf8")).project, { host: "local", root: repo });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
 });

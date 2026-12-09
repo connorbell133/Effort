@@ -12,7 +12,7 @@ import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args";
 import { TERMINAL_KEYS } from "../shared/effort";
 import type {
@@ -49,6 +49,13 @@ import { readUpload, saveUpload } from "./uploads";
 import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "../shared/dictation";
 import { ollamaModels } from "./ollamaDictation";
 import { boardTerms, dispose as disposeModel, dictationState, glossary, transcribe } from "./dictate";
+
+async function launchProjectLead(...args: string[]): Promise<NewEffort> {
+  const output = await cli("rex-effort", ...args);
+  const result: NewEffort = JSON.parse(output.trim().split("\n").at(-1)!);
+  rex.changed({ portfolio: true });
+  return result;
+}
 
 function readEffort<T>(command: string, name: string): Promise<T> {
   const effort = effortArg(name);
@@ -467,10 +474,7 @@ const handlers = {
   },
   openProjectLead: async (effort: string, host: string): Promise<NewEffort> => {
     if (host !== "local") throw new Error("Project leads on remote hosts are not supported yet");
-    const output = await cli("rex-effort", ...effortArgs(effort, "project-lead", "--host", host, "--json"));
-    const result: NewEffort = JSON.parse(output.trim().split("\n").at(-1)!);
-    rex.changed({ portfolio: true });
-    return result;
+    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, "--json"));
   },
   favorites: async (): Promise<string[]> => favoritesFrom(await globalSettings()),
   // One write at a time, each on the list as the last one left it: two quick stars both land.
@@ -520,10 +524,22 @@ export function registerBridge() {
     rex.stop();
     disposeModel();
   });
+  const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
+  ipcMain.handle("desktop:addProject", async (event) => {
+    if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
+      throw Error("Adding a project requires the trusted desktop main frame");
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw Error("The project picker has no app window");
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: "Add project",
+      buttonLabel: "Add project",
+      properties: ["openDirectory"],
+    });
+    return canceled || !filePaths[0] ? null : launchProjectLead("project-lead", `--repo=${filePaths[0]}`, "--json");
+  });
   for (const [name, handler] of Object.entries(handlers) as [string, (...a: unknown[]) => Promise<unknown>][])
     ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {
       if (desktopSetupMethods.has(name)) {
-        const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
         if (!trustedCredentialFrame(e.senderFrame, e.sender.mainFrame, e.senderFrame?.url ?? "", expected)) throw Error("Setup actions require the trusted desktop main frame");
       }
       return handler(...args);
