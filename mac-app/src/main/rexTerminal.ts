@@ -139,7 +139,7 @@ export class RexTerminal {
     if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 1000)) throw Error("Invalid terminal size.");
     // Renderer rechecked focus after size(). A newer signed grid invalidates its permission.
     if (!Number.isInteger(revision) || revision !== this.permittedRevision || revision !== this.gridRevision)
-      return this.call("size", {});
+      return null;
     this.permittedRevision = undefined;
     await this.call("resize", { columns, rows });
     return this.call("size", {});

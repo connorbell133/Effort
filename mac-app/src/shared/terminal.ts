@@ -8,6 +8,6 @@ export interface NativeTerminal {
   read(id: string): Promise<TerminalPacket>;
   input(id: string, data: string | Uint8Array): Promise<void>;
   size(id: string): Promise<{ columns: number; rows: number; owned: boolean; revision: number }>;
-  resize(id: string, columns: number, rows: number, revision: number): Promise<{ columns: number; rows: number; owned: boolean }>;
+  resize(id: string, columns: number, rows: number, revision: number): Promise<{ columns: number; rows: number; owned: boolean } | null>;
   close(id: string): Promise<void>;
 }

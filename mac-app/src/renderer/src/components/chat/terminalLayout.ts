@@ -54,8 +54,13 @@ export function observeTerminalLayout(
       const now = measure();
       return frameFocused() && !owned && now?.columns === columns && now.rows === rows;
     });
-    if (!ack) { lastRequest = ""; return; }
     if (!active) return;
+    if (!ack) {
+      lastRequest = "";
+      // Main invalidated our size revision before the write. Recheck the settled viewport and owner.
+      if (ack === null && frameFocused() && !owned) schedule();
+      return;
+    }
     viewport.dataset.resizeAck = ack.columns + "x" + ack.rows;
     viewport.dataset.ackCount = String(Number(viewport.dataset.ackCount || 0) + 1);
     effective = viewport.dataset.resizeAck;

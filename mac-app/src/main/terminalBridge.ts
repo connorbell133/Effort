@@ -40,7 +40,7 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
     size: id => views.get(owner, id).size(),
     resize: async (id, columns, rows, revision) => {
       const actual = await views.get(owner, id).resize(columns, rows, revision);
-      return { columns: actual.columns, rows: actual.rows, owned: Boolean(actual.owner) };
+      return actual && { columns: actual.columns, rows: actual.rows, owned: Boolean(actual.owner) };
     },
     close: async (id) => views.release(owner, id),
   });

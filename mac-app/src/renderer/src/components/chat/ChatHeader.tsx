@@ -1,7 +1,8 @@
 // Ported from t3code apps/web/src/components/chat/ChatHeader.tsx: renaming, the thread action menu, guest
 // sharing, project favicon and parent-title collapsing are dropped. The breadcrumb (effort / parent / block)
 // stays, with an Open in Rex button where t3code puts its header actions.
-import { RexIcon } from "../RexIcon";
+import blackOutline from "../../assets/logo-outline-black.svg?no-inline";
+import whiteOutline from "../../assets/logo-outline-white.svg?no-inline";
 import { CopyIcon } from "lucide-react";
 import { memo, type ReactNode } from "react";
 
@@ -154,7 +155,10 @@ export const ChatHeader = memo(function ChatHeader({
           render={<Button size="icon-xs" variant="ghost" className="shrink-0 [-webkit-app-region:no-drag]"
             onClick={onOpenInRex} aria-label={gt`Open in Rex`} />}
         >
-          <RexIcon />
+          <span aria-hidden className="size-4 shrink-0">
+            <img src={blackOutline} alt="" className="size-full dark:hidden" />
+            <img src={whiteOutline} alt="" className="hidden size-full dark:block" />
+          </span>
         </SharedTooltipTrigger>
       ) : null}
       {children}

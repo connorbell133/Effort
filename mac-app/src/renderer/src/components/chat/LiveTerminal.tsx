@@ -1,13 +1,45 @@
 import { useEffect, useRef, useState } from "react";
 import type { GespenstTerminal } from "@gespenst/core";
 import terminalCss from "@gespenst/core/style.css?inline";
-import { Skeleton } from "../ui/skeleton";
+import effortMark from "../../assets/effort-mark.svg";
 import { Button } from "../ui/button";
 import { resizeFocusedTerminal, terminalInput } from "./terminalInteraction";
 import { observeTerminalLayout } from "./terminalLayout";
 
 const frameHtml = `<!doctype html><meta charset="utf-8"><style>${terminalCss}
-html,body{margin:0;width:100%;height:100%;overflow:clip}</style><body></body>`;
+html,body{color-scheme:dark;background:#1d1f21;margin:0;width:100%;height:100%;overflow:clip}</style><body></body>`;
+
+function TerminalLoading() {
+  const fill = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const start = performance.now();
+    let frame = 0;
+    const advance = (now: number) => {
+      const elapsed = Math.max(0, now - start);
+      // About 60% at 800 ms, then a continuous glide toward 96% while Rex connects.
+      fill.current!.style.transform = `scaleX(${0.04 + 0.92 * elapsed / (elapsed + 500)})`;
+      frame = requestAnimationFrame(advance);
+    };
+    const syncMotion = () => {
+      cancelAnimationFrame(frame);
+      if (motion.matches) fill.current!.style.removeProperty("transform");
+      else advance(performance.now());
+    };
+    syncMotion();
+    motion.addEventListener("change", syncMotion);
+    return () => { cancelAnimationFrame(frame); motion.removeEventListener("change", syncMotion); };
+  }, []);
+  return <div role="status" className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-card/60 text-muted-foreground backdrop-blur-2xl">
+    <div aria-hidden className="flex flex-col items-center gap-3">
+      <span className="size-10 bg-current" style={{ mask: `url("${effortMark}") center / contain no-repeat` }} />
+      <span className="h-0.5 w-14 overflow-hidden rounded-full bg-muted-foreground/15">
+        <span ref={fill} className="block size-full origin-left rounded-full bg-muted-foreground/70 [transform:scaleX(.04)] motion-reduce:[transform:scaleX(.6)]" />
+      </span>
+    </div>
+    <span className="sr-only">Connecting to Rex…</span>
+  </div>;
+}
 
 export default function LiveTerminal({ effort, block, name, role, clicked }: { role: string; clicked?: number; effort: string; block: string; name: string }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -52,6 +84,7 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
       if (!active) return;
       active = false;
       cancelAnimationFrame(paintFrame);
+      delete frame.dataset.painted;
       layout?.close();
       doc.removeEventListener("keydown", onKey, true);
       term?.dispose();
@@ -112,6 +145,7 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
       await instance.writeAsync(new Uint8Array());
       if (!active) return;
       mark("emulatorPaint");
+      frame.dataset.painted = "";
       layout = observeTerminalLayout(outer, frame, instance, grid,
         async (columns, rows, current) => {
           mark("sizeStart");
@@ -144,17 +178,17 @@ export default function LiveTerminal({ effort, block, name, role, clicked }: { r
     return dispose;
   }, [attempt, block, effort, doc, clicked]);
   const busy = initial && !error;
-  return <section aria-busy={busy} aria-label={`${name} live terminal`} className="absolute inset-0 flex min-w-0 flex-col bg-background p-2">
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-[#1d1f21]">
+  return <section aria-label={`${name} live terminal`} className={`absolute inset-0 isolate flex min-w-0 flex-col p-2 ${busy ? "bg-card" : "bg-background"}`}>
+    {busy && <TerminalLoading />}
+    <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border ${busy ? "bg-card" : "bg-[#1d1f21]"}`}>
       <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-zinc-300">
-        <span role="status">{error || notice || (ready ? name : "Connecting to Rex…")}</span>
+        <span role="status">{error || notice || (busy ? "" : name)}</span>
         {error && !error.includes("Block closed.") ? <Button size="xs" onClick={() => retry(n => n + 1)}>Reconnect</Button>
           : ready ? <span>Shift + Tab to controls</span> : null}
       </div>
-      <div ref={viewport} data-terminal-role={role} data-terminal-block={block} data-terminal-effort={effort} inert={!ready}
+      <div ref={viewport} data-terminal-role={role} data-terminal-block={block} data-terminal-effort={effort} aria-busy={busy} inert={!ready}
         className="relative min-h-0 min-w-0 flex-1 overflow-clip font-mono">
-        {busy && <Skeleton aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-zinc-400/50" />}
-        <iframe ref={surface} srcDoc={frameHtml} onLoad={e => setDocument(e.currentTarget.contentDocument)} title={`${name} terminal`} className={`absolute left-0 top-0 block origin-top-left border-0 ${busy ? "blur-[2px]" : ""}`} />
+        <iframe ref={surface} srcDoc={frameHtml} onLoad={e => setDocument(e.currentTarget.contentDocument)} title={`${name} terminal`} className="invisible absolute left-0 top-0 block size-full origin-top-left border-0 bg-[#1d1f21] data-[painted]:visible" />
       </div>
     </div>
   </section>;
