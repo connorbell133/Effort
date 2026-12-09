@@ -8,7 +8,7 @@
     {
       "name": "re",
       "source": "./",
-      "description": "Orchestrator skills for rex-effort: burst, status, sweep, unstick, handoff, doctor, close, and the rex-effort conventions."
+      "description": "Orchestrator skills for rex-effort: burst, status, sweep, unstick, handoff, doctor, close, the rex-effort conventions, and an explicit first-run setup guide."
     }
   ]
 }
