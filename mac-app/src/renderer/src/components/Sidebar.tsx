@@ -15,6 +15,7 @@ import {
   LayoutDashboardIcon,
   MailIcon,
   PowerIcon,
+  PlusIcon,
   TerminalIcon,
   XIcon,
   ZapIcon,
@@ -36,6 +37,7 @@ import {
   closeVerb,
   finishedAgents,
   projectGroups,
+  projectLeadRoute,
   projectLocation,
   projectLeadTree,
   type SidebarProject,
@@ -60,13 +62,14 @@ import { EffortIcon } from "./sidebar/EffortIcon";
 import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { Skeleton } from "./ui/skeleton";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Select, SelectItem, SelectPopup, SelectSeparator, SelectTrigger, SelectValue } from "./ui/select";
 
 const FOLDERS_EXPANDED_KEY = "rex-effort:sidebar:folders-expanded";
 const PROJECT_GROUPS_COLLAPSED_KEY = "rex-effort:sidebar:projects-collapsed";
 const HOSTS_COLLAPSED_KEY = "rex-effort:sidebar:hosts-collapsed";
 /** The Archived efforts shelf's key in HOSTS_COLLAPSED_KEY (a host is never named so). */
 const ARCHIVED_SHELF = "*archived";
+const ADD_PROJECT = "*add-project";
 const GROUPS_COLLAPSED_KEY = "rex-effort:sidebar:groups-collapsed";
 // Older saved folds shared a preference between Completed and Other.
 const BURST_REST_EXPANDED_KEY = "rex-effort:sidebar:burst-rest-expanded";
@@ -528,6 +531,20 @@ export default function Sidebar() {
       toastManager.add({ type: "error", title: "Could not open the team lead", description: String(e) });
     } finally { setOpeningLead(null); }
   };
+  const addProject = async () => {
+    if (openingLead !== null || !window.desktopBridge?.addProject) return;
+    setOpeningLead(ADD_PROJECT);
+    try {
+      const made = await window.desktopBridge.addProject();
+      if (!made) return;
+      const route = await projectLeadRoute(made, "local", api.board);
+      void refreshEfforts();
+      setSearchQuery("");
+      openEffort({ name: route.effort, host: route.host, orchestrator: route.block });
+    } catch (e) {
+      toastManager.add({ type: "error", title: "Could not add the project", description: String(e) });
+    } finally { setOpeningLead(null); }
+  };
 
   const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {
     const open = !!query || isOpen(effort);
@@ -610,6 +627,10 @@ export default function Sidebar() {
           <SidebarGroup className="z-[1] gap-1">
             <Select value={selectedScope} onValueChange={(key, details) => {
               if (!key) return;
+              if (key === ADD_PROJECT) {
+                if (details.reason === "item-press") void addProject();
+                return;
+              }
               setSelectedScope(key);
               setSearchQuery("");
               const project = projects.find((p) => p.key === key);
@@ -627,6 +648,12 @@ export default function Sidebar() {
                 </SelectItem>)}
                 {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
                 {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
+                {window.desktopBridge?.addProject ? <>
+                  {projects.length > 0 || ungrouped.length > 0 || archivedEfforts.length > 0 ? <SelectSeparator /> : null}
+                  <SelectItem value={ADD_PROJECT} disabled={openingLead !== null}>
+                    <span className="flex items-center gap-2"><PlusIcon aria-hidden />Add project…</span>
+                  </SelectItem>
+                </> : null}
               </SelectPopup>
             </Select>
             <SidebarThreadHeader

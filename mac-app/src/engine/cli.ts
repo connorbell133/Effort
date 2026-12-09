@@ -57,7 +57,8 @@ async function execute(cmd: string, raw: string[], effort: string) {
       initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort))),
     );
   const global = { ...structuredClone(defaults), session: "", name: "" };
-  const independent = ["portfolio", "new", "supervise"].includes(cmd) || (a.glob && cmd === "settings");
+  if (cmd === "project-lead" && a.repo !== undefined && effort) throw Error("Choose either --repo or -e");
+  const independent = ["portfolio", "new", "supervise"].includes(cmd) || (cmd === "project-lead" && a.repo !== undefined) || (a.glob && cmd === "settings");
   let cfg: Bag = global;
   if (!independent) {
     try {

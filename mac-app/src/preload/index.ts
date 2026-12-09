@@ -26,6 +26,7 @@ ipcRenderer.on("desktop:notificationClick", (_e, id: number) => {
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   platform: process.platform,
+  addProject: () => ipcRenderer.invoke("desktop:addProject"),
   terminal: Object.fromEntries(["open", "refresh", "read", "input", "size", "resize", "close"].map(method => [
     method, (...args: unknown[]) => ipcRenderer.invoke(`desktop:terminal:${method}`, ...args),
   ])),

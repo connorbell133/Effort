@@ -74,6 +74,8 @@ Review **Settings → Agents** before launching. The starter Claude and Codex co
 
 Choose **New effort +**, give it a fresh name, enter the absolute path to your project, and select your signed-in harness and model. Open the orchestrator from its live dashboard. Paste the researcher request above and name the harness you want the worker to use.
 
+In the Mac app, open the sidebar project dropdown and choose **Add project…** to select an existing checkout and open its dedicated team lead. The checkout stays in the project list and choosing it again reuses the lead. Use the sidebar **+** to create a named effort.
+
 Open the worker’s conversation, switch to **Terminal** and back, then choose **View report** in the Inbox. You have a working effort when you can open the worker’s report and see evidence from the selected checkout.
 
 ### Run the same exercise from a terminal
