@@ -59,3 +59,10 @@ test("coalesce preserves setup invalidation for disconnect/config signals, inclu
     assert.deepEqual(coalesce(changes), [{ setup: true }]);
   }
 });
+
+test("coalesce preserves a dictation model change with other refreshes", () => {
+  const dictation = { dictation: true };
+  assert.deepEqual(coalesce([dictation, dictation, { effort: "A" }]), [dictation, { effort: "A" }]);
+  assert.deepEqual(coalesce([dictation, { setup: true }]), [dictation, { setup: true }]);
+  assert.deepEqual(coalesce([dictation, {}]), [dictation, {}]);
+});

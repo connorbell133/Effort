@@ -1,9 +1,9 @@
 // Ported from t3code apps/web/src/components/settings/SettingsSidebarNav.tsx: settings search (and its "/" and
 // Mod+F shortcuts), section prefetch, keyboard section navigation and the account footer are dropped. The
-// sections are rex-effort's: Appearance and Notifications (this device), Agents (burst.json agents and profiles), Effort
+// sections are rex-effort's: Appearance, Notifications and Voice (this device), Agents (burst.json agents and profiles), Effort
 // (`rex-effort settings`) and Archived (the blocks efforts closed).
 import type { ComponentType } from "react";
-import { ArchiveIcon, BellIcon, BotIcon, PaletteIcon, ZapIcon } from "lucide-react";
+import { ArchiveIcon, BellIcon, BotIcon, MicIcon, PaletteIcon, ZapIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { msg, useGT, useMessages } from "~/lib/i18n";
@@ -20,6 +20,7 @@ export type SettingsPath =
   | "/settings/setup"
   | "/settings/appearance"
   | "/settings/notifications"
+  | "/settings/voice"
   | "/settings/agents"
   | "/settings/effort"
   | "/settings/archived";
@@ -28,6 +29,7 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/setup": msg("Setup"),
   "/settings/appearance": msg("Appearance"),
   "/settings/notifications": msg("Notifications"),
+  "/settings/voice": msg("Voice"),
   "/settings/agents": msg("Agents"),
   "/settings/effort": msg("Effort"),
   "/settings/archived": msg("Archived"),
@@ -38,13 +40,14 @@ const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, ComponentType<{ clas
     "/settings/setup": ZapIcon,
     "/settings/appearance": PaletteIcon,
     "/settings/notifications": BellIcon,
+    "/settings/voice": MicIcon,
     "/settings/agents": BotIcon,
     "/settings/effort": ZapIcon,
     "/settings/archived": ArchiveIcon,
   };
 
 const SETTINGS_NAV_GROUPS: ReadonlyArray<{ heading: string; paths: readonly SettingsPath[] }> = [
-  { heading: msg("This device"), paths: ["/settings/appearance", "/settings/notifications"] },
+  { heading: msg("This device"), paths: ["/settings/appearance", "/settings/notifications", "/settings/voice"] },
   { heading: msg("Effort"), paths: ["/settings/setup", "/settings/agents", "/settings/effort", "/settings/archived"] },
 ];
 

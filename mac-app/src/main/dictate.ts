@@ -1,4 +1,4 @@
-// Speech to text on this Mac (README, "Dictation"): Whisper small.en through transcribe-cpp, in this process. Nothing
+// The default is Whisper small.en through transcribe-cpp, in this process. Nothing
 // of it is imported, and no model memory held, until the first dictation; the model is disposed after IDLE_MS. The
 // model file is downloaded once on request, checked against its SHA-256, and kept under the state dir.
 import { createHash } from "node:crypto";
@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Block, EffortHome } from "../shared/effort.ts";
-import { type DictationState, hasSpeech, MAX_PCM_BASE64, MIN_SEGMENT_SECONDS, SAMPLE_RATE } from "../shared/dictation.ts";
+import { DEFAULT_DICTATION_MODEL, type DictationState, hasSpeech, MAX_PCM_BASE64, MIN_SEGMENT_SECONDS, OLLAMA_DICTATION_PREFIX, SAMPLE_RATE } from "../shared/dictation.ts";
 import { STATE_DIR } from "./effortPaths.ts";
+import { requireOllamaModel, transcribeWithOllama } from "./ollamaDictation.ts";
 
 /** The one model, pinned to a revision; never taken from a request. Weights: Apache-2.0 (the repo's model card). */
 export const MODEL = {
@@ -86,7 +87,15 @@ let download: { progress: number } | null = null;
 let failed: string | null = null;
 
 /** Whether the model is here (its full size), being downloaded, or failed; start: begin the download if missing. */
-export async function dictationState(start = false, root = STATE_DIR): Promise<DictationState> {
+export async function dictationState(start = false, root = STATE_DIR, selected = DEFAULT_DICTATION_MODEL): Promise<DictationState> {
+  if (selected.startsWith(OLLAMA_DICTATION_PREFIX)) {
+    try {
+      await requireOllamaModel(selected.slice(OLLAMA_DICTATION_PREFIX.length));
+      return { state: "ready", bytes: 0 };
+    } catch (error) {
+      return { state: "unavailable", bytes: 0, error: (error as Error).message };
+    }
+  }
   const here = await stat(modelPath(root)).then((s) => s.size === MODEL.bytes, () => false);
   if (here) return { state: "ready", bytes: MODEL.bytes };
   if (start === true && !download) void fetchModel(root);
@@ -136,11 +145,14 @@ function loaded(root: string): Promise<Model> {
 }
 
 /** Text for one segment of speech. prompt: the glossary (built here, never sent by the page). */
-export function transcribe(b64: unknown, prompt: () => Promise<string>, root = STATE_DIR): Promise<{ text: string }> {
+export function transcribe(b64: unknown, prompt: () => Promise<string>, root = STATE_DIR, selected = DEFAULT_DICTATION_MODEL): Promise<{ text: string }> {
   const pcm = decodePcm(b64);
   if (!hasSpeech(pcm)) return Promise.resolve({ text: "" });
   const words = prompt().catch(() => "");
   return one(async () => {
+    if (selected.startsWith(OLLAMA_DICTATION_PREFIX)) {
+      return transcribeWithOllama(selected.slice(OLLAMA_DICTATION_PREFIX.length), Buffer.from(b64 as string, "base64"), await words);
+    }
     if ((await dictationState(false, root)).state !== "ready") throw new Error("The speech model is not downloaded");
     clearTimeout(idle);
     try {

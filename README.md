@@ -129,6 +129,20 @@ Folder prefixes and mappings are also shared context in agent briefs and handoff
 remote project-lead launch are unsupported. Linear issue/state lookup and authentication continue through the existing
 `LINEAR_API_KEY` mechanism; credentials never enter the project contract or project files.
 
+## Dictation
+
+Use the microphone in the composer or a form that supports dictation. Settings → Voice sets the transcription model
+for all efforts on the Mac hosting Effort.
+
+| Global setting in `~/.rex-effort/burst.json` | Purpose |
+| --- | --- |
+| `dictation_model` | `"whisper"` (default) runs Whisper small.en through transcribe.cpp. `"ollama/<name>:<tag>"` uses a locally installed Ollama model with audio input. |
+
+The default model can be downloaded explicitly through the microphone button and works offline once installed.
+For Ollama, run version 0.40 or later on `127.0.0.1:11434`. **Refresh models** checks installed models for audio input.
+Effort sends audio to the chosen local model, and reports when that model or its server is unavailable. Use Settings → Voice
+to switch back to Whisper. Ollama model downloads are managed separately in Ollama.
+
 ## Setup on this Mac
 
 Settings → Setup checks Rex installation and connection, GitHub CLI authentication, and the global default profile's

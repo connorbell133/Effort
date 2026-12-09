@@ -12,7 +12,8 @@ export function effortOf(label: string, portfolio: EffortSummary[] | undefined):
  * so no board reloads for it.
  */
 export function coalesce(changes: Change[]): Change[] {
-  if (changes.some(everything)) return [changes.some(c => c.setup) ? { setup: true } : {}];
+  const out: Change[] = changes.some(c => c.dictation) ? [{ dictation: true }] : [];
+  if (changes.some(everything)) return [...out, changes.some(c => c.setup) ? { setup: true } : {}];
   const efforts = new Map<string, Set<string | undefined>>();
   const blocks = new Set<string>();
   for (const c of changes) {
@@ -21,7 +22,7 @@ export function coalesce(changes: Change[]): Change[] {
       efforts.get(c.effort)!.add(c.block);
     } else if (c.block) blocks.add(c.block);
   }
-  const out: Change[] = changes.some((c) => c.portfolio) ? [{ portfolio: true }] : [];
+  if (changes.some((c) => c.portfolio)) out.push({ portfolio: true });
   for (const [effort, ids] of efforts) {
     const [only] = ids;
     if (ids.size === 1 && only) {

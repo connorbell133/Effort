@@ -1,5 +1,5 @@
 // Dictation (README, "Dictation"): the page records 16 kHz mono PCM, cuts it into segments at pauses and sends each
-// to the bridge's `dictate`, which transcribes it with Whisper small.en on this Mac. Shared: the main process checks
+// to the bridge's `dictate`, which transcribes it on this Mac. Shared: the main process checks
 // what the page sends against the same limits.
 
 export const SAMPLE_RATE = 16_000;
@@ -23,11 +23,24 @@ export const AUTO_STOP_QUIET_SECONDS = 10;
 export const AUTO_STOP_SECONDS = 300;
 
 /** The model's state, as `dictation` answers it: the mic button's. */
+export const DEFAULT_DICTATION_MODEL = "whisper";
+export const OLLAMA_DICTATION_PREFIX = "ollama/";
+
+export interface OllamaDictationModels {
+  state: "ready" | "offline" | "unsupported" | "partial";
+  names: string[];
+}
+
+export interface DictationModels {
+  selected: string;
+  ollama: OllamaDictationModels;
+}
+
 export interface DictationState {
-  state: "ready" | "missing" | "downloading" | "error";
+  state: "ready" | "missing" | "downloading" | "error" | "unavailable";
   /** 0..1 while downloading. */
   progress?: number;
-  /** Why the last download failed (state "error"; a new `dictation(true)` tries again). */
+  /** Why the model is unavailable or the last download failed. */
   error?: string;
   /** The model file's size, for "Download speech model (257 MB)". */
   bytes: number;
