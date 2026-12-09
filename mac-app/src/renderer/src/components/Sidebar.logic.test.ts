@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortSummary, InboxItem } from "../../../shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
-import { agentRows, closeVerb, finishedAgents, needsYou, sidebarTree, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
+import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
 
 const b = (id: string, role: Block["role"], profile: string | null = null, parent: string | null = null) =>
   ({ id, name: id, role, profile, parent }) as Block;
@@ -48,6 +48,16 @@ test("sidebarTree without an orchestrator keeps every agent and drops empty grou
 });
 
 type Opts = Parameters<typeof agentRows>[1];
+test("burst fold preferences belong to one section and Show preset", () => {
+  const project = '["local","project"]:bursts';
+  const effort = "local:effort:agents";
+  const expanded = { [burstRestFoldKey(project, "needs-you")]: true, [burstRestFoldKey(effort, "active")]: true };
+  assert.equal(expanded[burstRestFoldKey(project, "active")] ?? false, false);
+  assert.equal(expanded[burstRestFoldKey(effort, "needs-you")] ?? false, false);
+  assert.equal(expanded[burstRestFoldKey("local:sibling:agents", "active")] ?? false, false);
+  assert.equal(expanded[burstRestFoldKey(effort, "active")], true);
+});
+
 const base: Opts = { inbox: [], show: "all", sort: "status", query: "", activeId: null };
 const rows = (agents: Block[], o: Partial<Opts> = {}) => {
   const r = agentRows(agents, { ...base, ...o });

@@ -57,6 +57,8 @@ export type AgentShow = "active" | "needs-you" | "all";
 export type AgentSort = "status" | "recent" | "name";
 export type AgentRow = { block: Block; depth: number; receded: boolean };
 
+export const burstRestFoldKey = (sectionKey: string, show: AgentShow) => JSON.stringify([sectionKey, show]);
+
 /** Status order: needs you, working, other (idle, unknown), done, exited. */
 const statusRank = (b: Block, ny: boolean) =>
   ny ? 0 : b.state === "working" ? 1 : b.state === "done" ? 3 : b.state === "exited" ? 4 : 2;

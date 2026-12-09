@@ -32,6 +32,7 @@ import { LoadError } from "./LoadError";
 import { useGT } from "../lib/i18n";
 import {
   agentRows,
+  burstRestFoldKey,
   closeVerb,
   finishedAgents,
   projectGroups,
@@ -67,6 +68,8 @@ const HOSTS_COLLAPSED_KEY = "rex-effort:sidebar:hosts-collapsed";
 /** The Archived efforts shelf's key in HOSTS_COLLAPSED_KEY (a host is never named so). */
 const ARCHIVED_SHELF = "*archived";
 const GROUPS_COLLAPSED_KEY = "rex-effort:sidebar:groups-collapsed";
+// Older saved folds shared a preference between Completed and Other.
+const BURST_REST_EXPANDED_KEY = "rex-effort:sidebar:burst-rest-expanded";
 /** Show / Sort per section menu, keyed by section: only Agents has one. */
 const SECTION_VIEW_KEY = "rex-effort:sidebar:section-view";
 /** A group with more rows than this starts collapsed (Agents starts open whatever its size). */
@@ -142,6 +145,7 @@ function EffortFolderRows({
     if (home) setSelection((s) => (s.effort === effortKey(effort) ? keepOnly(s, new Set(home.blocks.map((b) => b.id))) : s));
   }, [home, effort.name]);
   const [groupsCollapsed, setGroupCollapsed] = usePersistedRecord(GROUPS_COLLAPSED_KEY);
+  const [burstRestExpanded, setBurstRestExpanded] = usePersistedRecord(BURST_REST_EXPANDED_KEY);
   if (error)
     return (
       <li className="list-none px-2 py-1">
@@ -197,9 +201,9 @@ function EffortFolderRows({
   const agentsKey = sectionKey ?? `${effortKey(effort)}:agents`;
   // Searching opens every section with a match.
   const agentsOpen = !!query || !(groupsCollapsed[agentsKey] ?? false);
-  // Completed starts folded.
-  const completedKey = `${effortKey(effort)}:${mode === "quick" ? "quick:" : ""}completed`;
-  const completedOpen = !(groupsCollapsed[completedKey] ?? true);
+  const restKey = burstRestFoldKey(agentsKey, agentsView.show);
+  const restRowId = `group:burst-rest:${restKey}`;
+  const restOpen = burstRestExpanded[restKey] ?? false;
   const groupOpen = (g: (typeof shownGroups)[number]) =>
     !!query || !(groupsCollapsed[`${effortKey(effort)}:${g.key}`] ?? g.blocks.length > GROUP_OPEN_MAX);
   // The rows on screen, top to bottom: what a shift-click selects between.
@@ -353,19 +357,19 @@ function EffortFolderRows({
           // What the Show preset leaves out, folded under the live ones: every burst stays one click away.
           ...(agentsOpen && rest.length > 0
             ? [
-                <li key="group:completed" className="relative h-7 list-none ps-9 pe-2">
+                <li key={restRowId} className="relative h-7 list-none ps-9 pe-2">
                   <CollapsibleSectionHeader
-                    data-sidebar-row={`group:${completedKey}`}
+                    data-sidebar-row={restRowId}
                     data-sidebar-parent={`group:${agentsKey}`}
-                    expanded={completedOpen}
+                    expanded={restOpen}
                     tone="muted"
-                    onClick={() => setGroupCollapsed(completedKey, completedOpen)}
+                    onClick={() => setBurstRestExpanded(restKey, !restOpen)}
                     accessory={<span className="font-normal tabular-nums">{rest.length}</span>}
                   >
                     {agentsView.show === "active" ? "Completed" : "Other"}
                   </CollapsibleSectionHeader>
                 </li>,
-                ...(completedOpen ? rest.map((b) => row(b, 1, false, `group:${completedKey}`)) : []),
+                ...(restOpen ? rest.map((b) => row(b, 1, false, restRowId)) : []),
               ]
             : []),
         ]
