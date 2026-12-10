@@ -16,7 +16,7 @@ try {
   page.setDefaultTimeout(8_000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  let portfolio = [], signedIn = false, codexInstalled = true, adopted = false;
+  let portfolio = [], signedIn = false, codexInstalled = true, adopted = false, rexMissing = false, rexRepaired = false;
   const calls = [];
   const fail = (code, message, agent, installAgent) => {
     throw Error("Error invoking remote method 'desktop:addProject': Error: Effort project lead: " + JSON.stringify({ code, message, agent, installAgent }));
@@ -28,9 +28,14 @@ try {
   });
   await page.exposeFunction("fixture", async (name, args) => {
     calls.push([name, ...args]);
-    if (name === "portfolio") return portfolio;
+    if (name === "portfolio") {
+      if (rexMissing) throw Error("Error invoking remote method 'rexEffort:portfolio': Error: rex-effort portfolio --json: spawnSync rex ENOENT");
+      return portfolio;
+    }
     if (name === "which") return codexInstalled ? { codex: { path: "/bin/codex", version: "0.174.0" } } : {};
     if (name === "addProject") {
+      if (rexMissing) fail("rex_missing", "Install and open Rex, then retry.");
+      if (rexRepaired) return made;
       if (args[1] !== "codex") fail("harness_missing", "Install claude", "claude", "claude");
       if (!signedIn) fail("harness_sign_in", "Run codex login, then open the project again.", "codex");
       portfolio = [lead]; return made;
@@ -134,6 +139,28 @@ try {
   assert.ok(calls.some(c => c[0] === "openProjectLead" && c[1] === "Old" && c[2] === "local"));
   assert.deepEqual(errors, []);
   console.log("Archived lead kept its exact read-only reply and opened the current lead from the old effort.");
+
+  rexMissing = true;
+  await page.goto(origin + "/index.html#/");
+  await page.reload();
+  await page.getByText("Could not list efforts", { exact: true }).waitFor();
+  const expectCleanPortfolio = async () => {
+    const content = await page.locator("body").innerText();
+    assert.match(content, /Install and open Rex, then retry to load your projects/);
+    assert.doesNotMatch(content, /spawnSync|remote method|ENOENT|rex-effort portfolio/);
+  };
+  await expectCleanPortfolio();
+  await page.getByRole("combobox", { name: "Project", exact: true }).click();
+  await page.getByRole("option", { name: "Add project…" }).click();
+  await dialog.getByRole("button", { name: "Open setup" }).click();
+  await page.getByText("Global setup on this Mac", { exact: true }).waitFor();
+  await expectCleanPortfolio();
+  rexMissing = false;
+  rexRepaired = true;
+  await page.getByRole("dialog").getByRole("button", { name: "Retry", exact: true }).click();
+  await page.waitForURL(/#\/local\/Demo\/block/);
+  await page.getByText("Could not list efforts", { exact: true }).waitFor({ state: "hidden" });
+  console.log("Missing Rex showed setup guidance in the picker and sidebar. Portfolio retry cleared it after repair.");
 } finally {
   await browser.close();
 }
