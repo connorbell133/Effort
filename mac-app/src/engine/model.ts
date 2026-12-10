@@ -31,7 +31,9 @@ export { modelCommand } from "./upkeep.ts";
 const agents = (bl: Bag[]) => bl.filter((b) => b.role === "agent" || b.role === "orchestrator");
 export function role(cfg: Bag, b: Bag, leadBlock?: string): string {
   if (b.name === "Block" || b.wlabel?.startsWith("Board")) return "cockpit";
-  if (leadBlock ? b.id === leadBlock : cfg.orchestrator && b.name === cfg.orchestrator && b.app) return "orchestrator";
+  // A legacy project lead uses its full Rex label. A worker in another folder can share its short name.
+  const orchestratorLabel = cfg.project_lead ? b.label : b.name;
+  if (leadBlock ? b.id === leadBlock : cfg.orchestrator && orchestratorLabel === cfg.orchestrator && b.app) return "orchestrator";
   const r = cfg.roles?.find((r: Bag) => new RegExp(r.match, "i").test(b.name));
   if (r) return r.role;
   const rc = recorderConf(cfg);

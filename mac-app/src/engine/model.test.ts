@@ -312,3 +312,34 @@ test("the restored Team Lead check belongs only to its recorded unadopted Codex 
   assert.deepEqual(checks({ ...state, project_lead: { block: "sibling" } }), []);
   assert.deepEqual(checks(state, rows, cfg), []);
 });
+
+test("legacy Team Lead recovery survives a running sibling with the same short name", async () => {
+  const project = {
+    ...cfg, orchestrator: "Orchestrator", project: { host: "local", root: scratch },
+    project_lead: JSON.stringify(["local", scratch]), state: join(scratch, "legacy-lead.json"),
+  };
+  const original = { ...base, id: "block:original", name: "Orchestrator", label: "Orchestrator", app: "", proc: "codex" };
+  const sibling = { ...base, id: "block:sibling", name: "Orchestrator", label: "Worker/Orchestrator", app: "codex" };
+  const rollout = join(scratch, "original.jsonl");
+  updateState(project, st => {
+    st.transcripts[original.id] = { kind: "codex", session_id: "original-thread", transcript_path: rollout };
+  });
+  const model = await collect(project, {
+    sid: "session:legacy", blocks: [sibling, original], engine: null, prs: () => [],
+  });
+  const board = await home(project, model);
+  assert.equal(board.orchestrator, null);
+  const [worker, lead] = board.blocks;
+  assert.equal(worker.role, "agent");
+  assert.ok(!worker.needsLeadCheck);
+  assert.equal(lead.id, original.id);
+  assert.equal(lead.role, "service");
+  assert.equal(lead.needsLeadCheck, true);
+  assert.equal(lead.transcript, rollout);
+
+  // An ordinary effort can configure the short name. A saved binding takes precedence over any label.
+  assert.equal(roles({ ...project, project_lead: null }, [{ ...sibling }])[0]!.role, "orchestrator");
+  const bound = { project_lead: { session: "session:legacy", block: sibling.id } };
+  assert.equal(roles(project, [{ ...sibling }], bound)[0]!.role, "orchestrator");
+  assert.equal(roles(project, [{ ...original, app: "codex" }])[0]!.role, "orchestrator");
+});
