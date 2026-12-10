@@ -182,7 +182,7 @@ Choose models your harness supports and your account can use. Effort is extensib
 
 ## Contributing
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development loop, code map, test commands, and what to include in a pull request. GitHub Actions can open the version PR. Merging a desktop version increase into `main` builds a signed draft for a maintainer to test and publish. [Prepare a macOS release](CONTRIBUTING.md#prepare-a-macos-release)
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development loop, code map, test commands, and what to include in a pull request. GitHub Actions can open the version PR. Merging a desktop version increase into `main` builds a signed draft for a maintainer to test and publish. [Prepare a macOS release](CONTRIBUTING.md#prepare-a-macos-release). Testers can manually install a signed candidate DMG from a public prerelease while installed clients continue receiving stable updates. [Publish a release candidate](docs/macos-release.md#publish-a-release-candidate)
 
 Useful contributions include reproducible setup fixes, harness compatibility, accessibility and mobile improvements, and regression tests for coordination logic. For behavior changes, update the documentation and agent conventions alongside the code.
 
