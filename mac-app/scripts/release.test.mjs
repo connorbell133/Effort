@@ -21,6 +21,34 @@ test("only the tag matching the desktop version can be released", () => {
   assert.match(run("check-tag", { RELEASE_TAG: "v" + version + "1" }).stderr, /must match/);
 });
 
+test("bundled Mach-O verification checks every path using Xcode 16 lipo syntax", t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-machos-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const helper = join(dir, "Effort Helper (GPU)");
+  const main = join(dir, "Effort");
+  // Newer lipo accepts both argument orders. Enforce the release runner's grammar.
+  writeFileSync(join(dir, "lipo"), `#!/bin/sh
+[ "$#" -eq 3 ] && [ -f "$1" ] && [ "$2" = -verify_arch ] && [ "$3" = arm64 ] || exit 64
+if [ "$(uname)" = Darwin ]; then exec /usr/bin/lipo "$@"; fi
+test "$(cat "$1")" = arm64
+`, { mode: 0o755 });
+  function fixture(path, arch) {
+    if (process.platform === "darwin") {
+      execFileSync("xcrun", ["clang", "-arch", arch, "-x", "c", "-c", "-", "-o", path], { input: "int fixture;" });
+    } else {
+      writeFileSync(path, arch);
+    }
+  }
+  const verify = () => spawnSync("bash", [join(app, "scripts/macos-release.sh"), "verify-architectures"], {
+    encoding: "utf8", input: [main, helper, ""].join("\n"), env: { PATH: dir + ":" + process.env.PATH },
+  });
+  fixture(main, "arm64");
+  fixture(helper, "arm64");
+  assert.equal(verify().status, 0);
+  fixture(helper, "x86_64");
+  assert.equal(verify().status, 1);
+});
+
 test("every signing credential is required before running the packager", () => {
   const values = Object.fromEntries(["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY_P8",
     "APPLE_API_KEY_ID", "APPLE_API_ISSUER"].map(key => [key, "fixture"]));
