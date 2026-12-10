@@ -13,6 +13,9 @@ export type LeadBinding = {
   kind: "codex" | "claude";
 };
 
+/** A terminal-only lead has a Rex block and no native transcript session. */
+export type TerminalLead = Pick<LeadBinding, "project" | "effort" | "block"> & { kind: "opencode" };
+
 export function sameBinding(a: LeadBinding, b: LeadBinding | null): boolean {
   return !!b && a.project === b.project && a.effort === b.effort && a.block === b.block &&
     a.session === b.session && a.kind === b.kind;

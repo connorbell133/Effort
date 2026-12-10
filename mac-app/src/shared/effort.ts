@@ -2,7 +2,7 @@
 // The engine emits these shapes (snake_case keys are converted nowhere: keys here ARE the JSON keys).
 // Change this file first, in its own commit, when a shape changes.
 
-import type { LeadBinding, ProjectSelection } from "./projectOpen.ts";
+import type { LeadBinding, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
 
 /** "local" for this Mac, otherwise a name from `rex hosts`. */
@@ -417,7 +417,7 @@ export interface Bridge extends EffortActions {
   transcriptSlice(blockId: string, q: TranscriptQuery): Promise<TranscriptSlice>;
   /** A tool result's image (ToolImage) as a data URL, read out of the block's transcript, live or archived. */
   toolImage(blockId: string, tool: string, index: number): Promise<string>;
-  send(effort: string, blockId: string, text: string, binding?: LeadBinding): Promise<void>;
+  send(effort: string, blockId: string, text: string, binding?: LeadBinding | TerminalLead): Promise<void>;
   /**
    * Saves a file attached in the block chat under the effort's state dir (`uploads/<block>/<time>-<name>`) and answers
    * its absolute path. Refuses files over MAX_UPLOAD_BYTES (shared/attachments.ts); never overwrites.
