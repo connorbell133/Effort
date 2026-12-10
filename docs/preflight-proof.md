@@ -1,0 +1,1 @@
+Disposable macOS preflight verification.
