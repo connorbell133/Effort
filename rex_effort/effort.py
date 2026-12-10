@@ -594,7 +594,22 @@ def close_effort(cfg, d, dry=True):
     st = load_state(cfg)
     keep = [b for b in d["blocks"] if b["role"] != "cockpit"]
     out = []
+    warned = set()
+
+    def warn_jj(path, name):
+        top, git_dir = gitinfo.checkout_of(path)
+        if not top or git_dir:
+            return False
+        if top not in warned:
+            out.append(f"Live changes unchecked in jj workspace {name} ({top}).")
+            warned.add(top)
+        return True
+
+    for b in keep:
+        warn_jj(b.get("cwd"), b["name"])
     for sp in {s["dir"]: s for s in st["spawned"].values() if s.get("dir")}.values():
+        if warn_jj(sp["dir"], sp["name"]):
+            continue
         try:
             dirty = rexapi.run("git", "-C", sp["dir"], "status", "--porcelain").splitlines()
         except RuntimeError:  # gone, or not a checkout
@@ -662,7 +677,8 @@ def sweep(cfg, d, dry=True, skip=(), got=None):
         got["retired"].append({"block": b["id"], "name": b["name"]})
     live = [b for b in d["blocks"] if b["id"] not in gone]
     st = load_state(cfg)
-    mains = {gitinfo.repo_of(x)[0] for x in [b["cwd"] for b in d["blocks"]] + [s["dir"] for s in st["spawned"].values()]} - {None}
+    dirs = [b["cwd"] for b in d["blocks"]] + [s["dir"] for s in st["spawned"].values()]
+    mains = {gitinfo.repo_of(x)[0] for x in dirs if not gitinfo.jj_only(x)} - {None}
     # Merged is final, so the Boards' PR cache is safe here: the preview and the run right after it ask GitHub once.
     pc = {"dir": os.path.join(STATE_DIR, ".pr-cache"), "ttl": cfg["pr_poll_seconds"]}
 
@@ -677,7 +693,7 @@ def sweep(cfg, d, dry=True, skip=(), got=None):
         merged = [p for p in gitinfo.prs({repo}, cfg["ticket"], cfg["since_days"], None, set(trees), pc) if p["state"] == "MERGED"] if repo else []
         return main, trees, failed, merged
 
-    for main, trees, failed, merged in rexapi.pmap(scan, sorted(mains)):
+    for main, trees, failed, merged in rexapi.pmap(scan, sorted(main for main in mains if not gitinfo.jj_only(main))):
         if failed:
             out.append(failed)
         by_branch = {}  # a branch reused for several PRs: one line, judged against all of them
@@ -686,6 +702,10 @@ def sweep(cfg, d, dry=True, skip=(), got=None):
         for branch, prs in by_branch.items():
             path, pr = trees.get(branch), max(prs, key=lambda p: p["n"])
             if not path or path == main or path in skip:
+                continue
+            if os.path.isdir(os.path.join(path, ".jj")) or gitinfo.jj_only(path):
+                out.append(f"kept {path}: it belongs to a jj workspace")
+                got["kept"].append({"path": path, "reason": "it belongs to a jj workspace"})
                 continue
             users = [b["name"] for b in live if b["cwd"] and (b["cwd"] + "/").startswith(path + "/")]
             tip = rexapi.run("git", "-C", path, "rev-parse", "HEAD").strip()
@@ -1084,13 +1104,19 @@ def spawn(cfg, conf, p, name=None, dir=None, repo=None, branch=None, base="HEAD"
             raise SystemExit(f"{path} is not a directory")
         sharing = [b["name"] for b in sharers(gitinfo.toplevel(path), bl)]
         if sharing and not p.get("shared"):
-            raise SystemExit(f"{path} is already the checkout of {', '.join(sharing)}. One writer per checkout: use "
-                             f"--repo {path} for a worktree of its own, or --shared if this block only reads or leaves changes uncommitted.")
+            place = "use --dir with another jj workspace" if gitinfo.jj_only(path) else f"use --repo {path} for a worktree of its own"
+            raise SystemExit(f"{path} is already the checkout of {', '.join(sharing)}. One writer per checkout: {place}, "
+                             f"or --shared if this block only reads or leaves changes uncommitted.")
     else:
-        main, _ = gitinfo.repo_of(os.path.realpath(os.path.expanduser(repo)))
+        src = os.path.realpath(os.path.expanduser(repo))
+        if gitinfo.jj_only(src):
+            raise SystemExit("Use --dir for an existing non-colocated jj workspace.")
+        main, _ = gitinfo.repo_of(src)
         if not main:
             raise SystemExit(f"{repo} is not a git checkout")
         path = os.path.join(os.path.expanduser(conf["worktrees"]), f"{os.path.basename(main)}-{slug(name)}")
+        if gitinfo.jj_only(main):
+            main = src  # A colocated secondary has a Git checkout of its own.
         if os.path.exists(path):
             raise SystemExit(f"{path} exists")
         rexapi.run("git", "-C", main, "worktree", "add", "-q", "-b", branch or slug(name), path, base)

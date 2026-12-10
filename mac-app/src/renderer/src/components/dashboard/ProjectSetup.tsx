@@ -11,6 +11,7 @@ import { HarnessIcon } from "../HarnessIcon";
 import { ProfileHarnessEditor } from "../settings/ProfileHarnessEditor";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toastManager } from "../ui/toast";
@@ -294,6 +295,9 @@ export function ProjectSetup({
                 />
               }
             />
+            <SettingsRow title="Recorded Jujutsu changes" description="Allow Changes to read the last recorded @ patch in this project’s local jj workspaces."
+              control={<Switch aria-label="Recorded Jujutsu changes" checked={config.jj_enabled === true}
+                disabled={busy || !api.projectConfigUpdate} onCheckedChange={(enabled) => void save({ jj_enabled: String(enabled) })} />} />
             <SettingsRow title="Project root" description={config.root} />
           </SettingsSection>
           <SettingsSection

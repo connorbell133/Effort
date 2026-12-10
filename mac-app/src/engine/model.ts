@@ -1,5 +1,6 @@
+import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
-import { projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
+import { AmbiguousProject, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -700,9 +701,15 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
 export async function board(cfg: Bag) {
   return home(cfg, await collect(cfg));
 }
-function projectSummary(cfg: Bag, blocks?: Bag[]) {
-  const project = projectIdentity(cfg, blocks);
-  return project ? { projectKey: project.key, projectName: project.name, isProjectLead: cfg.project_lead === project.key } : {};
+function projectSummary(cfg: Bag, blocks: Bag[] | undefined, problems: string[]) {
+  try {
+    const project = projectIdentity(cfg, blocks);
+    return project ? { projectKey: project.key, projectName: project.name, isProjectLead: ownsProjectLead(cfg, project.key) } : {};
+  } catch (e) {
+    if (!(e instanceof AmbiguousProject)) throw e;
+    if (!problems.some(problem => problem.endsWith(e.message))) problems.push(e.message);
+    return {};
+  }
 }
 export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: string[] = []): Bag {
   const st = loadState(cfg),
@@ -714,7 +721,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     session: cfg.session,
     effort: !!cfg._path,
     host: "local",
-    ...projectSummary(cfg, d?.blocks),
+    ...projectSummary(cfg, d?.blocks, problems),
     live,
     problems,
     needs_you: (d?.asks.length ?? 0) + (d?.merge.length ?? 0),

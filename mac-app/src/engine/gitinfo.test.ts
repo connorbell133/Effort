@@ -87,3 +87,34 @@ if (query.includes('query($b:')) {
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("the nearest workspace owns the writer and secondary jj workspaces share a project", async (t) => {
+  const { realpathSync } = await import("node:fs");
+  const { repoOf, branch, worktrees } = await import("./gitinfo.ts");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-jj-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const main = join(root, "main"), second = join(root, "second");
+  for (const path of [".git", "main/.jj/repo", "second/.jj", "second/src", "second/sub/.git"])
+    mkdirSync(join(root, path), { recursive: true });
+  writeFileSync(join(second, ".jj/repo"), "../../main/.jj/repo");
+  assert.deepEqual(checkoutOf(join(second, "src")), [second, null]);
+  assert.deepEqual(repoOf(second), [main, null]);
+  assert.deepEqual(checkoutOf(join(second, "sub")), [join(second, "sub"), join(second, "sub/.git")]);
+  assert.equal(branch(second), "");
+  assert.equal(Object.keys(worktrees(second)).length, 0);
+  const mixed = join(root, "colocated-secondary");
+  mkdirSync(join(mixed, ".jj"), { recursive: true });
+  mkdirSync(join(main, ".jj/repo/store/git/worktrees/secondary"), { recursive: true });
+  writeFileSync(join(mixed, ".git"), "gitdir: ../main/.jj/repo/store/git/worktrees/secondary");
+  writeFileSync(join(main, ".jj/repo/store/git/worktrees/secondary/commondir"), "../..");
+  assert.deepEqual(repoOf(mixed), [main, null]);
+  assert.equal(checkoutOf(mixed)[0], mixed);
+  mkdirSync(join(root, "external/.git/worktrees/secondary"), { recursive: true });
+  writeFileSync(join(root, "external/.git/worktrees/secondary/commondir"), "../..");
+  writeFileSync(join(mixed, ".git"), "gitdir: ../external/.git/worktrees/secondary");
+  writeFileSync(join(mixed, ".jj/repo"), "../../main/.jj/repo");
+  assert.deepEqual(repoOf(mixed), [main, null]);
+  assert.deepEqual(checkoutOf(mixed), [mixed, join(root, "external/.git")]);
+  writeFileSync(join(second, ".jj/repo"), "../../.git");
+  assert.deepEqual(repoOf(second), [second, null]);
+});

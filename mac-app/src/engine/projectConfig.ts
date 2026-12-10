@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   configFiles,
   effortHome,
@@ -13,7 +13,8 @@ import {
   writeJson,
   type Bag,
 } from "./core.ts";
-import { projectOf } from "./project.ts";
+import { topLevel } from "./gitinfo.ts";
+import { projectOf, projectPath } from "./project.ts";
 import type { ProjectConfig } from "../shared/effort.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
@@ -57,19 +58,28 @@ function stored(): Bag[] {
   return records;
 }
 
+export class AmbiguousProject extends Error {}
+
+function jjWorkspace(path: string) {
+  const top = topLevel(path);
+  return top && statSync(join(top, ".jj"), { throwIfNoEntry: false })?.isDirectory() ? top : null;
+}
+
 /** The named config often has no checkout. Read the actual orchestrator cwd, never this process's cwd. */
 export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
   const cache = resolution.getStore();
   const cacheKey = JSON.stringify([cfg.project, cfg.checkout, cfg.orchestrator, cfg.session]);
   if (!blocks && cache?.identities.has(cacheKey)) return cache.identities.get(cacheKey)!;
-  let project = projectOf(cfg, blocks);
+  let sourceBlocks = blocks;
+  let project = projectOf(cfg, sourceBlocks);
   if (!project && !blocks && cfg.orchestrator && cfg.session) {
     try {
       const live = rawBlocks(sessionId(cfg.session), cfg);
-      project = projectOf(cfg, live.map(b => ({
+      sourceBlocks = live.map(b => ({
         ...b,
         role: b.name === cfg.orchestrator ? "orchestrator" : "",
-      })));
+      }));
+      project = projectOf(cfg, sourceBlocks);
     } catch {
       /* Offline legacy efforts have unknown ownership until their session is available. */
     }
@@ -78,17 +88,39 @@ export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
     cache?.identities.set(cacheKey, null);
     return null;
   }
-  const matches = stored().filter(saved => {
-    if (saved.host !== project.host) return false;
-    return saved.key === project.key || saved.folders?.some((folder: Bag) =>
-      projectOf({ project: { host: saved.host, root: folder.path } })?.key === project.key,
-    );
-  });
-  if (matches.length > 1) throw Error("Project folder belongs to multiple projects: " + project.root);
+  const cwd = projectPath(cfg, sourceBlocks);
+  const top = project.host === "local" ? jjWorkspace(cwd) : null;
+  const sharesProject = (path: string) => projectOf({ project: { host: project.host, root: path } })?.key === project.key;
+  let matches = stored().filter(saved => saved.host === project.host && (
+    saved.key === project.key || saved.folders?.some((f: Bag) => sharesProject(f.path)) ||
+    (top && jjWorkspace(saved.root) && sharesProject(saved.root))
+  ));
+  if (matches.length > 1 && top) {
+    // Before jj discovery, each workspace or nested folder could own separate saved settings.
+    for (let path = realpathSync(cwd); ; path = dirname(path)) {
+      const original = matches.filter(saved => saved.root === path || saved.folders?.some((f: Bag) => f.path === path));
+      if (original.length) {
+        matches = original;
+        break;
+      }
+      if (path === top || path === dirname(path)) break;
+    }
+  }
+  if (matches.length > 1) throw new AmbiguousProject("Project folder belongs to multiple projects: " + cwd);
   const saved = matches[0];
   const result = saved ? { key: saved.key, host: saved.host, root: saved.root, name: saved.name } : project;
   cache?.identities.set(cacheKey, result);
   return result;
+}
+
+/** Only the owning local project's explicit preference applies to this block's workspace. */
+export function jjDiffProject(cfg: Bag, blocks: Bag[], cwd: string) {
+  return withProjectResolution(() => {
+    const owner = projectIdentity(cfg, blocks);
+    if (owner?.host !== "local" || projectIdentity({ project: { host: "local", root: cwd } })?.key !== owner.key) return null;
+    const path = pathOf(owner.key);
+    return { projectKey: owner.key, enabled: existsSync(path) && readJson(path).jj_enabled === true };
+  });
 }
 
 function flat(value: Bag, prefix = "", out: Bag = {}): Bag {
@@ -131,6 +163,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   if (Object.keys(saved).length) validate(saved);
   const result: ProjectConfig = {
     ...identity,
+    jj_enabled: saved.jj_enabled === true,
     name: saved.name ?? identity.name,
     folders: saved.folders ?? [{ path: identity.root }],
     burst: {},
@@ -143,8 +176,14 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   if (!members.some(member => member._path === cfg._path)) members.push(cfg);
   const overrides = flat(saved.burst ?? {}, "burst");
   for (const member of members) {
-    const owner = member._path && member._path === cfg._path ? identity : projectIdentity(member);
-    if (owner?.key !== identity.key) continue;
+    if (!member._path || member._path !== cfg._path) {
+      try {
+        if (projectIdentity(member)?.key !== identity.key) continue;
+      } catch (e) {
+        if (e instanceof AmbiguousProject) continue;
+        throw e;
+      }
+    }
     for (const [key, value] of Object.entries(flat(member.burst ?? {}, "burst"))) {
       if (!projectOwnedKey(key)) continue;
       const retired = saved.legacy_resolved?.some((prefix: string) => key === prefix || key.startsWith(prefix + "."));
@@ -172,6 +211,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
 }
 
 function validate(data: Bag) {
+  if (data.jj_enabled !== undefined && typeof data.jj_enabled !== "boolean") throw Error("jj_enabled: expected boolean");
   if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 128) {
     throw Error("name: expected 1-128 characters");
   }
@@ -230,7 +270,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
     delete data.conflicts;
     for (const [key, raw] of Object.entries(changes)) {
-      if (!["name", "folders", "linear_projects"].includes(key) && !projectOwnedKey(key)) {
+      if (!["name", "folders", "linear_projects", "jj_enabled"].includes(key) && !projectOwnedKey(key)) {
         throw Error("unsupported project key: " + key);
       }
       if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
@@ -249,14 +289,9 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     data.burst ??= {};
     validate(data);
     for (const folder of data.folders) {
-      const key = projectOf({ project: { host: data.host, root: folder.path } })?.key;
-      const collision = stored().some(other => {
-        if (other.key === data.key || other.host !== data.host) return false;
-        return other.key === key || other.folders.some((entry: Bag) =>
-          projectOf({ project: { host: data.host, root: entry.path } })?.key === key,
-        );
-      });
-      if (collision) throw Error("Folder already belongs to another project: " + folder.path);
+      const owner = projectIdentity({ project: { host: data.host, root: folder.path } });
+      if (owner && owner.key !== data.key && stored().some(other => other.key === owner.key))
+        throw Error("Folder already belongs to another project: " + folder.path);
     }
     writeJson(path, data);
     invalidateResolution();

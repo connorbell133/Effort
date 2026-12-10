@@ -5,13 +5,14 @@
 // virtualized CodeView, comments, find, whitespace, refresh, the worker pool and lazy file loading.
 import { PatchDiff } from "@pierre/diffs/react";
 import { ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, Columns2Icon, FileMinusIcon, FilePenIcon, FilePlusIcon, FileSymlinkIcon, ListFilterIcon, Rows3Icon, TextWrapIcon } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { BlockDiff, DiffFile } from "../../../../shared/effort";
 import { useTheme } from "~/hooks/useTheme";
 import type { Live } from "~/lib/api";
 import { cn } from "~/lib/utils";
-import { ScrollArea } from "../ui/scroll-area";
+import { Link } from "@tanstack/react-router";
+import { focusedLine, lineAddress, navigatePatch, patchBlur, preparePatch, readingPosition, restorePosition, type LineAddress, type ReadingPosition } from "./patchNavigation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { filterFiles } from "./ChangesSurface.logic";
@@ -47,6 +48,8 @@ const DIFF_SURFACE_CSS = `
   background-color: var(--diffs-bg) !important;
   color: var(--code-foreground) !important;
 }
+[data-line] { scroll-margin-block-start: 34px; }
+[data-line]:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
 [data-diffs-header] {
   position: sticky !important;
   top: 0;
@@ -127,7 +130,7 @@ function FilterInput({ label, value, onChange }: { label: string; value: string;
 }
 
 /** The Changes tab: the block's changed files, each opening its diff in place; expand / collapse all; a file filter. */
-export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
+export function ChangesSurface({ state, onRecordedChange }: { state: Live<BlockDiff>; onRecordedChange: (on: boolean) => void }) {
   const { resolvedTheme } = useTheme();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [split, setSplit] = useState(false);
@@ -139,10 +142,23 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
     localStorage.setItem(FILTER_KEY, JSON.stringify(next));
   };
   const diff = state.value;
+  const recorded = diff?.source === "jj";
+  const view = useRef<HTMLDivElement>(null);
+  const lineByFile = useRef(new Map<string, LineAddress>());
+  const rememberLine = (path: string, row?: HTMLElement) => {
+    if (!row) return;
+    lineByFile.current.set(path, lineAddress(row, lineByFile.current.get(path)));
+    row.closest("[data-code]")?.querySelector<HTMLElement>('[data-line][tabindex="0"]')?.setAttribute("tabindex", "-1");
+    row.tabIndex = 0;
+  };
+  const position = useRef<ReadingPosition | null>(null);
+  useLayoutEffect(() => {
+    if (view.current && position.current) restorePosition(view.current, position.current);
+  }, [diff]);
   const all = diff?.files;
   const files = useMemo(() => filterFiles(all ?? [], filter.include, filter.exclude), [all, filter.include, filter.exclude]);
   if (!diff) return <Centered>{state.error ? `Could not read the changes: ${state.error}` : "Reading changes…"}</Centered>;
-  if (!diff.source) return <Centered>{diff.note ?? "Nothing to show."}</Centered>;
+  if (!diff.source && !diff.jj) return <Centered>{diff.note ?? "Nothing to show."}</Centered>;
   const added = files.reduce((n, f) => n + f.additions, 0);
   const removed = files.reduce((n, f) => n + f.deletions, 0);
   const filtered = files.length !== diff.files.length;
@@ -158,19 +174,26 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
   const filterLabel = filterShown ? "Hide the file filter" : "Filter files";
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-changes-list>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">
-          {diff.source === "pr" ? (
-            <a href={diff.base!} target="_blank" rel="noreferrer" className="hover:text-foreground">
-              PR #{diff.base!.split("/").pop()}
-            </a>
-          ) : (
-            <span className="font-mono" title={`${diff.branch ?? "HEAD"}${diff.base ? ` vs ${diff.base}` : ""}`}>
-              {diff.branch ?? "HEAD"}
-              {diff.base ? ` vs ${diff.base}` : ""}
-            </span>
-          )}
-        </span>
+      <div className="flex min-h-8 flex-wrap items-center gap-x-2 border-b border-border/60 px-3 py-1 text-2xs text-muted-foreground">
+        {diff.source === "pr" ? <a href={diff.base!} target="_blank" rel="noreferrer">PR #{diff.base!.split("/").pop()}</a> :
+          <>
+            {diff.jj?.enabled && diff.jj.colocated ? (
+              <ToggleGroup aria-label="Comparison source" variant="segmented" value={[recorded ? "recorded" : "live"]}
+                onValueChange={(v) => v[0] && onRecordedChange(v[0] === "recorded")}>
+                <Toggle value="live">Live files</Toggle><Toggle value="recorded">Recorded @</Toggle>
+              </ToggleGroup>
+            ) : diff.jj?.enabled && !recorded ? (
+              <button className="underline" onClick={() => onRecordedChange(true)}>Read recorded @</button>
+            ) : <strong>{diff.source === "checkout" ? "Live files" : recorded ? "Recorded @" : "Jujutsu workspace"}</strong>}
+            {diff.source === "jj" && <span>@ against its parents</span>}
+            {diff.source === "checkout" && <span className="min-w-0 break-all">
+              {diff.branch && <span className="font-mono">{diff.branch} · </span>}
+              {diff.comparison ? `Against ${diff.comparison}` : diff.base ? `Against merge-base with ${diff.base}` : ""}
+            </span>}
+            {diff.jj && !diff.jj.enabled && <Link className="underline" to="/projects/$projectKey" params={{ projectKey: diff.jj.projectKey }}>Jujutsu setup</Link>}
+          </>}
+      </div>
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 text-xs text-muted-foreground">
         <span className="shrink-0 tabular-nums" data-changes-count>
           {filtered ? `${files.length} of ${diff.files.length}` : diff.files.length} {diff.files.length === 1 ? "file" : "files"}
         </span>
@@ -216,16 +239,16 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
           <FilterInput label="Files to exclude" value={filter.exclude} onChange={(exclude) => setFilter({ ...filter, exclude })} />
         </div>
       ) : null}
-      {diff.note ? <Note>{diff.note}</Note> : null}
+      {diff.source && diff.note && (diff.source !== "jj" || diff.files.length > 0) ? <Note>{diff.note}</Note> : null}
       {files.length === 0 ? (
-        <Centered>{diff.files.length ? "No file matches the filter." : "No changes."}</Centered>
+        <Centered>{diff.files.length ? "No file matches the filter." : !diff.source || diff.source === "jj" ? diff.note : "No changes."}</Centered>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto pb-4 [--code-background:var(--background)]">
+        <div ref={view} onScroll={(e) => { position.current = readingPosition(e.currentTarget); }} className="min-h-0 flex-1 overflow-auto pb-4 [--code-background:var(--background)]">
           {files.map((f) => {
             const slash = f.path.lastIndexOf("/");
             const isOpen = open.has(f.path);
             return (
-              <section key={f.path} className="border-b border-border/50">
+              <section key={f.path} data-patch-path={f.path} className="border-b border-border/50">
                 <button
                   type="button"
                   aria-expanded={isOpen}
@@ -242,7 +265,10 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
                   {f.binary ? <span className="shrink-0 text-2xs text-muted-foreground">binary</span> : <DiffStatLabel additions={f.additions} deletions={f.deletions} className="shrink-0 text-xs" />}
                 </button>
                 {isOpen ? (
-                  <div data-changes-file={f.path}>
+                  <div data-changes-file={f.path} onKeyDown={(e) => rememberLine(f.path, navigatePatch(e))}
+                    onBlur={patchBlur}
+                    onClick={(e) => rememberLine(f.path, focusedLine(e.nativeEvent.composedPath()))}
+                    onFocus={(e) => rememberLine(f.path, focusedLine(e.nativeEvent.composedPath()))} title="Tab enters each diff column. Arrow keys move by line. Page Up and Page Down move by hunk.">
                     {f.truncated && f.patch ? <Note>This file is too large to show in full. Counts include all changes.</Note> : null}
                     {f.patch ? (
                       <PatchDiff
@@ -252,7 +278,13 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
                         options={{
                           diffStyle: split ? "split" : "unified",
                           overflow: wrap ? "wrap" : "scroll",
-                          lineDiffType: "none",
+                          lineDiffType: "word",
+                          diffIndicators: "classic",
+                          onPostRender: (host, _instance, phase) => {
+                            if (phase === "unmount") return;
+                            preparePatch(host, lineByFile.current.get(f.path));
+                            if (view.current && position.current) restorePosition(view.current, position.current, host);
+                          },
                           disableFileHeader: true, // the row above names the file
                           theme: { light: "pierre-light", dark: "pierre-dark" },
                           themeType: resolvedTheme,

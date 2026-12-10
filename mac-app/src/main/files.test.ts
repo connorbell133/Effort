@@ -58,6 +58,21 @@ test("roots: the block's cwd, the effort's state dir, the prompts; never home or
   assert.equal(checkEffort("Mac-app"), "Mac-app");
 });
 
+test("jj preview roots stop inside an enclosing repository and refuse metadata aliases", async () => {
+  const { home, repo, state } = await world();
+  const jj = join(repo, "workspace"), cwd = join(jj, "src");
+  await mkdir(join(jj, ".jj"), { recursive: true });
+  await mkdir(cwd);
+  await writeFile(join(jj, ".jj/repo"), "private");
+  await symlink(join(jj, ".jj/repo"), join(jj, "alias"));
+  const roots = await fileRoots("Mac-app", cwd, home, state);
+  assert.ok(roots.includes(jj));
+  assert.ok(!roots.includes(repo));
+  for (const name of ["../alias", "../.jj/repo"])
+    await assert.rejects(resolveAllowed(name, cwd, roots), /refused/);
+  await assert.rejects(resolveAllowed("../../README.md", cwd, roots), /outside/);
+});
+
 test("file links use the same relocated prompts directory as the CLI", async () => {
   const { home, repo, state } = await world();
   const config = join(home, "isolated-config");

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { checkoutOf } from "../engine/gitinfo.ts";
 import { promisify } from "node:util";
 import type { BlockDiff, DiffFile } from "../shared/effort";
 
@@ -20,7 +21,8 @@ export function parsePatch(text: string): DiffFile[] {
   return text
     .split(/^(?=diff --git )/m)
     .filter((c) => c.startsWith("diff --git "))
-    .map(fileOf);
+    .map(fileOf)
+    .filter((f) => ![f.path, f.old_path].some((p) => p?.toLowerCase().split("/").includes(".jj")));
 }
 
 function fileOf(chunk: string): DiffFile {
@@ -97,9 +99,38 @@ export const nothing = (note: string): BlockDiff => ({ source: null, base: null,
 /**
  * What the checkout at `cwd` changed: its branch against the merge-base with the default branch's remote, plus
  * uncommitted and untracked files. Read-only: no command here writes, and GIT_OPTIONAL_LOCKS=0 keeps `git diff` from
- * refreshing the index under the agent working there. null when `cwd` is not a git checkout (or is gone).
+ * refreshing the index under the agent working there. An explicit recorded read in an enabled jj workspace compares @ with its parents.
  */
-export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
+export async function checkoutDiff(cwd: string, recorded = false,
+  project?: () => { projectKey: string; enabled: boolean } | null): Promise<BlockDiff | null> {
+  const [workspace, gitDir] = checkoutOf(cwd);
+  if (!workspace) return null;
+  const hasJj = !gitDir || (await stat(join(workspace, ".jj")).catch(() => null))?.isDirectory();
+  const owner = hasJj ? project?.() : null;
+  const jj = owner ? { ...owner, colocated: !!gitDir } : undefined;
+  if (!gitDir && !(jj?.enabled && recorded)) {
+    return { ...nothing(!jj ? "No owning local project for this workspace." : jj.enabled
+      ? "Select Recorded @ to read this workspace’s last snapshot." : "Enable Jujutsu in Project setup to read the recorded change."), jj };
+  }
+  if (jj?.enabled && recorded) {
+    const result: BlockDiff = { jj, source: "jj", branch: null, base: null, files: [], note: null };
+    try {
+      // Explicit operation selection prevents jj from reconciling concurrent operation heads on a read.
+      const { stdout } = await run("jj", ["--at-op=@", "--ignore-working-copy", "--no-pager", "--color=never", "diff", "--git", "-r", "@"], {
+        cwd: workspace, timeout: 5000, maxBuffer: 32 << 20,
+      });
+      const { files, note } = capFiles(parsePatch(stdout));
+      result.files = files;
+      result.note = [files.length ? "" : "No changes in the last jj snapshot.", "Edits appear after jj snapshots them.", note].filter(Boolean).join(" ");
+    } catch (error: any) {
+      result.note = error.code === "ENOENT" ? "Install jj to read the last recorded change."
+        : error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "The recorded jj change is too large to show."
+        : error.killed ? "Reading the recorded jj change timed out."
+        : /resolved to more than one operation/i.test(error.stderr ?? "") ? "This repository has multiple operation heads. The recorded jj change is ambiguous."
+        : "Could not read the recorded jj change. " + String(error.stderr || error.message).trim().slice(0, 300);
+    }
+    return result;
+  }
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
   const git = async (args: string[], dir = cwd, ok: number[] = [0]) => {
     try {
@@ -110,9 +141,9 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
     }
   };
   const root = (await git(["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
-  if (!root) return null;
+  if (root !== workspace) return null;
   const at = (args: string[], ok?: number[]) => git(args, root, ok);
-  const branch = (await at(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim() || null;
+  const branch = (await at(["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim() || null;
   const remotes = (await at(["remote"])).split("\n").filter(Boolean);
   const remote = remotes.includes("origin") ? "origin" : remotes[0];
   let base: string | null = null;
@@ -122,15 +153,19 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
       if (!base && (await at(["rev-parse", "--verify", "-q", `refs/remotes/${remote}/${b}`]).then(() => true, () => false))) base = `${remote}/${b}`;
   }
   const from = base ? (await at(["merge-base", base, "HEAD"]).catch(() => "")).trim() : "";
+  const head = !!from || await at(["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
+  const target = from || (head ? "HEAD" : (await at(["hash-object", "-t", "tree", "/dev/null"])).trim());
+  const comparison = from ? `merge-base with ${base}` : head ? "HEAD" : "empty tree";
   const opts = ["--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
+  const paths = ["--", ".", ":(exclude,icase,glob)**/.jj", ":(exclude,icase,glob)**/.jj/**"];
   let tracked: string;
   try {
-    tracked = await at(["diff", ...opts, from || "HEAD", "--"]);
+    tracked = await at(["diff", ...opts, target, ...paths]);
   } catch (e: any) {
-    if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { ...nothing("The diff is too large to show."), source: "checkout", base, branch };
-    tracked = ""; // no commit yet: untracked files only
+    if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { ...nothing("The diff is too large to show."), source: "checkout", jj, comparison, base: from ? base : null, branch };
+    throw e;
   }
-  const untracked = (await at(["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
+  const untracked = (await at(["ls-files", "--others", "--exclude-standard", "-z", ...paths])).split("\0").filter(Boolean);
   const extra: DiffFile[] = [];
   for (const path of untracked.slice(0, MAX_UNTRACKED)) {
     const size = await stat(join(root, path)).then((s) => (s.isFile() ? s.size : -1), () => -1);
@@ -143,9 +178,9 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
   }
   const { files, note } = capFiles([...parsePatch(tracked), ...extra]);
   const notes = [
-    from ? "" : base ? `no common ancestor with ${base}: uncommitted changes only.` : "no remote: uncommitted changes only.",
+    from ? "" : base ? `no common ancestor with ${base}: uncommitted changes only.` : "",
     untracked.length > MAX_UNTRACKED ? `${untracked.length - MAX_UNTRACKED} more untracked files not read.` : "",
     note ?? "",
   ].filter(Boolean);
-  return { source: "checkout", base: from ? base : null, branch, files, note: notes.length ? notes.join(" ") : null };
+  return { source: "checkout", jj, comparison, base: from ? base : null, branch, files, note: notes.length ? notes.join(" ") : null };
 }

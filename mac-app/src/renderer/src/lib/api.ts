@@ -160,11 +160,21 @@ export const useScreenState = (blockId: string | null, paused = false) =>
  * What a block changed, for the Changes tab: on its own change events (a transcript append is one) and on window focus.
  * null blockId, or a bridge without diff: nothing to load.
  */
-export const useDiffState = (effort: string, blockId: string | null) =>
-  useLiveState<BlockDiff>(api.diff && blockId ? `${effort}\n${blockId}` : null, () => api.diff!(effort, blockId!), {
+export const useDiffState = (effort: string, blockId: string | null, recorded = false) => {
+  const last = useRef<{ effort: string; blockId: string | null; value: BlockDiff } | null>(null);
+  const state = useLiveState<BlockDiff>(api.diff && blockId ? `${effort}\n${blockId}\n${recorded}` : null, () => api.diff!(effort, blockId!, recorded), {
     onChange: (c) => c.block === blockId || (!c.block && (!c.effort || c.effort === effort)),
     onFocus: true,
   });
+
+  // Keep the current file, keyboard focus and scroll container mounted while switching comparisons.
+  useEffect(() => {
+    if (state.value) last.current = { effort, blockId, value: state.value };
+  }, [effort, blockId, state.value]);
+  if (!state.value && !state.error && last.current?.effort === effort && last.current.blockId === blockId)
+    return { ...state, value: last.current.value };
+  return state;
+};
 
 export const useSettingRows = (effort: string | null) =>
   useLive<SettingRow[]>(effort, () => (api.settings ? api.settings(effort!) : Promise.resolve(fixtures.settings)), {

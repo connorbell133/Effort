@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,14 +25,17 @@ test("project settings share legacy profiles across efforts, preserve data and r
     const burst = new URL("./burst.ts", import.meta.url).href;
     const core = new URL("./core.ts", import.meta.url).href;
     const program = `import assert from 'node:assert/strict';
-      import {projectConfig,projectConfigUpdate,withProjectResolution} from ${JSON.stringify(module)};
+      import {projectConfig,projectConfigUpdate,jjDiffProject,withProjectResolution} from ${JSON.stringify(module)};
       import {loadBurst,profiles,settings} from ${JSON.stringify(burst)};
       import {loadConfig} from ${JSON.stringify(core)};
       const a = loadConfig("one"), b = loadConfig("two");
       assert.deepEqual(projectConfig(a).conflicts,[{key:'burst.profiles.backend.model',efforts:['one','two']}]);
       assert.throws(()=>loadBurst(a),/conflict/i);
       const before=projectConfig(a);
+      assert.equal(jjDiffProject(a,[],a.project.root).enabled,false);
+      assert.throws(()=>projectConfigUpdate(a,{jj_enabled:'"yes"'}),/expected boolean/);
       const after = projectConfigUpdate(a, {
+        jj_enabled: "true",
         name: "Shared",
         "burst.profiles.backend.model": "shared",
         folders: JSON.stringify([
@@ -41,6 +44,11 @@ test("project settings share legacy profiles across efforts, preserve data and r
         ]),
         linear_projects: '[{"id":"linear-id","name":"Work"}]',
       });
+      assert.equal(jjDiffProject(b,[],b.project.root).enabled,true);
+      assert.equal(jjDiffProject(a,[],${JSON.stringify(join(home,"unrelated"))}),null);
+      assert.equal(jjDiffProject({project:{...a.project,host:"remote"}},[],a.project.root),null);
+      projectConfigUpdate(a,{jj_enabled:null});
+      assert.equal(jjDiffProject(b,[],b.project.root).enabled,false);
       assert.equal(after.key,before.key);
       assert.deepEqual(after.conflicts,[]);
       for (const cfg of [a, b]) {
@@ -167,3 +175,80 @@ test("normal CLI resolves legacy live cwd/worktrees and shares edits and resets 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("saved jj workspace owners survive canonical grouping and ambiguous efforts keep a portfolio row", (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "effort-jj-upgrade-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const names = ["primary", "secondary", "ambiguous", "unrelated"];
+  mkdirSync(join(home, "efforts"));
+  for (const name of names) {
+    const path = join(home, name);
+    mkdirSync(path);
+    writeFileSync(join(home, "efforts", name + ".json"), JSON.stringify({ session: name, checkout: path }));
+  }
+  writeFileSync(join(home, "rex"), '#!/bin/sh\necho \'{"sessions":[]}\'\n', { mode: 0o755 });
+  const env = { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state"), PATH: home + ":" + process.env.PATH };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { env, encoding: "utf8" }));
+  const settings = (name: string, ...args: string[]) => run("-e", name, "project-config", "--json", ...args);
+  // Save the same per-directory records produced before jj discovery.
+  for (const name of names.slice(0, 2)) settings(name, "--update", JSON.stringify({ name: name + " settings" }));
+  const context = join(home, "secondary-context");
+  mkdirSync(context);
+  settings("secondary", "--update", JSON.stringify({ folders: JSON.stringify([{ path: context }]) }));
+  mkdirSync(join(home, "primary/.jj/repo"), { recursive: true });
+  for (const name of ["secondary", "ambiguous"]) {
+    mkdirSync(join(home, name, ".jj"));
+    writeFileSync(join(home, name, ".jj/repo"), "../../primary/.jj/repo");
+  }
+  for (const name of names.slice(0, 2)) {
+    assert.equal(settings(name).name, name + " settings");
+    assert.equal(settings(name, "--update", JSON.stringify({ name })).root, join(home, name));
+  }
+  assert.equal(settings("unrelated").root, join(home, "unrelated"));
+  const rows = run("portfolio", "--json");
+  assert.equal(rows.length, 4);
+  for (const name of names) {
+    const row = rows.find((r: { name: string }) => r.name === name);
+    if (name === "ambiguous") {
+      assert.equal(row.projectKey, undefined);
+      assert.ok(row.problems.some((p: string) => p.includes("belongs to multiple projects")));
+    } else {
+      assert.equal(row.projectKey, JSON.stringify(["local", join(home, name)]));
+      assert.ok(!row.problems.some((p: string) => p.includes("multiple projects")));
+    }
+  }
+});
+
+for (const hasProductRecord of [false, true]) {
+  test(hasProductRecord ? "ordinary Git selects its exact saved project after git init"
+    : "ordinary Git writes its own settings after git init and preserves the nested record", (t) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "effort-git-settings-")));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const product = join(home, "product"), module = join(product, "module"), context = join(home, "module-context");
+    mkdirSync(module, { recursive: true });
+    mkdirSync(context);
+    mkdirSync(join(home, "efforts"));
+    for (const [session, root] of [["product", product], ["module", module]] as const)
+      writeFileSync(join(home, "efforts", session + ".json"), JSON.stringify({ session, project: { host: "local", root } }));
+    const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+    const settings = (effort: string, update?: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [
+      cli, "-e", effort, "project-config", "--json", ...(update ? ["--update", JSON.stringify(update)] : []),
+    ], { env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") }, encoding: "utf8" }));
+    settings("module", { name: "Module settings", folders: JSON.stringify([{ path: context }]), "burst.default": "module-profile" });
+    const projects = join(home, "projects"), nestedFile = join(projects, readdirSync(projects)[0]!);
+    const original = readFileSync(nestedFile);
+    if (hasProductRecord) settings("product", { name: "Product settings", "burst.default": "product-profile" });
+    execFileSync("git", ["init", "-q", product]);
+    if (hasProductRecord) {
+      const owner = settings("product");
+      assert.deepEqual([owner.root, owner.name, owner.burst.default], [product, "Product settings", "product-profile"]);
+    } else {
+      const updated = settings("product", { name: "Edited from Product" });
+      assert.equal(updated.root, product);
+      assert.deepEqual(updated.burst, {});
+      assert.equal(readdirSync(projects).length, 2);
+    }
+    assert.deepEqual(readFileSync(nestedFile), original);
+  });
+}
