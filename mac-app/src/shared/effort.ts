@@ -30,7 +30,12 @@ export interface EffortSummary {
    * failed, or the portfolio is the one saved before this run); absent from an older CLI.
    */
   inbox?: InboxItem[] | null;
+  /** Working or completed orchestrators and bursts from the same collection as inbox.
+   * The renderer applies this device's read state. Null or absent means activity is unknown. */
+  activity?: ActivityBlock[] | null;
 }
+
+export type ActivityBlock = Pick<Block, "id" | "name" | "role" | "profile" | "state" | "since">;
 
 export type Role = "orchestrator" | "agent" | "service" | "shell" | "recorder" | "cockpit";
 

@@ -11,6 +11,8 @@ import {
   BrushCleaningIcon,
   CheckCheckIcon,
   CopyIcon,
+  EyeIcon,
+  EyeOffIcon,
   ListChecksIcon,
   LayoutDashboardIcon,
   MailIcon,
@@ -36,6 +38,7 @@ import {
   burstRestFoldKey,
   closeVerb,
   finishedAgents,
+  projectActivity,
   projectGroups,
   projectLocation,
   projectLeadTree,
@@ -64,6 +67,7 @@ import { Skeleton } from "./ui/skeleton";
 import { Select, SelectItem, SelectPopup, SelectSeparator, SelectTrigger, SelectValue } from "./ui/select";
 
 const FOLDERS_EXPANDED_KEY = "rex-effort:sidebar:folders-expanded";
+const PROJECT_ACTIVITY_KEY = "rex-effort:sidebar:project-activity";
 const PROJECT_GROUPS_COLLAPSED_KEY = "rex-effort:sidebar:projects-collapsed";
 const HOSTS_COLLAPSED_KEY = "rex-effort:sidebar:hosts-collapsed";
 /** The Archived efforts shelf's key in HOSTS_COLLAPSED_KEY (a host is never named so). */
@@ -274,7 +278,7 @@ function EffortFolderRows({
       isActive={block.id === activeBlockId}
       selected={mine && selection.ids.has(block.id)}
       navigationParent={parent}
-      onActivate={onActivate}
+      onActivate={(event) => onActivate(block, event)}
       actions={actionsOf(block)}
     />
   );
@@ -409,6 +413,7 @@ export default function Sidebar() {
   const params = useParams({ strict: false }) as { host?: string; effort?: string; block?: string; projectKey?: string };
   const routeEffortKey = params.host && params.effort ? `${params.host}:${params.effort}` : null;
   const [expanded, setExpanded] = usePersistedRecord(FOLDERS_EXPANDED_KEY);
+  const [activityByProject, setActivity] = usePersistedRecord(PROJECT_ACTIVITY_KEY);
   const [projectsCollapsed, setProjectCollapsed] = usePersistedRecord(PROJECT_GROUPS_COLLAPSED_KEY);
   const [selectedScope, setSelectedScope] = useState<string | null>(null);
   const [hostsCollapsed, setHostCollapsed] = usePersistedRecord(HOSTS_COLLAPSED_KEY);
@@ -476,7 +481,7 @@ export default function Sidebar() {
   const query = searchQuery.trim().toLowerCase();
 
   // The open effort's folder starts open; every other folder opens on a click, since its board is a CLI run.
-  const isOpen = (e: EffortSummary) => expanded[effortKey(e)] ?? effortKey(e) === routeEffortKey;
+  const isOpen = (e: EffortSummary) => expanded[effortKey(e)] ?? false;
   // The route's block; null on an effort's dashboard, where the folder itself is the current row (as it is on the
   // orchestrator's page, whose block is no row).
   const activeBlockId = params.block ?? null;
@@ -498,16 +503,17 @@ export default function Sidebar() {
   const { open: openProject, opening: openingLead } = useLeadRecovery();
   // A route change reveals its own ancestry; a chevron can still fold it manually afterwards.
   useEffect(() => {
-    if (!routeEffortKey) return;
+    // Wait for the portfolio to identify the owner before changing its saved hierarchy on a deep link.
+    if (!routeEffortKey || !routeScope || activityByProject[routeScope]) return;
+    const project = projects.find((p) => p.key === routeScope);
     setExpanded(routeEffortKey, true);
-    const project = projects.find((p) => [p.lead, ...p.efforts].some((e) => e && effortKey(e) === routeEffortKey));
     if (project) {
       if (project.lead && effortKey(project.lead) === routeEffortKey) {
         if (params.block && params.block !== project.lead.orchestrator) setGroupCollapsed(`${project.key}:bursts`, false);
       } else setProjectCollapsed(`${project.key}:efforts`, false);
       setHostCollapsed(project.host, false);
     }
-  }, [routeEffortKey, params.block, projects.map((p) => p.key).join("\n")]);
+  }, [routeEffortKey, params.block, routeScope]);
 
   const openEffort = (e: Pick<EffortSummary, "name" | "host" | "orchestrator">) => {
     const previous = current.find((p) => effortKey(p) === routeEffortKey);
@@ -560,7 +566,10 @@ export default function Sidebar() {
     const lead = project.lead;
     const leadSummary = lead ? effortAttentionSummary(lead, visitedAt) : undefined;
     const effortsKey = `${project.key}:efforts`;
-    const effortsOpen = !!query || !(projectsCollapsed[effortsKey] ?? false);
+    const active = activityByProject[project.key] ?? false;
+    const activity = active ? projectActivity(project, visitedAt, query) : null;
+    const foldKey = active ? `${project.key}:activity` : effortsKey;
+    const effortsOpen = !!query || !(projectsCollapsed[foldKey] ?? false);
     const burstsKey = `${project.key}:bursts`;
     const burstsOpen = !!query || !(groupsCollapsed[burstsKey] ?? false);
     return [
@@ -580,13 +589,40 @@ export default function Sidebar() {
             rowId={`${rowId}:dashboard`} parentRowId={rowId} collapsed={false} hiddenCount={0}
             active={params.projectKey === (lead ?? project.efforts[0])?.projectKey}
             onOpen={() => { const projectKey = (lead ?? project.efforts[0])?.projectKey; if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey } }); } }} />
-          <SidebarSectionHeader label="Efforts" count={project.efforts.length} projectLevel
-            expanded={effortsOpen} onToggle={() => setProjectCollapsed(effortsKey, effortsOpen)}
+          <SidebarSectionHeader label="Efforts" count={activity ? (activity.unavailable.length ? null : activity.rows.length) : project.efforts.length} projectLevel
+            expanded={effortsOpen} onToggle={() => setProjectCollapsed(foldKey, effortsOpen)}
+            quickAction={{
+              label: "Show active only", pressed: active,
+              title: "Show working blocks and unread completions",
+              icon: active ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />,
+              onClick: () => setActivity(project.key, !active),
+            }}
             rowId={`group:${effortsKey}`} parentRowId={rowId} />
-          {effortsOpen ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
+          {effortsOpen && activity ? <li className="list-none"><ul aria-label={`${project.name} activity`} className="flex flex-col gap-px">
+            {activity.rows.map(({ effort, block, report }) => (
+              <SidebarThreadRow key={block.id} block={block} depth={0} ownerLabel={effort.session}
+                report={report} needsYou={needsYou(block, effort.inbox ?? [])}
+                isActive={routeEffortKey === effortKey(effort) && activeBlockId === block.id}
+                navigationParent={`group:${effortsKey}`}
+                actions={unreadCompletion(block, report, visitedAt(block.id, report)) ? [{
+                  label: "Mark read", icon: <CheckCheckIcon />, onClick: () => markVisited({ id: block.id, generation: report?.generation }),
+                }] : undefined}
+                onActivate={() => {
+                  clearSelection();
+                  setOpenMobile(false);
+                  void navigate({ to: "/$host/$effort/$block", params: { host: effort.host, effort: effort.name, block: block.id } });
+                }} />
+            ))}
+            {activity.unavailable.length || !activity.rows.length ? (
+              <li className="px-2.5 ps-9 py-2 text-xs text-sidebar-muted-foreground">
+                {activity.unavailable.length ? `Activity unavailable for ${activity.unavailable.join(", ")}`
+                  : query ? "No matching activity" : "No working blocks or unread completions"}
+              </li>
+            ) : null}
+          </ul></li> : effortsOpen ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
             {project.efforts.flatMap((e) => effortRows(e, `group:${effortsKey}`, projectMatches ? "" : query))}
           </ul></li> : null}
-          {lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
+          {active ? null : lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
             query={projectMatches ? "" : query} activeBlockId={effortKey(lead) === routeEffortKey ? activeBlockId : null}
             agentsView={agentsView} agentsMenu={agentsMenu} /> : <SidebarSectionHeader label="Bursts" count={0}
             projectLevel
