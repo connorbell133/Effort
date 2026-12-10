@@ -68,7 +68,7 @@ function Opening({ selection }: { selection: Selection }) {
     const attempt = ++active.current;
     const href = router.history.location.href;
     let mounted = true;
-    const current = () => controls.canFinish() && mounted && attempt === active.current && router.history.location.href === href;
+    const current = () => controls.canFinish(selection) && mounted && attempt === active.current && router.history.location.href === href;
     setPhase("provider");
     setSlow(false);
     setRoute(null);
@@ -98,14 +98,14 @@ function Opening({ selection }: { selection: Selection }) {
   }, [cycle, selection, agent, router, controls.choosing]);
 
   useEffect(() => {
-    if (phase === "failed" || phase === "paused" || channel.writable) return;
+    if (phase === "failed" || phase === "paused" || selection.terminalOnly || channel.writable) return;
     const delayed = setTimeout(() => setSlow(true), 4000);
     const deadline = setTimeout(() => { active.current++; setPhase("paused"); }, 20_000);
     return () => { clearTimeout(delayed); clearTimeout(deadline); };
-  }, [cycle, phase, !!channel.writable]);
+  }, [cycle, phase, selection.terminalOnly, !!channel.writable]);
 
   useEffect(() => {
-    if (!controls.canFinish() || !route || !channel.writable) return;
+    if (!controls.canFinish(selection) || !route || !channel.writable) return;
     if (!router.matchRoute({ to: "/projects/$projectKey", params: { projectKey: selection.key }, search: { lead: true } })) return;
     bindDraft(selection.key, route.block, channel.writable.session);
     void navigate({ to: "/$host/$effort/$block", params: route, replace: true });
@@ -125,7 +125,7 @@ function Opening({ selection }: { selection: Selection }) {
         {slow && phase !== "paused" && phase !== "failed" && <Button size="sm" variant="outline"
           onClick={() => { active.current++; setPhase("paused"); }}>Stop waiting</Button>}
         {route && phase !== "failed" && <Button size="sm" variant="outline" onClick={() => {
-          if (!controls.canFinish()) return;
+          if (!controls.canFinish(selection)) return;
           openConversationTerminal(route.block);
           void navigate({ to: "/$host/$effort/$block", params: route, replace: true });
         }}>Open Team Lead terminal</Button>}

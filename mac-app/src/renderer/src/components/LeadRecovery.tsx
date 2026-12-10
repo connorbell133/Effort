@@ -15,7 +15,7 @@ type Pending = { scope?: string; request: Request; failure: LeadFailure };
 export type Selection = ProjectSelection & { terminalOnly?: boolean; previous?: LeadRoute; member?: string; trace: OpenTrace; agent?: RecoveryAgent };
 type Controls = { open(request: Request, retry?: boolean): Promise<boolean>; opening: string | null;
   pending: Pending | null; dismiss(): void; selections: Map<string, Selection>;
-  choosing: boolean; canFinish(): boolean;
+  choosing: boolean; canFinish(selection: Selection): boolean;
   resume(selection: Selection): void;
   connect(selection: Selection, agent?: RecoveryAgent): Promise<LeadRoute>;
   fail(selection: Selection, failure: LeadFailure): void };
@@ -27,6 +27,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const inSettings = useLocation({ select: loc => loc.pathname.startsWith("/settings") });
   const choosing = useRef(false);
+  const entering = useRef<Selection | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [confirm, setConfirm] = useState<Selection | null>(null);
@@ -41,10 +42,14 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   }), [router, intents]);
 
   function enter(selection: Selection, replace = false) {
+    entering.current = selection;
+    choosing.current = false;
     selections.set(selection.key, selection);
     setConfirm(null);
     setPending(null);
-    return navigate({ to: "/projects/$projectKey", params: { projectKey: selection.key }, search: { lead: true }, replace });
+    return navigate({ to: "/projects/$projectKey", params: { projectKey: selection.key }, search: { lead: true }, replace }).finally(() => {
+      if (entering.current === selection) entering.current = null;
+    });
   }
   async function open(request: Request, retry = false) {
     const intent = intents.begin();
@@ -140,7 +145,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   }
 
   const dismiss = () => setPending(null);
-  return <Context.Provider value={{ open, opening, choosing: !!opening || !!confirm, canFinish: () => !choosing.current, pending, dismiss, selections, resume, connect, fail }}>
+  return <Context.Provider value={{ open, opening, choosing: !!opening || !!confirm, canFinish: selection => !choosing.current && (!entering.current || entering.current === selection), pending, dismiss, selections, resume, connect, fail }}>
     {children}
     <Dialog open={!!confirm} onOpenChange={shown => { if (!shown) { choosing.current = false; setConfirm(null); } }}>
       <DialogPopup>

@@ -18,17 +18,19 @@ try {
   const [base] = await fixtureBridge.portfolio();
   const inventory = Promise.withResolvers();
   const panels = Promise.withResolvers();
-  const openingA = Promise.withResolvers();
+  let openingA = Promise.withResolvers();
+  let recordTyped;
+  let nextInspection, inspectionStarted, lateRoot = false, terminalOnly = false;
   const registered = new Set(), calls = [];
   const roots = { A: "/first/Notes", B: "/second/Notes" };
   const key = name => JSON.stringify(["local", roots[name]]);
   const block = name => "block:" + name;
   const target = name => ({ host: "local", effort: name, block: block(name) });
-  const binding = name => ({ project: key(name), effort: name, block: block(name), kind: "codex", session: "thread-" + name });
+  const binding = name => ({ project: key(name), effort: name, block: block(name), kind: name === "A" ? "claude" : "codex", session: "thread-" + name });
   const rows = { A: [], B: [] };
   let loseAcknowledgement = false, holdPanels = false, nextFolder = "A", repair = false, allowBinding = true;
   const selections = name => ({ key: key(name), root: roots[name], host: "local", name: "Notes",
-    selected: roots[name] + (name === "A" ? "/child" : ""), known: registered.has(name) ? target(name) : null });
+    selected: roots[name] + (name === "A" || lateRoot ? "/child" : ""), known: registered.has(name) ? target(name) : null });
   const emit = event => page.evaluate(e => window.fixtureNotify(e), event);
   await page.route("**/*", route => {
     const url = new URL(route.request().url()), path = resolve(out, "." + url.pathname);
@@ -40,8 +42,12 @@ try {
     calls.push([name,...args]);
     if (name === "chooseProjectFolder") return first === "parent" ? { ticket: "parent", path: "/second" } : { ticket: nextFolder, path: roots[nextFolder] };
     if (name === "createProjectFolder") { assert.deepEqual(args, ["parent","Notes"]); return { ticket: "B", path: roots.B }; }
+    if (name === "inspectFolder" && first === "B" && nextInspection) {
+      inspectionStarted.resolve();
+      await nextInspection.promise;
+    }
     if (name === "inspectFolder" || name === "inspectProject") return selections(first);
-    if (name === "folderProvider" || name === "projectProvider") return { agent: "codex", existing: registered.has(first) };
+    if (name === "folderProvider" || name === "projectProvider") return { agent: terminalOnly ? "opencode" : first === "A" ? "claude" : "codex", existing: registered.has(first) };
     if (name === "portfolio") {
       await inventory.promise;
       return [...registered].map(n => ({ ...base, name: n, session: n, host: "local", projectName: "Notes", projectKey: key(n),
@@ -52,23 +58,24 @@ try {
       if (first === "B" && !repair) throw Error('Effort project lead: {"code":"harness_sign_in","agent":"codex","message":"Sign in and retry."}');
       const existing = registered.has(first);
       registered.add(first);
-      return { name: first, session: first, host: "local", orchestrator: block(first), disposition: existing ? "reused" : "created" };
+      return { name: first, session: first, host: "local", orchestrator: block(first), terminalOnly, disposition: existing ? "reused" : "created" };
     }
-    if (name === "leadBinding") return allowBinding ? binding(first) : null;
+    if (name === "leadBinding") return !terminalOnly && allowBinding ? binding(first) : null;
     if (name === "board" && holdPanels) await panels.promise;
     if (name === "board") return { ...baseBoard, ...target(first), name: first, session: first, orchestrator: block(first),
       leadProject: key(first), blocks: [{ ...baseBoard.blocks[0], id: block(first), role: "orchestrator", name: "Orchestrator",
         transcript: "/fixture/log", harness: "codex", state: "idle" }], workSources: { github: "unavailable", linear: "disconnected" }, tickets: [], prs: [], inbox: [] };
     if (name === "transcriptSlice") {
       const n = first.slice(6), messages = rows[n];
-      return { log: "log-" + n, rev: messages.length, binding: { kind: "codex", session: "thread-" + n, block: first },
+      return { log: "log-" + n, rev: messages.length, binding: { kind: binding(n).kind, session: "thread-" + n, block: first },
         total: messages.length, start: 0, messages, changed: [] };
     }
     if (name === "send") {
       const [n, recipient, text, address] = args;
       assert.equal(recipient, block(n)); assert.deepEqual(address, binding(n));
       if (loseAcknowledgement) throw Error("native acknowledgement lost");
-      rows[n].push({ id: n + "-user", role: "user", text, at: null }, { id: n + "-assistant", role: "assistant", text: "Reply in " + n, at: null });
+      const record = () => rows[n].push({ id: n + "-user", role: "user", text, at: null }, { id: n + "-assistant", role: "assistant", text: "Reply in " + n, at: null });
+      if (n === "A") recordTyped = record; else record();
       return;
     }
     return fixtureBridge[name]?.(...args);
@@ -93,7 +100,7 @@ try {
   await dialog.getByRole("button", { name: "Open owning project" }).click();
   await editor.fill("draft A");
   assert.ok(await send.isDisabled());
-  await page.waitForFunction(() => document.body.innerText.includes("Connecting codex to Rex"));
+  await page.waitForFunction(() => document.body.innerText.includes("Connecting claude to Rex"));
   await page.goBack();
   nextFolder = "B";
   await button("Start in an empty folder").click();
@@ -121,8 +128,15 @@ try {
   await page.waitForURL(/#\/local\/A\/block/);
   assert.equal(await editor.inputValue(), "draft A");
   assert.equal(await page.getByText("Reply in B", {exact:true}).count(), 0);
+  const acceptedCount = () => page.evaluate(() => performance.getEntriesByName("effort.project.message-accepted").length);
+  const beforeTyped = await acceptedCount();
   await send.click();
+  await page.getByText("Waiting for the recorded message.", { exact: false }).first().waitFor();
+  assert.equal(await acceptedCount(), beforeTyped, "Rex accepting typed input is not a provider acknowledgement");
+  recordTyped();
+  await emit({ block: block("A") });
   await page.getByText("Reply in A", {exact:true}).waitFor();
+  assert.equal(await acceptedCount(), beforeTyped + 1);
   await page.goBack();
   await projects.getByRole("button").filter({hasText:"/second/Notes"}).click();
   await page.waitForURL(/#\/local\/B\/block/);
@@ -150,6 +164,28 @@ try {
   await emit({block: block("B")});
   await page.waitForFunction(() => document.querySelector('[data-chat-composer-form] button[type=submit]')?.disabled);
   assert.deepEqual(calls.filter(c => c[0] === "send").map(c => c.slice(1,4)), [["B","block:B","draft B"], ["A","block:A","draft A"], ["B","block:B","B retained"]]);
+  // B is selected from A's mounted shell. A completes during B's native inspection and cannot replace the URL
+  // or dismiss B's subsequent owning-root confirmation.
+  loseAcknowledgement = false; allowBinding = true; lateRoot = true;
+  openingA = Promise.withResolvers();
+  nextInspection = Promise.withResolvers(); inspectionStarted = Promise.withResolvers();
+  await page.goto(origin + "/index.html#/");
+  await projects.getByRole("button").filter({ hasText: "/first/Notes" }).click();
+  await page.getByText("Connecting claude to Rex…", { exact: true }).waitFor();
+  nextFolder = "B";
+  await page.getByRole("combobox", { name: "Project", exact: true }).click();
+  await page.getByRole("option", { name: "Add project…" }).click();
+  await inspectionStarted.promise;
+  openingA.resolve();
+  nextInspection.resolve();
+  await dialog.getByText(/second\/Notes\/child/).waitFor();
+  assert.ok(page.url().includes("/projects/"));
+  terminalOnly = true;
+  await dialog.getByRole("button", { name: "Open owning project" }).click();
+  await page.getByText("This Team Lead uses its Rex terminal.", { exact: true }).waitFor();
+  assert.ok(await send.isDisabled());
+  await button("Open Team Lead terminal").click();
+  await page.waitForURL(/#\/local\/B\/block/);
   assert.deepEqual(errors, []);
   console.log("PASS · project shell during discovery, root confirmation, concurrent A/B, retry, two exact recipients, retained drafts and history, reload, transport loss and private milestones");
 } finally {

@@ -168,7 +168,10 @@ let keys = 0;
  */
 export function sendMessage(effort: string, blockId: string, text: string, key = `send-${++keys}`, binding?: LeadBinding, trace?: OpenTrace): Promise<void> {
   const e = entry(blockId);
-  if (binding) return sendLead(binding, text, trace);
+  if (binding) {
+    if (binding.block !== blockId || binding.effort !== effort) return Promise.reject(Error("The conversation changed. Reconnect before sending."));
+    return sendLead(binding, text, trace);
+  }
   const p: PendingSend = { key, text, after: e.chat?.total ?? 0, at: Date.now(), state: "sending" };
   set(blockId, e, { pending: [...e.pending.filter((x) => x.key !== key), p] });
   markSent(blockId);
@@ -216,7 +219,9 @@ export function useLeadDelivery(project: string | null, effort: string | undefin
   const binding = project && effort && b && (b.kind === "codex" || b.kind === "claude") ?
     { project, effort, block: b.block, kind: b.kind, session: b.session } as LeadBinding : null;
   const slot = binding && deliverySlot(binding);
-  const raw = useSyncExternalStore(subscribeDelivery, () => slot ? localStorage.getItem(slot) : null);
+  const raw = useSyncExternalStore(subscribeDelivery, () => {
+    try { return slot ? localStorage.getItem(slot) : null; } catch { return null; }
+  });
   const pending: LeadDelivery | null = useMemo(() => raw ? JSON.parse(raw) : null, [raw]);
   useEffect(() => {
     if (pending && chat.messages && deliveryRecorded(pending, { ...chat, messages: chat.messages })) {
@@ -228,7 +233,8 @@ export function useLeadDelivery(project: string | null, effort: string | undefin
 }
 
 export async function clearLeadDelivery(p: LeadDelivery) {
-  await navigator.locks.request(deliverySlot(p.binding), () => {
+  await navigator.locks.request(deliverySlot(p.binding), { ifAvailable: true }, lock => {
+    if (!lock) return;
     finishDelivery(localStorage, p, "clear");
     deliveryChanged();
   });

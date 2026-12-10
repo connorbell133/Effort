@@ -1,13 +1,14 @@
 import type { Chat, PendingSend } from "./chat.logic.ts";
 import { sameBinding, type LeadBinding } from "../../../shared/projectOpen.ts";
 
+type DeliveryStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type LeadDelivery = PendingSend & { binding: LeadBinding; history?: string };
 export const deliverySlot = (b: LeadBinding) => "effort.lead.delivery." +
   JSON.stringify([b.project, b.effort, b.block, b.kind, b.session]);
 
 // One unresolved submission per exact conversation. A lost IPC result is ambiguous even if a later line has
 // identical text. Only an acknowledged submission may be reconciled automatically.
-export function readDelivery(store: Storage, binding: LeadBinding): LeadDelivery | null {
+export function readDelivery(store: DeliveryStore, binding: LeadBinding): LeadDelivery | null {
   const value = store.getItem(deliverySlot(binding));
   if (!value) return null;
   const p: LeadDelivery = JSON.parse(value);
@@ -15,12 +16,12 @@ export function readDelivery(store: Storage, binding: LeadBinding): LeadDelivery
   return p;
 }
 
-export function beginDelivery(store: Storage, p: LeadDelivery) {
+export function beginDelivery(store: DeliveryStore, p: LeadDelivery) {
   if (readDelivery(store, p.binding)) throw Error("Check the previous delivery in this conversation before sending again.");
   store.setItem(deliverySlot(p.binding), JSON.stringify(p));
 }
 
-export function finishDelivery(store: Storage, p: LeadDelivery, state: "sent" | "clear") {
+export function finishDelivery(store: DeliveryStore, p: LeadDelivery, state: "sent" | "clear") {
   if (readDelivery(store, p.binding)?.key !== p.key) return;
   const slot = deliverySlot(p.binding);
   if (state === "clear") store.removeItem(slot);

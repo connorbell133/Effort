@@ -244,6 +244,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
   const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
   let refuseThread = false, requireLogin = false;
+  let crashOnBootstrap: (() => void) | undefined;
   const socketDir = join(dir, "codex-profile/app-server-control");
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
   const server = createServer((peer) => {
@@ -268,6 +269,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
           const journal = JSON.parse(readFileSync(join(journalDir, receipt), "utf8"));
           assert.equal(journal.thread.session_id, m.params.threadId);
           assert.equal(journal.thread.transcript_path, rollout);
+          if (crashOnBootstrap) { crashOnBootstrap(); crashOnBootstrap = undefined; continue; }
         }
         const result = m.method === "initialize" ? { userAgent: "fixture", codexHome: join(dir, ".codex") }
           : m.method === "account/read" ? { account: null, requiresOpenaiAuth: requireLogin }
@@ -482,8 +484,17 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
   rmSync(join(dir, "fail-create"));
 
+  // Kill only this disposable fixture CLI after the daemon receives its turn and before it can reply.
+  const crashed = invoke(fromOldLead);
+  crashOnBootstrap = () => crashed.child.kill("SIGKILL");
+  await assert.rejects(crashed, (e: { signal?: string }) => e.signal === "SIGKILL");
+  const afterCrash = seen.length;
+  assert.equal(sessionList().length, 1, "the interrupted bootstrap has no Rex block yet");
   writeFileSync(join(dir, "exit-on-start"), "");
   await assert.rejects(invoke(fromOldLead), /codex exited while starting.*Orchestrator in Rex session/);
+  const retryMethods = seen.slice(afterCrash).map(m => m.method);
+  assert.ok(retryMethods.indexOf("turn/interrupt") >= 0 && retryMethods.indexOf("turn/interrupt") < retryMethods.indexOf("thread/start"),
+    "retry reconciles the exact crashed bootstrap before starting the replacement");
   const failedCount = sessionList().length;
   await assert.rejects(invoke(fromOldLead), /codex exited while starting/);
   assert.equal(sessionList().length, failedCount);

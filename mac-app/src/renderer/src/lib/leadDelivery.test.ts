@@ -9,7 +9,7 @@ test("reopening before native acknowledgement retains the exact submission and n
     getItem: (k: string) => disk.get(k) ?? null,
     setItem: (k: string, v: string) => disk.set(k, v),
     removeItem: (k: string) => disk.delete(k),
-  }) as Storage;
+  });
   const binding: LeadBinding = { project: "project", effort: "effort", block: "block:1", kind: "codex", session: "original" };
   const text = "An intentionally repeated prefix in two long submissions. First";
   const first: LeadDelivery = { key: "original submission", text, at: 0, state: "checking", binding, after: 1 };

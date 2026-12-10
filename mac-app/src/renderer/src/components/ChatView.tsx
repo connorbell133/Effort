@@ -11,7 +11,7 @@ import { openInRex } from "~/lib/openInRex";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { usePageTitle } from "~/hooks/usePageTitle";
-import { api, refreshEffortHome, useArchived, useEfforts, useEffortHomeState, useModels } from "~/lib/api";
+import { api, refreshEffortHome, useLiveState, useArchived, useEfforts, useEffortHomeState, useModels } from "~/lib/api";
 import { doneReport } from "~/lib/blockSeen.logic";
 import { markSent, markVisited } from "~/lib/blockSeen";
 import { RunCommandContext } from "./chat/runCommand";
@@ -94,11 +94,15 @@ export default function ChatView(props: ChatViewProps) {
   const chat = block ? legacyLead || hasChat(block) : false;
   // Asked at once, before the board answers (main finds the transcript without it); a block that turns out to be no
   // chat (a shell) stops asking.
-  const chatState = useChat(block ? (chat ? block.id : null) : home ? null : blockId);
+  const chatState = useChat(block ? (chat ? block.id : null) : blockId);
   const selected = [...recovery.selections.values()].find(p => p.known?.host === host &&
     p.known.effort === effort && p.known.block === blockId);
-  const owner = selected?.key ?? (blockId && (blockId === home?.orchestrator || blockId === listed?.orchestrator) ?
+  const listedOwner = selected?.key ?? (blockId && (blockId === home?.orchestrator || blockId === listed?.orchestrator) ?
     (home?.leadProject || (listed?.isProjectLead && listed.projectKey)) : null);
+  // A direct block link can open before the portfolio or optional Work panels have answered.
+  const inspected = useLiveState(!listedOwner && (!listed || listed.isProjectLead) && host === "local" && requested && api.inspectProject ? effort : null,
+    () => api.inspectProject!(effort), {}).value;
+  const owner = listedOwner || (inspected?.known?.effort === effort && inspected.known.block === blockId ? inspected.key : null);
   const guarded = !!owner && host === "local" && !!api.leadBinding;
   const channel = useLeadChannel(guarded && !closed && blockId ? { host, effort, block: blockId } : null,
     guarded ? owner : null, chatState, selected?.trace);
@@ -189,10 +193,10 @@ export default function ChatView(props: ChatViewProps) {
   const reopen = localLead ? <Button size="sm" variant="outline" disabled={recovery.opening !== null}
     onClick={() => void recovery.open({ kind: "lead", host, effort })}>Open current Team Lead</Button> : null;
 
-  if (guarded && blockId && !home) {
+  if (guarded && blockId && (!home || !block)) {
     return <SidebarInset className="flex h-dvh min-h-0 flex-col overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="gap-3 border-b"><h1 className="text-sm font-medium">Team Lead</h1>
-        <span className="truncate text-xs text-muted-foreground">{selected?.name ?? listed?.projectName}{selected && " · " + selected.root}</span></WorkspacePageHeader>
+        <span className="truncate text-xs text-muted-foreground">{selected?.name ?? listed?.projectName ?? inspected?.name}{selected && " · " + selected.root}</span></WorkspacePageHeader>
       {leadDisabled && <p role="status" className="px-5 py-2 text-sm">{leadDisabled} {reopen}</p>}
       {homeError && <div role="status" className="flex items-center gap-2 px-5 py-2 text-sm">Project panels unavailable.
         <Button size="xs" variant="outline" onClick={() => void refreshEffortHome(effort)}>Retry panels</Button></div>}

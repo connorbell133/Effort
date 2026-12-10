@@ -77,7 +77,7 @@ startup failure writes a recovery code and message to stderr and exits nonzero.
 
 Codex leads start or reconnect to the configured daemon, check whether its provider requires sign-in, and record
 the new thread and rollout on the Rex block. Claude leads using the built-in harness load the bundled transcript
-hook. Normal chat uses the recorded conversation. For older live leads, recover only their own verified thread and
+hook. A terminal-only lead opens in its existing Rex block. Normal chat uses the recorded conversation. An unconfirmed submission stays with its exact project, block and harness session across app restarts. Check the history before explicitly clearing its delivery notice. For older live leads, recover only their own verified thread and
 rollout through the transcript recorder. Preserve prior history when recording a new session.
 The lead coordinates bursts and reports through its own normal effort; its role comes from `texts.project_lead` and
 persists in harness switches and regenerated handoffs. Do not edit ownership metadata to promote legacy efforts.
