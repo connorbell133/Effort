@@ -12,7 +12,8 @@
     "live": "node scripts/build-watch.mjs --run",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --test 'src/**/*.test.ts'"
+    "test": "node --test 'src/**/*.test.ts' scripts/release.test.mjs",
+    "package:mac": "pnpm build && electron-builder --mac dmg --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -40,6 +41,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.6.1",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "playwright-core": "^1.65.2",
     "tailwindcss": "^4.3.5",

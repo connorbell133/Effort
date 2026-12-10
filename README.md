@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/connorbell133/Effort/releases">Download for Apple Silicon</a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#install-effort-skills">Install skills</a> ·
   <a href="#use-it-from-your-phone">Remote access</a> ·
@@ -49,7 +50,9 @@ Choose one harness. For Claude Code, run `claude --version` and `claude auth sta
 
 ### 2. Build and open Effort
 
-**For people with repository access.** GitHub requires read access to the private `connorbell133/Effort` repository. Clone it into a stable directory where you keep tools.
+For the packaged app, download the arm64 DMG from [Releases](https://github.com/connorbell133/Effort/releases), drag **Effort** into **Applications**, eject the image, and open Effort. Continue with step 3. For terminal commands, add `/Applications/Effort.app/Contents/Resources/bin` to your PATH. Maintainers can [build and verify a release](docs/macos-release.md).
+
+**To build from source.** GitHub requires read access to the private `connorbell133/Effort` repository. Clone it into a stable directory where you keep tools.
 
 ```sh
 git clone https://github.com/connorbell133/Effort.git
