@@ -22,7 +22,7 @@ export function AppUpdateNotice() {
     </span>
     {action && <div className="ml-5 flex items-center gap-3">
       <Button variant="link" size="compact" className="h-auto p-0 text-xs"
-      onClick={() => state.phase === "ready" ? updates.restart() : updates.download()}>{action}</Button>
+      onClick={() => state.phase === "ready" ? updates.restart(state.version) : updates.download(state.version)}>{action}</Button>
       <Button variant="link" size="compact" className="h-auto p-0 text-xs text-muted-foreground"
         aria-label="Remind me later" onClick={() => updates.defer()}>Later</Button>
     </div>}

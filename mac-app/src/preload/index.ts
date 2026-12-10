@@ -28,9 +28,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   platform: process.platform,
   ...(process.isMainFrame && process.argv.includes("--effort-updates") ? { updates: {
     state: () => ipcRenderer.invoke("desktop:update:state"),
-    download: () => ipcRenderer.invoke("desktop:update:download"),
+    download: (version: string) => ipcRenderer.invoke("desktop:update:download", version),
     defer: () => ipcRenderer.invoke("desktop:update:defer"),
-    restart: () => ipcRenderer.invoke("desktop:update:restart"),
+    restart: (version: string) => ipcRenderer.invoke("desktop:update:restart", version),
     onChange(cb: (value: import("../shared/appUpdate").AppUpdate) => void) {
       const listener = (_event: unknown, value: import("../shared/appUpdate").AppUpdate) => cb(value);
       ipcRenderer.on("desktop:update:changed", listener);

@@ -1,19 +1,20 @@
 export type AppUpdate =
   | { phase: "idle" | "checking" | "unpublished" | "current" | "check-error" }
-  | { phase: "available" | "downloading" | "ready" | "restarting" | "download-error" | "install-error"; version: string };
+  | { phase: "ready"; version: string; offline?: true }
+  | { phase: "available" | "downloading" | "restarting" | "download-error" | "install-error"; version: string };
 
 export interface DesktopUpdates {
   state(): Promise<AppUpdate>;
-  download(): Promise<void>;
+  download(version: string): Promise<void>;
   defer(): Promise<void>;
-  restart(): Promise<void>;
+  restart(version: string): Promise<void>;
   onChange(cb: (state: AppUpdate) => void): () => void;
 }
 
 export function updateMessage(state: AppUpdate): string {
   switch (state.phase) {
     case "available": return `Effort ${state.version} is available`;
-    case "ready": return `Effort ${state.version} is ready`;
+    case "ready": return state.offline ? `Couldn’t check for a newer release. Effort ${state.version} is ready.` : `Effort ${state.version} is ready`;
     case "downloading": return `Downloading Effort ${state.version}…`;
     case "restarting": return "Preparing to restart Effort…";
     case "download-error": return "Update download failed";

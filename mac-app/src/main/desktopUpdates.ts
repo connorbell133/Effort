@@ -23,9 +23,9 @@ export function registerDesktopUpdates(appUrl: string) {
     }
   }
   ipcMain.handle("desktop:update:state", event => { trusted(event); return updates.notice(); });
-  ipcMain.handle("desktop:update:download", event => { trusted(event); return updates.download(); });
+  ipcMain.handle("desktop:update:download", (event, version) => { trusted(event); return updates.download(version); });
   ipcMain.handle("desktop:update:defer", event => { trusted(event); updates.defer(); });
-  ipcMain.handle("desktop:update:restart", event => { trusted(event); updates.restart(); });
+  ipcMain.handle("desktop:update:restart", (event, version) => { trusted(event); updates.restart(version); });
 
   const menu = Menu.getApplicationMenu();
   const appMenu = menu?.items[0]?.submenu;
@@ -50,8 +50,8 @@ export function registerDesktopUpdates(appUrl: string) {
           });
           if (action && response === 0 && updates.state() === state) updates.defer();
           if (response === 1 && updates.state() === state) {
-            if (state.phase === "ready") updates.restart();
-            else await updates.download();
+            if (state.phase === "ready") updates.restart(state.version);
+            else if ("version" in state) await updates.download(state.version);
           }
         } finally { checkItem.enabled = true; }
       },
