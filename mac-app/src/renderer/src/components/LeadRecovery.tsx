@@ -137,6 +137,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
     selection.terminalOnly = !!made.terminalOnly;
     selection.trace.mark(made.disposition === "created" ? "lead-created" : "lead-reused");
     void refreshEfforts();
+    void refreshEffortHome(made.name);
     return projectLeadRoute(made, selection.host, api.board);
   }
   function fail(selection: Selection, failure: LeadFailure) {

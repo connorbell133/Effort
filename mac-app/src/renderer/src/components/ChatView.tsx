@@ -241,7 +241,7 @@ export default function ChatView(props: ChatViewProps) {
 
   // Without the embedded PTY (browser/mobile), OpenCode uses the existing captured screen and Rex text input.
   // A temporarily unbound native conversation must never fall back to terminal typing.
-  const terminalLead = guarded && !nativeTerminal && live?.id === home.orchestrator && live?.id === requested &&
+  const terminalLead = guarded && !channel.writable && !nativeTerminal && live?.id === home.orchestrator && live?.id === requested &&
     live?.harness === "opencode" && live.state !== "exited" && !!api.capture ?
     { project: owner, effort, block: live.id, kind: "opencode" as const } : null;
   const terminalChat = !!terminalLead || !guarded && !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
