@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
 
 export default defineConfig({
-  main: {},
+  main: { build: { externalizeDeps: { exclude: ["electron-updater"] } } },
   // CommonJS: a sandboxed renderer only runs a CJS preload.
   preload: { build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } } },
   renderer: {
