@@ -61,6 +61,32 @@ In repository **Settings → Branches**, configure protection for `main`. Requir
 
 When the repository becomes public, open **Settings → Advanced Security**. Verify that **Secret Protection** and **Secret scanning** alerts are enabled, then enable repository **Push protection** if it is off. Review alerts under the repository’s **Security** tab. [GitHub security settings documentation](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-security-and-analysis-settings-for-your-repository)
 
+## Prepare a macOS release
+
+Open **Actions → Prepare macOS release → Run workflow**, select `main`, and enter the new desktop version, for example `0.1.0`. From a checkout of this repository, the CLI equivalent is:
+
+```sh
+gh workflow run prepare-macos-release.yml --ref main -f version=0.1.0
+```
+
+Open the run summary and follow its compare link. For `0.1.0`, the head is `release/v0.1.0` and the base is `main`. Review the one-line version change in `mac-app/package.json`, open the PR (or follow the existing PR), wait for CI, and merge it after review. Run one version proposal through merge at a time. Retrying the same version reuses a matching branch. A branch with different work requires maintainer inspection.
+
+The workflow uses the built-in token with only `contents: write`. A maintainer opens the PR so normal pull request CI runs with the repository’s current Actions settings. GitHub puts CI triggered by a token-created or token-updated PR in an approval-required state. [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token)
+
+Once the tag-driven **macOS release** workflow is present in the reviewed merge commit, tag that exact commit. Replace `PR_NUMBER` with the merged version PR number.
+
+```sh
+release_sha=$(gh pr view PR_NUMBER --json mergeCommit --jq '.mergeCommit.oid // empty') &&
+  test -n "$release_sha" &&
+  git fetch origin main &&
+  git merge-base --is-ancestor "$release_sha" FETCH_HEAD &&
+  test "$(git show "${release_sha}:mac-app/package.json" | jq -r .version)" = 0.1.0 &&
+  git tag -a v0.1.0 "$release_sha" -m "Effort 0.1.0" &&
+  git push origin refs/tags/v0.1.0
+```
+
+The tag starts the separate build. Verify the downloaded assets from the draft release before publishing it manually.
+
 ## Verify the real flow
 
 For behavior involving Rex, exercise the changed flow in an isolated live session. A UI change should be checked in its actual page, including narrow layouts and light/dark appearance when affected.
