@@ -192,4 +192,81 @@ test("draft uploads preserve completed assets across retries and publication", a
   save(complete);
   assert.equal(upload().status, 0);
   assert.equal(read().release.assets[0].bytes, "freshly signed");
+  await t.test("RC transfer and publication retries preserve the original DMG and public prerelease", () => {
+    const rc = "v999.0.0-rc.2";
+    const allocation = rc + "-allocation";
+    git("tag", "-a", allocation, "-m", "RC allocation for Actions run 201, package attempt 1");
+    git("push", "origin", "refs/tags/" + allocation);
+    const allocationOid = git("rev-parse", allocation);
+    const asset = "Effort-999.0.0-rc.2-arm64.dmg";
+    const candidate = join(dir, "dist", asset);
+    writeFileSync(candidate, "candidate");
+    const retry = (options = {}) => upload({
+      RELEASE_TAG: rc, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main",
+      TAG_OID: allocationOid, GITHUB_RUN_ID: "201", ARTIFACT_ID: "710", VERIFIED_SET_SHA256: sha(sha(readFileSync(candidate)) + "  " + asset + "\n"),
+      ...options,
+    });
+    save({ creates: 0, uploads: 0, release: null });
+    assert.notEqual(retry({ FAIL: "create" }).status, 0);
+    assert.equal(read().release, null);
+    assert.notEqual(retry({ GITHUB_RUN_ID: "202" }).status, 0);
+    assert.notEqual(retry({ ARTIFACT_ID: "711" }).status, 0);
+    writeFileSync(candidate, "different bytes before draft exists");
+    assert.notEqual(retry().status, 0);
+    assert.equal(read().release, null);
+    writeFileSync(candidate, "candidate");
+    assert.notEqual(retry({ FAIL: "transfer" }).status, 0);
+    assert.deepEqual(read().release.assets, []);
+    writeFileSync(candidate, "rebuilt");
+    assert.notEqual(retry().status, 0, "an empty RC draft binds the original bytes");
+    writeFileSync(candidate, "candidate");
+    assert.notEqual(retry({ FAIL: "publish" }).status, 0);
+    assert.equal(read().release.isDraft, true);
+    const draft = read();
+    assert.notEqual(retry({ FAIL: "replace-after-view" }).status, 0);
+    assert.equal(read().release.isDraft, true);
+    save(draft);
+    assert.notEqual(retry({ FAIL: "edit-before-publish" }).status, 0);
+    assert.equal(read().release.isDraft, false, "GitHub has no asset-digest condition on PATCH");
+    save(draft);
+    const result = retry({ FAIL: "lost-publish" });
+    assert.equal(result.status, 0, result.stderr);
+    const published = read();
+    assert.equal(published.release.isDraft, false);
+    assert.equal(published.release.isPrerelease, true);
+    assert.deepEqual(published.release.assets.map(a => a.name), [asset]);
+    assert.equal(retry().status, 0);
+    assert.deepEqual(read(), published);
+    writeFileSync(candidate, "different");
+    assert.notEqual(retry().status, 0);
+    assert.deepEqual(read(), published);
+  });
+});
+
+test("stable GitHubProvider selects latest stable when a newer RC heads the Atom feed", async () => {
+  const { GitHubProvider } = await import("electron-updater/out/providers/GitHubProvider.js");
+  const base = "/owner/repo/releases";
+  const requests = [];
+  let latestStable = "v1.0.0";
+  const executor = { async request({ path }) {
+    requests.push(path);
+    if (path === base + ".atom") {
+      return '<feed>' + ["v2.0.0-rc.1", latestStable].filter(Boolean).map(tag =>
+        `<entry><link href="https://github.com${base}/tag/${tag}"/><title>${tag}</title><content>Notes</content></entry>`).join("") + '</feed>';
+    }
+    if (path === base + "/latest") {
+      if (!latestStable) throw Error("404: no stable release");
+      return JSON.stringify({ tag_name: latestStable });
+    }
+    if (path === base + "/download/v1.0.0/latest-mac.yml") return "version: 1.0.0\npath: stable.zip\nsha512: fixture";
+    assert.fail("Unexpected update request " + path);
+  } };
+  const provider = new GitHubProvider({ owner: "owner", repo: "repo" }, { allowPrerelease: false },
+    { platform: "darwin", executor });
+  assert.equal((await provider.getLatestVersion()).version, "1.0.0");
+  assert.deepEqual(requests, [base + ".atom", base + "/latest", base + "/download/v1.0.0/latest-mac.yml"]);
+  latestStable = null;
+  requests.length = 0;
+  await assert.rejects(provider.getLatestVersion(), /Unable to find latest version/);
+  assert.deepEqual(requests, [base + ".atom", base + "/latest"]);
 });
