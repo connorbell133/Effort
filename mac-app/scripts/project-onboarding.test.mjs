@@ -19,7 +19,8 @@ try {
   const inventory = Promise.withResolvers();
   const panels = Promise.withResolvers();
   let openingA = Promise.withResolvers();
-  let recordTyped;
+  let recordTyped, retryLegacy, retryLegacyStarted;
+  let legacy = false;
   let nextInspection, inspectionStarted, lateRoot = false, terminalOnly = false;
   const registered = new Set(), calls = [];
   const roots = { A: "/first/Notes", B: "/second/Notes" };
@@ -30,7 +31,7 @@ try {
   const rows = { A: [], B: [] };
   let loseAcknowledgement = false, holdPanels = false, nextFolder = "A", repair = false, allowBinding = true;
   const selections = name => ({ key: key(name), root: roots[name], host: "local", name: "Notes",
-    selected: roots[name] + (name === "A" || lateRoot ? "/child" : ""), known: registered.has(name) ? target(name) : null });
+    selected: roots[name] + (name === "A" || lateRoot ? "/child" : ""), known: !legacy && registered.has(name) ? target(name) : null });
   const emit = event => page.evaluate(e => window.fixtureNotify(e), event);
   await page.route("**/*", route => {
     const url = new URL(route.request().url()), path = resolve(out, "." + url.pathname);
@@ -55,11 +56,18 @@ try {
     }
     if (name === "openFolder" || name === "openProjectLead") {
       if (first === "A") await openingA.promise;
+      if (legacy && first === "B") {
+        if (!retryLegacy) throw Error("Effort project lead: " + JSON.stringify({ code: "harness_sign_in",
+          agent: "codex", message: "Sign in to the saved account.", savedLead: { effort: "B", block: block("B") } }));
+        retryLegacyStarted.resolve();
+        await retryLegacy.promise;
+      }
       if (first === "B" && !repair) throw Error('Effort project lead: {"code":"harness_sign_in","agent":"codex","message":"Sign in and retry."}');
       const existing = registered.has(first);
       registered.add(first);
       return { name: first, session: first, host: "local", orchestrator: block(first), terminalOnly, disposition: existing ? "reused" : "created" };
     }
+    if (name === "which") return { claude: { path: "/installed/claude", version: "fixture" } };
     if (name === "leadBinding") return !terminalOnly && allowBinding ? binding(first) : null;
     if (name === "board" && holdPanels) await panels.promise;
     if (name === "board") return { ...baseBoard, ...target(first), name: first, session: first, orchestrator: block(first),
@@ -88,7 +96,7 @@ try {
     window.desktopBridge = { platform: "darwin", setBadgeCount: async () => {},
       ...Object.fromEntries(["chooseProjectFolder","createProjectFolder","inspectFolder","folderProvider","openFolder","addProject"]
         .map(name => [name,(...args) => window.onboard(name,...args)])) };
-  }, [...Object.keys(fixtureBridge), "inspectProject","projectProvider","openProjectLead","leadBinding"]);
+  }, [...Object.keys(fixtureBridge), "inspectProject","projectProvider","openProjectLead","leadBinding","which"]);
   await page.goto(origin + "/index.html");
   const button = name => page.getByRole("button", { name, exact: true });
   const editor = page.getByTestId("composer-editor");
@@ -186,6 +194,22 @@ try {
   assert.ok(await send.isDisabled());
   await button("Open Team Lead terminal").click();
   await page.waitForURL(/#\/local\/B\/block/);
+  // A pre-upgrade lead has a real rollout, but no durable adopted block yet. The engine verifies that block
+  // before reporting sign-in. Retry must keep history visible until the provider returns the same lead.
+  terminalOnly = false; lateRoot = false; legacy = true;
+  await page.goto(origin + "/index.html#/");
+  await button("Open existing folder").click();
+  await button("Sign in to Codex").waitFor();
+  await page.getByText("Reply in B", { exact: true }).waitFor();
+  assert.equal(await button("Try Claude").count(), 0);
+  retryLegacy = Promise.withResolvers(); retryLegacyStarted = Promise.withResolvers();
+  await button("Retry").click();
+  await retryLegacyStarted.promise;
+  await page.getByText("Reply in B", { exact: true }).waitFor();
+  assert.ok(await send.isDisabled());
+  retryLegacy.resolve();
+  await page.waitForURL(/#\/local\/B\/block/);
+  await page.getByText("Reply in B", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS · project shell during discovery, root confirmation, concurrent A/B, retry, two exact recipients, retained drafts and history, reload, transport loss and private milestones");
 } finally {

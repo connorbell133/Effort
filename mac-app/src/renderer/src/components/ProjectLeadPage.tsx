@@ -89,7 +89,10 @@ function Opening({ selection }: { selection: Selection }) {
     })().catch(err => {
       if (!current()) return;
       const failure = readLeadFailure(err);
-      if (failure.savedLead) setRoute({ host: selection.host, ...failure.savedLead });
+      if (failure.savedLead) {
+        selection.known = { host: selection.host, ...failure.savedLead };
+        setRoute(selection.known);
+      }
       setError(failure.message);
       setPhase("failed");
       controls.fail({ ...selection, agent }, failure);

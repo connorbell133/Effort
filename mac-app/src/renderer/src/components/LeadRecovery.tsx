@@ -101,7 +101,8 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       }
       if (!intents.current(intent)) return false;
       trace.mark("identity");
-      const selection = { ...selected, member, trace, agent: request.agent };
+      const known = selected.known ?? (retry ? selections.get(selected.key)?.known : null) ?? null;
+      const selection = { ...selected, known, member, trace, agent: request.agent };
       if (selected.selected !== selected.root && (!selected.ticket || confirmed.get(selected.ticket) !== selected.key)) {
         confirming = true;
         setConfirm(selection);
