@@ -97,7 +97,7 @@ Inspect the harness, model, checkout, and `unavailable` list. Remove `--check` a
 
 ## Install Effort skills
 
-These GitHub routes require repository read access. To run the Mac app and have a stable shell CLI, follow the source install above.
+To use `rex-effort` from your shell with either the packaged app or a source checkout, follow the PATH instructions in [Quickstart step 2](#2-install-and-open-effort).
 
 ### Claude Code
 
