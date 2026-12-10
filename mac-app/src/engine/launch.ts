@@ -103,10 +103,10 @@ async function newEffort(name: string, a: Bag) {
     context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
     first = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
       "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator) + (context ? "\n\n" + context : ""),
-    p = { agent: a.agent || "claude", model: a.model, effort: a.level };
-  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first));
-  if (a.projectLead && kind(c, p, "claude") === "codex" && !thread)
-    throw Error("Codex could not start a thread on its daemon; the project lead was not created");
+    p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
+  const leadKind = a.projectLead && kind(c, p);
+  if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
+  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex");
   let created: Bag;
   try {
     created = JSON.parse(
@@ -123,7 +123,7 @@ async function newEffort(name: string, a: Bag) {
                 block: {
                   flavor: "com.superlogical.terminal.shell",
                   label: "Orchestrator",
-                  options: { command: supervisorCommand(cmd), cwd: path, login: true, interactive: true },
+                  options: { command: supervisorCommand(cmd, leadKind === "claude" ? slug : undefined), cwd: path, login: true, interactive: true },
                 },
               },
             },

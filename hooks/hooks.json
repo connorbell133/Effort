@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/rex-effort\" transcript", "timeout": 10 }
+          { "type": "command", "command": "ELECTRON_RUN_AS_NODE=1 \"${REX_EFFORT_NODE:-node}\" \"${CLAUDE_PLUGIN_ROOT}/bin/rex-effort\" transcript", "timeout": 10 }
         ]
       }
     ]

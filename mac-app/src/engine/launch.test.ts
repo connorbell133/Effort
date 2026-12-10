@@ -242,7 +242,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
   const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
   let refuseThread = false;
-  const socketDir = join(dir, ".codex/app-server-control");
+  const socketDir = join(dir, "codex-profile/app-server-control");
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
   const server = createServer((peer) => {
     let head = true, buf: Buffer = Buffer.alloc(0);
@@ -269,8 +269,13 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(join(socketDir, "app-server-control.sock"), resolve));
+  await new Promise<void>((resolve) => server.listen(join(socketDir, "ready.sock"), resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  writeFileSync(join(dir, "codex"), `#!${process.execPath}
+    const fs=require("node:fs");
+    if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(["app-server","daemon","start"])) process.exit(1);
+    fs.symlinkSync("ready.sock", ${JSON.stringify(join(socketDir, "app-server-control.sock"))});
+  `, { mode: 0o700 });
   writeFileSync(config, legacy);
   writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
   writeFileSync(join(dir, "rex"), `#!${process.execPath}
@@ -296,7 +301,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   chmodSync(join(dir, "rex"), 0o700);
   const core = new URL("./core.ts", import.meta.url).href, cli = new URL("./cli.ts", import.meta.url).href;
   const program = `import {defaults} from ${JSON.stringify(core)}; defaults.board_window=true; import {main} from ${JSON.stringify(cli)}; await main(['-e','legacy','project-lead','--host','local','--json']);`;
-  const env = { ...process.env, HOME: dir, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
+  const env = { ...process.env, HOME: dir, CODEX_HOME: join(dir, "codex-profile"), PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
   const invoke = (code = program) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env });
   const projectModule = new URL("./projectConfig.ts", import.meta.url).href;
   await invoke(`import {loadConfig} from ${JSON.stringify(core)}; import {projectConfigUpdate} from ${JSON.stringify(projectModule)}; projectConfigUpdate(loadConfig('legacy'), {'name':'Shared repo','folders':${JSON.stringify(JSON.stringify([{path:repo,prefixes:['ABC']}]))},'linear_projects':'[{"id":"linear-fixture"}]','burst.profiles.backend.model':'gpt-project'});`);
@@ -330,6 +335,9 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
   const again = await invoke();
   assert.deepEqual(JSON.parse(again.stdout), made);
+  const reopenLead = await invoke(program.replace("'legacy'", JSON.stringify(made.name)));
+  assert.deepEqual(JSON.parse(reopenLead.stdout), made);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8")).transcripts, state.transcripts);
   const fromCheckout = (path: string) => program.replace(
     "['-e','legacy','project-lead','--host','local','--json']",
     JSON.stringify(["project-lead", "--repo=" + path, "--json"]),
@@ -367,6 +375,10 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const [added, repeated] = (await Promise.all([invoke(fromCheckout(tree)), invoke(fromCheckout(repo))]))
     .map(({ stdout }) => JSON.parse(stdout));
   assert.deepEqual(added, repeated);
+  const addCalls = readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s));
+  const addCommand: string[] = JSON.parse(addCalls.findLast(args => args[2] === "session.create")[3]).initial_windows[0].layout.block.options.command;
+  assert.equal(addCommand[addCommand.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../", import.meta.url))));
+  assert.ok(addCommand.includes(added.name), "the supervisor binds the launch effort to its actual Rex block");
   assert.equal(added.orchestrator, "block:lead");
   assert.deepEqual(JSON.parse(readFileSync(added.path, "utf8")).project, { host: "local", root: repo });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);

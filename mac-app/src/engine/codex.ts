@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
+import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
-import { connect, daemonSocket } from "../main/harness/appserver.ts";
+import { promisify } from "node:util";
+import { connect, daemonSocket, type Conn } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
 import { harness, modelOf, splitArgs } from "./burst.ts";
 
@@ -10,27 +13,48 @@ export async function serverStart(
   cwd: string,
   first: string,
   argv: string[],
+  projectLead = false,
 ): Promise<[Bag | null, string[]]> {
   const h = harness(conf, p, fallback);
-  if (!h.thread || !h.resume) return [null, argv];
-  const c = await connect(daemonSocket(homedir()), 5000);
-  if (!c) return [null, argv];
+  let c: Conn | null = null;
   try {
+    if (!h.thread || !h.resume) throw Error("the configured harness needs thread and resume settings");
+    const socket = daemonSocket(homedir());
+    c = await connect(socket, 5000);
+    if (!c && projectLead && !lstatSync(socket, { throwIfNoEntry: false })) {
+      // Keep the configured CLI (including its wrapper or absolute path). Custom
+      // resume commands with a different interface can still use a running daemon.
+      const resume = splitArgs(h.resume);
+      const verb = resume.indexOf("resume");
+      if (verb > 0) {
+        try {
+          await promisify(execFile)(resume[0]!, [...resume.slice(1, verb), "app-server", "daemon", "start"], {
+            cwd, timeout: 30_000,
+          });
+        } catch {
+          // execFile errors contain the entire configured command, including any wrapper arguments.
+          throw Error("run your configured Codex CLI with `app-server daemon start`, then retry");
+        }
+        c = await connect(socket, 5000);
+      }
+    }
+    if (!c) throw Error("start the configured Codex daemon and retry");
     const params: Bag = { ...h.thread, cwd };
     const model = modelOf(conf, p, fallback)[0];
     if (model) params.model = model;
     if (p.effort) params.config = { ...params.config, model_reasoning_effort: p.effort };
     const { thread } = await c.request("thread/start", params);
-    if (!thread?.id) return [null, argv];
+    if (!thread?.id || (projectLead && !thread.path)) throw Error("the daemon did not return a persistent thread and transcript");
     await c.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: first, text_elements: [] }] });
     return [
       { session_id: thread.id, transcript_path: thread.path ?? null },
       splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => thread.id)),
     ];
-  } catch {
+  } catch (error) {
+    if (projectLead) throw Error("Codex project lead was not created: " + (error as Error).message);
     return [null, argv];
   } finally {
-    c.close();
+    c?.close();
   }
 }
 export async function interruptThread(threadId: string) {

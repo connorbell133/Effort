@@ -8,7 +8,7 @@ import { realpath, stat } from "node:fs/promises";
 import { connect as netConnect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 
-export const daemonSocket = (home: string) => join(home, ".codex/app-server-control/app-server-control.sock");
+export const daemonSocket = (home: string) => join(process.env.CODEX_HOME || join(home, ".codex"), "app-server-control/app-server-control.sock");
 
 /** The socket's real path, if it is a socket this user owns in a folder no one else can write; else null. */
 export async function ownSocket(path: string, uid = process.getuid?.() ?? -1): Promise<string | null> {
