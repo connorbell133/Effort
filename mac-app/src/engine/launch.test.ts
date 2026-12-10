@@ -446,6 +446,12 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   await assert.rejects(invoke(fromOldLead), /codex exited while starting/);
   assert.equal(sessionList().length, failedCount);
   rmSync(join(dir, "exit-on-start"));
+  const choose = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)), ...args, "--json"], { env })).stdout);
+  const alternate = await choose("-e", made.name, "project-lead", "--host", "local", "--agent", "claude");
+  assert.equal(JSON.parse(readFileSync(alternate.path, "utf8")).agent_cmd, "claude");
+  assert.equal(sessionList().length, failedCount + 1);
+  assert.deepEqual(await choose("project-lead", "--repo", tree, "--agent", "codex"), alternate);
   rmSync(config);
   writeFileSync(db, "[]");
   const [added, repeated] = (await Promise.all([invoke(fromCheckout(tree)), invoke(fromCheckout(repo))]))
@@ -476,7 +482,11 @@ if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit
   const open = () => promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--json"], { env });
   const failure = () => open().then(() => assert.fail("expected a recovery action"), error => JSON.parse(error.stderr));
   writeFileSync(join(dir, "burst.json"), JSON.stringify({ profiles: { backend: { agent: "codex" } } }));
-  assert.deepEqual((await failure()).code, "harness_missing");
+  const missingCodex = await failure();
+  assert.equal(missingCodex.code, "harness_missing");
+  assert.equal(missingCodex.agent, "codex");
+  const override = promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--agent", "claude", "--json"], { env });
+  await assert.rejects(override, (err: { stderr: string }) => JSON.parse(err.stderr).agent === "claude");
   writeFileSync(join(dir, "burst.json"), "{}");
   const missing = await failure();
   assert.equal(missing.code, "harness_missing");

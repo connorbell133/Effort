@@ -225,7 +225,7 @@ async function checkNewLead(candidate: Bag) {
 }
 
 /** Rex may publish program status after session.create returns. Its IDs are available immediately. */
-async function currentLead(candidate: Bag, live: Bag[]) {
+async function currentLead(candidate: Bag, live: Bag[], requestedAgent?: string) {
   const state = loadState(candidate);
   if (state.closed) return null;
   const saved = state.project_lead;
@@ -249,7 +249,7 @@ async function currentLead(candidate: Bag, live: Bag[]) {
   if (!block || state.archived[block.id]) return null;
   if (saved?.starting) await checkNewLead(candidate);
   if (await leadExited(block)) {
-    if (saved?.failed_start) throw failedLead(candidate.session, candidate.agent_cmd);
+    if (saved?.failed_start && (!requestedAgent || requestedAgent === candidate.agent_cmd)) throw failedLead(candidate.session, candidate.agent_cmd);
     return null;
   }
   const id = block.id;
@@ -264,7 +264,7 @@ async function currentLead(candidate: Bag, live: Bag[]) {
 }
 
 /** The lock covers lookup and normal launch, including CLI callers in other processes. */
-export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string) {
+export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string) {
   if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
   if (checkout !== undefined) {
     if (!isAbsolute(checkout) || checkout.includes("\0") || !directory(checkout))
@@ -281,7 +281,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
     const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
     for (const candidate of latest) {
-      const current = await currentLead(candidate, live);
+      const current = await currentLead(candidate, live, requestedAgent);
       if (current) return current;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
@@ -294,7 +294,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       name = base + "-" + n;
     }
     const conf = loadBurst({ project });
-    const agent = cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
+    const agent = requestedAgent || cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
     checkLeadHarness(conf, agent, project.root);
     const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true });
     await checkNewLead(loadConfig(made.path));
@@ -552,7 +552,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
-  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host, a.repo));
+  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host, a.repo, a.agent));
   if (cmd === "open") {
     console.log(openBoard(cfg));
     return;
