@@ -1,3 +1,4 @@
+import { ProjectLeadError } from "./projectLeadError.ts";
 import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
@@ -39,6 +40,12 @@ export async function serverStart(
       }
     }
     if (!c) throw Error("start the configured Codex daemon and retry");
+    if (projectLead) {
+      // Third-party providers can start a thread without an OpenAI account.
+      const auth = await c.request("account/read", { refreshToken: false });
+      if (auth.requiresOpenaiAuth === true && !auth.account)
+        throw new ProjectLeadError("harness_sign_in", "Run codex login, then open the project again.", { agent: p.agent });
+    }
     const params: Bag = { ...h.thread, cwd };
     const model = modelOf(conf, p, fallback)[0];
     if (model) params.model = model;
@@ -51,7 +58,8 @@ export async function serverStart(
       splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => thread.id)),
     ];
   } catch (error) {
-    if (projectLead) throw Error("Codex project lead was not created: " + (error as Error).message);
+    if (error instanceof ProjectLeadError) throw error;
+    if (projectLead) throw new ProjectLeadError("codex_daemon", "Codex project lead was not created: " + (error as Error).message, { agent: p.agent });
     return [null, argv];
   } finally {
     c?.close();

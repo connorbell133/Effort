@@ -1,3 +1,4 @@
+import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { projectConfig, projectIdentity } from "./projectConfig.ts";
@@ -176,19 +177,16 @@ function checkLeadHarness(c: Bag, agent: string, cwd: string) {
   const h = harness(c, { agent });
   const [cmd] = splitArgs(h.cmd);
   if (!cmd || !executable(cmd, cwd))
-    throw Error(`Install ${cmd || agent} or configure an available harness in Settings → Agents, then add the project again.`);
+    throw new ProjectLeadError("harness_missing", `Install ${cmd || agent} or configure an available harness in Settings → Agents, then add the project again.`, { agent });
   // Only built-in CLIs have a known sign-in check. Custom commands may authenticate differently.
   const provider = h.kind || agent;
-  if (cmd !== provider || (provider !== "codex" && provider !== "claude")) return;
-  const args = provider === "codex" ? ["login", "status"] : ["auth", "status", "--json"];
-  const status = spawnSync(cmd, args, { cwd, timeout: 5000, maxBuffer: 65536, encoding: "utf8" });
-  let signedOut = false;
-  if (provider === "codex") signedOut = /^not logged in[.!]?$/im.test([status.stdout, status.stderr].join("\n").trim());
-  else {
-    try { signedOut = JSON.parse(status.stdout).loggedIn === false; }
-    catch { /* Older or externally authenticated versions may not provide JSON. */ }
-  }
-  if (signedOut) throw Error(`${agent} is installed. Run ${provider === "codex" ? "codex login" : "claude auth login"}, then add the project again.`);
+  if (cmd !== "claude" || provider !== "claude") return;
+  const status = spawnSync(cmd, ["auth", "status", "--json"], { cwd, timeout: 5000, maxBuffer: 65536, encoding: "utf8" });
+  let result: { loggedIn?: boolean };
+  try { result = JSON.parse(status.stdout); }
+  catch { return; } // Older versions may not provide structured auth status.
+  if (result?.loggedIn === false)
+    throw new ProjectLeadError("harness_sign_in", `${agent} is installed. Run claude auth login, then add the project again.`, { agent });
 }
 
 async function leadExited(block: Bag) {
@@ -197,13 +195,13 @@ async function leadExited(block: Bag) {
   return block.screen.trimEnd().replace(/\s+/g, " ").endsWith(harnessExitedNotice) && (await running(block.id)) !== true;
 }
 
-function failedLeadMessage(name: string, agent: string) {
-  return `${agent} exited while starting the team lead. Open the Orchestrator in Rex session "${name}" to see its error and restart the harness.`;
+function failedLead(name: string, agent: string) {
+  return new ProjectLeadError("harness_exited", `${agent} exited while starting the team lead. Open the Orchestrator in Rex session "${name}" to see its error and restart the harness.`, { session: name, agent });
 }
 
 async function checkNewLead(candidate: Bag) {
   const saved = loadState(candidate).project_lead;
-  if (!saved?.session || !saved.block) throw Error("Rex did not return the new team lead's session and block IDs.");
+  if (!saved?.session || !saved.block) throw new ProjectLeadError("lead_identity", "Rex did not return the new team lead's session and block IDs.", { session: candidate.session });
   const { session, block } = saved;
   // A newly bound supervisor may report false until its first child starts. Only return a verified launch.
   for (let i = 0; i < 12; i++) {
@@ -215,7 +213,7 @@ async function checkNewLead(candidate: Bag) {
         delete st.project_lead.starting;
         st.project_lead.failed_start = true;
       });
-      throw Error(failedLeadMessage(candidate.session, candidate.agent_cmd));
+      throw failedLead(candidate.session, candidate.agent_cmd);
     }
     const active = await running(block);
     if (active || (active === null && current.app)) {
@@ -223,7 +221,7 @@ async function checkNewLead(candidate: Bag) {
       return;
     }
   }
-  throw Error(`The team lead in Rex session "${candidate.session}" is still starting. Reopen the project to check the same block.`);
+  throw new ProjectLeadError("lead_starting", `The team lead in Rex session "${candidate.session}" is still starting. Reopen the project to check the same block.`, { session: candidate.session });
 }
 
 /** Rex may publish program status after session.create returns. Its IDs are available immediately. */
@@ -233,7 +231,7 @@ async function currentLead(candidate: Bag, live: Bag[]) {
   const saved = state.project_lead;
   const matches = live.filter(s => s.label === candidate.session && (!saved || s.session_id === saved.session));
   if (!matches.length) return null;
-  if (matches.length > 1) throw Error("More than one Rex session matches the team lead " + candidate.session);
+  if (matches.length > 1) throw new ProjectLeadError("lead_identity", "More than one Rex session matches the team lead " + candidate.session, { session: candidate.session });
   const sid = matches[0]!.session_id;
   if (saved?.starting) await checkNewLead(candidate);
   const blocks = rawBlocks(sid, candidate);
@@ -246,12 +244,12 @@ async function currentLead(candidate: Bag, live: Bag[]) {
     for (const b of possible) if (!(await leadExited(b))) active.push(b);
     const recorded = active.filter(b => state.transcripts[b.id]);
     if (recorded.length === 1) block = recorded[0];
-    else if (active.length) throw Error("Could not verify the identity of the existing team lead in " +
-      candidate.session + ". Open its Rex session to inspect the orchestrator.");
+    else if (active.length) throw new ProjectLeadError("lead_identity", "Could not verify the identity of the existing team lead in " +
+      candidate.session + ". Open its Rex session to inspect the orchestrator.", { session: candidate.session });
   }
   if (!block || state.archived[block.id]) return null;
   if (await leadExited(block)) {
-    if (saved?.failed_start) throw Error(failedLeadMessage(candidate.session, candidate.agent_cmd));
+    if (saved?.failed_start) throw failedLead(candidate.session, candidate.agent_cmd);
     return null;
   }
   const id = block.id;
@@ -298,7 +296,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === "ENOENT" && err.syscall === "spawnSync rex")
-      throw Error("Install and open Rex, then add the project again. Check Settings → Setup for its connection.");
+      throw new ProjectLeadError("rex_missing", "Install and open Rex, then add the project again. Check Settings → Setup for its connection.");
     throw error;
   } finally {
     release!();

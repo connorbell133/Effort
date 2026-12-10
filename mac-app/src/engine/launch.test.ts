@@ -241,7 +241,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   git("worktree", "add", "-qb", "tree", tree);
   const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
   const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
-  let refuseThread = false;
+  let refuseThread = false, requireLogin = false;
   const socketDir = join(dir, "codex-profile/app-server-control");
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
   const server = createServer((peer) => {
@@ -260,6 +260,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
         if (m.id === undefined) continue;
         seen.push(m);
         const result = m.method === "initialize" ? { userAgent: "fixture", codexHome: join(dir, ".codex") }
+          : m.method === "account/read" ? { account: null, requiresOpenaiAuth: requireLogin }
           : m.method === "thread/start" && !refuseThread ? { thread: { id: thread, path: rollout } }
           : m.method === "thread/read" ? { thread: { turns: [{ id: "first", status: "inProgress" }] } } : {};
         const text = Buffer.from(JSON.stringify({ id: m.id, result }));
@@ -408,6 +409,14 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.equal(JSON.parse((await invoke()).stdout).name, afterMissing.name);
   // Even if every Rex session stops, the recorded histories still reserve their names.
   replaceSessions([ordinary]);
+  requireLogin = true;
+  const signIn = await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)), "-e", made.name, "project-lead", "--host", "local", "--json"],
+    { env }).then(() => assert.fail("expected Codex sign-in action"), error => JSON.parse(error.stderr));
+  assert.equal(signIn.code, "harness_sign_in");
+  assert.match(signIn.message, /codex login/);
+  assert.equal(sessionList().length, 1);
+  requireLogin = false;
   refuseThread = true;
   await assert.rejects(invoke(), /project lead was not created/);
   assert.equal(sessionList().length, 1);
@@ -452,17 +461,19 @@ if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit
     REX_EFFORT_STATE: join(dir, "state"), REX_SESSION: "", REX_BLOCK: "" };
   const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
   const open = () => promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--json"], { env });
-  for (const [agent, login, signedOut] of [
-    ["codex", "codex login", "echo 'Not logged in' >&2; exit 1"],
-    ["claude", "claude auth login", `echo '{"loggedIn":false}'; exit 1`],
-  ] as const) {
-    writeFileSync(join(dir, "burst.json"), JSON.stringify({ profiles: { backend: { agent } } }));
-    await assert.rejects(open(), new RegExp("Install " + agent));
-    writeFileSync(join(dir, agent), "#!/bin/sh\n" + signedOut, { mode: 0o700 });
-    await assert.rejects(open(), new RegExp(login));
-  }
+  const failure = () => open().then(() => assert.fail("expected a recovery action"), error => JSON.parse(error.stderr));
+  writeFileSync(join(dir, "burst.json"), JSON.stringify({ profiles: { backend: { agent: "codex" } } }));
+  assert.deepEqual((await failure()).code, "harness_missing");
+  writeFileSync(join(dir, "burst.json"), "{}");
+  const missing = await failure();
+  assert.equal(missing.code, "harness_missing");
+  assert.equal(missing.agent, "claude");
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\n" + `echo '{"loggedIn":false}'; exit 1`, { mode: 0o700 });
+  const signIn = await failure();
+  assert.equal(signIn.code, "harness_sign_in");
+  assert.match(signIn.message, /claude auth login/);
   assert.doesNotMatch(readFileSync(log, "utf8"), /session.create/);
   assert.equal(existsSync(join(dir, "efforts")), false);
   rmSync(join(dir, "rex"));
-  await assert.rejects(open(), /Install and open Rex/);
+  assert.equal((await failure()).code, "rex_missing");
 });
