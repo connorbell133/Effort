@@ -25,7 +25,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 24 }
+        # Exercise the Node patch that exposed the desktop Run fixture's environment bug.
+        with: { node-version: '24.23.0' }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with: { version: '10.26.2' }
       - name: Confirm candidate and runner
@@ -39,4 +40,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm package:mac
+        env:
+          # package:mac selects the ad hoc identity (-). Builder otherwise skips it on PRs.
+          CSC_FOR_PULL_REQUEST: 'true'
+      - name: Check ad hoc app signature before mounting the DMG
+        run: |
+          codesign --verify --deep --strict dist/mac-arm64/Effort.app
+          codesign --display --verbose=2 dist/mac-arm64/Effort.app 2>&1 | grep -Fx 'Signature=adhoc'
       - run: bash scripts/verify-macos-dmg.sh --local
