@@ -38,6 +38,8 @@ Python, uv, and Textual are needed for the legacy reference tests, not the TypeS
 
 CI runs the frozen pnpm install, typecheck, build, full TypeScript suite, and Python reference suite on Linux. Exercise live Mac and Rex behavior separately when it changes.
 
+Pull requests that change desktop Run lookup, the package manifest, lockfile, packaging scripts, builder configuration or macOS release workflow also run a preflight on Apple Silicon. It tests the PR head with Node 24, builds an ad hoc DMG and ZIP, and verifies both with the local package verifier. This includes version-bump PRs.
+
 For a logic change, add a focused regression test beside its TypeScript module. Keep tests independent of the developer’s machine: use temporary directories and mock Rex and external services. Keep relevant reference parity coverage in `tests/test_logic.py`.
 
 ### Local secret scanning

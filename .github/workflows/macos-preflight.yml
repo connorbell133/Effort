@@ -1,0 +1,42 @@
+name: macOS preflight
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-preflight.yml'
+      - '.github/workflows/macos-release.yml'
+      - 'mac-app/src/main/cli.ts'
+      - 'mac-app/src/main/cli.test.ts'
+      - 'mac-app/package.json'
+      - 'mac-app/pnpm-lock.yaml'
+      - 'mac-app/electron-builder.yml'
+      - 'mac-app/scripts/**'
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: mac-app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - name: Confirm candidate and runner
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(uname -m)" = arm64
+          node -p 'process.version + " " + process.arch'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm package:mac
+      - run: bash scripts/verify-macos-dmg.sh --local

@@ -28,10 +28,19 @@ test("desktop Run finds the current Rex installation after inherited and login P
     "echo 'logout noise'",
   ].join("\n"), { mode: 0o700 });
   t.mock.property(process, "platform", "darwin");
-  t.mock.property(process, "env", {
-    ...process.env, HOME: home, PATH: inherited + ":", SHELL: shell,
+  // Child processes inherit the native environment. Keep Node's process.env object.
+  const fixtureEnv = {
+    HOME: home, PATH: inherited + ":", SHELL: shell,
     TEST_LOGIN_PATH: [multiline, ".", "relative", "", login].join(":"),
+  };
+  const previous = Object.keys(fixtureEnv).map(key => [key, process.env[key]] as const);
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
+  Object.assign(process.env, fixtureEnv);
   for (const [dir, version] of [[installed, "installed"], [inherited, "inherited"], [login, "login"]] as const)
     await writeFile(join(dir, "rex"), `#!/bin/sh\necho ${version}\n`, { mode: 0o700 });
   for (const [dir, version] of [[inherited, "inherited"], [login, "login"], [installed, "installed"]] as const) {
@@ -40,5 +49,6 @@ test("desktop Run finds the current Rex installation after inherited and login P
     await rm(join(dir, "rex"));
   }
   assert.deepEqual(process.env.PATH!.split(":"), [inherited, multiline, login, installed]);
+  assert.deepEqual((await which(["rex"])).rex, { path: null, version: null });
   await assert.rejects(cli("rex", "version"), /Install and open Rex/);
 });
