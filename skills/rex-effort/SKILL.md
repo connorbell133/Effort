@@ -35,7 +35,7 @@ In the Mac app, a live orchestrator or agent without recorded chat history shows
 
 Use `burst --dir` for an existing Jujutsu workspace. Each workspace has its own one-writer check.
 Secondary workspaces share their primary project. Changes uses live Git in colocated workspaces.
-To read a workspace’s recorded `@` patch, enable **Recorded Jujutsu changes** in its project dashboard, then select **Recorded @** in Changes. Saved edits appear there after jj snapshots them.
+To read a workspace’s recorded `@` patch, enable **Recorded Jujutsu changes** under Dashboard → Project settings, then select **Recorded @** in Changes. Saved edits appear there after jj snapshots them.
 
 ## Project ownership and dedicated leads
 
@@ -43,6 +43,11 @@ The native sidebar groups known projects by host and canonical checkout root, in
 `project: {host, root}`; legacy live efforts infer it from the orchestrator cwd. Same-named folders stay distinct.
 Only an explicit project selection, sidebar action or `rex-effort -e EFFORT project-lead --host local --json` creates a dedicated lead.
 On the Mac app, choose **Add project…** from the sidebar project dropdown, even when it has no projects yet. Select an existing local checkout to open its team lead. The checkout stays in the dropdown and choosing it again reuses the lead. The equivalent CLI command is `rex-effort project-lead --repo /absolute/checkout --json`.
+The project Dashboard opens questions, merge decisions and unread reports at their source. Delivery pace counts
+distinct PRs merged into mapped default branches and dated completions in mapped Linear projects over the last
+28 UTC calendar days through the snapshot. Select an effort to see records with matching evidence. Select a day
+or folder cell to open the contributing PRs or issues. Switching date grouping keeps the same records.
+Project settings contains repository and Linear mappings, recorded Jujutsu changes and burst profiles.
 Use the sidebar’s Team lead and Dashboard links to switch project pages. The Team Lead header’s adjacent copy icon copies the full Rex block ID (`block:<uuid>`), with no identifier shown in the header.
 The project selector above Search shows one project's Team lead leaf first, Dashboard leaf second, then independently
 foldable Efforts and Bursts groups, including empty groups. There is no project folder level. Switching projects opens
@@ -181,7 +186,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   `~/.claude/skills`) stops the burst or switch with the fix; `burst --check` / `switch --check` show it without starting anything.
   Never link or copy a skill into a harness folder to get past it: ask the human.
   The Mac burst dialog checks skills in the selected location. With Repo and Directory blank, it resolves the profile’s place and directory from the selected effort’s orchestrator checkout. Enter an absolute location if that checkout is unavailable.
-  In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides. For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
+  In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides. For project profile overrides, select the project in the sidebar and open Dashboard → Project settings → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;

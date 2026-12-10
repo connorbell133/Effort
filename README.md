@@ -36,7 +36,8 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 ## What you get
 
 - Delegate with reusable profiles and give code changes separate Git worktrees.
-- Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in the project dashboard to compare a local workspace’s last recorded `@` with its parents.
+- Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in **Dashboard → Project settings** to compare a local workspace’s last recorded `@` with its parents.
+- Open the project **Dashboard** to see merged PRs and completed Linear issues over 28 days. Filter by effort or select a folder and date to open the PRs that touched it. Map repositories and Linear projects under **Project settings**.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks.
 - Follow a running effort from an authorized browser on your private network.
 

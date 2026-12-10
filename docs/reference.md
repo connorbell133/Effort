@@ -498,7 +498,7 @@ started (Claude Code's `subagents/*.meta.json`, running until `finished`; Codex'
 first, finished ones folded. A value the harness did not record shows as not recorded, never 0. The tab the human picks
 becomes that effort's default (a block's Changes does not); a closed block still opens on Changes.
 
-In the project dashboard, **Recorded Jujutsu changes** enables reading recorded patches for local workspaces
+In Dashboard → Project settings, **Recorded Jujutsu changes** enables reading recorded patches for local workspaces
 owned by that project. The project setting `jj_enabled` defaults to false. Use
 `project-config --update '{"jj_enabled":"true"}'` to enable it from the CLI. In Changes, select **Recorded @**
 to compare the workspace’s recorded commit with its parents. Colocated workspaces open on **Live files**. Reads use
@@ -799,7 +799,7 @@ Effort tickets, lifecycle, outcome checks, harness definitions and wording stay 
 
 In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults
 edits shared harness and profile defaults in `~/.rex-effort/burst.json`; This effort edits effort harness overrides.
-For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles.
+For project profile overrides, select the project in the sidebar and open Dashboard → Project settings → Burst profiles.
 Project profiles choose from the available harnesses; project-local harness definitions are unsupported.
 Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
 

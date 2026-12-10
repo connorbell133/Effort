@@ -764,7 +764,7 @@ export function AgentsSettingsPanel({ effort: picked }: { effort: string | null 
   if (!effort)
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles." : "Loading…"}</p>
+        <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for. For project profile overrides, select a project in the sidebar and open Dashboard → Project settings → Burst profiles." : "Loading…"}</p>
       </SettingsPageContainer>
     );
   return <AgentsSettings key={effort} effort={effort} />;
@@ -818,7 +818,7 @@ function AgentsSettings({ effort }: { effort: string }) {
       <SettingsSection
         id="agents-scope"
         title="Agents"
-        description="Global defaults are shared across projects. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles. Choose This effort for effort-only harness overrides."
+        description="Global defaults are shared across projects. For project profile overrides, select a project in the sidebar and open Dashboard → Project settings → Burst profiles. Choose This effort for effort-only harness overrides."
         headerAction={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Select value={scope} onValueChange={(v) => (v === "global" || v === "effort") && setScope(v)}>
