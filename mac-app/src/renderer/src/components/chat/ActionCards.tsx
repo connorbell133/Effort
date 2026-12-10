@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import {
   ArchiveIcon,
   CheckCircle2Icon,
+  ChevronRightIcon,
   FileTextIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -19,11 +20,12 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import type { ChatMessage, EffortAction, EffortHome } from "../../../../shared/effort";
 import { isActionRow } from "../../../../shared/effortActions.logic";
 import { FileLinkChip, useFileLinks } from "~/lib/fileLinks";
+import { useArchived, useEffortHome, useEfforts } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { StateDot } from "../BlockStateDot";
 import { HarnessIcon } from "../HarnessIcon";
 import { ToolImageBlockContext } from "./ToolImages";
-import { actionTitle, cardBlock, reportPath, sweepItems, type CardBlock } from "./ActionCards.logic";
+import { actionTitle, cardBlock, recipientBlock, conversationDestination, sendDirection, reportPath, sweepItems, type CardBlock } from "./ActionCards.logic";
 import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
 import { ThreadDetailsMeta } from "./ThreadDetailsSection";
@@ -107,6 +109,41 @@ function Clamped({ text }: { text: string }) {
   );
 }
 
+function SentCard({ action, current, title }: { action: Extract<EffortAction, { action: "send" }>; current: EffortHome | null; title: string }) {
+  const viewing = useContext(ToolImageBlockContext);
+  const { received, endpoint, self } = sendDirection(action, current, viewing);
+  const summary = useEfforts()?.find(e => e.host === endpoint?.host && e.name === endpoint.effort);
+  const local = current && current.name === endpoint?.effort && current.host === endpoint.host;
+  const other = useEffortHome(!local && summary ? summary.name : null);
+  const home = local ? current : other?.host === endpoint?.host ? other : null;
+  const live = recipientBlock(home?.blocks, endpoint?.block ?? "");
+  const archive = useArchived(home && !live && endpoint?.block ? home : null);
+  const closed = recipientBlock(archive, endpoint?.block ?? "");
+  const destination = endpoint ? conversationDestination(endpoint, home, summary, live ?? closed) : null;
+  const route = !self && destination?.route;
+  const label = destination?.label ?? (action.by === "app" ? "Effort app" : action.by === "board" ? "Board" : "Sender unknown");
+  const session = destination?.session ?? "Received in this conversation";
+  const status = self ? "This conversation" : closed ? "Archived" : endpoint && !route ? "Conversation unavailable" : null;
+  const content = <>
+    <span className="shrink-0 text-muted-foreground">{received ? "From" : "To"}</span>
+    <span className="min-w-0 flex-1 text-left">
+      <span className="block truncate">{label}</span>
+      <span className="block truncate text-xs font-normal text-muted-foreground">{session}</span>
+    </span>
+    {status && <span className="shrink-0 text-xs font-normal text-muted-foreground">{status}</span>}
+    {live && <StateDot state={live.state} className="mt-1.5" />}
+    {route && <ChevronRightIcon aria-hidden className={ICON} />}
+  </>;
+  return (
+    <Card title={received ? "Received" + (action.cut ? " (cut)" : "") : title} icon={<SendIcon className="size-3" />}>
+      <ThreadDetailsControl part="title" disabled={!route} render={route ? <Link to="/$host/$effort/$block" params={route} /> : undefined}>
+        {content}
+      </ThreadDetailsControl>
+      <ThreadDetailsMeta className="items-start"><Clamped text={action.text} /></ThreadDetailsMeta>
+    </Card>
+  );
+}
+
 function ActionCard({ a, home }: { a: EffortAction; home: EffortHome | null }) {
   const host = home?.host ?? "local";
   // In the chat of the block that signalled, the card says what it did; "Needs you" and "Done" are for whoever it told.
@@ -147,20 +184,8 @@ function ActionCard({ a, home }: { a: EffortAction; home: EffortHome | null }) {
         </Card>
       );
     }
-    case "send": {
-      const b = cardBlock(home, a.effort, a.block, a.name);
-      return (
-        <Card title={title} icon={<SendIcon className="size-3" />}>
-          <BlockRow b={b} host={host}>
-            <span className="shrink-0 text-muted-foreground">to</span>
-            <BlockName b={b} />
-          </BlockRow>
-          <ThreadDetailsMeta className="items-start">
-            <Clamped text={a.text} />
-          </ThreadDetailsMeta>
-        </Card>
-      );
-    }
+    case "send":
+      return <SentCard title={title} action={a} current={home} />;
     case "retire": {
       const b = cardBlock(home, a.effort, a.block, a.name);
       return (

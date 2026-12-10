@@ -83,6 +83,8 @@ Use the eye beside **Efforts** to see working orchestrators and bursts across th
 
 A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. If the other harness is installed, choose **Try Codex** or **Try Claude** to use it for this lead. Use the sidebar **+** to create a separate named effort.
 
+In chat, select **From** on a received card to open the sender’s conversation, or **To** on a sent card to open the recipient’s.
+
 Open the worker’s conversation, switch to **Terminal** and back, then choose **View report** in the Inbox. You have a working effort when you can open the worker’s report and see evidence from the selected checkout.
 
 ### Run the same exercise from a terminal

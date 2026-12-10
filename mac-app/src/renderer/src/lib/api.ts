@@ -190,20 +190,26 @@ export const useSettingRows = (effort: string | null) =>
  * An effort's closed blocks, newest first; [] with a bridge that has no `archived`. Only a block leaving the board
  * changes the archive, so it reloads when one does (and on focus), not on every Rex event.
  */
+const archives = keyedLoad(
+  (effort) => api.archived ? api.archived(effort) : Promise.resolve([]),
+  (effort, reload) => {
+    const board = boardOf(effort);
+    let previous = board.get().value?.blocks;
+    const off = board.subscribe(() => {
+      const blocks = board.get().value?.blocks;
+      if (!blocks || blocks === previous) return;
+      const kept = new Set(blocks.map(b => b.id));
+      if (previous?.some(b => !kept.has(b.id))) reload();
+      previous = blocks;
+    });
+    window.addEventListener("focus", reload);
+    return () => { off(); window.removeEventListener("focus", reload); };
+  },
+);
+const noArchive = { subscribe: () => () => {}, get: () => null };
 export function useArchived(home: EffortHome | null): ArchivedBlock[] | null {
-  const effort = home?.name ?? null;
-  const { value, retry } = useLiveState<ArchivedBlock[]>(effort, () => (api.archived ? api.archived(effort!) : Promise.resolve([])), {
-    onFocus: true,
-  });
-  const ids = home?.blocks.map((b) => b.id).join(" ") ?? "";
-  const seen = useRef({ effort, ids });
-  useEffect(() => {
-    // A block gone from the board (closed, retired, swept) is in the archive now; a new effort loads by its key already.
-    const kept = new Set(ids.split(" "));
-    if (seen.current.effort === effort && seen.current.ids.split(" ").some((id) => id && !kept.has(id))) retry();
-    seen.current = { effort, ids };
-  }, [effort, ids]);
-  return value;
+  const store = home ? archives(home.name) : noArchive;
+  return useSyncExternalStore(store.subscribe, store.get)?.value ?? null;
 }
 /**
  * The model favourites ("kind/model id"), one list for every picker: loaded when one opens, toggled at once on screen

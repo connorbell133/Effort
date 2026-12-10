@@ -108,3 +108,14 @@ test("an interrupted call (no result, then the human spoke) holds nothing after 
   assert.deepEqual(row, ["a", "card:send", "b"]);
   assert.deepEqual(shape(placeActions([call("dead", 10), human, ...page], [send(40, ME)], ME, false, true)), ["dead", "u", ...row]);
 });
+
+test("a recorded sender owns the command and the recipient gets an incoming row", () => {
+  const source = { host: "local", effort: "child", block: ME };
+  const incoming = { ...send(12, null), source };
+  const chat = [call("unrelated", 10, 20)];
+  assert.deepEqual(shape(placeActions(chat, [incoming], incoming.block, false, true)), ["unrelated", "card:send"]);
+  const outgoing = { ...incoming, by: ME };
+  assert.deepEqual(shape(placeActions(chat, [outgoing], ME, false, true)), ["unrelated+send"]);
+  assert.deepEqual(validAction(incoming), incoming);
+  assert.equal(Object.hasOwn(validAction({ ...incoming, source: { effort: "child", block: ME } })!, "source"), false);
+});

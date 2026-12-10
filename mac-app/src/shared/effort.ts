@@ -739,7 +739,7 @@ export type EffortAction = { effort: string; at: string; by: string | null; cut?
       report?: string | null;
       task?: string | null;
     }
-  | { action: "send"; block: string; name: string; text: string }
+  | { action: "send"; block: string; name: string; text: string; source?: { host: Host; effort: string; block: string } }
   | { action: "retire"; block: string; name: string; screen?: string | null }
   | {
       action: "sweep";
