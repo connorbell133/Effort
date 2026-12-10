@@ -34,6 +34,7 @@ export function checkoutOf(cwd?: string): [string | null, string | null] {
         return [dir, gitdir];
       }
     }
+    if (statSync(join(dir, ".jj"), { throwIfNoEntry: false })?.isDirectory()) return [dir, null];
     const parent = dirname(dir);
     if (parent === dir) return [null, null];
     dir = parent;
@@ -42,27 +43,59 @@ export function checkoutOf(cwd?: string): [string | null, string | null] {
 export function topLevel(cwd?: string) {
   return checkoutOf(cwd)[0];
 }
+export function jjOnly(cwd?: string): boolean {
+  const [top, gitDir] = checkoutOf(cwd);
+  return !!top && !gitDir;
+}
+
+// jj stores a secondary's repository and a Git backend's location as relative or absolute paths.
+function pointedDir(file: string): string | null {
+  try {
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > 4096) return null;
+    const value = readFileSync(file, "utf8").trim();
+    if (!value) return null;
+    const path = realpathSync(resolve(dirname(file), value));
+    return statSync(path).isDirectory() ? path : null;
+  } catch {
+    return null;
+  }
+}
+function jjProject(top: string): string {
+  const target = pointedDir(join(top, ".jj/repo"));
+  return target?.endsWith("/.jj/repo") ? dirname(dirname(target)) : top;
+}
+function jjGitDir(main: string): string {
+  const store = join(main, ".jj/repo/store");
+  return pointedDir(join(store, "git_target")) ?? join(store, "git");
+}
 export function repoOf(cwd?: string): [string | null, string | null] {
-  const common = checkoutOf(cwd)[1];
-  if (!common) return [null, null];
-  const main = common.endsWith("/.git") ? dirname(common) : common;
-  if (!origins.has(main)) {
+  const [top, common] = checkoutOf(cwd);
+  if (!top) return [null, null];
+  // A colocated secondary can use the bare Git store inside a non-colocated primary.
+  const main = common?.endsWith("/.jj/repo/store/git") ? resolve(common, "../../../..")
+    : common ? (common.endsWith("/.git") ? dirname(common) : common) : jjProject(top);
+  if (!common && main !== top && !jjOnly(main)) return repoOf(main);
+  const gitDir = common ?? jjGitDir(main);
+  if (!origins.has(gitDir)) {
     let repo = null;
     try {
-      repo = git(main, "remote", "get-url", "origin").match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? null;
+      repo = git(main, "--git-dir=" + gitDir, "remote", "get-url", "origin").match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? null;
     } catch {
       /* no GitHub origin */
     }
     if (origins.size >= 256) origins.clear();
-    origins.set(main, repo);
+    origins.set(gitDir, repo);
   }
-  return [main, origins.get(main) ?? null];
+  return [main, origins.get(gitDir) ?? null];
 }
 export function worktrees(main: string): Record<string, string> {
   const result: Record<string, string> = Object.create(null);
+  const store = jjOnly(main) ? jjGitDir(jjProject(main)) : null;
+  if (store && !statSync(store, { throwIfNoEntry: false })?.isDirectory()) return result;
   let path = "";
   try {
-    for (const line of git(main, "worktree", "list", "--porcelain", "-z").split("\0")) {
+    for (const line of git(main, ...(store ? ["--git-dir=" + store] : []), "worktree", "list", "--porcelain", "-z").split("\0")) {
       if (line.startsWith("worktree ")) path = line.slice(9);
       if (line.startsWith("branch refs/heads/")) result[line.slice(18)] = path;
     }
@@ -73,7 +106,7 @@ export function worktrees(main: string): Record<string, string> {
 }
 export function branch(cwd: string) {
   try {
-    return cwd ? git(cwd, "branch", "--show-current") : "";
+    return cwd && !jjOnly(cwd) ? git(cwd, "branch", "--show-current") : "";
   } catch {
     return "";
   }

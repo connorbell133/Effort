@@ -104,3 +104,31 @@ test("checkoutDiff: the branch against origin's default branch, plus uncommitted
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("jj Changes reads only the recorded change and keeps errors visible inside an outer Git repo", async (t) => {
+  const { mkdirSync } = await import("node:fs");
+  const root = mkdtempSync(join(tmpdir(), "effort-jj-diff-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  execFileSync("git", ["init", "-q", root]);
+  const workspace = join(root, "inner"), metadata = join(workspace, ".jj");
+  mkdirSync(metadata, { recursive: true });
+  writeFileSync(join(metadata, "secret"), "metadata");
+  writeFileSync(join(root, "outer"), "outer");
+  assert.deepEqual((await checkoutDiff(root))?.files.map((f) => f.path), ["outer"]);
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; });
+  process.env.PATH = root;
+  const missing = await checkoutDiff(workspace);
+  assert.equal(missing?.source, "jj");
+  assert.match(missing.note!, /install jj/i);
+  const fake = join(root, "jj");
+  writeFileSync(fake, `#!${process.execPath}
+if (process.argv.slice(2).join(" ") !== "--ignore-working-copy --no-pager --color=never diff --git -r @") process.exit(1);
+process.stdout.write(${JSON.stringify(PATCH)});
+`, { mode: 0o755 });
+  const recorded = await checkoutDiff(workspace);
+  assert.deepEqual(recorded?.files, parsePatch(PATCH));
+  assert.match(recorded.note!, /after jj snapshots/);
+  writeFileSync(fake, "#!/bin/sh\nexit 0\n");
+  assert.match((await checkoutDiff(workspace))?.note ?? "", /No changes in the last jj snapshot/);
+});

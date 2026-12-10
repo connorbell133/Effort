@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { checkoutOf } from "../engine/gitinfo.ts";
 import { promisify } from "node:util";
 import type { BlockDiff, DiffFile } from "../shared/effort";
 
@@ -20,7 +21,8 @@ export function parsePatch(text: string): DiffFile[] {
   return text
     .split(/^(?=diff --git )/m)
     .filter((c) => c.startsWith("diff --git "))
-    .map(fileOf);
+    .map(fileOf)
+    .filter((f) => ![f.path, f.old_path].some((p) => p?.toLowerCase().split("/").includes(".jj")));
 }
 
 function fileOf(chunk: string): DiffFile {
@@ -97,9 +99,28 @@ export const nothing = (note: string): BlockDiff => ({ source: null, base: null,
 /**
  * What the checkout at `cwd` changed: its branch against the merge-base with the default branch's remote, plus
  * uncommitted and untracked files. Read-only: no command here writes, and GIT_OPTIONAL_LOCKS=0 keeps `git diff` from
- * refreshing the index under the agent working there. null when `cwd` is not a git checkout (or is gone).
+ * refreshing the index under the agent working there. jj-only workspaces read the last recorded @ patch.
  */
 export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
+  const [workspace, gitDir] = checkoutOf(cwd);
+  if (!workspace) return null;
+  if (!gitDir) {
+    const result: BlockDiff = { source: "jj", branch: null, base: null, files: [], note: null };
+    try {
+      const { stdout } = await run("jj", ["--ignore-working-copy", "--no-pager", "--color=never", "diff", "--git", "-r", "@"], {
+        cwd: workspace, timeout: 5000, maxBuffer: 32 << 20,
+      });
+      const { files, note } = capFiles(parsePatch(stdout));
+      result.files = files;
+      result.note = [files.length ? "" : "No changes in the last jj snapshot.", "Edits appear after jj snapshots them.", note].filter(Boolean).join(" ");
+    } catch (error: any) {
+      result.note = error.code === "ENOENT" ? "Install jj to read the last recorded change."
+        : error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "The recorded jj change is too large to show."
+        : error.killed ? "Reading the recorded jj change timed out."
+        : "Could not read the recorded jj change. " + String(error.stderr || error.message).trim().slice(0, 300);
+    }
+    return result;
+  }
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
   const git = async (args: string[], dir = cwd, ok: number[] = [0]) => {
     try {
@@ -110,7 +131,7 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
     }
   };
   const root = (await git(["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
-  if (!root) return null;
+  if (root !== workspace) return null;
   const at = (args: string[], ok?: number[]) => git(args, root, ok);
   const branch = (await at(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim() || null;
   const remotes = (await at(["remote"])).split("\n").filter(Boolean);
@@ -123,14 +144,15 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
   }
   const from = base ? (await at(["merge-base", base, "HEAD"]).catch(() => "")).trim() : "";
   const opts = ["--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
+  const paths = ["--", ".", ":(exclude,icase,glob)**/.jj", ":(exclude,icase,glob)**/.jj/**"];
   let tracked: string;
   try {
-    tracked = await at(["diff", ...opts, from || "HEAD", "--"]);
+    tracked = await at(["diff", ...opts, from || "HEAD", ...paths]);
   } catch (e: any) {
     if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { ...nothing("The diff is too large to show."), source: "checkout", base, branch };
     tracked = ""; // no commit yet: untracked files only
   }
-  const untracked = (await at(["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
+  const untracked = (await at(["ls-files", "--others", "--exclude-standard", "-z", ...paths])).split("\0").filter(Boolean);
   const extra: DiffFile[] = [];
   for (const path of untracked.slice(0, MAX_UNTRACKED)) {
     const size = await stat(join(root, path)).then((s) => (s.isFile() ? s.size : -1), () => -1);

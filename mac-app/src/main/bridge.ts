@@ -223,7 +223,7 @@ async function blockDiff(effort: string, blockId: string): Promise<BlockDiff> {
   const { block, host, archived } = await effortBlock(effort, blockId);
   if (host !== "local") return nothing("This block runs on another host.");
   const own = block.cwd ? await checkoutDiff(block.cwd) : null;
-  if (own || !archived) return own ?? nothing("Not a git checkout.");
+  if (own || !archived) return own ?? nothing("Outside a Git or Jujutsu workspace.");
   const pr = block.prs[0];
   if (!pr) return nothing("Its worktree is gone and it has no PR.");
   const hit = prDiffs.get(pr.url);

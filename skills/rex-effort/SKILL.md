@@ -23,6 +23,10 @@ on desktop and mobile. Activity never redirects either page. Direct effort and c
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
+Use `burst --dir` for an existing Jujutsu workspace. Each workspace has its own one-writer check.
+Secondary workspaces share their primary project. Changes uses live Git in colocated workspaces.
+Elsewhere it reads the last recorded jj change (`@`), so edits appear after jj snapshots them.
+
 ## Project ownership and dedicated leads
 
 The native sidebar groups known projects by host and canonical checkout root, including worktrees. New efforts save

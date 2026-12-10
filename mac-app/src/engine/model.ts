@@ -1,3 +1,4 @@
+import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawnSync } from "node:child_process";
@@ -702,7 +703,7 @@ export async function board(cfg: Bag) {
 }
 function projectSummary(cfg: Bag, blocks?: Bag[]) {
   const project = projectIdentity(cfg, blocks);
-  return project ? { projectKey: project.key, projectName: project.name, isProjectLead: cfg.project_lead === project.key } : {};
+  return project ? { projectKey: project.key, projectName: project.name, isProjectLead: ownsProjectLead(cfg, project.key) } : {};
 }
 export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: string[] = []): Bag {
   const st = loadState(cfg),

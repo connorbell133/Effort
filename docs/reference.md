@@ -498,7 +498,11 @@ started (Claude Code's `subagents/*.meta.json`, running until `finished`; Codex'
 first, finished ones folded. A value the harness did not record shows as not recorded, never 0. The tab the human picks
 becomes that effort's default (a block's Changes does not); a closed block still opens on Changes.
 
-The right panel's Changes tab (when the open block's folder is a git checkout) lists what the block changed, with +/-
+In a non-colocated Jujutsu workspace, Changes shows the last recorded `@` patch. Reads use
+`jj --ignore-working-copy`, so edits appear after jj snapshots them. Secondary workspaces show their own change
+and share their primary project. Use `burst --dir` to select an existing jj workspace.
+
+In a Git checkout, including a colocated jj workspace, the right panel's Changes tab lists what the block changed, with +/-
 counts and the number of files on the tab: its branch against the merge-base with the default branch's remote
 (`origin/HEAD`, else `origin/main` or `master`), plus uncommitted and untracked files. A file's row opens its diff in
 place in t3code's diff viewer (Pierre), unified or split, with a wrap toggle; one button expands or collapses every

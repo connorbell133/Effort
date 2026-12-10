@@ -14,7 +14,7 @@ process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
 const { defaults, loadState, updateState } = await import("./core.ts");
 const { collect, home, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
-const { closeEffort, archived, sweepable } = await import("./upkeep.ts");
+const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
   name: "fixture",
@@ -140,6 +140,17 @@ test("offline close previews preserve records, apply files dead bursts and final
   assert.match(saved.text, /implementation, investigation, reviews and fixes/);
   assert.match(saved.text, /recover or reassign/);
 });
+test("archive flags unchecked live jj edits and sweep leaves the surrounding Git checkout alone", async () => {
+  const root = join(scratch, "outer"), inner = join(root, "workspace");
+  mkdirSync(join(root, ".git"), { recursive: true });
+  mkdirSync(join(inner, ".jj/repo"), { recursive: true });
+  const fixture = { ...cfg, state: join(scratch, "jj/state.json") };
+  updateState(fixture, (st) => { st.spawned.worker = { name: "jj worker", dir: inner }; });
+  const board = { sid: null, retire: [], blocks: [{ id: "worker", name: "jj worker", cwd: inner }] };
+  assert.ok((await closeEffort(fixture, board)).some(line => line.includes("Live changes unchecked in jj workspace")));
+  assert.deepEqual(await sweep(fixture, board, false), []);
+});
+
 test("sweep protects checked-out blocks, dirty worktrees, and unpublished commits", () => {
   assert.match(sweepable(true, "", ["busy", "busy"])!, /^busy still works/);
   assert.match(sweepable(true, "?? a", [])!, /uncommitted/);

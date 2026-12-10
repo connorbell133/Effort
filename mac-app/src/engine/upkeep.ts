@@ -13,7 +13,7 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
-import { branch, fetchPrs, repoOf, worktrees } from "./gitinfo.ts";
+import { branch, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 
@@ -102,6 +102,10 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
   for (const sp of Object.values(st.spawned) as Bag[]) if (sp.dir) dirs.set(sp.dir, sp);
   const out: string[] = [];
   for (const [dir, sp] of dirs) {
+    if (jjOnly(dir)) {
+      out.push(`Live changes unchecked in jj workspace ${sp.name} (${dir}).`);
+      continue;
+    }
     let status: string;
     try {
       status = run("git", "-C", dir, "status", "--porcelain");
@@ -157,9 +161,10 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   const live: Bag[] = d.blocks.filter((b: Bag) => !gone.has(b.id)),
     st = loadState(cfg);
   const dirs = [...d.blocks.map((b: Bag) => b.cwd), ...(Object.values(st.spawned) as Bag[]).map((s) => s.dir)];
-  const mains = new Set(dirs.map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
+  const mains = new Set(dirs.filter((cwd) => !jjOnly(cwd)).map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
   for (const main of [...mains].sort()) {
+    if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
       trees = worktrees(main);
     if (!dry) {
@@ -178,6 +183,12 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         group = merged.filter((p) => p.branch === br).sort((a, b) => b.n - a.n),
         pr = group[0];
       if (!path || resolve(path) === resolve(main) || skip.has(path)) continue;
+      if (statSync(join(path, ".jj"), { throwIfNoEntry: false })?.isDirectory() || jjOnly(path)) {
+        const reason = "it belongs to a jj workspace";
+        out.push("kept " + path + ": " + reason);
+        got.kept.push({ path, reason });
+        continue;
+      }
       const users = live
         .filter((b) => {
           if (!b.cwd) return false;

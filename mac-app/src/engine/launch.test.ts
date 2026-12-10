@@ -156,6 +156,18 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   assert.throws(() => launch("folder"), launchedAt(join(checkout, "relative-folder")));
   assert.equal(existsSync(join(checkout, "relative-folder")), true);
 
+  const jj = join(repo, "jj"), second = join(repo, "second");
+  mkdirSync(join(jj, ".jj/repo"), { recursive: true });
+  mkdirSync(join(jj, "nested"));
+  mkdirSync(join(second, ".jj"), { recursive: true });
+  writeFileSync(join(second, ".jj/repo"), "../../jj/.jj/repo");
+  orchestrator(join(jj, "nested"));
+  const writer = (dir: string) => run(burstArgs("target", { profile: "fixed", dir, name: "Writer", task: "task" }));
+  assert.throws(() => writer(jj), /One writer per checkout.*another jj workspace/);
+  assert.throws(() => writer(second), launchedAt(second));
+  assert.throws(() => check({ profile: "tree" }), /Use --dir/);
+  assert.throws(() => launch("tree"), /Use --dir/);
+
   orchestrator("");
   for (const operation of [() => check({ profile: "tree" }), () => launch("read")])
     assert.throws(operation, /choose.*Repo.*Directory/i);
@@ -323,6 +335,14 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
     JSON.stringify(["project-lead", "--repo=" + path, "--json"]),
   );
   assert.deepEqual(JSON.parse((await invoke(fromCheckout(tree))).stdout), made);
+  const jjRoot = join(dir, "standalone"), second = join(dir, "secondary");
+  mkdirSync(join(jjRoot, ".jj/repo"), { recursive: true });
+  mkdirSync(join(second, ".jj"), { recursive: true });
+  writeFileSync(join(second, ".jj/repo"), "../../standalone/.jj/repo");
+  writeFileSync(made.path, JSON.stringify({ ...lead, project: { host: "local", root: second },
+    project_lead: JSON.stringify(["local", second]) }));
+  assert.deepEqual(JSON.parse((await invoke(fromCheckout(jjRoot))).stdout), made);
+  writeFileSync(made.path, JSON.stringify(lead));
   await assert.rejects(invoke(fromCheckout("relative/path")), /existing project directory/);
   await assert.rejects(invoke(fromCheckout(join(dir, "missing"))), /existing project directory/);
   await assert.rejects(invoke(program.replace("'local'", "'remote'")), /remote hosts are not supported/);

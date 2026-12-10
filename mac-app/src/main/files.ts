@@ -1,6 +1,7 @@
-// What a chat's file links may open, over IPC and the tailnet's HTTP bridge: a file the block can see (its cwd, its git
-// checkout), the effort's state dir (reports, briefs, handoff) or ~/.rex-effort/prompts, symlinks resolved; never
+// What a chat's file links may open, over IPC and the tailnet's HTTP bridge: a file the block can see (its cwd, its Git or jj
+// workspace), the effort's state dir (reports, briefs, handoff) or ~/.rex-effort/prompts, symlinks resolved; never
 // anything that looks like a secret. Uploads keep their own, narrower rule (uploads.ts).
+import { checkoutOf } from "../engine/gitinfo.ts";
 import { execFile } from "node:child_process";
 import { open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -15,10 +16,10 @@ export const MAX_FILE_BYTES = 1 << 20;
 /** The most paths one findFiles call takes. */
 export const MAX_FIND = 200;
 
-const SECRET_DIRS = new Set([".ssh", ".aws", ".gnupg", ".git"]);
+const SECRET_DIRS = new Set([".ssh", ".aws", ".gnupg", ".git", ".jj"]);
 const SECRET_NAME = /^(\.env|id_(rsa|dsa|ecdsa|ed25519)|credentials|\.netrc$)|\.(pem|key)$/;
 
-/** A path that may hold a secret: .env*, keys, credentials*, or anything under .ssh, .aws, .gnupg or .git. */
+/** A path that may hold a secret: .env*, keys, credentials*, or anything under .ssh, .aws, .gnupg or VCS metadata. */
 export function isSecretPath(path: string): boolean {
   const parts = path.toLowerCase().split(sep); // APFS ignores case: .SSH is .ssh
   return parts.some((p) => SECRET_DIRS.has(p)) || SECRET_NAME.test(parts.at(-1) ?? "");
@@ -34,15 +35,16 @@ const inside = (path: string, root: string) => {
  * the user's prompts. A cwd at the home folder or above it is no root: it would open every dotfile in it.
  */
 export async function fileRoots(effort: string, cwd: string, home = homedir(), state = STATE_DIR): Promise<string[]> {
-  const top = cwd
+  const [workspace, gitDir] = checkoutOf(cwd);
+  const top = gitDir
     ? await promisify(execFile)("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { timeout: 5000 }).then(
         (r) => r.stdout.trim(),
         () => "",
       )
-    : "";
+    : workspace ?? "";
   const realHome = await realpath(home).catch(() => home);
   const real = await Promise.all(
-    [cwd, top].filter(Boolean).map((p) => realpath(p).catch(() => "")),
+    [cwd, top === workspace ? top : ""].filter(Boolean).map((p) => realpath(p).catch(() => "")),
   );
   const own = real.filter((p) => p && !inside(realHome, p));
   const fixed = await Promise.all(

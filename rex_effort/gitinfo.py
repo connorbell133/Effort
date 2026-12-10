@@ -35,25 +35,63 @@ def checkout_of(cwd):
                     return d, os.path.realpath(os.path.join(gitdir, f.read().strip()))
             except OSError:
                 return d, gitdir  # a submodule: its gitdir is its common dir
+        if os.path.isdir(os.path.join(d, ".jj")):
+            return d, None
         if d == os.path.dirname(d):
             return None, None
         d = os.path.dirname(d)
 
 
+def jj_only(cwd):
+    top, common = checkout_of(cwd)
+    return bool(top and not common)
+
+
+def pointed_dir(file):
+    try:
+        if os.path.isfile(file) and os.path.getsize(file) <= 4096:
+            with open(file) as f:
+                value = f.read().strip()
+            target = os.path.realpath(os.path.join(os.path.dirname(file), value))
+            if value and os.path.isdir(target):
+                return target
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def jj_project(top):
+    target = pointed_dir(os.path.join(top, ".jj", "repo"))
+    return os.path.dirname(os.path.dirname(target)) if target and target.endswith("/.jj/repo") else top
+
+
+def jj_git_dir(main):
+    store = os.path.join(main, ".jj", "repo", "store")
+    return pointed_dir(os.path.join(store, "git_target")) or os.path.join(store, "git")
+
+
 def repo_of(cwd):
-    """(main checkout path, 'owner/name' or None) for a directory, resolving worktrees to their repo."""
-    common = checkout_of(cwd)[1]
-    if not common:
+    """(main checkout path, 'owner/name' or None) for a directory, resolving Git and jj workspaces."""
+    top, common = checkout_of(cwd)
+    if not top:
         return None, None
+    if not common:
+        main = jj_project(top)
+        if main != top and not jj_only(main):
+            return repo_of(main)
+        return main, origin(main, jj_git_dir(main))
+    if common.endswith("/.jj/repo/store/git"):
+        main = os.path.realpath(os.path.join(common, "../../../.."))
+        return main, origin(main, common)
     main = os.path.dirname(common) if common.endswith("/.git") else common
     return main, origin(main)
 
 
 @functools.lru_cache(maxsize=256)  # one process's memo, moved here from repo_of: one git call per checkout, not per folder
-def origin(main):
+def origin(main, git_dir=None):
     """'owner/name' of a checkout's GitHub origin, or None."""
     try:
-        url = run("git", "-C", main, "remote", "get-url", "origin").strip()
+        url = run("git", "-C", main, *(["--git-dir=" + git_dir] if git_dir else []), "remote", "get-url", "origin").strip()
     except Exception:
         return None
     m = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", url)
@@ -63,8 +101,11 @@ def origin(main):
 def worktrees(checkout):
     """branch → worktree path for a checkout."""
     out, path = {}, None
+    store = jj_git_dir(jj_project(toplevel(checkout))) if jj_only(checkout) else None
+    if store and not os.path.isdir(store):
+        return out
     try:
-        lines = run("git", "-C", checkout, "worktree", "list", "--porcelain").splitlines()
+        lines = run("git", "-C", checkout, *(["--git-dir=" + store] if store else []), "worktree", "list", "--porcelain").splitlines()
     except Exception:
         return out
     for line in lines:
@@ -227,6 +268,6 @@ def toplevel(cwd):
 
 def branch(cwd):
     try:
-        return run("git", "-C", cwd, "branch", "--show-current").strip() if cwd and os.path.isdir(cwd) else ""
+        return run("git", "-C", cwd, "branch", "--show-current").strip() if cwd and os.path.isdir(cwd) and not jj_only(cwd) else ""
     except Exception:
         return ""

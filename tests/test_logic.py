@@ -1753,6 +1753,22 @@ class OneSnapshot(unittest.TestCase):
         self.assertEqual(a["ports"], [3000, 5175])  # TCP below the ephemeral range, once each
         self.assertEqual((b["name"], b["placed"], b["state"], b["cwd"], b["ports"], b["screen"]), ("block:b"[-8:], False, "", "", [], ""))
 
+    def test_jj_secondary_uses_its_own_boundary_and_shared_origin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.realpath(tmp)
+            main, second = os.path.join(root, "main"), os.path.join(root, "secondary")
+            for path in (".git", "main/.jj/repo", "secondary/.jj", "secondary/src"):
+                os.makedirs(os.path.join(root, path))
+            with open(os.path.join(second, ".jj/repo"), "w") as f:
+                f.write("../../main/.jj/repo")
+            with mock.patch.object(gitinfo, "run", return_value="git@github.com:o/r.git") as git:
+                self.assertEqual(gitinfo.toplevel(os.path.join(second, "src")), second)
+                self.assertEqual(gitinfo.repo_of(second), (main, "o/r"))
+                self.assertEqual(gitinfo.worktrees(second), {})
+                self.assertEqual(gitinfo.branch(second), "")
+                git.assert_called_once_with("git", "-C", main, "--git-dir=" + main + "/.jj/repo/store/git",
+                                            "remote", "get-url", "origin")
+
     def test_git_facts_from_the_filesystem_and_one_remote_per_checkout(self):
         root = os.path.realpath(tempfile.mkdtemp())
         main, wt, plain = os.path.join(root, "main"), os.path.join(root, "wt"), os.path.join(root, "plain")

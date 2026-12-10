@@ -155,9 +155,9 @@ export interface ArchivedBlock {
 export interface BlockDiff {
   /**
    * "checkout": its folder's branch against the merge-base with the default branch's remote, plus uncommitted and
-   * untracked files. "pr": a closed block whose worktree is gone, its PR's diff. null: nothing to show (`note` says why).
+   * untracked files. "jj": the last recorded @ patch in a non-colocated workspace. "pr": a closed block whose worktree is gone, its PR's diff. null: nothing to show (`note` says why).
    */
-  source: "checkout" | "pr" | null;
+  source: "checkout" | "jj" | "pr" | null;
   base: string | null; // "origin/main", or the PR's url
   branch: string | null;
   files: DiffFile[];

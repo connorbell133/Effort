@@ -1,3 +1,4 @@
+import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { projectConfig, projectIdentity } from "./projectConfig.ts";
 import { createHash } from "node:crypto";
@@ -53,7 +54,7 @@ import {
   writePrompt,
 } from "./burst.ts";
 import { discoverable, recorded, requireAvailable, selectSkills } from "./skills.ts";
-import { branch, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
+import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
@@ -176,7 +177,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     if (project.host !== host) throw Error("Project host does not match the requested host");
     for (const file of configFiles()) {
       const candidate = loadConfig(file);
-      if (candidate.project_lead === project.key && projectIdentity(candidate)?.key === project.key) {
+      if (ownsProjectLead(candidate, project.key) && projectIdentity(candidate)?.key === project.key) {
         const orchestrator = !loadState(candidate).closed && sessions().some((s) => s.label === candidate.session) &&
           roles(candidate, rawBlocks(sessionId(candidate.session), candidate)).find((b) => b.role === "orchestrator" && b.state !== "exited");
         if (!orchestrator) throw Error("The dedicated project lead is archived or not running: " + candidate.name);
@@ -265,14 +266,15 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
         path +
           " is already the checkout of " +
           sharing.join(", ") +
-          ". One writer per checkout: use --repo " +
-          path +
-          " for a worktree of its own, or --shared if this block only reads or leaves changes uncommitted.",
+          ". One writer per checkout: " +
+          (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
+          ", or --shared if this block only reads or leaves changes uncommitted.",
       );
   } else {
     [main] = repoOf(src);
     if (!main) throw Error(src + " is not a git checkout");
     path = join(expand(c.worktrees), basename(main) + "-" + slug);
+    if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (existsSync(path)) throw Error(path + " exists");
     newBranch = a.branch || slug;
     baseCommit = run(
@@ -373,6 +375,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       // and delete its ref if it still points at the original commit.
       try {
         if (
+          !jjOnly(path) &&
           run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit &&
           !run("git", "-C", path, "status", "--porcelain", "--ignored").trim()
         ) {
@@ -424,6 +427,7 @@ function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
   } else {
     source = path ? resolve(path) : a.check ? null : process.cwd();
   }
+  if (source && !useDir && jjOnly(source)) throw Error("Use --dir for an existing non-colocated jj workspace.");
   return { source, useDir };
 }
 

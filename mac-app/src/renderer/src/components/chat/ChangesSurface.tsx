@@ -164,7 +164,7 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
             <a href={diff.base!} target="_blank" rel="noreferrer" className="hover:text-foreground">
               PR #{diff.base!.split("/").pop()}
             </a>
-          ) : (
+          ) : diff.source === "jj" ? "Last recorded jj change (@)" : (
             <span className="font-mono" title={`${diff.branch ?? "HEAD"}${diff.base ? ` vs ${diff.base}` : ""}`}>
               {diff.branch ?? "HEAD"}
               {diff.base ? ` vs ${diff.base}` : ""}
@@ -216,9 +216,9 @@ export function ChangesSurface({ state }: { state: Live<BlockDiff> }) {
           <FilterInput label="Files to exclude" value={filter.exclude} onChange={(exclude) => setFilter({ ...filter, exclude })} />
         </div>
       ) : null}
-      {diff.note ? <Note>{diff.note}</Note> : null}
+      {diff.note && (diff.source !== "jj" || diff.files.length > 0) ? <Note>{diff.note}</Note> : null}
       {files.length === 0 ? (
-        <Centered>{diff.files.length ? "No file matches the filter." : "No changes."}</Centered>
+        <Centered>{diff.files.length ? "No file matches the filter." : diff.source === "jj" ? diff.note : "No changes."}</Centered>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto pb-4 [--code-background:var(--background)]">
           {files.map((f) => {

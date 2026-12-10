@@ -35,7 +35,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 ## What you get
 
 - Delegate with reusable profiles and give code changes separate Git worktrees.
-- Follow chat, use the worker’s terminal, and inspect its changes from the same conversation.
+- Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Existing Jujutsu workspaces show live Git changes when colocated and the last recorded jj change otherwise.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks.
 - Follow a running effort from an authorized browser on your private network.
 
