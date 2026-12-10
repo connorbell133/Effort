@@ -48,11 +48,11 @@ Install and open Rex. Check `rex version`, `node --version` (24.x), `pnpm --vers
 
 Choose one harness. For Claude Code, run `claude --version` and `claude auth status --json`. For Codex, run `codex --version` and `codex login status`. Complete any sign-in in the harness’s own terminal or browser.
 
-### 2. Build and open Effort
+### 2. Install and open Effort
 
 For the packaged app, download the arm64 DMG from [Releases](https://github.com/connorbell133/Effort/releases), drag **Effort** into **Applications**, eject the image, and open Effort. Continue with step 3. For terminal commands, add `/Applications/Effort.app/Contents/Resources/bin` to your PATH. Maintainers can [build and verify a release](docs/macos-release.md).
 
-**To build from source.** GitHub requires read access to the private `connorbell133/Effort` repository. Clone it into a stable directory where you keep tools.
+**To build from source.** Clone Effort into a stable directory where you keep tools.
 
 ```sh
 git clone https://github.com/connorbell133/Effort.git

@@ -52,4 +52,6 @@ done
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )
-shasum -a 256 "$dmg"
+checksum=$(shasum -a 256 "$dmg")
+echo "$checksum"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo "dmg_sha256=${checksum%% *}" >> "$GITHUB_OUTPUT"; fi

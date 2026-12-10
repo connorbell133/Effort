@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,9 +10,9 @@ import { fileURLToPath } from "node:url";
 const app = fileURLToPath(new URL("../", import.meta.url));
 const version = JSON.parse(readFileSync(join(app, "package.json"))).version;
 const tag = "v" + version;
-function run(command, env = {}) {
-  return spawnSync("bash", ["scripts/macos-release.sh", command], {
-    cwd: app, encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_REF_NAME: tag, ...env },
+function run(command, env = {}, cwd = app) {
+  return spawnSync("bash", [join(app, "scripts/macos-release.sh"), command], {
+    cwd, encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_REF_NAME: tag, ...env },
   });
 }
 
@@ -30,27 +31,65 @@ test("every signing credential is required before running the packager", () => {
   }
 });
 
-test("upload creates one draft, reuses it, and fails closed on published releases and API errors", t => {
+test("draft uploads preserve completed assets across retries and publication", t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh
-set -eu
-case "$1 $2" in
-  "api --paginate") test ! -e "$FIXTURE/error"; cat "$FIXTURE/state" ;;
-  "release create") test "$3" = "$GITHUB_REF_NAME"; test "$4" = --draft; test "$5" = --verify-tag
-    printf '[{"tag_name":"%s","draft":true}]' "$GITHUB_REF_NAME" > "$FIXTURE/state"; echo create >> "$FIXTURE/log" ;;
-  "release upload") test "$3" = "$GITHUB_REF_NAME"; test "$4" = "dist/Effort-${tag.slice(1)}-arm64.dmg"; test "$5" = --clobber
-    echo upload >> "$FIXTURE/log" ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
-  const upload = () => run("upload", { PATH: dir + ":" + process.env.PATH, FIXTURE: dir, GITHUB_REPOSITORY: "owner/repo" });
-  writeFileSync(join(dir, "state"), "[]");
+  const name = `Effort-${version}-arm64.dmg`;
+  mkdirSync(join(dir, "dist"));
+  const dmg = join(dir, "dist", name);
+  const statePath = join(dir, "release.json");
+  const read = () => JSON.parse(readFileSync(statePath, "utf8"));
+  const save = state => writeFileSync(statePath, JSON.stringify(state));
+  const mock = fileURLToPath(new URL("./fixtures/release-gh.cjs", import.meta.url));
+  symlinkSync(mock, join(dir, "gh"));
+  const upload = (env = {}) => run("upload", {
+    PATH: dir + ":" + process.env.PATH,
+    GITHUB_REPOSITORY: "owner/repo",
+    VERIFIED_DMG_SHA256: createHash("sha256").update(readFileSync(dmg)).digest("hex"),
+    ...env,
+  }, dir);
+  writeFileSync(dmg, "original");
+  save({ creates: 0, uploads: 0, release: null });
+  assert.notEqual(upload({ VERIFIED_DMG_SHA256: "wrong" }).status, 0);
+  assert.notEqual(upload({ FAIL: "lookup" }).status, 0);
+  assert.equal(read().creates, 0);
+  assert.notEqual(upload({ FAIL: "transfer" }).status, 0);
+  assert.equal(read().creates, 1);
+  assert.deepEqual(read().release.assets, []);
+  assert.equal(upload({ FAIL: "lost-response" }).status, 0);
+  const complete = read();
+  assert.equal(complete.uploads, 2);
+  assert.equal(complete.release.assets[0].bytes, "original");
   assert.equal(upload().status, 0);
-  assert.equal(upload().status, 0);
-  writeFileSync(join(dir, "state"), JSON.stringify([{ tag_name: tag, draft: false }]));
+  assert.deepEqual(read(), complete);
+  writeFileSync(dmg, "freshly signed");
+  const conflict = upload();
+  assert.notEqual(conflict.status, 0);
+  assert.ok(conflict.stderr.includes(complete.release.assets[0].digest));
+  assert.deepEqual(read(), complete);
+
+  for (const changes of [{ state: "starter" }, { digest: null }]) {
+    const incomplete = structuredClone(complete);
+    Object.assign(incomplete.release.assets[0], changes);
+    save(incomplete);
+    assert.notEqual(upload().status, 0);
+    assert.deepEqual(read(), incomplete);
+  }
+
+  complete.release.assets = [];
+  save(complete);
+  assert.notEqual(upload({ FAIL: "view" }).status, 0);
+  assert.notEqual(upload({ PUBLISH: "after-list" }).status, 0);
   assert.match(upload().stderr, /published/);
-  writeFileSync(join(dir, "error"), "");
-  assert.notEqual(upload().status, 0);
-  assert.equal(readFileSync(join(dir, "log"), "utf8"), "create\nupload\nupload\n");
+  assert.equal(read().uploads, 2);
+  save(complete);
+  // GitHub may accept an additive upload if someone publishes after the last client-side check.
+  const race = upload({ PUBLISH: "after-view" });
+  assert.notEqual(race.status, 0);
+  assert.match(race.stderr, /published/);
+  assert.equal(read().uploads, 3);
+
+  save(complete);
+  assert.equal(upload().status, 0);
+  assert.equal(read().release.assets[0].bytes, "freshly signed");
 });

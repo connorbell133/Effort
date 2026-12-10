@@ -27,6 +27,13 @@ case "${1:-}" in
     xcrun stapler staple "$dmg"
     ;;
   upload)
+    name="Effort-${GITHUB_REF_NAME#v}-arm64.dmg"
+    checksum=$(shasum -a 256 < "dist/$name")
+    candidate="sha256:${checksum%% *}"
+    if [[ $candidate != "sha256:${VERIFIED_DMG_SHA256:?}" ]]; then
+      echo "Downloaded $name ($candidate) differs from the verified package job (sha256:$VERIFIED_DMG_SHA256)." >&2
+      exit 1
+    fi
     # Authenticated listing includes drafts. An API failure must never look like an absent tag.
     draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" |
       jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .draft')
@@ -36,7 +43,28 @@ case "${1:-}" in
       false) echo "Release $GITHUB_REF_NAME is already published." >&2; exit 1 ;;
       *) echo "Ambiguous release state for $GITHUB_REF_NAME." >&2; exit 1 ;;
     esac
-    gh release upload "$GITHUB_REF_NAME" "dist/Effort-${GITHUB_REF_NAME#v}-arm64.dmg" --clobber
+    draft_asset() {
+      gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,assets |
+        jq -er --arg tag "$GITHUB_REF_NAME" --arg name "$name" '
+          if .tagName != $tag or .isDraft != true then error("Release " + $tag + " is published or no longer matches the tag") else . end |
+          [.assets[] | select(.name == $name)] |
+          if length == 0 then "absent"
+          elif length == 1 and .[0].state == "uploaded" and (.[0].digest // "" | test("^sha256:[a-f0-9]{64}$"))
+            then .[0].digest
+          else error("Cannot verify existing " + $name + " (incomplete, ambiguous or missing SHA-256). Preserved for inspection.")
+          end'
+    }
+    existing=$(draft_asset)
+    if [[ $existing == absent ]]; then
+      # A transfer can finish even when its response is lost. Read back the server's digest.
+      gh release upload "$GITHUB_REF_NAME" "dist/$name" || echo "Upload unconfirmed; checking the draft." >&2
+      existing=$(draft_asset)
+    fi
+    if [[ $existing != "$candidate" ]]; then
+      echo "$name on the draft: $existing. Verified candidate: $candidate. Retry the original draft job or cut a new version." >&2
+      exit 1
+    fi
+    echo "Confirmed $name on draft $GITHUB_REF_NAME: $existing"
     ;;
   *) echo 'Expected check-tag, sign or upload.' >&2; exit 2 ;;
 esac

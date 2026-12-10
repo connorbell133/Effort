@@ -60,12 +60,27 @@ test "$(node -p "require('./mac-app/package.json').version")" = 0.1.0 &&
   git push origin refs/tags/v0.1.0
 ```
 
-Open **Actions → macOS release** and wait for the draft-upload job to finish. A rerun with the same tag reuses the draft, keeps its notes, and replaces the same-named DMG. If an upload failed, rerun it and wait for success before testing the asset. A published tag fails the upload job. Cut a new version for subsequent changes.
+## Retry a draft upload
+
+Open **Actions → macOS release** and select the original run for the tag. Record the DMG filename and SHA-256 from **package → Verify distributed image and bundled runtime**. This hashes the signed and stapled DMG itself. Each package attempt saves its own Actions artifact. The draft job downloads that artifact by ID and checks the DMG against the verification step's SHA-256 before it touches the release.
+
+If the transfer failed, open **draft** in that same run and choose **Re-run this job**. From the repository checkout, the equivalent commands are below. Set `run_id` to the number in the original workflow run URL. [GitHub CLI job reruns](https://cli.github.com/manual/gh_run_rerun)
+
+```sh
+draft_job=$(gh run view "$run_id" --json jobs --jq '.jobs[] | select(.name == "draft") | .databaseId')
+gh run rerun --job "$draft_job"
+```
+
+Rerunning only **draft** reuses the successful package job's verified bytes while the Actions artifact is retained. Rerunning **package** signs and staples again and can produce different bytes for the same tag. On a draft, an absent asset is uploaded, and an already uploaded DMG with the same SHA-256 succeeds without a write. A conflicting digest or incomplete asset stops the job and preserves the existing asset.
+
+If digests conflict, read the stored asset digest with `gh release view v0.1.0 --json assets --jq '.assets[] | select(.name == "Effort-0.1.0-arm64.dmg") | .digest'`. Match that value to the originating package attempt's verification log. The signed DMG digest from that **package** attempt is the reference for the browser download. A newer rebuild's checksum or the Actions archive checksum cannot establish the original DMG's provenance. If the draft is missing its DMG and the original artifact has expired, use a new version. Also use a new version when the stored bytes have unknown provenance or need to change.
+
+Wait for **draft** to finish before publishing. The job checks draft status immediately before an upload and checks the release and asset again afterward. GitHub's upload request has no draft-only precondition. On a mutable release, a person publishing between the check and the request can cause an absent asset to be added after publication. A detected publication fails the job. Existing assets are never deleted or replaced by this workflow.
 
 ## Verify the GitHub download and publish
 
-1. On an Apple Silicon Mac, sign in to GitHub with access to the draft, open the draft in **Releases**, and download its DMG with a browser. Compare `shasum -a 256 ~/Downloads/Effort-0.1.0-arm64.dmg` with the digest from the workflow verification step.
+1. On an Apple Silicon Mac, sign in to GitHub with access to the draft, open the draft in **Releases**, and download its DMG with a browser. Compare `shasum -a 256 ~/Downloads/Effort-0.1.0-arm64.dmg` with the SHA-256 from the originating **package** verification step and the confirmed draft asset.
 2. Open the DMG in Finder, drag **Effort** into **Applications**, eject the image, and launch **/Applications/Effort.app** normally. Confirm macOS accepts the download with Gatekeeper enabled.
 3. Have Rex running and sign in to Claude Code or Codex. In Effort, use **Settings → Setup → Check again** to verify the Rex link. Choose **Add project…** and open an existing local checkout.
-4. Choose **New effort +**, select the local checkout and your signed-in harness, and start a coding session. Ask it to identify the project's test command. Verify the response and switch to **Terminal** to confirm the block is live.
+4. Choose **New effort +**, enter a fresh effort name and the absolute checkout path, select your signed-in harness, and click **Start effort**. Ask it to identify the project's test command. Verify the response and switch to **Terminal** to confirm the block is live.
 5. If those checks pass, review the release notes and click **Publish release** in GitHub. Leave the release in draft while investigating any failure.
