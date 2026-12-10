@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -123,7 +123,7 @@ test("jj Changes reads only the recorded change and keeps errors visible inside 
   assert.match(missing.note!, /install jj/i);
   const fake = join(root, "jj");
   writeFileSync(fake, `#!${process.execPath}
-if (process.argv.slice(2).join(" ") !== "--ignore-working-copy --no-pager --color=never diff --git -r @") process.exit(1);
+if (process.argv.slice(2).join(" ") !== "--at-op=@ --ignore-working-copy --no-pager --color=never diff --git -r @") process.exit(1);
 process.stdout.write(${JSON.stringify(PATCH)});
 `, { mode: 0o755 });
   const recorded = await checkoutDiff(workspace);
@@ -131,4 +131,31 @@ process.stdout.write(${JSON.stringify(PATCH)});
   assert.match(recorded.note!, /after jj snapshots/);
   writeFileSync(fake, "#!/bin/sh\nexit 0\n");
   assert.match((await checkoutDiff(workspace))?.note ?? "", /No changes in the last jj snapshot/);
+  writeFileSync(fake, `#!/bin/sh\necho 'Error: The "@" expression resolved to more than one operation' >&2\nexit 1\n`);
+  const ambiguous = await checkoutDiff(workspace);
+  assert.match(ambiguous?.note ?? "", /multiple operation heads/);
+  assert.doesNotMatch(ambiguous!.note!, /No changes/);
+});
+
+test("a jj refresh leaves concurrent operation heads intact and reports the ambiguity", async (t) => {
+  if ((spawnSync("jj", ["--version"]).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return t.skip("jj is unavailable");
+  const root = mkdtempSync(join(tmpdir(), "effort-jj-heads-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "repo");
+  const env = { ...process.env, JJ_CONFIG: join(root, "config.toml"), JJ_USER: "Fixture", JJ_EMAIL: "test@example.com" };
+  writeFileSync(env.JJ_CONFIG, "");
+  const jj = (...args: string[]) => execFileSync("jj", args, { cwd, env, encoding: "utf8", stdio: "pipe" }).trim();
+  execFileSync("jj", ["git", "init", "--no-colocate", cwd], { env, stdio: "pipe" });
+  const base = jj("--at-op=@", "--ignore-working-copy", "op", "log", "--no-graph", "-n1", "-T", "id");
+  jj("describe", "-m", "first");
+  jj("--at-op=" + base, "describe", "-m", "second");
+  // Inspect the store directly: a default jj query can itself reconcile these heads.
+  const heads = () => readdirSync(join(cwd, ".jj/repo/op_heads/heads")).sort();
+  const before = heads();
+  assert.equal(before.length, 2);
+  const result = await checkoutDiff(cwd);
+  assert.deepEqual(heads(), before);
+  assert.equal(result?.source, "jj");
+  assert.deepEqual(result.files, []);
+  assert.match(result.note!, /multiple operation heads/);
 });

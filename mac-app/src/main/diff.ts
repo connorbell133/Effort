@@ -107,7 +107,8 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
   if (!gitDir) {
     const result: BlockDiff = { source: "jj", branch: null, base: null, files: [], note: null };
     try {
-      const { stdout } = await run("jj", ["--ignore-working-copy", "--no-pager", "--color=never", "diff", "--git", "-r", "@"], {
+      // Explicit operation selection prevents jj from reconciling concurrent operation heads on a read.
+      const { stdout } = await run("jj", ["--at-op=@", "--ignore-working-copy", "--no-pager", "--color=never", "diff", "--git", "-r", "@"], {
         cwd: workspace, timeout: 5000, maxBuffer: 32 << 20,
       });
       const { files, note } = capFiles(parsePatch(stdout));
@@ -117,6 +118,7 @@ export async function checkoutDiff(cwd: string): Promise<BlockDiff | null> {
       result.note = error.code === "ENOENT" ? "Install jj to read the last recorded change."
         : error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "The recorded jj change is too large to show."
         : error.killed ? "Reading the recorded jj change timed out."
+        : /resolved to more than one operation/i.test(error.stderr ?? "") ? "This repository has multiple operation heads. The recorded jj change is ambiguous."
         : "Could not read the recorded jj change. " + String(error.stderr || error.message).trim().slice(0, 300);
     }
     return result;
