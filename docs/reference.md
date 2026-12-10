@@ -498,7 +498,10 @@ started (Claude Code's `subagents/*.meta.json`, running until `finished`; Codex'
 first, finished ones folded. A value the harness did not record shows as not recorded, never 0. The tab the human picks
 becomes that effort's default (a block's Changes does not); a closed block still opens on Changes.
 
-In a non-colocated Jujutsu workspace, Changes shows the last recorded `@` patch. Reads use
+In the project dashboard, **Recorded Jujutsu changes** enables reading recorded patches for local workspaces
+owned by that project. The project setting `jj_enabled` defaults to false. Use
+`project-config --update '{"jj_enabled":"true"}'` to enable it from the CLI. In Changes, select **Recorded @**
+to compare the workspace’s recorded commit with its parents. Colocated workspaces open on **Live files**. Reads use
 `jj --at-op=@ --ignore-working-copy`, so edits appear after jj snapshots them. With multiple operation heads,
 Changes reports the ambiguity and leaves the heads intact. Secondary workspaces show their own change
 and share their primary project by default. Workspaces with separately saved project settings keep their owners.
@@ -510,8 +513,8 @@ counts and the number of files on the tab: its branch against the merge-base wit
 place in t3code's diff viewer (Pierre), unified or split, with a wrap toggle; one button expands or collapses every
 file; the filter takes files to include and to exclude as VS Code's search does (comma-separated; plain text found
 anywhere in the path, or globs: `*.ts`, `src/**`, `*.{md,py}`; exclude wins; kept across blocks and reloads). It
-refreshes on the block's change events. The bridge's `diff`
-takes only an effort and a block id and runs read-only git (`GIT_OPTIONAL_LOCKS=0`) in the block's folder as collected;
+refreshes on the block's change events. In an open patch, Tab to a line and use the arrows to read adjacent lines or Page Up and Page Down to move between hunks. The bridge's `diff`
+takes an effort and a block id, plus an optional recorded-source flag and runs read-only git (`GIT_OPTIONAL_LOCKS=0`) in the block's folder as collected;
 a file's patch is cut at 3000 lines and the whole diff at 3 MiB, the counts stay complete. A closed burst whose
 worktree is gone shows its PR's diff (`gh pr diff`, cached). A PR row and a MERGE item have a Changes action that opens
 the owning block's chat on that tab (`?panel=changes`); a closed block's chat now has the right panel too.

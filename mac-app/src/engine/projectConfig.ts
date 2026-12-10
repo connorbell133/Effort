@@ -113,6 +113,16 @@ export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
   return result;
 }
 
+/** Only the owning local project's explicit preference applies to this block's workspace. */
+export function jjDiffProject(cfg: Bag, blocks: Bag[], cwd: string) {
+  return withProjectResolution(() => {
+    const owner = projectIdentity(cfg, blocks);
+    if (owner?.host !== "local" || projectIdentity({ project: { host: "local", root: cwd } })?.key !== owner.key) return null;
+    const path = pathOf(owner.key);
+    return { projectKey: owner.key, enabled: existsSync(path) && readJson(path).jj_enabled === true };
+  });
+}
+
 function flat(value: Bag, prefix = "", out: Bag = {}): Bag {
   for (const [key, child] of Object.entries(value)) {
     if (unsafeKeys.includes(key)) continue;
@@ -153,6 +163,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   if (Object.keys(saved).length) validate(saved);
   const result: ProjectConfig = {
     ...identity,
+    jj_enabled: saved.jj_enabled === true,
     name: saved.name ?? identity.name,
     folders: saved.folders ?? [{ path: identity.root }],
     burst: {},
@@ -200,6 +211,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
 }
 
 function validate(data: Bag) {
+  if (data.jj_enabled !== undefined && typeof data.jj_enabled !== "boolean") throw Error("jj_enabled: expected boolean");
   if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 128) {
     throw Error("name: expected 1-128 characters");
   }
@@ -258,7 +270,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
     delete data.conflicts;
     for (const [key, raw] of Object.entries(changes)) {
-      if (!["name", "folders", "linear_projects"].includes(key) && !projectOwnedKey(key)) {
+      if (!["name", "folders", "linear_projects", "jj_enabled"].includes(key) && !projectOwnedKey(key)) {
         throw Error("unsupported project key: " + key);
       }
       if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");

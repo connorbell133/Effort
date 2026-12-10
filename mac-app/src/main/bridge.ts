@@ -1,6 +1,8 @@
 import { registerTerminalBridge } from "./terminalBridge";
 import { openInRex } from "./openInRex";
 import { openSetupTerminal, setupAction } from "./setupTerminal";
+import { loadConfig } from "../engine/core";
+import { jjDiffProject } from "../engine/projectConfig";
 import { loadBurst } from "../engine/burst";
 import { effortHome } from "./effortPaths";
 import { pathToFileURL } from "node:url";
@@ -205,9 +207,9 @@ async function lookUpBlockFiles(effort: string, blockId: string): Promise<{ cwd:
 async function effortBlock(effort: string, id: string) {
   const home = await handlers.board(effort);
   const live = home.blocks.find((block) => block.id === id);
-  if (live) return { block: live, host: live.host ?? home.host, archived: false as const };
+  if (live) return { blocks: home.blocks, block: live, host: live.host ?? home.host, archived: false as const };
   const closed = (await handlers.archived(effort)).find((block) => block.id === id);
-  if (closed) return { block: closed, host: home.host, archived: true as const };
+  if (closed) return { blocks: home.blocks, block: closed, host: home.host, archived: true as const };
   throw new Error(`no block ${id} in ${effort}`);
 }
 
@@ -218,11 +220,14 @@ const prDiffs = new Map<string, { at: number; diff: BlockDiff }>();
  * What a block changed: read-only git in its own folder, as the effort's board (or archive) has it; the caller names
  * only the effort and the block. A closed block whose worktree is gone: its PR's diff.
  */
-async function blockDiff(effort: string, blockId: string): Promise<BlockDiff> {
+async function blockDiff(effort: string, blockId: string, recorded = false): Promise<BlockDiff> {
   if (typeof effort !== "string" || typeof blockId !== "string" || !effort || !blockId) throw new Error("diff: effort and block id");
-  const { block, host, archived } = await effortBlock(effort, blockId);
+  const { blocks, block, host, archived } = await effortBlock(effort, blockId);
   if (host !== "local") return nothing("This block runs on another host.");
-  const own = block.cwd ? await checkoutDiff(block.cwd) : null;
+  const own = block.cwd ? await checkoutDiff(block.cwd, recorded === true, () => {
+    try { return jjDiffProject(loadConfig(checkEffort(effort)), blocks, block.cwd); }
+    catch { return null; } // Ownership must resolve unambiguously before running jj.
+  }) : null;
   if (own || !archived) return own ?? nothing("Outside a Git or Jujutsu workspace.");
   const pr = block.prs[0];
   if (!pr) return nothing("Its worktree is gone and it has no PR.");

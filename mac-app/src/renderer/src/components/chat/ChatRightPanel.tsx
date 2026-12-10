@@ -2,7 +2,7 @@
 // narrow layouts (maximizing is dropped); it owns the active tab, kept per effort. Session (the open block's harness
 // session) is first and the default; a tab the human picks becomes the effort's default from then on.
 import { ActivityIcon, BoxesIcon, FileDiffIcon, FileTextIcon, InboxIcon, ListTodoIcon, ZapIcon } from "lucide-react";
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 
 import type { Block, EffortHome } from "../../../../shared/effort";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
@@ -50,13 +50,18 @@ const tabKey = (effort: string) => `rex-effort:right-panel-tab-v2:${effort}`;
 export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutControls, initialTab, file, onOpenFile, onCloseFile }: ChatRightPanelProps) {
   useSeenVersion();
   const inbox = inboxNotifications(home.inbox, (item) => notificationArchived(home, item)).active;
-  const diff = useDiffState(home.name, block?.id ?? null);
   // A pick holds for this block (and this file, this link); another block opens on openTab's choice again.
   const key = `${home.name}\n${block?.id ?? ""}\n${initialTab ?? ""}\n${file ?? ""}`;
   const { active, select, openFile } = usePanelTab(key,
     openTab({ file: !!file, initialTab, closed: block?.state === "closed", stored: localStorage.getItem(tabKey(home.name)) }),
     onOpenFile);
-  const hasChanges = !!diff.value?.source || active === "changes";
+  const [recordedFor, setRecordedFor] = useState<string | null>(null);
+  const recorded = active === "changes" && recordedFor === key && (!sheet || open);
+  const diff = useDiffState(home.name, block?.id ?? null, recorded);
+  useEffect(() => {
+    if (recordedFor !== key || active !== "changes" || (diff.value && !diff.value.jj?.enabled)) setRecordedFor(null);
+  }, [active, key, diff.value, recordedFor]);
+  const hasChanges = !!diff.value?.source || !!diff.value?.jj || active === "changes";
   const inlineSize = usePreviewPanelInlineSize({ widthStorageKey: `rex-effort:right-panel-width:${home.name}` });
   const openPrs = home.prs.filter((p) => p.state === "open").length;
   const others = home.blocks.filter((b) => !hasChat(b)).length;
@@ -102,7 +107,7 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
         </ScrollArea>
       ) : active === "changes" ? (
         <Suspense fallback={null}>
-          <ChangesSurface key={block?.id} state={diff} />
+          <ChangesSurface key={`${home.name}/${block?.id}`} state={diff} onRecordedChange={(on) => setRecordedFor(on ? key : null)} />
         </Suspense>
       ) : (
         <FileLinksContext.Provider value={{ open: openFile }}>

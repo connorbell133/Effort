@@ -155,8 +155,11 @@ export interface ArchivedBlock {
 export interface BlockDiff {
   /**
    * "checkout": its folder's branch against the merge-base with the default branch's remote, plus uncommitted and
-   * untracked files. "jj": the last recorded @ patch in a non-colocated workspace. "pr": a closed block whose worktree is gone, its PR's diff. null: nothing to show (`note` says why).
+   * untracked files. "jj": the last recorded @ patch in an opted-in workspace. "pr": a closed block whose worktree is gone, its PR's diff. null: nothing to show (`note` says why).
    */
+  jj?: { projectKey: string; enabled: boolean; colocated: boolean };
+  /** Git's actual comparison, including the no-commit case. */
+  comparison?: string;
   source: "checkout" | "jj" | "pr" | null;
   base: string | null; // "origin/main", or the PR's url
   branch: string | null;
@@ -465,7 +468,7 @@ export interface Bridge extends EffortActions {
    * What the block changed (BlockDiff), read with read-only git in the block's own folder as collected (or its PR, for
    * a closed block whose worktree is gone). Optional: an older HTTP bridge lacks it.
    */
-  diff?(effort: string, blockId: string): Promise<BlockDiff>;
+  diff?(effort: string, blockId: string, recorded?: boolean): Promise<BlockDiff>;
   /** Optional until the main process runs `settings --json`; the renderer falls back to fixtures. */
   settings?(effort: string, global?: boolean): Promise<SettingRow[]>;
   /** `rex-effort -e SESSION init`: makes a plain Rex session an effort. Optional: fixtures have no sessions to init. */
@@ -525,6 +528,7 @@ export interface ProjectFolder {
   prefixes?: string[];
 }
 export interface ProjectConfig {
+  jj_enabled?: boolean;
   key: string;
   host: string;
   root: string;

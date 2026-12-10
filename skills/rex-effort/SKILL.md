@@ -25,7 +25,7 @@ In the Mac app, a live orchestrator or agent without recorded chat history shows
 
 Use `burst --dir` for an existing Jujutsu workspace. Each workspace has its own one-writer check.
 Secondary workspaces share their primary project. Changes uses live Git in colocated workspaces.
-Elsewhere it reads the last recorded jj change (`@`), so edits appear after jj snapshots them.
+To read a workspace’s recorded `@` patch, enable **Recorded Jujutsu changes** in its project dashboard, then select **Recorded @** in Changes. Saved edits appear there after jj snapshots them.
 
 ## Project ownership and dedicated leads
 

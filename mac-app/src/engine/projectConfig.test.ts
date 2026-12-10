@@ -25,14 +25,17 @@ test("project settings share legacy profiles across efforts, preserve data and r
     const burst = new URL("./burst.ts", import.meta.url).href;
     const core = new URL("./core.ts", import.meta.url).href;
     const program = `import assert from 'node:assert/strict';
-      import {projectConfig,projectConfigUpdate,withProjectResolution} from ${JSON.stringify(module)};
+      import {projectConfig,projectConfigUpdate,jjDiffProject,withProjectResolution} from ${JSON.stringify(module)};
       import {loadBurst,profiles,settings} from ${JSON.stringify(burst)};
       import {loadConfig} from ${JSON.stringify(core)};
       const a = loadConfig("one"), b = loadConfig("two");
       assert.deepEqual(projectConfig(a).conflicts,[{key:'burst.profiles.backend.model',efforts:['one','two']}]);
       assert.throws(()=>loadBurst(a),/conflict/i);
       const before=projectConfig(a);
+      assert.equal(jjDiffProject(a,[],a.project.root).enabled,false);
+      assert.throws(()=>projectConfigUpdate(a,{jj_enabled:'"yes"'}),/expected boolean/);
       const after = projectConfigUpdate(a, {
+        jj_enabled: "true",
         name: "Shared",
         "burst.profiles.backend.model": "shared",
         folders: JSON.stringify([
@@ -41,6 +44,11 @@ test("project settings share legacy profiles across efforts, preserve data and r
         ]),
         linear_projects: '[{"id":"linear-id","name":"Work"}]',
       });
+      assert.equal(jjDiffProject(b,[],b.project.root).enabled,true);
+      assert.equal(jjDiffProject(a,[],${JSON.stringify(join(home,"unrelated"))}),null);
+      assert.equal(jjDiffProject({project:{...a.project,host:"remote"}},[],a.project.root),null);
+      projectConfigUpdate(a,{jj_enabled:null});
+      assert.equal(jjDiffProject(b,[],b.project.root).enabled,false);
       assert.equal(after.key,before.key);
       assert.deepEqual(after.conflicts,[]);
       for (const cfg of [a, b]) {
