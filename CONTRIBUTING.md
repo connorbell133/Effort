@@ -69,7 +69,9 @@ Open **Actions → Prepare macOS release → Run workflow**, select `main`, and 
 gh workflow run prepare-macos-release.yml --ref main -f version=0.1.0
 ```
 
-Open the run summary and follow its compare link. For `0.1.0`, the head is `release/v0.1.0` and the base is `main`. Review the one-line version change in `mac-app/package.json`, open the PR (or follow the existing PR), wait for CI, and merge it after review. Run one version proposal through merge at a time. Retrying the same version reuses a matching branch. A branch with different work requires maintainer inspection.
+Open the run summary and follow its compare link. For `0.1.0`, the head is `release/v0.1.0` and the base is `main`. Review the one-line version change in `mac-app/package.json`, open the PR (or follow the existing PR), wait for CI, and merge it after review. Run one version proposal through merge at a time. Retrying the same version reuses a matching branch. If branch history, its diff, or the package baseline differs, inspect the existing PR against current main. An unrelated manifest edit on main can prevent automatic reuse. Keep using the PR if its diff changes only the requested version and it merges cleanly with passing checks.
+
+Before writing the compare link, the workflow rechecks both branch tips and whether the release tag exists. If main advanced during the run, dispatch again from main. If the tag appeared or the version branch changed, inspect the refs before retrying. The summary records the two verified SHAs. The link follows live branches, so later pushes or tag creation can invalidate that check. Confirm the PR diff and tag availability again before release.
 
 The workflow uses the built-in token with only `contents: write`. A maintainer opens the PR so normal pull request CI runs with the repository’s current Actions settings. GitHub puts CI triggered by a token-created or token-updated PR in an approval-required state. [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token)
 

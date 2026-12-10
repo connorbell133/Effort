@@ -20,6 +20,16 @@ def numeric(version):
     return tuple(map(int, match.groups()))
 
 
+def remote_head(ref, tag, base):
+    listing = git("ls-remote", "--refs", "origin", "refs/heads/main", ref, tag)
+    refs = {name: sha for sha, name in (line.split() for line in listing.splitlines())}
+    if refs.get("refs/heads/main") != base:
+        raise SystemExit("Checkout differs from current main. Dispatch again from main.")
+    if tag in refs:
+        raise SystemExit(f"{tag} already exists. Inspect the tag before choosing a version.")
+    return refs.get(ref)
+
+
 def verify_existing(ref, base, candidate):
     git("fetch", "--no-tags", "origin", ref)
     tip = git("rev-parse", "FETCH_HEAD")
@@ -28,8 +38,9 @@ def verify_existing(ref, base, candidate):
         # Full blob IDs and modes cover every changed path, even after unrelated main commits.
         diff = ("diff", "--full-index", "--binary", "--no-renames")
         if git(*diff, parents[0], tip) == git(*diff, base, candidate):
-            return
-    raise SystemExit(f"{ref} already exists with different work. Inspect it before retrying.")
+            return tip
+    raise SystemExit(f"{ref} already exists and its history, diff, or package baseline differs. "
+                     "Review its PR against current main before retrying.")
 
 
 def main():
@@ -40,13 +51,8 @@ def main():
     branch = f"release/v{version}"
     ref = f"refs/heads/{branch}"
     tag = f"refs/tags/v{version}"
-    refs = dict(line.split()[::-1] for line in git("ls-remote", "--refs", "origin",
-                                                   "refs/heads/main", ref, tag).splitlines())
     base = git("rev-parse", "HEAD")
-    if refs.get("refs/heads/main") != base:
-        raise SystemExit("Checkout differs from current main. Dispatch again from main.")
-    if tag in refs:
-        raise SystemExit(f"Tag v{version} already exists.")
+    existing = remote_head(ref, tag, base)
 
     original = PACKAGE.read_bytes()
     package = json.loads(original)
@@ -62,18 +68,23 @@ def main():
     candidate = git("-c", "user.name=github-actions[bot]",
                     "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
                     "commit-tree", git("write-tree"), "-p", base, "-m", f"Bump Effort for macOS to {version}")
-    if ref in refs:
-        verify_existing(ref, base, candidate)
+    head = candidate
+    if existing:
+        head = verify_existing(ref, base, candidate)
     else:
         # An empty expected value permits creation only, even if a racing ref could fast-forward.
         push = subprocess.run(["git", "push", f"--force-with-lease={ref}:", "origin", f"{candidate}:{ref}"])
         if push.returncode:
-            verify_existing(ref, base, candidate)
+            head = verify_existing(ref, base, candidate)
+
+    if remote_head(ref, tag, base) != head:
+        raise SystemExit(f"{ref} changed during preparation. Inspect the branch before retrying.")
 
     repo_url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}'
     link = f"{repo_url}/compare/main...{branch}?expand=1"
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        print(f"Prepared `{branch}`. [Review the diff and open or view the version PR]({link}).", file=summary)
+        print(f"Prepared `{branch}` at `{head}` against `main` at `{base}`. "
+              f"[Review the diff and open or view the version PR]({link}).", file=summary)
     print(link)
 
 

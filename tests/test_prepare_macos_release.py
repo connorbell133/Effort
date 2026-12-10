@@ -54,7 +54,9 @@ class PrepareMacOSRelease(unittest.TestCase):
         self.assertEqual(self.git("diff", "--name-only", self.base, tip, cwd=self.origin), PACKAGE)
         self.assertEqual(self.git("show", f"{tip}:{PACKAGE}", cwd=self.origin),
                          self.original.replace("0.9.9", "0.10.0", 1).strip())
-        self.assertIn(f"https://github.com/example/effort/compare/main...{BRANCH}?expand=1", self.summary.read_text())
+        summary = self.summary.read_text()
+        self.assertIn(f"https://github.com/example/effort/compare/main...{BRANCH}?expand=1", summary)
+        self.assertIn(f"at `{tip}` against `main` at `{self.base}`", summary)
         self.assertEqual(self.git("tag", cwd=self.origin), "")
         # A fresh runner on main sees an unrelated commit since the first dispatch.
         self.checkout = self.root / "fresh-runner"
@@ -125,3 +127,32 @@ class PrepareMacOSRelease(unittest.TestCase):
                     self.assertFalse(self.summary.exists())
                     self.git("update-ref", "-d", REF, cwd=self.origin)
                     self.git("restore", "--source=HEAD", "--staged", "--worktree", PACKAGE)
+
+    def assert_race_after_push(self, changed_ref):
+        self.package.write_text(self.original.replace("0.9.9", "1.0.0", 1))
+        self.git("commit", "-am", "Competing release")
+        competing = self.git("rev-parse", "HEAD")
+        self.git("push", "origin", "HEAD:refs/heads/other")
+        self.git("checkout", "--detach", self.base)
+
+        # post-receive runs after the server accepts the candidate and before push returns.
+        hook = self.origin / "hooks/post-receive"
+        hook.write_text(f"#!/bin/sh\ngit update-ref {changed_ref} {competing}\n")
+        hook.chmod(0o755)
+        message = self.prepare(success=False)
+        self.assertIn(changed_ref.rsplit("/", 1)[-1], message.splitlines()[-1])
+        self.assertFalse(self.summary.exists())
+        self.assertEqual(self.git("rev-parse", changed_ref, cwd=self.origin), competing)
+        if changed_ref != REF:
+            self.assertEqual(self.git("rev-parse", f"{REF}^", cwd=self.origin), self.base)
+            self.assertEqual(self.git("show", f"{REF}:{PACKAGE}", cwd=self.origin),
+                             self.original.replace("0.9.9", "0.10.0", 1).strip())
+
+    def test_main_moves_past_target_after_push(self):
+        self.assert_race_after_push("refs/heads/main")
+
+    def test_tag_allocated_after_push(self):
+        self.assert_race_after_push("refs/tags/v0.10.0")
+
+    def test_release_head_replaced_after_push(self):
+        self.assert_race_after_push(REF)
