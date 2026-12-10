@@ -234,6 +234,20 @@ test("a missing project lead keeps its own recorded conversation accessible thro
   assert.equal(readFileSync(lead.state, "utf8"), data);
 });
 
+test("an explicitly archived legacy lead recorded as a service opens its verified chat", () => {
+  const lead = { ...cfg, state: join(scratch, "old-service-lead.json"), project_lead: "project" };
+  const row = { name: cfg.orchestrator, role: "service", transcript: "/logs/lead.jsonl", kind: "codex" };
+  const data = JSON.stringify({
+    transcripts: { "block:lead": { session_id: "thread", transcript_path: row.transcript } },
+    archived: { "block:lead": row, "block:service": { ...row, name: "Build" } },
+  });
+  writeFileSync(lead.state, data);
+  const rows = archived(lead);
+  assert.equal(rows.find(b => b.id === "block:lead")?.role, "orchestrator");
+  assert.equal(rows.find(b => b.id === "block:service")?.role, "service");
+  assert.equal(readFileSync(lead.state, "utf8"), data);
+});
+
 test("portfolio emits real ownership without promoting ordinary efforts", () => {
   const d = { asks: [], done: [], merge: [], blocks: [{ role: "orchestrator", cwd: scratch }], agent_blocks: [] };
   const member = summary(cfg, true, d);

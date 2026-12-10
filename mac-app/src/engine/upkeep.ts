@@ -67,6 +67,13 @@ export function archived(cfg: Bag, liveIds?: Set<string>): Bag[] {
   const out: Bag[] = Object.keys(st.archived)
     .filter((k) => !prior.has(k))
     .map((id) => ({ id, ...st.archived[id] }));
+  if (cfg.project_lead) {
+    // Older releases identified an orchestrator by program status. A sign-in screen could be archived as a service.
+    const recorded = out.filter(b => b.role === "service" && b.name === cfg.orchestrator && !st.spawned[b.id] &&
+      b.transcript && b.transcript === st.transcripts[b.id]?.transcript_path);
+    const lead = st.project_lead ? recorded.find(b => b.id === st.project_lead.block) : recorded.length === 1 ? recorded[0] : undefined;
+    if (lead) lead.role = "orchestrator";
+  }
   if (liveIds) {
     // A lost Rex session never ran archive. Its dedicated lead can have a transcript without a spawn record.
     const ids = new Set(Object.keys(st.spawned));
