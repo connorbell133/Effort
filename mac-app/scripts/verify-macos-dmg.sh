@@ -36,10 +36,12 @@ fi
 find "$app" -type f -exec file -N {} + > "$temp/files"
 sed -n 's/: Mach-O .*//p' "$temp/files" > "$temp/machos"
 test -s "$temp/machos"
-while IFS= read -r binary; do
-  lipo -verify_arch arm64 "$binary"
-  if [[ ${1:-} != --local ]]; then codesign --verify --strict -R "$developer_id" "$binary"; fi
-done < "$temp/machos"
+bash scripts/macos-release.sh verify-architectures < "$temp/machos"
+if [[ ${1:-} != --local ]]; then
+  while IFS= read -r binary; do
+    codesign --verify --strict -R "$developer_id" "$binary"
+  done < "$temp/machos"
+fi
 for resource in starter/prompts/backend.md rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }

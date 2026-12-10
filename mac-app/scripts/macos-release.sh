@@ -7,6 +7,11 @@ release_files() {
 }
 case "${1:-}" in
   checksums) release_files ;;
+  verify-architectures)
+    while IFS= read -r binary; do
+      lipo "$binary" -verify_arch arm64
+    done
+    ;;
   check-tag)
     version=$(node -p "require('./package.json').version")
     if [[ "$RELEASE_TAG" != "v$version" || ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -111,5 +116,5 @@ case "${1:-}" in
       echo "Confirmed $name on draft $RELEASE_TAG: sha256:$digest"
     done <<< "$manifest"
     ;;
-  *) echo 'Expected check-tag, sign, checksums or upload.' >&2; exit 2 ;;
+  *) echo 'Expected check-tag, sign, verify-architectures, checksums or upload.' >&2; exit 2 ;;
 esac
