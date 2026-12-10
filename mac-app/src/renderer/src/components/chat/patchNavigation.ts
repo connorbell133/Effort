@@ -4,8 +4,21 @@ const columnSide = (column?: HTMLElement | null) => column?.hasAttribute("data-d
   : column?.hasAttribute("data-additions") ? "after" : "unified";
 const neighbor = (element: Element | null) => element?.hasAttribute("data-line") ? element.textContent : null;
 
-export function lineAddress(row: HTMLElement) {
-  return { number: Number(row.dataset.line), kind: row.dataset.lineType, side: columnSide(columnOf(row)),
+type Side = "before" | "after";
+
+function lineNumber(row: HTMLElement, side: Side, column: ReturnType<typeof columnSide>) {
+  // Unified context displays the after number and carries the before number on data-alt-line.
+  return Number(side === "before" && column === "unified" ? row.dataset.altLine ?? row.dataset.line : row.dataset.line);
+}
+
+export function lineAddress(row: HTMLElement, previous?: { side: Side; text: string }) {
+  const column = columnSide(columnOf(row));
+  const kind = row.dataset.lineType;
+  let side: Side = "after";
+  if (column !== "unified") side = column;
+  else if (kind === "change-deletion") side = "before";
+  else if (kind !== "change-addition" && previous?.text === row.textContent) side = previous.side;
+  return { number: lineNumber(row, side, column), side,
     text: row.textContent, hunk: row.dataset.patchHunk,
     previous: neighbor(row.previousElementSibling), next: neighbor(row.nextElementSibling) };
 }
@@ -14,14 +27,18 @@ export type LineAddress = ReturnType<typeof lineAddress>;
 export type ReadingPosition = { path: string; address?: LineAddress; offset: number };
 
 function matchingLine(rows: HTMLElement[], address: LineAddress) {
-  const eligible = rows.filter(row => row.dataset.lineType === address.kind);
+  if (!rows.length) return;
+  const column = columnSide(columnOf(rows[0]!));
+  if (column !== "unified" && column !== address.side) return;
+  const opposite = address.side === "after" ? "change-deletion" : "change-addition";
+  const eligible = rows.filter(row => row.dataset.lineType !== opposite);
   const matches = eligible.filter(row => row.textContent === address.text);
   // Repeated statements are distinguished by surrounding code, then hunk and proximity.
   const context = (row: HTMLElement) =>
     2 * Number(address.previous !== null && neighbor(row.previousElementSibling) === address.previous) +
     2 * Number(address.next !== null && neighbor(row.nextElementSibling) === address.next) +
     Number(row.dataset.patchHunk === address.hunk);
-  const distance = (row: HTMLElement) => Math.abs(Number(row.dataset.line) - address.number);
+  const distance = (row: HTMLElement) => Math.abs(lineNumber(row, address.side, column) - address.number);
   const nearest = (a: HTMLElement, b: HTMLElement) => distance(a) - distance(b);
   return matches.sort((a, b) => context(b) - context(a) || nearest(a, b))[0]
     ?? eligible.find(row => distance(row) === 0)
@@ -67,8 +84,7 @@ export function preparePatch(host: HTMLElement, address?: LineAddress) {
       cell.setAttribute("aria-label", `${side === "unified" ? "" : side + ", "}${kind} line ${cell.dataset.line}, ${cell.textContent?.trimEnd()}`);
       cell.tabIndex = -1;
     }
-    const sameSide = address && (side === "unified" || address.side === "unified" || side === address.side);
-    const entry = (sameSide && matchingLine(rows, address)) || rows[0];
+    const entry = (address && matchingLine(rows, address)) || rows[0];
     if (entry) entry.tabIndex = 0;
   }
 }

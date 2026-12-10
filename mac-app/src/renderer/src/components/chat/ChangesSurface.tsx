@@ -147,7 +147,7 @@ export function ChangesSurface({ state, onRecordedChange }: { state: Live<BlockD
   const lineByFile = useRef(new Map<string, LineAddress>());
   const rememberLine = (path: string, row?: HTMLElement) => {
     if (!row) return;
-    lineByFile.current.set(path, lineAddress(row));
+    lineByFile.current.set(path, lineAddress(row, lineByFile.current.get(path)));
     row.closest("[data-code]")?.querySelector<HTMLElement>('[data-line][tabindex="0"]')?.setAttribute("tabindex", "-1");
     row.tabIndex = 0;
   };
