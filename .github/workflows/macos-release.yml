@@ -1,27 +1,34 @@
 name: macOS release
 on:
+  workflow_dispatch:
+    inputs:
+      rc_version:
+        description: 'Candidate version, for example 0.1.3-rc.1'
+        type: string
+        required: true
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: macos-release-${{ github.event.after }}
+  group: macos-release-${{ github.event_name }}-${{ inputs.rc_version || github.sha }}
   cancel-in-progress: false
 
 jobs:
   detect:
-    if: ${{ !github.event.deleted && !github.event.created }}
+    if: github.ref == 'refs/heads/main' && !github.event.deleted && !github.event.created
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.after }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: version
         env:
+          RELEASE_TAG: v${{ inputs.rc_version }}
           BEFORE_SHA: ${{ github.event.before }}
         run: python3 .github/scripts/macos_release.py detect
 
@@ -37,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.after }}
+          ref: ${{ github.sha }}
       - id: reserve
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.after }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
@@ -69,7 +76,7 @@ jobs:
       - name: Check architecture and tag
         run: |
           test "$(uname -m)" = arm64
-          bash scripts/macos-release.sh check-tag
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then bash scripts/macos-release.sh check-tag; fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
@@ -101,9 +108,8 @@ jobs:
           name: macos-arm64-${{ github.run_attempt }}
           path: |
             mac-app/dist/Effort-*-arm64.dmg
-            mac-app/dist/Effort-*-arm64.zip
-            mac-app/dist/Effort-*-arm64.zip.blockmap
-            mac-app/dist/latest-mac.yml
+            ${{ github.event_name == 'push' && 'mac-app/dist/Effort-*-arm64.zip*' || '' }}
+            ${{ github.event_name == 'push' && 'mac-app/dist/latest-mac.yml' || '' }}
           if-no-files-found: error
           compression-level: 0
 
@@ -117,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.after }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
@@ -131,7 +137,7 @@ jobs:
         run: |
           gh auth setup-git
           python3 .github/scripts/macos_release.py verify-tag
-      - name: Upload to draft release
+      - name: Upload verified release files
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_OID: ${{ needs.tag.outputs.tag_oid }}

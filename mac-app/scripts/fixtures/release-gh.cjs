@@ -18,14 +18,22 @@ if (group === "api" && command === "--paginate" && target === "repos/owner/repo/
   if (process.env.FAIL === "lookup") process.exit(1);
   console.log(JSON.stringify(state.release ? [{ tag_name: tag, draft: state.release.isDraft }] : []));
   if (process.env.PUBLISH === "after-list") publish();
+} else if (group === "api" && command === "--method" && target === "PATCH") {
+  if (args.join(" ") !== "repos/owner/repo/releases/18 -F draft=false -F prerelease=true -f make_latest=false" ||
+      !state.release.isPrerelease || state.release.assets.length !== 1 || process.env.FAIL === "publish") process.exit(1);
+  publish();
+  if (process.env.FAIL === "lost-publish") process.exit(1);
 } else if (group === "release" && target === tag) {
   switch (command) {
     case "create":
       if (state.release || !args.includes("--draft") || !args.includes("--verify-tag")) process.exit(1);
       const targetCommitish = args[args.indexOf("--target") + 1];
       const body = args[args.indexOf("--notes") + 1];
-      if (targetCommitish !== process.env.GITHUB_SHA || body !== `<!-- verified-set-sha256 ${process.env.VERIFIED_SET_SHA256} -->`) process.exit(1);
-      state.release = { tagName: tag, isDraft: true, isPrerelease: false, targetCommitish, body, assets: [] };
+      const isPrerelease = args.includes("--prerelease");
+      const identity = isPrerelease ? " tag-oid " + process.env.TAG_OID : "";
+      if (isPrerelease && !args.includes("--latest=false")) process.exit(1);
+      if (targetCommitish !== process.env.GITHUB_SHA || body !== `<!-- verified-set-sha256 ${process.env.VERIFIED_SET_SHA256}${identity} -->`) process.exit(1);
+      state.release = { tagName: tag, isDraft: true, databaseId: 18, isPrerelease, targetCommitish, body, assets: [] };
       state.creates++;
       save();
       break;

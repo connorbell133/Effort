@@ -201,7 +201,7 @@ class LandedMacOSRelease(ReleaseRepo):
         self.tag = "v0.10.0"
         self.ref = f"refs/tags/{self.tag}"
         self.env.update(RELEASE_TAG=self.tag, RELEASES=str(self.releases), GITHUB_OUTPUT=str(self.output),
-                        BEFORE_SHA=self.base)
+                        BEFORE_SHA=self.base, GITHUB_EVENT_NAME="push")
 
     def bump(self, version="0.10.0"):
         self.package.write_text(self.original.replace("0.9.9", version, 1))
@@ -247,6 +247,34 @@ class LandedMacOSRelease(ReleaseRepo):
                 self.git("update-ref", "-d", self.ref, cwd=self.origin)
                 self.run_step("verify-tag", TAG_OID=state["tag_oid"], success=False)
                 self.git("tag", "-d", self.tag)
+
+    def test_rc_dispatch_pins_main_without_bumping_stable(self):
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+               "RELEASE_TAG": "v0.10.0-rc.1"}
+        self.assertEqual(self.run_step("detect", **env), {"tag": env["RELEASE_TAG"]})
+        for override in [{"GITHUB_REF": "refs/heads/topic"}, {"GITHUB_REF": "refs/tags/main"},
+                         {"RELEASE_TAG": "v0.9.9-rc.1"}, {"RELEASE_TAG": "v0.10.0-rc.01"},
+                         {"RELEASE_TAG": "v0.10.0"}, {"RELEASE_TAG": "v0.10.0-rc.1\ntag=other"}]:
+            self.run_step("detect", success=False, **{**env, **override})
+        state = self.run_step("tag", **env)
+        self.assertEqual(self.run_step("tag", **env), state)
+        self.assertEqual(self.git("rev-parse", env["RELEASE_TAG"] + "^{}", cwd=self.origin), self.base)
+        name = "Effort-0.10.0-rc.1-arm64.dmg"
+        digest = "a" * 64
+        fingerprint = hashlib.sha256(f"{digest}  {name}\n".encode()).hexdigest()
+        release = {"tag_name": env["RELEASE_TAG"], "target_commitish": self.base, "prerelease": True,
+                   "draft": False, "body": f"<!-- verified-set-sha256 {fingerprint} tag-oid {state['tag_oid']} -->",
+                   "assets": [{"name": name, "state": "uploaded", "digest": f"sha256:{digest}"}]}
+        self.releases.write_text(json.dumps([[release]]))
+        self.assertEqual(self.run_step("tag", **env), {**state, "package": "false"})
+        for wrong in [{"draft": True}, {"prerelease": False}, {"body": ""}, {"assets": []},
+                      {"assets": release["assets"] + [{"name": "latest-mac.yml"}]}]:
+            self.releases.write_text(json.dumps([[{**release, **wrong}]]))
+            self.run_step("tag", success=False, **env)
+        self.releases.write_text("[[]]")
+        self.git("commit", "--allow-empty", "-m", "New main")
+        self.run_step("tag", success=False, **env)
+        self.assertEqual(self.git("rev-parse", env["RELEASE_TAG"] + "^{}", cwd=self.origin), self.base)
 
     def test_bad_versions_and_wrong_checkouts_stop(self):
         for version in ["0.1.0", "0.10.0-beta", "9007199254740992.0.0", "0.01.0"]:

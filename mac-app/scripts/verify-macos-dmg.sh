@@ -2,6 +2,7 @@
 # Run from mac-app. Inspect and exercise the app on the read-only image.
 set -euo pipefail
 version=$(node -p "require('./package.json').version")
+if [[ ${RELEASE_TAG:-} == *-rc.* ]]; then version=${RELEASE_TAG#v}; fi
 dmg="dist/Effort-$version-arm64.dmg"
 case "${1:-}" in ''|--local) ;; *) exit 2 ;; esac
 developer_id='=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
@@ -25,6 +26,8 @@ res="$app/Contents/Resources"
 exe="$app/Contents/MacOS/Effort"
 test "$(readlink "$mount/Applications")" = /Applications
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.connorbell133.effort
+test "$(node -p 'require(process.argv[1]).version' "$res/app/package.json")" = "$version"
 test "$(lipo -archs "$exe")" = arm64
 codesign --verify --deep --strict "$app"
 if [[ ${1:-} != --local ]]; then
@@ -54,11 +57,25 @@ done
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )
-zip="dist/Effort-$version-arm64.zip"
-ruby -ryaml -rdigest -rbase64 - "$res/app-update.yml" "$version" "$zip" <<'RUBY'
-config, version, zip = ARGV
-provider = YAML.safe_load(File.read(config))
+ruby -ryaml - "$res/app-update.yml" <<'RUBY'
+provider = YAML.safe_load(File.read(ARGV.fetch(0)))
 abort "Incorrect public update provider" unless provider.values_at("provider", "owner", "repo", "private") == ["github", "connorbell133", "Effort", false]
+RUBY
+report_checksums() {
+  manifest=$(RELEASE_TAG="v$version" bash scripts/macos-release.sh checksums)
+  printf '%s\n' "$manifest"
+  if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    checksum=$(printf '%s\n' "$manifest" | shasum -a 256)
+    echo "set_sha256=${checksum%% *}" >> "$GITHUB_OUTPUT"
+  fi
+}
+if [[ $version == *-rc.* ]]; then
+  report_checksums
+  exit 0
+fi
+zip="dist/Effort-$version-arm64.zip"
+ruby -ryaml -rdigest -rbase64 - "$version" "$zip" <<'RUBY'
+version, zip = ARGV
 feed = YAML.safe_load(File.read("dist/latest-mac.yml"))
 sha = Base64.strict_encode64(Digest::SHA512.file(zip).digest)
 name = File.basename(zip)
@@ -92,9 +109,4 @@ if [[ ${1:-} != --local ]]; then
   xcrun stapler validate "$zip_app"
   spctl --assess --type execute --verbose=2 "$zip_app"
 fi
-manifest=$(RELEASE_TAG="v$version" bash scripts/macos-release.sh checksums)
-printf '%s\n' "$manifest"
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then
-  checksum=$(printf '%s\n' "$manifest" | shasum -a 256)
-  echo "set_sha256=${checksum%% *}" >> "$GITHUB_OUTPUT"
-fi
+report_checksums

@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Run from mac-app. The workflow serializes uploads for each tag.
 set -euo pipefail
+rc=false
+[[ ${RELEASE_TAG:-} != *-rc.* ]] || rc=true
 release_files() {
   local stem="Effort-${RELEASE_TAG#v}-arm64"
-  (cd dist && shasum -a 256 "$stem.dmg" "$stem.zip" "$stem.zip.blockmap" latest-mac.yml)
+  local files=("$stem.dmg")
+  if [[ $rc == false ]]; then files+=("$stem.zip" "$stem.zip.blockmap" latest-mac.yml); fi
+  (cd dist && shasum -a 256 "${files[@]}")
 }
 case "${1:-}" in
   checksums) release_files ;;
@@ -30,7 +34,9 @@ case "${1:-}" in
     )
     unset APPLE_API_KEY_P8
     export CSC_LINK="$keys/developer-id.p12" APPLE_API_KEY="$keys/AuthKey.p8"
-    pnpm exec electron-builder --mac dmg zip --arm64 --publish never -c.forceCodeSigning=true -c.mac.notarize=true -c.dmg.sign=true
+    targets=(--mac dmg zip)
+    if [[ $rc == true ]]; then targets=(--mac dmg "-c.extraMetadata.version=${RELEASE_TAG#v}"); fi
+    pnpm exec electron-builder "${targets[@]}" --arm64 --publish never -c.forceCodeSigning=true -c.mac.notarize=true -c.dmg.sign=true
     dmg="dist/Effort-${RELEASE_TAG#v}-arm64.dmg"
     xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" \
       --wait --output-format json | jq -e '.status == "Accepted"'
@@ -47,16 +53,21 @@ case "${1:-}" in
     draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" |
       jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .draft')
     receipt="<!-- verified-set-sha256 $VERIFIED_SET_SHA256 -->"
+    flags=(--generate-notes)
+    if [[ $rc == true ]]; then
+      flags=(--prerelease --latest=false)
+      receipt="<!-- verified-set-sha256 $VERIFIED_SET_SHA256 tag-oid ${TAG_OID:?} -->"
+    fi
     case "$draft" in
-      '') gh release create "$RELEASE_TAG" --draft --verify-tag --target "${GITHUB_SHA:?}" --title "$RELEASE_TAG" --generate-notes \
+      '') gh release create "$RELEASE_TAG" --draft --verify-tag --target "${GITHUB_SHA:?}" --title "$RELEASE_TAG" "${flags[@]}" \
             --notes "$receipt" || echo "Creation unconfirmed; checking the draft." >&2 ;;
       true) ;;
-      false) echo "Release $RELEASE_TAG is already published." >&2; exit 1 ;;
+      false) if [[ $rc == false ]]; then echo "Release $RELEASE_TAG is already published." >&2; exit 1; fi ;;
       *) echo "Ambiguous release state for $RELEASE_TAG." >&2; exit 1 ;;
     esac
     names=$(jq -Rn '[inputs | split("  ")[1]]' <<< "$manifest")
     snapshot() {
-      gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease,targetCommitish,assets,body |
+      gh release view "$RELEASE_TAG" --json databaseId,tagName,isDraft,isPrerelease,targetCommitish,assets,body |
         jq -e --argjson names "$names" '
           [.assets[].name] as $found |
           if ($found - $names | length) > 0 or ($found | unique | length) != ($found | length)
@@ -65,8 +76,8 @@ case "${1:-}" in
     tag_check="$(dirname "$0")/../../.github/scripts/macos_release.py"
     draft_asset() {
       printf '%s\n' "$1" |
-        jq -er --arg tag "$RELEASE_TAG" --arg name "$name" --arg sha "${GITHUB_SHA:?}" '
-          if .tagName != $tag or .isDraft != true or .isPrerelease != false or .targetCommitish != $sha then error("Release " + $tag + " is published or no longer matches the tag") else . end |
+        jq -er --argjson rc "$rc" --arg tag "$RELEASE_TAG" --arg name "$name" --arg sha "${GITHUB_SHA:?}" '
+          if .tagName != $tag or (.isDraft != true and ($rc | not)) or .isPrerelease != $rc or .targetCommitish != $sha then error("Release " + $tag + " is published or no longer matches the tag") else . end |
           [.assets[] | select(.name == $name)] |
           if length == 0 then "absent"
           elif length == 1 and .[0].state == "uploaded" and (.[0].digest // "" | test("^sha256:[a-f0-9]{64}$"))
@@ -97,6 +108,7 @@ case "${1:-}" in
       release=$(snapshot)
       existing=$(draft_asset "$release")
       if [[ $existing == absent ]]; then
+        jq -e '.isDraft' <<< "$release" >/dev/null
         verify_receipt
         python3 "$tag_check" verify-tag
         gh release upload "$RELEASE_TAG" "dist/$name" || echo "Upload unconfirmed; checking the draft." >&2
@@ -112,8 +124,22 @@ case "${1:-}" in
       verify_digest
     done <<< "$manifest"
     python3 "$tag_check" verify-tag
+    if [[ $rc == true ]]; then
+      if jq -e '.isDraft' <<< "$release" >/dev/null; then
+        id=$(jq -er '.databaseId' <<< "$release")
+        gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=true -f make_latest=false >/dev/null ||
+          echo "Publication unconfirmed; checking the prerelease." >&2
+      fi
+      release=$(snapshot)
+      jq -e '.isDraft == false' <<< "$release" >/dev/null
+      verify_receipt
+      read -r digest name <<< "$manifest"
+      existing=$(draft_asset "$release")
+      verify_digest
+      python3 "$tag_check" verify-tag
+    fi
     while read -r digest name; do
-      echo "Confirmed $name on draft $RELEASE_TAG: sha256:$digest"
+      echo "Confirmed $name on $RELEASE_TAG: sha256:$digest"
     done <<< "$manifest"
     ;;
   *) echo 'Expected check-tag, sign, verify-architectures, checksums or upload.' >&2; exit 2 ;;

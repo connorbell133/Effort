@@ -42,6 +42,20 @@ The release workflow uses GitHub's Apple Silicon `macos-15` runner. electron-bui
 4. For a stable numeric increase, that same run creates or validates an annotated tag on the exact after SHA, even if main moves on. It builds and verifies that commit, then creates the draft containing the DMG, ZIP, ZIP blockmap and update manifest. Manual tag pushes do not start this workflow. The signing job runs only after tag and release preflight.
 5. Wait for the draft upload to finish, then verify the browser download and smoke-test the app before publishing. [Verification and publication](#verify-the-github-download-and-publish)
 
+## Publish a release candidate
+
+When ready to distribute a public candidate, choose a future stable version and a positive RC number. For example, with stable at `0.1.2`, this command publishes `v0.1.3-rc.1` after verification.
+
+```sh
+gh workflow run macos-release.yml --ref main -f rc_version=0.1.3-rc.1
+```
+
+The dispatch pins the main commit selected by GitHub, reserves an annotated tag at that SHA, and sets electron-builder's package version for this build only. The package job signs, notarizes, staples and verifies the DMG, including the mounted app's identifier, plist version, embedded package version, runtime and update provider. The upload job checks the verified SHA-256, adds only the DMG to a prerelease draft, and publishes it with `make_latest=false`. The source manifest stays at its stable version. Stable clients continue checking GitHub's latest stable release.
+
+Give testers the direct asset URL, tag, source SHA and DMG SHA-256 from the package log. For the example above the URL is `https://github.com/connorbell133/Effort/releases/download/v0.1.3-rc.1/Effort-0.1.3-rc.1-arm64.dmg`. Compare the downloaded digest using `shasum -a 256`. Install manually in a separate macOS account or test machine because the RC shares the production app identity and profile. Check the version in **About Effort**. Install subsequent RCs manually.
+
+After a transfer or publication failure, rerun only the original **draft** job using the commands below. It reuses the verified Actions artifact and checks the draft receipt, tag object, source SHA and asset digest. A matching published RC succeeds without replacing files. A changed source, mismatched receipt or conflicting asset requires a new RC number. If the artifact for a partial draft has expired, leave it for inspection and dispatch a new number. To ship stable, follow the version PR and stable draft process above.
+
 ## Retry a draft upload
 
 Open **Actions → macOS release** and select the original main-push run for the version. Record the four filenames and SHA-256 values from **package → Verify distributed image and bundled runtime**. The logged digests cover the final signed and stapled DMG and the exact update files. Each package attempt saves its own Actions artifact. The draft job downloads that artifact by ID and checks the complete filename-and-digest manifest against the verification step’s digest before it touches the release.
