@@ -171,7 +171,7 @@ try {
   nextInspection = Promise.withResolvers(); inspectionStarted = Promise.withResolvers();
   await page.goto(origin + "/index.html#/");
   await projects.getByRole("button").filter({ hasText: "/first/Notes" }).click();
-  await page.getByText("Connecting claude to Rex…", { exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: /^Connecting claude to Rex…$/ }).waitFor();
   nextFolder = "B";
   await page.getByRole("combobox", { name: "Project", exact: true }).click();
   await page.getByRole("option", { name: "Add project…" }).click();
@@ -182,7 +182,7 @@ try {
   assert.ok(page.url().includes("/projects/"));
   terminalOnly = true;
   await dialog.getByRole("button", { name: "Open owning project" }).click();
-  await page.getByText("This Team Lead uses its Rex terminal.", { exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: /^This Team Lead uses its Rex terminal\.$/ }).waitFor();
   assert.ok(await send.isDisabled());
   await button("Open Team Lead terminal").click();
   await page.waitForURL(/#\/local\/B\/block/);
