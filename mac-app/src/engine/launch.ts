@@ -125,7 +125,7 @@ async function reconcileCreation(path: string, project: string, live: Bag[]) {
   if (pending.session && pending.block) persistLead(pending);
   else if (live.some(s => s.label === pending.label))
     throw new ProjectLeadError("lead_identity", "Rex has a session with the reserved Team Lead name, but its creation was interrupted before the block ID was recorded. Inspect the session in Rex before retrying.", { session: pending.label });
-  else if (pending.thread?.session_id) await interruptThread(pending.thread.session_id);
+  else if (pending.thread?.session_id) await interruptThread(pending.thread.session_id, true);
   rmSync(path, { force: true });
 }
 
@@ -147,9 +147,10 @@ async function newEffort(name: string, a: Bag) {
     p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
   const leadKind = a.projectLead && kind(c, p);
   if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
-  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex");
-  const receipt = a.journal && { label: name, project, generation: a.generation, agent: a.agent, thread };
+  const receipt = a.journal && { label: name, project, generation: a.generation, agent: a.agent, thread: null as Bag | null };
   if (receipt) writeJson(a.journal, receipt);
+  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex",
+    receipt ? session => { receipt.thread = session; writeJson(a.journal, receipt); } : undefined);
   let created: Bag;
   try {
     created = JSON.parse(
@@ -314,7 +315,13 @@ async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requeste
     const c = loadBurst(candidate);
     const configured = candidate.agent_cmd;
     const agent = configured && kind(c, { agent: configured }) === "codex" ? configured : "codex";
-    await checkExistingCodex(harness(c, { agent }), candidate.project.root, agent);
+    try {
+      await checkExistingCodex(harness(c, { agent }), candidate.project.root, agent);
+    } catch (error) {
+      // This exact, live block owns the saved rollout. Repair its account in place and keep history readable.
+      if (error instanceof ProjectLeadError) error.projectLead.savedLead = { effort: candidate.name, block: id };
+      throw error;
+    }
   }
   if (!saved || saved.failed_start) updateState(candidate, st => { st.project_lead = { session: sid, block: id }; });
   return { name: candidate.name, session: candidate.session, path: candidate._path, host: "local", orchestrator: id };
@@ -370,7 +377,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
     for (const candidate of latest) {
       const current = await currentLead(candidate, live, configs, requestedAgent);
-      if (current) return expectedKey ? { ...current, disposition: "reused" as const } : current;
+      if (current) return expectedKey ? { ...current, terminalOnly: kind(loadBurst(candidate), { agent: candidate.agent_cmd }) === "opencode", disposition: "reused" as const } : current;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
     const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
@@ -386,7 +393,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     checkLeadHarness(conf, agent, project.root);
     const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true, journal });
     await checkNewLead(loadConfig(made.path));
-    return expectedKey ? { ...made, disposition: "created" as const } : made;
+    return expectedKey ? { ...made, terminalOnly: kind(conf, { agent }) === "opencode", disposition: "created" as const } : made;
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === "ENOENT" && err.syscall === "spawnSync rex")

@@ -233,8 +233,7 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
       title={reports ? "Unread reports" : "Needs you"}
       titleAction={items.length ? <Badge variant={reports ? "secondary" : "warning"}>{items.length}</Badge> : null}
     >
-      <WorkSourceStatus home={home} />
-      {items.length === 0 && (!home.workSources || Object.values(home.workSources).every(s => s === "ready")) ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
+      {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
       {items.map((item) => {
         if (item.kind === "done") return <InboxCompletion key={item.id} home={home} item={item} />;
         const block = item.block ? byId.get(item.block) : undefined;

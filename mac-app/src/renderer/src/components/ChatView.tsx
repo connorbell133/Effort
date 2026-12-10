@@ -3,7 +3,7 @@
 // handoff, revert and every dialog host are dropped. The layout stays: chat column with the titlebar header,
 // the timeline, the composer floating over its foot, and the right panel beside the column.
 import { RexIcon } from "./RexIcon";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { composeMessage } from "../../../shared/attachments";
@@ -15,7 +15,7 @@ import { api, refreshEffortHome, useArchived, useEfforts, useEffortHomeState, us
 import { doneReport } from "~/lib/blockSeen.logic";
 import { markSent, markVisited } from "~/lib/blockSeen";
 import { RunCommandContext } from "./chat/runCommand";
-import { discardSend, loadEarlier, retrySend, sendMessage, useChat } from "~/lib/chat";
+import { discardSend, loadEarlier, retrySend, sendMessage, useLeadDelivery, useChat } from "~/lib/chat";
 import { FileLinkChip, FileLinksContext, useKnownFiles } from "~/lib/fileLinks";
 import { toastManager } from "./ui/toast";
 import { Button } from "./ui/button";
@@ -104,7 +104,8 @@ export default function ChatView(props: ChatViewProps) {
     guarded ? owner : null, chatState, selected?.trace);
   const destination = useRef(channel.writable);
   destination.current = channel.writable;
-  const leadDisabled = guarded && !channel.writable ? "Opening the native conversation…" : null;
+  const delivery = useLeadDelivery(guarded ? owner : null, effort, chatState);
+  const leadDisabled = delivery ? "Check the saved delivery before sending again." : guarded && !channel.writable ? "Opening the native conversation…" : null;
   const draftSlot = guarded ? draftKey(owner, blockId) : undefined;
   const [activeDraft, setActiveDraft] = useState<{ project: string; block: string; key: string }>();
   useLayoutEffect(() => {
@@ -188,20 +189,20 @@ export default function ChatView(props: ChatViewProps) {
   const reopen = localLead ? <Button size="sm" variant="outline" disabled={recovery.opening !== null}
     onClick={() => void recovery.open({ kind: "lead", host, effort })}>Open current Team Lead</Button> : null;
 
-  if (selected && blockId && !home) {
+  if (guarded && blockId && !home) {
     return <SidebarInset className="flex h-dvh min-h-0 flex-col overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="gap-3 border-b"><h1 className="text-sm font-medium">Team Lead</h1>
-        <span className="truncate text-xs text-muted-foreground">{selected.name} · {selected.root}</span></WorkspacePageHeader>
+        <span className="truncate text-xs text-muted-foreground">{selected?.name ?? listed?.projectName}{selected && " · " + selected.root}</span></WorkspacePageHeader>
       {leadDisabled && <p role="status" className="px-5 py-2 text-sm">{leadDisabled} {reopen}</p>}
       {homeError && <div role="status" className="flex items-center gap-2 px-5 py-2 text-sm">Project panels unavailable.
         <Button size="xs" variant="outline" onClick={() => void refreshEffortHome(effort)}>Retry panels</Button></div>}
-      <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} author="Team Lead" contentInsetEnd={0} /></div>
+      <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} pending={delivery ? [delivery] : []} author="Team Lead" contentInsetEnd={0} /></div>
       <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5"><ComposerSurface.Shell><ComposerSurface.Host>
         <ChatComposer key={draft ?? blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
           upload={async f => api.upload(effort, blockId, f.name, await base64(f))}
           onSend={async (text, paths) => {
             if (!channel.writable || !sameBinding(channel.writable, destination.current)) throw Error("Reconnect the Team Lead before sending.");
-            await sendMessage(effort, blockId, composeMessage(text, paths), undefined, channel.writable, selected.trace);
+            await sendMessage(effort, blockId, composeMessage(text, paths), undefined, channel.writable, selected?.trace);
           }} />
       </ComposerSurface.Host></ComposerSurface.Shell></div>
     </SidebarInset>;
@@ -334,6 +335,10 @@ export default function ChatView(props: ChatViewProps) {
               <SampleDataBadge />
             </ChatHeader>
           </header>
+          {selected?.previous && <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm">
+            <span>This project has a new Team Lead conversation.</span>
+            <Button size="sm" variant="outline" render={<Link to="/$host/$effort/$block" params={selected.previous} />}>Read previous conversation</Button>
+          </div>}
           {(stoppedLead || stoppedProjectHistory) && reopen && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span>{stoppedLead ? "This Team Lead has stopped. Its saved conversation is read-only." :
               "This effort has stopped. Its saved conversation is read-only."}</span>{reopen}
@@ -341,14 +346,14 @@ export default function ChatView(props: ChatViewProps) {
           {legacyLead && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span>Check this Team Lead to reconnect its saved conversation.</span>
             <Button variant="outline" size="sm" disabled={recovery.opening !== null}
-              onClick={() => void recovery.open({ kind: "lead", host, effort })}>Check Team Lead</Button>
+              onClick={() => void recovery.open({ kind: "lead", host, effort, historyBlock: block.id })}>Check Team Lead</Button>
           </div>}
           {noLeadHistory && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span>{guarded ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
               "The live terminal is shown while structured chat history is unavailable.") :
               "Structured chat history is unavailable for this Team Lead."}</span>
             {localLead && block.harness !== "opencode" && <Button variant="outline" size="sm" disabled={recovery.opening !== null}
-              onClick={() => void recovery.open({ kind: "lead", host, effort })}>Check Team Lead</Button>}
+              onClick={() => void recovery.open({ kind: "lead", host, effort, historyBlock: block.id })}>Check Team Lead</Button>}
           </div>}
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -365,7 +370,7 @@ export default function ChatView(props: ChatViewProps) {
                       messages={messages}
                       earlier={chatState.start}
                       onEarlier={() => loadEarlier(block.id)}
-                      pending={chatState.pending}
+                      pending={delivery ? [...chatState.pending, delivery] : chatState.pending}
                       onRetry={(key) => void retrySend(home.name, block.id, key).catch(() => {})}
                       onDiscard={(key) => discardSend(block.id, key)}
                       author={block.name}

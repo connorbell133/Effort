@@ -8,6 +8,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { LoaderCircleIcon } from "lucide-react";
 
 import type { ChatMessage } from "../../../../shared/effort";
+import { clearLeadDelivery, refreshChat } from "~/lib/chat";
 import type { PendingSend } from "~/lib/chat.logic";
 import { T, useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -250,7 +251,13 @@ function PendingSendRow({ send, onRetry, onDiscard }: { send: PendingSend; onRet
       <UserMessageRow
         row={row}
         status={
-          send.state === "failed" ? (
+          send.binding ? (
+            <span className="flex flex-wrap items-center gap-2 text-muted-foreground" role="status">
+              {send.state === "checking" ? "Delivery unconfirmed. Your message is saved." : "Waiting for the recorded message."}
+              <Button size="xs" variant="outline" onClick={() => void refreshChat(send.binding!.block)}>Check conversation</Button>
+              <Button size="xs" variant="ghost-muted" onClick={() => void clearLeadDelivery({ ...send, binding: send.binding! })}>Clear saved delivery</Button>
+            </span>
+          ) : send.state === "failed" ? (
             <span className="flex items-center gap-2 text-destructive" role="alert">
               <span className="min-w-0 truncate" title={send.error}>
                 {gt`Not sent`}

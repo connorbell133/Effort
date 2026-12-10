@@ -136,7 +136,7 @@ async function leadBinding(effort: string, block: string, project: string): Prom
   const cfg = loadConfig(checkEffort(effort));
   if (!cfg._path || typeof project !== "string") return null;
   const state = JSON.parse(await readFile(cfg.state, "utf8"));
-  const saved = recordedLead(effort, block, project, cfg.project_lead, state);
+  const saved = recordedLead(effort, block, project, cfg, state);
   if (!saved) return null;
   const { binding, path } = saved;
   const current = blockHarness(undefined, await foregroundOf(block));

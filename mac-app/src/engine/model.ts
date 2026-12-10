@@ -711,7 +711,7 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
     name: cfg.name,
     session: cfg.session,
     host: "local",
-    ...(cfg.project_lead && { leadProject: cfg.project_lead }),
+    ...(cfg.project_lead && { leadProject: projectIdentity(cfg)?.key }),
     orchestrator: d.agent_blocks.find((b: Bag) => b.role === "orchestrator")?.id ?? null,
     blocks: d.blocks.map((b: Bag) => blockJson(b, ready, tr)),
     inbox: inbox(d),

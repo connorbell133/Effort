@@ -55,6 +55,7 @@ export async function serverStart(
   first: string,
   argv: string[],
   projectLead = false,
+  recordThread?: (thread: Bag) => void,
 ): Promise<[Bag | null, string[]]> {
   const h = harness(conf, p, fallback);
   let c: Conn | null = null;
@@ -68,9 +69,11 @@ export async function serverStart(
     if (p.effort) params.config = { ...params.config, model_reasoning_effort: p.effort };
     const { thread } = await c.request("thread/start", params);
     if (!thread?.id || (projectLead && !thread.path)) throw Error("the daemon did not return a persistent thread and transcript");
+    const session = { session_id: thread.id, transcript_path: thread.path ?? null };
+    recordThread?.(session);
     await c.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: first, text_elements: [] }] });
     return [
-      { session_id: thread.id, transcript_path: thread.path ?? null },
+      session,
       splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => thread.id)),
     ];
   } catch (error) {
@@ -81,15 +84,19 @@ export async function serverStart(
     c?.close();
   }
 }
-export async function interruptThread(threadId: string) {
+export async function interruptThread(threadId: string, requireReceipt = false) {
   const c = await connect(daemonSocket(homedir()), 5000);
-  if (!c) return;
+  if (!c) {
+    if (requireReceipt) throw new ProjectLeadError("codex_daemon", "Reconnect the Codex daemon to check the previous launch before retrying.", { agent: "codex" });
+    return;
+  }
   try {
     const { thread } = await c.request("thread/read", { threadId, includeTurns: true });
+    if (requireReceipt && !Array.isArray(thread?.turns)) throw Error("Missing thread history");
     const turn = thread?.turns?.findLast((t: Bag) => t.status === "inProgress");
     if (turn) await c.request("turn/interrupt", { threadId, turnId: turn.id });
   } catch {
-    /* A completed or unloaded turn needs no interrupt. */
+    if (requireReceipt) throw new ProjectLeadError("codex_daemon", "Could not verify the previous Codex launch. Check its daemon and retry.", { agent: "codex" });
   } finally {
     c.close();
   }

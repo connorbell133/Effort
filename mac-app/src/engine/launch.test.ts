@@ -4,13 +4,15 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { recordedLead } from "../main/leadBinding.ts";
+import { canChooseRecoveryAgent, leadFailureMessage, readLeadFailure } from "../shared/leadRecovery.ts";
 import { burstArgs, burstCheckArgs } from "../main/args.ts";
 import { address } from "./supervisor.ts";
 import { unframe } from "../main/harness/appserver.ts";
@@ -259,6 +261,14 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
         const m = JSON.parse(payload.toString());
         if (m.id === undefined) continue;
         seen.push(m);
+        if (m.method === "turn/start") {
+          const journalDir = join(dir, "project-leads");
+          const receipt = readdirSync(journalDir).find(f => f.endsWith(".json"));
+          assert.ok(receipt, "durable receipt precedes any bootstrap turn");
+          const journal = JSON.parse(readFileSync(join(journalDir, receipt), "utf8"));
+          assert.equal(journal.thread.session_id, m.params.threadId);
+          assert.equal(journal.thread.transcript_path, rollout);
+        }
         const result = m.method === "initialize" ? { userAgent: "fixture", codexHome: join(dir, ".codex") }
           : m.method === "account/read" ? { account: null, requiresOpenaiAuth: requireLogin }
           : m.method === "thread/start" && !refuseThread ? { thread: { id: thread, path: rollout } }
@@ -358,6 +368,10 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   writeFileSync(made.path, JSON.stringify({ ...lead, project: { host: "local", root: second },
     project_lead: JSON.stringify(["local", second]) }));
   assert.deepEqual(JSON.parse((await invoke(fromCheckout(jjRoot))).stdout), made);
+  const legacyJj = JSON.parse(readFileSync(made.path, "utf8"));
+  const primaryKey = JSON.stringify(["local", jjRoot]);
+  assert.equal(recordedLead(made.name, made.orchestrator, primaryKey, legacyJj, state)?.binding.project, primaryKey);
+  assert.equal(recordedLead(made.name, made.orchestrator, JSON.stringify(["local", repo]), legacyJj, state), null);
   writeFileSync(made.path, JSON.stringify(lead));
   await assert.rejects(invoke(fromCheckout("relative/path")), /existing project directory/);
   await assert.rejects(invoke(fromCheckout(join(dir, "missing"))), /existing project directory/);
@@ -400,6 +414,11 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   requireLogin = true;
   const callsBeforeReopen = seen.filter(m => m.method === "thread/start").length;
   await assert.rejects(invoke(fromOldLead), /codex login/);
+  const savedFailure = await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)), "-e", made.name, "project-lead", "--json"],
+    { env }).then(() => assert.fail("expected saved lead sign-in failure"), err => readLeadFailure(Error(leadFailureMessage(err.stderr))));
+  assert.deepEqual(savedFailure.savedLead, { effort: made.name, block: made.orchestrator });
+  assert.equal(canChooseRecoveryAgent(savedFailure), false);
   assert.equal(seen.filter(m => m.method === "thread/start").length, callsBeforeReopen);
   assert.deepEqual(JSON.parse(readFileSync(oldStatePath, "utf8")).transcripts, preUpgrade.transcripts);
   requireLogin = false;

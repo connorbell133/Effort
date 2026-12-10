@@ -1,7 +1,7 @@
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSelection, LeadRoute } from "../../../shared/projectOpen";
-import { readLeadFailure, type LeadFailure, type RecoveryAgent } from "../../../shared/leadRecovery";
+import { canChooseRecoveryAgent, readLeadFailure, type LeadFailure, type RecoveryAgent } from "../../../shared/leadRecovery";
 import { api, refreshEffortHome, refreshEfforts } from "../lib/api";
 import { OpenTrace, ProjectIntents } from "../lib/projectOpening";
 import { openPickerProject, projectPath } from "./ProjectPicker.logic";
@@ -10,11 +10,12 @@ import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 
 type Request = ({ kind: "add"; empty?: boolean; ticket?: string } | { kind: "project"; project: SidebarProject } |
-  { kind: "lead"; effort: string; host: string }) & { agent?: RecoveryAgent };
-type Pending = { request: Request; failure: LeadFailure };
-export type Selection = ProjectSelection & { member?: string; trace: OpenTrace; agent?: RecoveryAgent };
+  { kind: "lead"; effort: string; host: string; historyBlock?: string }) & { agent?: RecoveryAgent };
+type Pending = { scope?: string; request: Request; failure: LeadFailure };
+export type Selection = ProjectSelection & { terminalOnly?: boolean; previous?: LeadRoute; member?: string; trace: OpenTrace; agent?: RecoveryAgent };
 type Controls = { open(request: Request, retry?: boolean): Promise<boolean>; opening: string | null;
   pending: Pending | null; dismiss(): void; selections: Map<string, Selection>;
+  choosing: boolean; canFinish(): boolean;
   resume(selection: Selection): void;
   connect(selection: Selection, agent?: RecoveryAgent): Promise<LeadRoute>;
   fail(selection: Selection, failure: LeadFailure): void };
@@ -25,6 +26,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const router = useRouter();
   const inSettings = useLocation({ select: loc => loc.pathname.startsWith("/settings") });
+  const choosing = useRef(false);
   const [opening, setOpening] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [confirm, setConfirm] = useState<Selection | null>(null);
@@ -33,6 +35,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   const [confirmed] = useState(() => new Map<string, string>());
   useEffect(() => router.history.subscribe(() => {
     intents.begin();
+    choosing.current = false;
     setOpening(null);
     setConfirm(null);
   }), [router, intents]);
@@ -45,12 +48,14 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   }
   async function open(request: Request, retry = false) {
     const intent = intents.begin();
+    choosing.current = true;
     const trace = new OpenTrace();
     setOpening(request.kind === "project" ? request.project.key : request.kind);
     setPending(null);
     setConfirm(null);
     let selected: ProjectSelection | null = null;
     let member: string | undefined;
+    let confirming = false;
     const desktop = window.desktopBridge;
     try {
       if (request.kind === "add" && desktop?.chooseProjectFolder && desktop.inspectFolder) {
@@ -72,6 +77,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
         } else {
           member = request.effort;
           selected = await api.inspectProject(member);
+          if (!selected.known && request.historyBlock) selected.known = { effort: member, host: selected.host, block: request.historyBlock };
         }
       } else {
         // Older desktop bridges and remote live sessions retain their established recovery path.
@@ -91,7 +97,10 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       if (!intents.current(intent)) return false;
       trace.mark("identity");
       const selection = { ...selected, member, trace, agent: request.agent };
-      if (selected.selected !== selected.root && (!selected.ticket || confirmed.get(selected.ticket) !== selected.key)) setConfirm(selection);
+      if (selected.selected !== selected.root && (!selected.ticket || confirmed.get(selected.ticket) !== selected.key)) {
+        confirming = true;
+        setConfirm(selection);
+      }
       else await enter(selection, retry && router.state.location.search.lead === true);
       return true;
     } catch (error) {
@@ -103,7 +112,10 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       }
       return false;
     } finally {
-      if (intents.current(intent)) setOpening(null);
+      if (intents.current(intent)) {
+        choosing.current = confirming;
+        setOpening(null);
+      }
     }
   }
 
@@ -116,6 +128,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
     const made = await intents.once(JSON.stringify([selection.key, agent]), () => selection.ticket
       ? window.desktopBridge!.openFolder!(selection.ticket, selection.key, agent)
       : api.openProjectLead!(selection.member!, selection.host, agent, selection.key));
+    selection.terminalOnly = !!made.terminalOnly;
     selection.trace.mark(made.disposition === "created" ? "lead-created" : "lead-reused");
     void refreshEfforts();
     return projectLeadRoute(made, selection.host, api.board);
@@ -123,22 +136,22 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   function fail(selection: Selection, failure: LeadFailure) {
     const request: Request = selection.ticket ? { kind: "add", ticket: selection.ticket, agent: selection.agent } :
       { kind: "lead", host: selection.host, effort: selection.member!, agent: selection.agent };
-    setPending({ request, failure });
+    setPending({ request, failure, scope: selection.key });
   }
 
   const dismiss = () => setPending(null);
-  return <Context.Provider value={{ open, opening, pending, dismiss, selections, resume, connect, fail }}>
+  return <Context.Provider value={{ open, opening, choosing: !!opening || !!confirm, canFinish: () => !choosing.current, pending, dismiss, selections, resume, connect, fail }}>
     {children}
-    <Dialog open={!!confirm} onOpenChange={shown => { if (!shown) setConfirm(null); }}>
+    <Dialog open={!!confirm} onOpenChange={shown => { if (!shown) { choosing.current = false; setConfirm(null); } }}>
       <DialogPopup>
         <DialogHeader><DialogTitle>Open the owning project?</DialogTitle>
           <DialogDescription className="break-all">Selected {confirm?.selected}. The Team Lead will work in {confirm?.root}.</DialogDescription>
         </DialogHeader>
-        <DialogFooter><Button variant="outline" onClick={() => setConfirm(null)}>Cancel</Button>
+        <DialogFooter><Button variant="outline" onClick={() => { choosing.current = false; setConfirm(null); }}>Cancel</Button>
           <Button onClick={() => { if (confirm) { if (confirm.ticket) confirmed.set(confirm.ticket, confirm.key); void enter(confirm); } }}>Open owning project</Button></DialogFooter>
       </DialogPopup>
     </Dialog>
-    <Dialog open={!!pending && !inSettings && !router.state.location.search.lead} onOpenChange={shown => { if (!shown && !inSettings) dismiss(); }}>
+    <Dialog open={!!pending && !inSettings && !pending?.scope && !router.state.location.search.lead} onOpenChange={shown => { if (!shown && !inSettings) dismiss(); }}>
       <DialogPopup><DialogHeader><DialogTitle>Could not open Team Lead</DialogTitle>
         <DialogDescription>{pending && description(pending.failure)}</DialogDescription>
       </DialogHeader><DialogFooter><RecoveryActions /></DialogFooter></DialogPopup>
@@ -157,7 +170,7 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   const navigate = useNavigate();
   const [notice, setNotice] = useState("");
   const [available, setAvailable] = useState<RecoveryAgent[]>([]);
-  const offerAlternatives = pending && ["harness_missing", "harness_exited", "harness_sign_in"].includes(pending.failure.code);
+  const offerAlternatives = pending && canChooseRecoveryAgent(pending.failure);
   useEffect(() => {
     setNotice("");
     setAvailable([]);

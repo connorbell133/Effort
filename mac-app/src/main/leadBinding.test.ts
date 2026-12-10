@@ -5,7 +5,7 @@ import { sameBinding } from "../shared/projectOpen.ts";
 
 test("a native recipient requires the same owner, live lead, recorded block and active session", () => {
   const state = { project_lead: { block: "b" }, transcripts: { b: { session_id: "t", kind: "codex", transcript_path: "/log" } } };
-  const get = (s: Parameters<typeof recordedLead>[4], owner = "p") => recordedLead("e", "b", "p", owner, s);
+  const get = (s: Parameters<typeof recordedLead>[4], owner = "p") => recordedLead("e", "b", "p", { project_lead: owner }, s);
   const target = get(state)!.binding;
   assert.deepEqual(target, { project: "p", effort: "e", block: "b", session: "t", kind: "codex" });
   for (const [key, value] of Object.entries(target)) assert.equal(sameBinding(target, { ...target, [key]: value + "2" }), false);

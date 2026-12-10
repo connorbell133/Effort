@@ -17,6 +17,7 @@ try {
   const baseBoard = await fixtureBridge.board("Demo");
   const [base] = await fixtureBridge.portfolio();
   const inventory = Promise.withResolvers();
+  const panels = Promise.withResolvers();
   const openingA = Promise.withResolvers();
   const registered = new Set(), calls = [];
   const roots = { A: "/first/Notes", B: "/second/Notes" };
@@ -25,7 +26,7 @@ try {
   const target = name => ({ host: "local", effort: name, block: block(name) });
   const binding = name => ({ project: key(name), effort: name, block: block(name), kind: "codex", session: "thread-" + name });
   const rows = { A: [], B: [] };
-  let nextFolder = "A", repair = false, allowBinding = true;
+  let loseAcknowledgement = false, holdPanels = false, nextFolder = "A", repair = false, allowBinding = true;
   const selections = name => ({ key: key(name), root: roots[name], host: "local", name: "Notes",
     selected: roots[name] + (name === "A" ? "/child" : ""), known: registered.has(name) ? target(name) : null });
   const emit = event => page.evaluate(e => window.fixtureNotify(e), event);
@@ -54,6 +55,7 @@ try {
       return { name: first, session: first, host: "local", orchestrator: block(first), disposition: existing ? "reused" : "created" };
     }
     if (name === "leadBinding") return allowBinding ? binding(first) : null;
+    if (name === "board" && holdPanels) await panels.promise;
     if (name === "board") return { ...baseBoard, ...target(first), name: first, session: first, orchestrator: block(first),
       leadProject: key(first), blocks: [{ ...baseBoard.blocks[0], id: block(first), role: "orchestrator", name: "Orchestrator",
         transcript: "/fixture/log", harness: "codex", state: "idle" }], workSources: { github: "unavailable", linear: "disconnected" }, tickets: [], prs: [], inbox: [] };
@@ -65,6 +67,7 @@ try {
     if (name === "send") {
       const [n, recipient, text, address] = args;
       assert.equal(recipient, block(n)); assert.deepEqual(address, binding(n));
+      if (loseAcknowledgement) throw Error("native acknowledgement lost");
       rows[n].push({ id: n + "-user", role: "user", text, at: null }, { id: n + "-assistant", role: "assistant", text: "Reply in " + n, at: null });
       return;
     }
@@ -127,10 +130,26 @@ try {
   await page.reload();
   await page.getByText("Reply in B", {exact:true}).waitFor();
   assert.equal(await editor.inputValue(), "B retained");
+  loseAcknowledgement = true;
+  await send.click();
+  await page.getByText("Delivery unconfirmed. Your message is saved.", { exact: false }).first().waitFor();
+  holdPanels = true;
+  await page.reload();
+  await button("Check conversation").click();
+  assert.equal(await editor.inputValue(), "B retained");
+  assert.ok(await send.isDisabled());
+  assert.equal(calls.filter(c => c[0] === "send").length, 3);
+  rows.B.push({ id: "B-other", role: "user", text: "B retained", at: null });
+  await emit({ block: block("B") });
+  await button("Check conversation").click();
+  await button("Clear saved delivery").waitFor();
+  assert.ok(await send.isDisabled(), "an identical independent turn does not resolve unacknowledged delivery");
+  await button("Clear saved delivery").click();
+  holdPanels = false; panels.resolve();
   allowBinding = false;
   await emit({block: block("B")});
   await page.waitForFunction(() => document.querySelector('[data-chat-composer-form] button[type=submit]')?.disabled);
-  assert.deepEqual(calls.filter(c => c[0] === "send").map(c => c.slice(1,4)), [["B","block:B","draft B"], ["A","block:A","draft A"]]);
+  assert.deepEqual(calls.filter(c => c[0] === "send").map(c => c.slice(1,4)), [["B","block:B","draft B"], ["A","block:A","draft A"], ["B","block:B","B retained"]]);
   assert.deepEqual(errors, []);
   console.log("PASS · project shell during discovery, root confirmation, concurrent A/B, retry, two exact recipients, retained drafts and history, reload, transport loss and private milestones");
 } finally {

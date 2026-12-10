@@ -2,6 +2,7 @@ type FailureCode = "folder_unavailable" | "rex_missing" | "harness_missing" | "h
 
 interface LeadContext {
   session?: string;
+  savedLead?: { effort: string; block: string };
   agent?: string;
   installAgent?: "codex" | "claude";
 }

@@ -8,7 +8,7 @@ export function useLeadChannel(route: LeadRoute | null, project: string | null, 
   const key = route && project ? JSON.stringify([project, route.host, route.effort, route.block]) : null;
   const state = useLiveState(key && api.leadBinding ? key : null,
     () => api.leadBinding!(route!.effort, route!.block, project!),
-    { everyMs: 4000, onFocus: true, onChange: c => everything(c) || c.block === route?.block || c.effort === route?.effort });
+    { everyMs: 4000, onFocus: true, onChange: c => !!c.setup || everything(c) || c.block === route?.block || c.effort === route?.effort });
   const live = state.value;
   const bound = !!live && !state.error && live.project === project && live.effort === route?.effort && live.block === route.block;
   const writable = bound && !history.error && history.binding?.block === live.block &&

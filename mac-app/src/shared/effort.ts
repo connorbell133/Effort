@@ -652,6 +652,7 @@ export interface NewEffortRequest {
 
 /** `rex-effort new --json`: the effort made. */
 export interface NewEffort {
+  terminalOnly?: boolean;
   disposition?: "created" | "reused";
   host?: Host;
   orchestrator?: string | null; // first-click lead chat; absent/null until the session is visible
