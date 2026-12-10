@@ -13,7 +13,7 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test 'src/**/*.test.ts' scripts/release.test.mjs",
-    "package:mac": "pnpm build && electron-builder --mac dmg --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
+    "package:mac": "pnpm build && electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -23,6 +23,7 @@
     "@pierre/theme": "2.1.0",
     "@tanstack/react-router": "^1.171.0",
     "class-variance-authority": "^0.7.1",
+    "electron-updater": "6.8.12",
     "lucide-react": "^0.564.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

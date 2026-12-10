@@ -36,7 +36,10 @@ test("draft uploads preserve completed assets across retries and publication", t
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const name = `Effort-${version}-arm64.dmg`;
   mkdirSync(join(dir, "dist"));
+  const names = [name, name.replace(".dmg", ".zip"), name.replace(".dmg", ".zip.blockmap"), "latest-mac.yml"];
   const dmg = join(dir, "dist", name);
+  for (const asset of names.slice(1)) writeFileSync(join(dir, "dist", asset), asset);
+  const sha = bytes => createHash("sha256").update(bytes).digest("hex");
   const statePath = join(dir, "release.json");
   const read = () => JSON.parse(readFileSync(statePath, "utf8"));
   const save = state => writeFileSync(statePath, JSON.stringify(state));
@@ -45,12 +48,12 @@ test("draft uploads preserve completed assets across retries and publication", t
   const upload = (env = {}) => run("upload", {
     PATH: dir + ":" + process.env.PATH,
     GITHUB_REPOSITORY: "owner/repo",
-    VERIFIED_DMG_SHA256: createHash("sha256").update(readFileSync(dmg)).digest("hex"),
+    VERIFIED_SET_SHA256: sha(names.map(asset => sha(readFileSync(join(dir, "dist", asset))) + "  " + asset + "\n").join("")),
     ...env,
   }, dir);
   writeFileSync(dmg, "original");
   save({ creates: 0, uploads: 0, release: null });
-  assert.notEqual(upload({ VERIFIED_DMG_SHA256: "wrong" }).status, 0);
+  assert.notEqual(upload({ VERIFIED_SET_SHA256: "wrong" }).status, 0);
   assert.notEqual(upload({ FAIL: "lookup" }).status, 0);
   assert.equal(read().creates, 0);
   assert.notEqual(upload({ FAIL: "transfer" }).status, 0);
@@ -58,8 +61,20 @@ test("draft uploads preserve completed assets across retries and publication", t
   assert.deepEqual(read().release.assets, []);
   assert.equal(upload({ FAIL: "lost-response" }).status, 0);
   const complete = read();
-  assert.equal(complete.uploads, 2);
+  assert.equal(complete.uploads, 5);
   assert.equal(complete.release.assets[0].bytes, "original");
+  assert.deepEqual(complete.release.assets.map(asset => asset.name), names);
+  const partial = structuredClone(complete);
+  partial.release.assets.shift();
+  partial.release.assets.at(-1).digest = "sha256:" + "1".repeat(64);
+  save(partial);
+  assert.notEqual(upload().status, 0);
+  assert.deepEqual(read(), partial, "preflight the entire draft before filling a missing asset");
+  partial.release.assets.pop();
+  save(partial);
+  assert.equal(upload().status, 0);
+  assert.equal(read().uploads, partial.uploads + 2);
+  save(complete);
   assert.equal(upload().status, 0);
   assert.deepEqual(read(), complete);
   writeFileSync(dmg, "freshly signed");
@@ -81,13 +96,13 @@ test("draft uploads preserve completed assets across retries and publication", t
   assert.notEqual(upload({ FAIL: "view" }).status, 0);
   assert.notEqual(upload({ PUBLISH: "after-list" }).status, 0);
   assert.match(upload().stderr, /published/);
-  assert.equal(read().uploads, 2);
+  assert.equal(read().uploads, 5);
   save(complete);
   // GitHub may accept an additive upload if someone publishes after the last client-side check.
   const race = upload({ PUBLISH: "after-view" });
   assert.notEqual(race.status, 0);
   assert.match(race.stderr, /published/);
-  assert.equal(read().uploads, 3);
+  assert.equal(read().uploads, 6);
 
   save(complete);
   assert.equal(upload().status, 0);

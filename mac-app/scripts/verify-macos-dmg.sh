@@ -52,6 +52,47 @@ done
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )
-checksum=$(shasum -a 256 "$dmg")
-echo "$checksum"
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo "dmg_sha256=${checksum%% *}" >> "$GITHUB_OUTPUT"; fi
+zip="dist/Effort-$version-arm64.zip"
+ruby -ryaml -rdigest -rbase64 - "$res/app-update.yml" "$version" "$zip" <<'RUBY'
+config, version, zip = ARGV
+provider = YAML.safe_load(File.read(config))
+abort "Incorrect public update provider" unless provider.values_at("provider", "owner", "repo", "private") == ["github", "connorbell133", "Effort", false]
+feed = YAML.safe_load(File.read("dist/latest-mac.yml"))
+sha = Base64.strict_encode64(Digest::SHA512.file(zip).digest)
+name = File.basename(zip)
+abort "Incorrect update version or ZIP digest" unless feed.values_at("version", "path", "sha512") == [version, name, sha]
+abort "Incorrect update files" unless feed.fetch("files").map { |f| f.values_at("url", "sha512", "size") } == [[name, sha, File.size(zip)]]
+RUBY
+python3 - "$zip" <<'PYTHON'
+import base64, gzip, hashlib, json, sys
+with gzip.open(sys.argv[1] + ".blockmap") as blockmap, open(sys.argv[1], "rb") as archive:
+    data = json.load(blockmap)
+    [entry] = data["files"]
+    if data["version"] != "2" or entry["offset"] != 0 or len(entry["sizes"]) != len(entry["checksums"]):
+        sys.exit("Invalid ZIP block map")
+    for size, expected in zip(entry["sizes"], entry["checksums"]):
+        chunk = archive.read(size)
+        digest = hashlib.blake2b(chunk, digest_size=18).digest()
+        if size <= 0 or len(chunk) != size or base64.b64encode(digest).decode() != expected:
+            sys.exit("ZIP block checksum mismatch")
+    if archive.read(1):
+        sys.exit("Incomplete ZIP block map")
+PYTHON
+ditto -x -k "$zip" "$temp/update"
+zip_app="$temp/update/Effort.app"
+codesign --verify --deep --strict "$zip_app"
+# The code directory seals the executable, Info.plist and resource envelope.
+cdhash() { codesign -dv --verbose=4 "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+expected=$(cdhash "$app")
+test -n "$expected" && test "$(cdhash "$zip_app")" = "$expected" || exit 1
+if [[ ${1:-} != --local ]]; then
+  codesign --verify --strict -R "$developer_id" "$zip_app"
+  xcrun stapler validate "$zip_app"
+  spctl --assess --type execute --verbose=2 "$zip_app"
+fi
+manifest=$(GITHUB_REF_NAME="v$version" bash scripts/macos-release.sh checksums)
+printf '%s\n' "$manifest"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  checksum=$(printf '%s\n' "$manifest" | shasum -a 256)
+  echo "set_sha256=${checksum%% *}" >> "$GITHUB_OUTPUT"
+fi
