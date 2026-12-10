@@ -1,10 +1,12 @@
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   api,
   effortHome,
+  configFiles,
   findBlock,
+  loadConfig,
   loadState,
   rawBlocks,
   readJson,
@@ -12,6 +14,7 @@ import {
   rex,
   sendText,
   sessionId,
+  type scope,
   successor,
   updateState,
   withLock,
@@ -112,7 +115,7 @@ export function signal(cfg: Bag, kind: string, text: string) {
   record(cfg, kind, { by: bid, block: bid, name, text: text.trim() || "finished" });
   return kind + " recorded for " + name + ": the engine tells the orchestrator";
 }
-export async function blockCommand(cmd: string, cfg: Bag, a: Bag) {
+export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: ReturnType<typeof scope> = null) {
   const sid = sessionId(cfg.session);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
@@ -144,7 +147,36 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag) {
       .join("\n");
   if (cmd === "send") {
     sendText(b.id, a.text, b.app);
-    record(cfg, "send", { block: b.id, name: b.name, text: a.text });
+    let actor: { cfg: Bag; block: string } | undefined;
+    try {
+      if (caller) {
+        const source = loadConfig(caller.session);
+        if (source._path) actor = { cfg: source, block: caller.block };
+      } else if (process.env.REX_BLOCK && bl.some(row => row.id === process.env.REX_BLOCK)) {
+        actor = { cfg, block: process.env.REX_BLOCK };
+      } else if (!process.env.REX_BLOCK && !process.env.REX_EFFORT_BY && process.env.CODEX_THREAD_ID) {
+        // Daemon-backed Codex tools can run outside Rex. Only current, unique thread
+        // registrations identify their caller. Never search conversations or match a cwd.
+        const matches = configFiles().flatMap(path => {
+          const candidate = loadConfig(path);
+          return Object.entries(loadState(candidate).transcripts as Record<string, Bag>)
+            .filter(([, t]) => t.kind === "codex" && t.session_id === process.env.CODEX_THREAD_ID)
+            .map(([block]) => ({ cfg: candidate, block }));
+        });
+        if (matches.length === 1) actor = matches[0];
+      }
+    } catch { /* Missing provenance leaves the delivery unattributed. */ }
+    const source = actor && { host: "local", effort: actor.cfg.name, block: actor.block };
+    const fields = { effort: cfg.name, block: b.id, name: b.name, text: a.text, ...(source && { source }) };
+    const sameLog = actor && resolve(dirname(actor.cfg.state)) === resolve(dirname(cfg.state));
+    record(cfg, "send", { ...fields, ...(sameLog && { by: actor!.block }) });
+    if (actor && !sameLog) {
+      try {
+        record(actor.cfg, "send", { ...fields, by: actor.block });
+      } catch (error) {
+        console.warn("Message delivered. Could not record the sender's chat card:", String(error));
+      }
+    }
     return "sent to " + b.name;
   }
   const holds = updateState(cfg, (s) => {

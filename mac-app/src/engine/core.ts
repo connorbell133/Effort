@@ -99,10 +99,12 @@ export const sessionLabel = (id: string): string => sessions().find((s) => s.ses
 export function scope(cfg: Bag) {
   const { sid, here } = locate(cfg.session);
   if (sid && sid !== here) {
+    const block = process.env.REX_BLOCK;
     process.env.REX_SESSION = sid;
     delete process.env.REX_BLOCK;
+    if (block && here) return { session: String(here), block };
   }
-  return sid as string | undefined;
+  return null;
 }
 const absent = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 export function readJson(path: string): Bag {

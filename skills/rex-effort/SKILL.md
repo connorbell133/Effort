@@ -244,6 +244,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 
 `burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done` and `ask` record each action in the effort's action log
 (`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it.
+In chat, **From** opens the recorded sender and **To** opens the recipient. Each link names the conversation and effort. Older incoming sends without a recorded sender show **Sender unknown**.
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.
 
 Hotkeys: ⌥⌘A what needs me, ⌥⌘S Board (reopens it if closed; or `rex-effort open`). The Board window's label carries live counts: ⟳ working, ✋ blocked, ✉ needs you.

@@ -28,8 +28,13 @@ export function validAction(d: unknown): EffortAction | null {
         ? { ...base, action: "burst", ...who, profile: opt(o.profile), harness: opt(o.harness), branch: opt(o.branch), dir: opt(o.dir),
             brief: opt(o.brief), report: opt(o.report), task: opt(o.task) }
         : null;
-    case "send":
-      return who && str(o.text) !== undefined ? { ...base, action: "send", ...who, text: str(o.text)! } : null;
+    case "send": {
+      const src = o.source as Json | undefined;
+      const source = src && str(src.host) && str(src.effort) && str(src.block)?.startsWith("block:")
+        ? { host: str(src.host)!, effort: str(src.effort)!, block: str(src.block)! } : undefined;
+      return who && str(o.text) !== undefined
+        ? { ...base, action: "send", ...who, text: str(o.text)!, ...(source && { source }) } : null;
+    }
     case "retire":
       return who ? { ...base, action: "retire", ...who, screen: opt(o.screen) } : null;
     case "sweep":
@@ -92,7 +97,7 @@ export function placeActions(
 ): ChatMessage[] {
   const mine = (actions ?? [])
     .flatMap((x) => validAction(x) ?? [])
-    .filter((a) => a.by === block || (orchestrator && (!a.by?.startsWith("block:") || isSignal(a))));
+    .filter((a) => a.by === block || (a.action === "send" && a.block === block) || (orchestrator && (!a.by?.startsWith("block:") || isSignal(a))));
   if (!mine.length) return messages;
   if (orchestrator && notices) {
     const typed = new Set(mine.flatMap((a) => (isSignal(a) && a.by !== block ? [fill(notices[a.action], a.name, a.text)] : [])));

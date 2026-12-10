@@ -78,9 +78,10 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (cmd === "note") return console.log(note(cfg, a));
   if (cmd === "config") return console.log(config(cfg, a));
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
+  let caller: ReturnType<typeof scope> = null;
   if (cfg.session && !(cmd === "project-lead" && (a.inspect || a.provider)) && !["settings", "profiles", "prompt"].includes(cmd)) {
     try {
-      scope(cfg);
+      caller = scope(cfg);
     } catch {
       /* Offline effort commands can read state and archives. */
     }
@@ -102,6 +103,6 @@ async function execute(cmd: string, raw: string[], effort: string) {
     return console.log(moved.join("\n") || "nothing to detach");
   }
   if (["hold", "release", "holds", "capture", "place", "send"].includes(cmd))
-    return console.log(await blockCommand(cmd, cfg, a));
+    return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
 }

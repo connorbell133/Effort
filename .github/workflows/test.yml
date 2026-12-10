@@ -19,6 +19,18 @@ jobs:
       - run: pnpm --dir mac-app typecheck
       - run: pnpm --dir mac-app build
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node mac-app/scripts/project-onboarding.test.mjs
+      - name: Verify send and receive navigation in the built renderer
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
+          RECIPIENT_PROOF_DIR: ${{ runner.temp }}/recipient-proof
+        run: |
+          mkdir -p "$RECIPIENT_PROOF_DIR"
+          node mac-app/scripts/sent-recipient.test.mjs
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: recipient-navigation
+          path: ${{ runner.temp }}/recipient-proof/
+          if-no-files-found: error
       - run: pnpm --dir mac-app test
   reference:
     runs-on: ubuntu-latest

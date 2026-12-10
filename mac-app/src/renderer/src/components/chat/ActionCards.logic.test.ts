@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EffortAction } from "../../../../shared/effort";
+import type { EffortAction, EffortSummary } from "../../../../shared/effort";
 import { board } from "../../../../shared/fixtures.ts";
 import { placeActions } from "../../../../shared/effortActions.logic.ts";
-import { actionPaths, actionTitle, cardBlock, reportPath, sweepItems } from "./ActionCards.logic.ts";
+import { actionPaths, actionTitle, cardBlock, recipientBlock, conversationDestination, sendDirection, reportPath, sweepItems } from "./ActionCards.logic.ts";
 
 const home = board("Demo");
 
@@ -64,4 +64,27 @@ test("a signal's title in its own block's chat says what the block did, not that
   assert.equal(actionTitle({ ...s, action: "ask" }), "Needs you");
   assert.equal(actionTitle({ ...s, action: "ask" }, true), "Asked the orchestrator");
   assert.equal(actionTitle({ ...s, action: "done" }, true), "Reported done");
+});
+
+test("recipient routing uses the recorded effort, board host and block identity across a harness switch", () => {
+  const renamed = { ...home.blocks[0]!, name: "Coordinator", predecessor: "block:old" };
+  const target = { ...home, host: "lab", blocks: [renamed] };
+  const summary = { name: target.name, host: target.host, isProjectLead: true } as EffortSummary;
+  const action = { action: "send" as const, at: home.at, by: null, effort: home.name, block: "block:old", name: "Orchestrator", text: "Done" };
+  const block = recipientBlock(target.blocks, action.block);
+  assert.equal(block, renamed);
+  const current = { ...target, name: "child" };
+  const source = { host: current.host, effort: current.name, block: "block:child" };
+  const send = { ...action, source };
+  const outgoing = sendDirection(send, current, source.block);
+  assert.equal(outgoing.received, false);
+  assert.deepEqual(conversationDestination(outgoing.endpoint!, target, summary, block), {
+    label: "Team Lead", session: target.session, route: { host: "lab", effort: target.name, block: renamed.id } });
+  assert.deepEqual(sendDirection(send, target, renamed.id), { received: true, endpoint: source, self: false });
+  assert.equal(sendDirection(action, target, renamed.id).endpoint, null);
+  assert.equal(sendDirection({ ...action, by: renamed.id }, target, renamed.id).self, true);
+  assert.equal(conversationDestination(outgoing.endpoint!, home, summary, block).route, null);
+  assert.equal(conversationDestination(outgoing.endpoint!, target, { ...summary, isProjectLead: false }, block).label, "Orchestrator");
+  assert.equal(conversationDestination(outgoing.endpoint!, target, summary, { ...renamed, role: "agent" }).label, "Coordinator");
+  assert.equal(recipientBlock(target.blocks, action.name), undefined);
 });
