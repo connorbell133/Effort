@@ -382,7 +382,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       name = base + "-" + n;
     }
     const conf = loadBurst({ project });
-    const agent = requestedAgent || effectiveAgent(cfg, conf);
+    const agent = requestedAgent || latest[0]?.agent_cmd || effectiveAgent(cfg, conf);
     checkLeadHarness(conf, agent, project.root);
     const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true, journal });
     await checkNewLead(loadConfig(made.path));

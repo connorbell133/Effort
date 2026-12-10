@@ -28,6 +28,12 @@ test("draft ownership follows host and root, then the exact lead; replacement co
   assert.equal(projectDraft(draftKey(a, "block:a")), "first draft");
   assert.equal(projectDraft(draftKey(b)), "other draft");
   assert.equal(projectDraft(draftKey(a, "block:new")), "");
+  bindDraft(a, "block:a", "first-thread");
+  const original = draftKey(a, "block:a");
+  assert.equal(projectDraft(original), "first draft");
+  bindDraft(a, "block:a", "replacement-thread");
+  assert.equal(projectDraft(draftKey(a, "block:a")), "");
+  assert.equal(projectDraft(original), "first draft");
 });
 
 test("the first exchange requires the accepted user's row followed by its distinct native assistant reply", () => {

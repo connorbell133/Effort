@@ -74,7 +74,7 @@ function Opening({ selection }: { selection: Selection }) {
         await api.projectProvider!(selection.member!);
       if (!current()) return;
       selection.trace.mark("provider");
-      setProvider(agent ?? plan.agent);
+      setProvider(plan.existing ? plan.agent : agent ?? plan.agent);
       setPhase("lead");
       const next = await controls.connect(selection, agent);
       if (!current()) return;
@@ -101,8 +101,8 @@ function Opening({ selection }: { selection: Selection }) {
 
   useEffect(() => {
     if (!route || !channel.writable) return;
-    const location = router.state.location;
-    if (location.search.lead !== true || router.state.matches.at(-1)?.params.projectKey !== selection.key) return;
+    if (!router.matchRoute({ to: "/projects/$projectKey", params: { projectKey: selection.key }, search: { lead: true } })) return;
+    bindDraft(selection.key, route.block, channel.writable.session);
     void navigate({ to: "/$host/$effort/$block", params: route, replace: true });
   }, [route, channel.writable, navigate, router, selection.key]);
 

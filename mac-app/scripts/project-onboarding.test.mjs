@@ -37,7 +37,8 @@ try {
   await page.exposeFunction("onboard", async (name, ...args) => {
     const [first] = args;
     calls.push([name,...args]);
-    if (name === "chooseProjectFolder") return { ticket: nextFolder, path: roots[nextFolder] };
+    if (name === "chooseProjectFolder") return first === "parent" ? { ticket: "parent", path: "/second" } : { ticket: nextFolder, path: roots[nextFolder] };
+    if (name === "createProjectFolder") { assert.deepEqual(args, ["parent","Notes"]); return { ticket: "B", path: roots.B }; }
     if (name === "inspectFolder" || name === "inspectProject") return selections(first);
     if (name === "folderProvider" || name === "projectProvider") return { agent: "codex", existing: registered.has(first) };
     if (name === "portfolio") {
@@ -75,7 +76,7 @@ try {
     window.rexEffort.onChange = cb => { listeners.add(cb); return () => listeners.delete(cb); };
     window.fixtureNotify = event => listeners.forEach(cb => cb(event));
     window.desktopBridge = { platform: "darwin", setBadgeCount: async () => {},
-      ...Object.fromEntries(["chooseProjectFolder","inspectFolder","folderProvider","openFolder","addProject"]
+      ...Object.fromEntries(["chooseProjectFolder","createProjectFolder","inspectFolder","folderProvider","openFolder","addProject"]
         .map(name => [name,(...args) => window.onboard(name,...args)])) };
   }, [...Object.keys(fixtureBridge), "inspectProject","projectProvider","openProjectLead","leadBinding"]);
   await page.goto(origin + "/index.html");
@@ -93,6 +94,10 @@ try {
   await page.goBack();
   nextFolder = "B";
   await button("Start in an empty folder").click();
+  await button("Choose parent for new folder…").click();
+  await page.getByLabel("Folder name", { exact: true }).fill("Notes");
+  await page.getByRole("dialog").getByText("/second/Notes", { exact: true }).waitFor();
+  await button("Create folder and open").click();
   await editor.fill("draft B");
   await button("Retry").waitFor();
   assert.equal(calls.filter(c => c[0] === "chooseProjectFolder").length, 2);

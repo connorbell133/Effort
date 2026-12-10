@@ -70,16 +70,18 @@ const same = (sent: string, line: string) => {
  * The sends the transcript has not recorded yet, in the order they were sent. Each is matched, in order, to the first
  * user message after its `after` and after the previous one's match, so two equal texts sent in a row take two lines.
  */
-export function unrecorded(pending: ReadonlyArray<PendingSend>, chat: Pick<Chat, "start" | "messages"> | null): PendingSend[] {
+export function unrecorded(pending: ReadonlyArray<PendingSend>, chat: Pick<Chat, "start" | "messages" | "binding"> | null): PendingSend[] {
   if (!pending.length) return [];
   const out: PendingSend[] = [];
   let from = 0; // absolute index the next match may start at
   for (const p of pending) {
     let hit = -1;
-    if (chat && (p.state !== "failed" || p.binding)) {
+    const matchesBinding = !p.binding || (chat?.binding?.block === p.binding.block &&
+      chat.binding.kind === p.binding.kind && chat.binding.session === p.binding.session);
+    if (chat && matchesBinding && (p.state !== "failed" || p.binding)) {
       for (let i = Math.max(from, p.after, chat.start); i < chat.start + chat.messages.length; i++) {
         const m = chat.messages[i - chat.start]!;
-        if (m.role === "user" && same(p.text, m.text)) {
+        if (m.role === "user" && (p.binding ? p.text === m.text : same(p.text, m.text))) {
           hit = i;
           break;
         }

@@ -9,7 +9,8 @@ declare global {
       terminal?: NativeTerminal;
       openRexApp?(): Promise<void>;
       projectGit?(effort: string, project: string, initialize: boolean): Promise<"plain" | "unborn" | "ready" | "workspace">;
-      chooseProjectFolder?(empty: boolean): Promise<{ ticket: string; path: string } | null>;
+      createProjectFolder?(ticket: string, name: string): Promise<{ ticket: string; path: string }>;
+      chooseProjectFolder?(empty: boolean | "parent"): Promise<{ ticket: string; path: string } | null>;
       inspectFolder?(ticket: string): Promise<import("../../shared/projectOpen").ProjectSelection>;
       folderProvider?(ticket: string): Promise<{ agent: string; existing: boolean }>;
       openFolder?(ticket: string, key: string, agent?: "claude" | "codex"): Promise<NewEffort>;

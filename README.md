@@ -77,7 +77,7 @@ Review **Settings → Agents** before launching. The starter Claude and Codex co
 
 Choose **New effort +**, give it a fresh name, enter the absolute path to your project, and select your signed-in harness and model. Open the orchestrator from its live dashboard. Paste the researcher request above and name the harness you want the worker to use.
 
-On **Projects**, choose **Open existing folder** or **Start in an empty folder**. The native chooser lets you create and name a folder inside the selected parent. **Add project…** in the sidebar also opens an existing folder. When a checkout or context folder belongs to another working root, Effort shows both paths for confirmation.
+On **Projects**, choose **Open existing folder** or **Start in an empty folder**. For a new folder, choose its parent, enter a name and confirm the full path with **Create folder and open**. **Add project…** in the sidebar also opens an existing folder. When a checkout or context folder belongs to another working root, Effort shows both paths for confirmation.
 
 The Team Lead page opens as soon as Effort identifies the project. You can read its available history and draft while the selected agent connects. **Send** becomes available when the live lead and readable conversation match. Switching projects keeps each draft in its window. **Retry** checks the same folder. **Change agent** on the picker chooses a harness for a new lead on this open. An existing healthy lead keeps its harness.
 

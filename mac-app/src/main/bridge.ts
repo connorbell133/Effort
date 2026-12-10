@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
+import { createProjectFolder } from "./projectFolder";
 import { recordedLead } from "./leadBinding";
 import { sameBinding, type LeadBinding, type ProjectSelection } from "../shared/projectOpen";
 import { recoveryAgentArgs } from "../shared/leadRecovery";
@@ -16,7 +17,7 @@ import { trustedCredentialFrame } from "./setupBoundary";
 import { desktopSetupMethods, publicHandlers } from "../shared/setup";
 import { manageLinearKey, retryLinearCredentialAccess } from "../node/linearCredential";
 import { type FSWatcher, watch, watchFile } from "node:fs";
-import { access, readFile, readdir, stat } from "node:fs/promises";
+import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
@@ -578,7 +579,14 @@ export function registerBridge() {
   });
   // A renderer may reopen only folders its own native chooser granted. A later selection does not
   // change the folder an earlier request or its Retry refers to.
-  const grants = new WeakMap<Electron.WebContents, Map<string, string>>();
+  type Grant = { path: string; parent: boolean };
+  const grants = new WeakMap<Electron.WebContents, Map<string, Grant>>();
+  const grant = (sender: Electron.WebContents, path: string, parent = false) => {
+    const folders = grants.get(sender) ?? new Map<string, Grant>();
+    const ticket = randomUUID();
+    folders.set(ticket, { path, parent }); grants.set(sender, folders);
+    return { ticket, path };
+  };
   const trusted = (event: Electron.IpcMainInvokeEvent) => {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
       throw Error("Project folders require the trusted desktop main frame.");
@@ -598,13 +606,14 @@ export function registerBridge() {
     }
     return JSON.parse(await cli("rex-effort", ...args, "--git-state"));
   });
-  ipcMain.handle("desktop:chooseProjectFolder", async (event, empty: boolean) => {
+  ipcMain.handle("desktop:chooseProjectFolder", async (event, mode: boolean | "parent") => {
+    const empty = mode === true;
     trusted(event);
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) throw Error("The project picker has no app window.");
     const picked = await dialog.showOpenDialog(win, {
-      title: empty ? "Choose or create an empty folder" : "Open existing folder",
-      buttonLabel: empty ? "Use empty folder" : "Open folder",
+      title: mode === "parent" ? "Choose a parent folder" : empty ? "Choose an empty folder" : "Open existing folder",
+      buttonLabel: mode === "parent" ? "Use parent folder" : empty ? "Use empty folder" : "Open folder",
       properties: empty ? ["openDirectory", "createDirectory"] : ["openDirectory"],
     });
     const path = picked.filePaths[0];
@@ -612,17 +621,19 @@ export function registerBridge() {
     if (empty && (await readdir(path)).length)
       throw Error("This folder contains files. Choose Open existing folder or select an empty folder.");
     if (empty) await access(path, constants.W_OK);
-    const folders = grants.get(event.sender) ?? new Map<string, string>();
-    const ticket = randomUUID();
-    folders.set(ticket, path);
-    grants.set(event.sender, folders);
-    return { ticket, path };
+    return grant(event.sender, await realpath(path), mode === "parent");
+  });
+  ipcMain.handle("desktop:createProjectFolder", async (event, ticket: string, name: string) => {
+    trusted(event);
+    const parent = grants.get(event.sender)?.get(ticket);
+    if (!parent?.parent) throw Error("Choose the parent folder again.");
+    return grant(event.sender, await createProjectFolder(parent.path, name));
   });
   ipcMain.handle("desktop:projectFolder", async (event, ticket: string, action: string, project?: string, agent?: string) => {
     trusted(event);
     const folder = grants.get(event.sender)?.get(ticket);
-    if (!folder) throw Error("Choose the project folder again.");
-    const args = ["project-lead", "--repo=" + folder, "--json"];
+    if (!folder || folder.parent) throw Error("Choose the project folder again.");
+    const args = ["project-lead", "--repo=" + folder.path, "--json"];
     if (action === "inspect" || action === "provider")
       return JSON.parse(await cli("rex-effort", ...args, "--" + action));
     if (action !== "open" || typeof project !== "string" || !project) throw Error("Confirm the project working root.");

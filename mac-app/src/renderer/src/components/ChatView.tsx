@@ -4,14 +4,14 @@
 // the timeline, the composer floating over its foot, and the right panel beside the column.
 import { RexIcon } from "./RexIcon";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { composeMessage } from "../../../shared/attachments";
 import { openInRex } from "~/lib/openInRex";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { usePageTitle } from "~/hooks/usePageTitle";
-import { api, useArchived, useEfforts, useEffortHomeState, useModels } from "~/lib/api";
+import { api, refreshEffortHome, useArchived, useEfforts, useEffortHomeState, useModels } from "~/lib/api";
 import { doneReport } from "~/lib/blockSeen.logic";
 import { markSent, markVisited } from "~/lib/blockSeen";
 import { RunCommandContext } from "./chat/runCommand";
@@ -44,7 +44,8 @@ import { archivedAsBlock, blockTitle, hasChat } from "~/lib/blocks";
 import { EffortViewToggle } from "./EffortViewToggle";
 import { PanelLayoutControls, WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 import { observeResize } from "~/lib/observeResize";
-import { draftKey } from "~/lib/projectOpening";
+import { sameBinding } from "../../../shared/projectOpen";
+import { bindDraft, draftKey } from "~/lib/projectOpening";
 import { useLeadChannel } from "~/lib/useLeadChannel";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useLeadRecovery } from "./LeadRecovery";
@@ -104,7 +105,15 @@ export default function ChatView(props: ChatViewProps) {
   const destination = useRef(channel.writable);
   destination.current = channel.writable;
   const leadDisabled = guarded && !channel.writable ? "Opening the native conversation…" : null;
-  const draft = guarded ? draftKey(owner, blockId) : undefined;
+  const draftSlot = guarded ? draftKey(owner, blockId) : undefined;
+  const [activeDraft, setActiveDraft] = useState<{ project: string; block: string; key: string }>();
+  useLayoutEffect(() => {
+    const exact = channel.writable;
+    if (!exact) return;
+    const key = bindDraft(exact.project, exact.block, exact.session);
+    setActiveDraft(d => d?.key === key ? d : { project: exact.project, block: exact.block, key });
+  }, [channel.writable?.project, channel.writable?.block, channel.writable?.session]);
+  const draft = activeDraft && guarded && activeDraft.project === owner && activeDraft.block === blockId ? activeDraft.key : draftSlot;
 
   // The effort's recorded actions as cards: on the tool call that ran each, or at their time (README: Action log).
   const orchestrating = !!block && block.id === home?.orchestrator;
@@ -188,11 +197,11 @@ export default function ChatView(props: ChatViewProps) {
         <Button size="xs" variant="outline" onClick={() => void refreshEffortHome(effort)}>Retry panels</Button></div>}
       <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} author="Team Lead" contentInsetEnd={0} /></div>
       <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5"><ComposerSurface.Shell><ComposerSurface.Host>
-        <ChatComposer key={blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
+        <ChatComposer key={draft ?? blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
           upload={async f => api.upload(effort, blockId, f.name, await base64(f))}
           onSend={async (text, paths) => {
-            if (!destination.current) throw Error("Reconnect the Team Lead before sending.");
-            await sendMessage(effort, blockId, composeMessage(text, paths), undefined, destination.current, selected.trace);
+            if (!channel.writable || !sameBinding(channel.writable, destination.current)) throw Error("Reconnect the Team Lead before sending.");
+            await sendMessage(effort, blockId, composeMessage(text, paths), undefined, channel.writable, selected.trace);
           }} />
       </ComposerSurface.Host></ComposerSurface.Shell></div>
     </SidebarInset>;
@@ -234,7 +243,7 @@ export default function ChatView(props: ChatViewProps) {
   const teamLeadId = (isOrchestrator || block.role === "orchestrator") && (listed?.isProjectLead || guarded) ? block.id : undefined;
   const stoppedLead = !!(teamLeadId && (closed || live?.state === "exited"));
   // A stopped lead effort can own a saved conversation without knowing which legacy block led it.
-  const stoppedProjectHistory = closed && chat && localLead && listed.live === false;
+  const stoppedProjectHistory = closed && chat && localLead && listed?.live === false;
   const noLeadHistory = teamLeadId && !stoppedLead && !terminalOpen &&
     (guarded ? !!leadDisabled : (terminalChat || chatState.error || chatState.messages?.length === 0));
   const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
@@ -416,7 +425,7 @@ export default function ChatView(props: ChatViewProps) {
                         <div className="relative z-10">
                           <ChatComposer
                             visible={!terminalOpen}
-                            key={block.id}
+                            key={draft ?? block.id}
                             draftKey={draft}
                             effort={home.name}
                             blockId={block.id}
@@ -441,8 +450,8 @@ export default function ChatView(props: ChatViewProps) {
                             onSend={async (text, paths) => {
                               const message = composeMessage(text, paths);
                               if (guarded) {
-                                if (!destination.current) throw Error("Reconnect the Team Lead before sending.");
-                                await sendMessage(home.name, block.id, message, undefined, destination.current, selected?.trace);
+                                if (!channel.writable || !sameBinding(channel.writable, destination.current)) throw Error("Reconnect the Team Lead before sending.");
+                                await sendMessage(home.name, block.id, message, undefined, channel.writable, selected?.trace);
                               } else if (terminalChat) {
                                 await api.send(home.name, block.id, message);
                                 markSent(block.id);

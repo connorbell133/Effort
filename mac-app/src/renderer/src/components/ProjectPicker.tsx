@@ -9,6 +9,7 @@ import { effortIconColor } from "../projectIconColors";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { projectAttentionSummary } from "~/lib/notifications.logic";
 import { LoadError } from "./LoadError";
+import { NewProjectFolder } from "./NewProjectFolder";
 import { ProjectMonogram } from "./ProjectMonogram";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useLeadRecovery } from "./LeadRecovery";
@@ -24,12 +25,16 @@ export function ProjectPicker() {
   useSeenVersion();
   const { value: efforts, error, retry } = useEffortsState();
   const [agent, setAgent] = useState<RecoveryAgent>();
+  const [newFolder, setNewFolder] = useState(false);
   const [changeAgent, setChangeAgent] = useState(false);
   const [query, setQuery] = useState("");
   const { projects, ungrouped } = pickerProjects(sampleData ? [] : efforts ?? [], query);
   const loadError = sampleData ? "The local app bridge is unavailable. Open the Effort app, then reload this page." : error;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      {newFolder && <NewProjectFolder close={() => setNewFolder(false)} open={ticket => {
+        setNewFolder(false); void open({ kind: "add", empty: true, ticket, agent });
+      }} />}
       <WorkspacePageHeader electron={isElectron} className="border-b border-border">
         <h1 className="text-sm font-medium">Projects</h1>
       </WorkspacePageHeader>
@@ -41,7 +46,7 @@ export function ProjectPicker() {
           </div>
           {window.desktopBridge?.chooseProjectFolder && <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => void open({ kind: "add", agent })}>Open existing folder</Button>
-            <Button size="sm" variant="outline" onClick={() => void open({ kind: "add", empty: true, agent })}>Start in an empty folder</Button>
+            <Button size="sm" variant="outline" onClick={() => window.desktopBridge?.createProjectFolder ? setNewFolder(true) : void open({ kind: "add", empty: true, agent })}>Start in an empty folder</Button>
             {changeAgent ? <select aria-label="Agent for new Team Lead" className="rounded border bg-background px-2 py-1 text-xs"
               value={agent ?? ""} onChange={e => setAgent(e.target.value as RecoveryAgent || undefined)}>
               <option value="">Configured agent</option><option value="codex">Codex</option><option value="claude">Claude</option>

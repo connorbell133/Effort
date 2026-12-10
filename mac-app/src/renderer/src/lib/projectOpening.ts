@@ -67,8 +67,12 @@ export class FirstExchange {
   }
 }
 
-export function draftKey(project: string, block?: string | null) {
-  return "effort.lead.draft." + JSON.stringify([project, block ?? null]);
+function sessionKey(project: string, block: string) {
+  return "effort.lead.last-session." + JSON.stringify([project, block]);
+}
+export function draftKey(project: string, block?: string | null, session?: string) {
+  const knownSession = block ? session || projectDraft(sessionKey(project, block)) : "";
+  return "effort.lead.draft." + JSON.stringify([project, block ?? null, knownSession || null]);
 }
 const drafts = new Map<string, string>();
 export function projectDraft(key: string): string {
@@ -78,9 +82,14 @@ export function writeDraft(key: string, text: string) {
   if (text) drafts.set(key, text); else drafts.delete(key);
   try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch { /* Keep this window's draft. */ }
 }
-export function bindDraft(project: string, block: string) {
-  const pending = draftKey(project);
+export function bindDraft(project: string, block: string, session?: string) {
+  const previous = draftKey(project, block);
+  const priorSession = projectDraft(sessionKey(project, block));
+  if (session) writeDraft(sessionKey(project, block), session);
   const ready = draftKey(project, block);
-  const text = projectDraft(pending);
-  if (text && !projectDraft(ready)) { writeDraft(ready, text); writeDraft(pending, ""); }
+  const pending = priorSession || !projectDraft(previous) ? draftKey(project) : previous;
+  if (pending !== ready && projectDraft(pending) && !projectDraft(ready)) {
+    writeDraft(ready, projectDraft(pending)); writeDraft(pending, "");
+  }
+  return ready;
 }
