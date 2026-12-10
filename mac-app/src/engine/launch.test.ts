@@ -276,6 +276,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
     if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(["app-server","daemon","start"])) process.exit(1);
     fs.symlinkSync("ready.sock", ${JSON.stringify(join(socketDir, "app-server-control.sock"))});
   `, { mode: 0o700 });
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\n" + `echo '{"loggedIn":true}'`, { mode: 0o700 });
   writeFileSync(config, legacy);
   writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
   writeFileSync(join(dir, "rex"), `#!${process.execPath}
@@ -287,14 +288,20 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
     else if(a[0]==='window') out={window_id:'window:board'};
     else if(a[0]==='api' && a[2]==='session.create') {
       if(fs.existsSync(${JSON.stringify(join(dir, "fail-create"))})) {console.error('fixture create failed');process.exit(1);}
-      const spec=JSON.parse(a[3]); sessions.push({label:spec.label,session_id:'session:lead'});
+      const spec=JSON.parse(a[3]), id='lead'+(sessions.filter(s=>s.label!=='Legacy').length || '');
+      const failed=fs.existsSync(${JSON.stringify(join(dir, "exit-on-start"))});
+      sessions.push({label:spec.label,session_id:'session:'+id,block_id:'block:'+id,status:failed?'exited':'idle'});
       fs.writeFileSync(db,JSON.stringify(sessions));
-      out={session_id:'session:lead',initial_windows:[{block_ids:['block:lead']}]};
+      out={session_id:'session:'+id,initial_windows:[{block_ids:['block:'+id]}]};
     } else if(a[0]==='do') {
-      if(a[1]==='-s') out={blocks:a[2]==='session:lead' && fs.existsSync(${JSON.stringify(join(dir, "stopped"))})?[]:[{
-        block:{creator_name:'com.superlogical.terminal',block_id:'block:lead',label:'Orchestrator'},
-        status:{records:[{app:'claude'}]}, process:{foreground:{cwd:${JSON.stringify(tree)}}}
-      }],view:{windows:[]}};
+      if(a[1]==='-s') {
+        const session=sessions.find(s=>s.session_id===a[2]);
+        const id=session.block_id || 'block:legacy', label=session.block_label || 'Orchestrator';
+        out={blocks:session.empty?[]:[{
+          block:{creator_name:'com.superlogical.terminal',block_id:id,label},
+          status:{records:session.starting?[]:[{app:'claude',state:session.status || 'idle'}]}, process:{foreground:{cwd:${JSON.stringify(tree)}}}
+        }],view:{windows:[]}};
+      }
       else { const args=JSON.parse(a.at(-1)); out={sid:sessions.find(s=>s.label===args.name)?.session_id}; }
     }
     console.log(JSON.stringify(out));`);
@@ -354,22 +361,69 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   await assert.rejects(invoke(fromCheckout("relative/path")), /existing project directory/);
   await assert.rejects(invoke(fromCheckout(join(dir, "missing"))), /existing project directory/);
   await assert.rejects(invoke(program.replace("'local'", "'remote'")), /remote hosts are not supported/);
-  writeFileSync(join(dir, "stopped"), "");
-  await assert.rejects(invoke(), /archived or not running/);
-  writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
-  await assert.rejects(invoke(), /archived or not running/);
-  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  const fromOldLead = program.replace("'legacy'", JSON.stringify(made.name));
+  const sessionList = () => JSON.parse(readFileSync(db, "utf8")) as Bag[];
+  const replaceSessions = (list: Bag[]) => writeFileSync(db, JSON.stringify(list));
+  const original = sessionList();
+  const originalLead = original.find(s => s.label === made.session)!;
+  const ordinary = original.find(s => s.label === "Legacy")!;
+  const oldStatePath = join(dir, "state", made.name, "state.json");
+  const savedConfig = readFileSync(made.path, "utf8");
+  const preUpgrade = JSON.parse(readFileSync(oldStatePath, "utf8"));
+  delete preUpgrade.project_lead;
+  writeFileSync(oldStatePath, JSON.stringify(preUpgrade));
+  // A lead created by the previous release already has its own Codex transcript under its block ID.
+  assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), made);
+  const savedState = readFileSync(oldStatePath, "utf8");
+  assert.deepEqual(JSON.parse(savedState).transcripts, preUpgrade.transcripts);
+  // Status is populated asynchronously, even though session.create already supplied the exact block.
+  replaceSessions([ordinary, { ...originalLead, starting: true }]);
+  assert.deepEqual(JSON.parse((await invoke()).stdout), made);
+  // A sibling using the same label cannot take the recorded lead's place.
+  replaceSessions([ordinary, { ...originalLead, block_id: "block:sibling" }]);
+  const [recovered, repeatedRecovery] = (await Promise.all([invoke(fromOldLead), invoke(fromCheckout(tree))]))
+    .map(({stdout}) => JSON.parse(stdout));
+  assert.deepEqual(recovered, repeatedRecovery);
+  assert.notEqual(recovered.name, made.name);
+  assert.notEqual(recovered.orchestrator, "block:sibling");
+  assert.equal(sessionList().length, 3);
+  assert.equal(readFileSync(made.path, "utf8"), savedConfig);
+  assert.equal(readFileSync(oldStatePath, "utf8"), savedState);
+  // An old session returning later cannot win back the current lead.
+  replaceSessions(sessionList().map(s => s.label === made.session ? originalLead : s));
+  assert.deepEqual(JSON.parse((await invoke()).stdout), recovered);
+  const recoveredState = join(dir, "state", recovered.name, "state.json");
+  const archived = JSON.stringify({ ...JSON.parse(readFileSync(recoveredState, "utf8")), closed: "2026-01-01",
+    archived: { [recovered.orchestrator]: { name: "Orchestrator", screen: "preserve" } } });
+  writeFileSync(recoveredState, archived);
+  const afterArchive = JSON.parse((await invoke(fromOldLead)).stdout);
+  assert.notEqual(afterArchive.name, recovered.name);
+  assert.equal(readFileSync(recoveredState, "utf8"), archived);
+  replaceSessions(sessionList().map(s => s.label === afterArchive.session ? { ...s, status: "exited" } : s));
+  const afterExit = JSON.parse((await invoke()).stdout);
+  assert.notEqual(afterExit.name, afterArchive.name);
+  replaceSessions(sessionList().filter(s => s.label !== afterExit.session));
+  const afterMissing = JSON.parse((await invoke()).stdout);
+  assert.notEqual(afterMissing.name, afterExit.name);
+  assert.equal(JSON.parse((await invoke()).stdout).name, afterMissing.name);
+  // Even if every Rex session stops, the recorded histories still reserve their names.
+  replaceSessions([ordinary]);
   refuseThread = true;
-  rmSync(made.path);
   await assert.rejects(invoke(), /project lead was not created/);
-  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  assert.equal(sessionList().length, 1);
   refuseThread = false;
   writeFileSync(join(dir, "fail-create"), "");
   await assert.rejects(invoke(), /fixture create failed/);
   assert.deepEqual(seen.find((m) => m.method === "turn/interrupt")!.params, { threadId: thread, turnId: "first" });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
   rmSync(join(dir, "fail-create"));
-  rmSync(join(dir, "stopped"));
+
+  writeFileSync(join(dir, "exit-on-start"), "");
+  await assert.rejects(invoke(fromOldLead), /codex exited while starting.*Orchestrator in Rex session/);
+  const failedCount = sessionList().length;
+  await assert.rejects(invoke(fromOldLead), /codex exited while starting/);
+  assert.equal(sessionList().length, failedCount);
+  rmSync(join(dir, "exit-on-start"));
   rmSync(config);
   writeFileSync(db, "[]");
   const [added, repeated] = (await Promise.all([invoke(fromCheckout(tree)), invoke(fromCheckout(repo))]))
@@ -380,6 +434,35 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.equal(addCommand[addCommand.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../", import.meta.url))));
   assert.ok(addCommand.includes(added.name), "the supervisor binds the launch effort to its actual Rex block");
   assert.equal(added.orchestrator, "block:lead");
+  assert.notEqual(added.name, made.name);
   assert.deepEqual(JSON.parse(readFileSync(added.path, "utf8")).project, { host: "local", root: repo });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+});
+
+test("Add Project reports the selected missing or signed-out harness before creating a Rex session", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-lead-setup-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "project"), log = join(dir, "rex.log");
+  mkdirSync(repo);
+  writeFileSync(join(dir, "rex"), `#!/bin/sh
+echo "$*" >> "${log}"
+if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit 1; fi
+`, { mode: 0o700 });
+  const env = { ...process.env, HOME: dir, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir,
+    REX_EFFORT_STATE: join(dir, "state"), REX_SESSION: "", REX_BLOCK: "" };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const open = () => promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--json"], { env });
+  for (const [agent, login, signedOut] of [
+    ["codex", "codex login", "echo 'Not logged in' >&2; exit 1"],
+    ["claude", "claude auth login", `echo '{"loggedIn":false}'; exit 1`],
+  ] as const) {
+    writeFileSync(join(dir, "burst.json"), JSON.stringify({ profiles: { backend: { agent } } }));
+    await assert.rejects(open(), new RegExp("Install " + agent));
+    writeFileSync(join(dir, agent), "#!/bin/sh\n" + signedOut, { mode: 0o700 });
+    await assert.rejects(open(), new RegExp(login));
+  }
+  assert.doesNotMatch(readFileSync(log, "utf8"), /session.create/);
+  assert.equal(existsSync(join(dir, "efforts")), false);
+  rmSync(join(dir, "rex"));
+  await assert.rejects(open(), /Install and open Rex/);
 });

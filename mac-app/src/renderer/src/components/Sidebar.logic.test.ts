@@ -240,6 +240,10 @@ test("portfolio activity reordering does not move projects or their effort sibli
   const p = projectGroups([secondLead, firstLead]).projects[0]!;
   assert.equal(p.lead, firstLead);
   assert.deepEqual(p.efforts, [secondLead]);
+  const current = { ...secondLead, projectLeadGeneration: 2 };
+  const recovered = projectGroups([current, firstLead]).projects[0]!;
+  assert.equal(recovered.lead, current);
+  assert.deepEqual(recovered.efforts, [firstLead]);
 });
 
 test("project Bursts include only a dedicated lead's direct bursts and their descendants", () => {

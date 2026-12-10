@@ -15,6 +15,7 @@ export interface EffortSummary {
   host: Host;
   projectKey?: string; // stable host + canonical checkout root; absent when ownership is unknown
   projectName?: string;
+  projectLeadGeneration?: number; // newer replacements take precedence over earlier leads
   isProjectLead?: boolean; // only an explicitly created dedicated project lead
   live: boolean; // the Rex session exists
   problems: string[]; // from doctor; [] = healthy

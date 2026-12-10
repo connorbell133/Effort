@@ -145,7 +145,10 @@ export function projectGroups(efforts: readonly EffortSummary[]) {
       projects.set(key, project);
     }
     // A duplicate lead stays accessible as its own effort rather than losing its blocks.
-    if (e.isProjectLead && !project.lead) project.lead = e;
+    if (e.isProjectLead && (!project.lead || (e.projectLeadGeneration ?? 0) > (project.lead.projectLeadGeneration ?? 0))) {
+      if (project.lead) project.efforts.push(project.lead);
+      project.lead = e;
+    }
     else project.efforts.push(e);
   }
   return { projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key)), ungrouped };

@@ -29,9 +29,9 @@ export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
 
 const agents = (bl: Bag[]) => bl.filter((b) => b.role === "agent" || b.role === "orchestrator");
-export function role(cfg: Bag, b: Bag): string {
+export function role(cfg: Bag, b: Bag, leadBlock?: string): string {
   if (b.name === "Block" || b.wlabel?.startsWith("Board")) return "cockpit";
-  if (cfg.orchestrator && b.name === cfg.orchestrator && b.app) return "orchestrator";
+  if (leadBlock ? b.id === leadBlock : cfg.orchestrator && b.name === cfg.orchestrator && b.app) return "orchestrator";
   const r = cfg.roles?.find((r: Bag) => new RegExp(r.match, "i").test(b.name));
   if (r) return r.role;
   const rc = recorderConf(cfg);
@@ -43,9 +43,10 @@ export function folder(cfg: Bag, b: Bag): string {
   const override = cfg.folders?.find((f: Bag) => new RegExp(f.match, "i").test(b.name));
   return override?.name ?? cfg.role_folders?.[role(cfg, b)] ?? basename(repoOf(b.cwd)[0] || "Other");
 }
-export function roles(cfg: Bag, bl: Bag[]): Bag[] {
+export function roles(cfg: Bag, bl: Bag[], st?: Bag): Bag[] {
+  const leadBlock = cfg.project_lead && cfg.state ? (st ?? loadState(cfg)).project_lead?.block : undefined;
   for (const b of bl) {
-    b.role = role(cfg, b);
+    b.role = role(cfg, b, leadBlock);
     b.folder ||= folder(cfg, b);
   }
   return bl;
@@ -268,7 +269,7 @@ export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag>
 async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   const sid = opts.sid || sessionId(cfg.session);
   const st = loadState(cfg);
-  const bl = roles(cfg, opts.blocks ?? rawBlocks(sid, cfg)),
+  const bl = roles(cfg, opts.blocks ?? rawBlocks(sid, cfg), st),
     agentBlocks = agents(bl),
     recorders = bl.filter((b) => b.role === "recorder");
   projectIdentity(cfg,bl);
@@ -704,7 +705,8 @@ export async function board(cfg: Bag) {
 function projectSummary(cfg: Bag, blocks: Bag[] | undefined, problems: string[]) {
   try {
     const project = projectIdentity(cfg, blocks);
-    return project ? { projectKey: project.key, projectName: project.name, isProjectLead: ownsProjectLead(cfg, project.key) } : {};
+    return project ? { projectKey: project.key, projectName: project.name, isProjectLead: ownsProjectLead(cfg, project.key),
+      ...(cfg.project_lead_generation ? { projectLeadGeneration: cfg.project_lead_generation } : {}) } : {};
   } catch (e) {
     if (!(e instanceof AmbiguousProject)) throw e;
     if (!problems.some(problem => problem.endsWith(e.message))) problems.push(e.message);

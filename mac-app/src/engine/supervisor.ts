@@ -1,6 +1,6 @@
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once, EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
@@ -251,8 +251,10 @@ function modes(...args: string[]) {
 function foreground(pgid: number, attrs: string) {
   terminal('POSIX::tcsetpgrp(0,shift)==0 or die $!; exec "/bin/stty", @ARGV; die $!', String(pgid), attrs);
 }
-function executable(cmd: string) {
-  return (cmd.includes("/") ? [cmd] : (process.env.PATH || "").split(delimiter).map((d) => join(d, cmd))).some((p) => {
+export function executable(cmd: string, cwd = process.cwd()) {
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH || "").split(delimiter);
+  return dirs.some(dir => {
+    const p = resolve(cwd, dir, cmd);
     try {
       accessSync(p, constants.X_OK);
       return !lstatSync(p).isDirectory();
@@ -261,6 +263,8 @@ function executable(cmd: string) {
     }
   });
 }
+
+export const harnessExitedNotice = "Harness exited. Press Enter to restart it, or use rex-effort switch.";
 
 export async function supervise(argv: string[], effort?: string) {
   if (!argv.length) throw Error("usage: rex-effort supervise -- COMMAND [ARG ...]");
@@ -302,7 +306,7 @@ export async function supervise(argv: string[], effort?: string) {
     console.log(
       active
         ? "\rHarness suspended. Press Enter to resume."
-        : "\rHarness exited. Press Enter to restart it, or use rex-effort switch.",
+        : "\r" + harnessExitedNotice,
     );
     process.stdin.resume();
   }

@@ -22,7 +22,8 @@ export function projectPath(project: SidebarProject): string {
 export async function openPickerProject(project: SidebarProject, api: Pick<Bridge, "openProjectLead" | "board">, reason = "item-press") {
   if (reason !== "item-press") return null;
   const lead = project.lead;
-  if (lead?.live && lead.orchestrator)
+  // A cached local summary may predate a Rex exit or archive. Resolve explicit opens under the creation lock.
+  if (lead?.live && lead.orchestrator && (lead.host !== "local" || !api.openProjectLead))
     return { host: lead.host, effort: lead.name, block: lead.orchestrator };
   const member = lead ?? project.efforts[0];
   if (!member || !api.openProjectLead) throw new Error("The bridge cannot open a team lead. Open an existing effort from the sidebar.");
