@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { createProjectFolder } from "./projectFolder";
-import { ownsActiveLead, recordedLead } from "./leadBinding";
-import { sameBinding, type LeadBinding, type TerminalLead, type ProjectSelection } from "../shared/projectOpen";
+import { recordedLead } from "./leadBinding";
+import type { LeadBinding, ProjectSelection } from "../shared/projectOpen";
 import { recoveryAgentArgs } from "../shared/leadRecovery";
 import { registerTerminalBridge } from "./terminalBridge";
 import { openInRex } from "./openInRex";
@@ -21,7 +21,7 @@ import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args";
+import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args";
 import { TERMINAL_KEYS } from "../shared/effort";
 import type {
   ArchivedBlock,
@@ -46,6 +46,7 @@ import * as rex from "./rexConnection";
 import { cli, which } from "./cli";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff";
 import { blockHarness } from "./commands";
+import { createBlockSender } from "./blockSend";
 import { harnessFor } from "./harness";
 import { harnessTargets, switchArgs, switchBlock, switchTargets } from "./switchHarness";
 import { favoritesFrom, toggleFavorite } from "../shared/favorites";
@@ -112,7 +113,6 @@ let favoriteWrites: Promise<unknown> = Promise.resolve();
 /** How much of a block's screen and scrollback the terminal view shows. */
 const SCREEN_LINES = 400;
 
-const sending = new Map<string, Promise<void>>(); // block id → its last send, which the next one waits for
 /** The block's foreground process, as Rex reports it. */
 async function foregroundOf(blockId: string) {
   const proc = await rex.viaServe<any>("block", { block: blockId, method: "process" }, async () =>
@@ -325,50 +325,17 @@ const handlers = {
     return chatImage(STATE_DIR, blockId, tool, index);
   },
   leadBinding,
-  send: (effort: string, blockId: string, text: string, binding?: LeadBinding | TerminalLead) => {
-    if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) return Promise.reject(new Error("send: a block id"));
-    if (typeof text !== "string") return Promise.reject(new Error("send: text"));
-    // One at a time per block: two sends at once (a picker's /model and a message) interleave their typing.
-    const done = (sending.get(blockId) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      if (binding !== undefined) {
-        const changed = () => Error("The Team Lead conversation changed. Reconnect before sending.");
-        if (!binding || binding.effort !== effort || binding.block !== blockId) throw changed();
-        if (binding.kind === "opencode") {
-          const cfg = loadConfig(checkEffort(effort));
-          if (!cfg._path || !ownsActiveLead(blockId, binding.project, cfg, JSON.parse(await readFile(cfg.state, "utf8"))) ||
-              blockHarness(undefined, await foregroundOf(blockId)) !== "opencode") throw changed();
-        } else if (!sameBinding(binding, await leadBinding(effort, blockId, binding.project))) throw changed();
-
-        if (binding.kind === "codex" && !text.startsWith("/")) {
-          const sent = await harnessFor(binding.kind)!.server!.send(homedir(), binding.session, text);
-          if (!sent) throw Error("The Codex thread is unavailable. Reconnect before sending.");
-        } else {
-          await cli("rex", ...sendArgs(blockId, text));
-          const pause = harnessFor(binding.kind)?.submitPause;
-          if (pause) await new Promise(r => setTimeout(r, pause));
-          await cli("rex", "send-key", "-b", blockId, "enter");
-        }
-        rex.changed({ effort, block: blockId });
-        return;
-      }
-      // Which harness is asked beside the typing, so a Claude send waits on nothing more than before.
-      const harness = foregroundOf(blockId).then((fg) => blockHarness(undefined, fg), () => null);
-      // A slash command stays typed: it is the TUI's (Codex's /model), not a message for the model.
-      const known = text.startsWith("/") ? null : await recordedLog(STATE_DIR, blockId);
-      const server = known?.session && harnessFor(known.kind)?.server?.send;
-      if (server && harnessFor(await harness) === harnessFor(known.kind) && (await server(homedir(), known.session!, text))) {
-        rex.changed({ effort, block: blockId }); // a turn over the harness's own server: nothing typed into the terminal
-        return;
-      }
-      await cli("rex", ...sendArgs(blockId, text)); // straight to Rex, as `rex-effort send` does: the text, then Enter
-      const pause = harnessFor(await harness)?.submitPause;
-      if (pause) await new Promise((r) => setTimeout(r, pause));
-      await cli("rex", "send-key", "-b", blockId, "enter");
-      rex.changed({ effort, block: blockId }); // the block is working now: don't serve its board as it was
-    });
-    sending.set(blockId, done);
-    return done;
-  },
+  send: createBlockSender({
+    foreground: foregroundOf,
+    projectLead: async (effort) => {
+      const config = loadConfig(checkEffort(effort));
+      return config._path ? { config, state: JSON.parse(await readFile(config.state, "utf8")) } : null;
+    },
+    leadBinding,
+    recordedLog: (block) => recordedLog(STATE_DIR, block),
+    rex: (...args) => cli("rex", ...args),
+    changed: (effort, block) => rex.changed({ effort, block }),
+  }),
   key: async (effort: string, blockId: string, key: string) => {
     if (!(TERMINAL_KEYS as readonly string[]).includes(key)) throw new Error(`key: one of ${TERMINAL_KEYS.join(", ")}`);
     await cli("rex", "send-key", "-b", blockId, key);
