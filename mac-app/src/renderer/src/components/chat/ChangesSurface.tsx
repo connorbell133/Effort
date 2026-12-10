@@ -12,7 +12,7 @@ import { useTheme } from "~/hooks/useTheme";
 import type { Live } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { Link } from "@tanstack/react-router";
-import { focusedLine, navigatePatch, preparePatch, readingPosition, restorePosition, type ReadingPosition } from "./patchNavigation";
+import { focusedLine, lineAddress, navigatePatch, patchBlur, preparePatch, readingPosition, restorePosition, type LineAddress, type ReadingPosition } from "./patchNavigation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { filterFiles } from "./ChangesSurface.logic";
@@ -144,13 +144,11 @@ export function ChangesSurface({ state, onRecordedChange }: { state: Live<BlockD
   const diff = state.value;
   const recorded = diff?.source === "jj";
   const view = useRef<HTMLDivElement>(null);
-  const lineByFile = useRef(new Map<string, { line?: string; lineType?: string }>());
+  const lineByFile = useRef(new Map<string, LineAddress>());
   const rememberLine = (path: string, row?: HTMLElement) => {
     if (!row) return;
-    const { line, lineType } = row.dataset;
-    lineByFile.current.set(path, { line, lineType });
-    const root = row.getRootNode() as ShadowRoot;
-    root.querySelector<HTMLElement>('[data-line][tabindex="0"]')?.setAttribute("tabindex", "-1");
+    lineByFile.current.set(path, lineAddress(row));
+    row.closest("[data-code]")?.querySelector<HTMLElement>('[data-line][tabindex="0"]')?.setAttribute("tabindex", "-1");
     row.tabIndex = 0;
   };
   const position = useRef<ReadingPosition | null>(null);
@@ -267,9 +265,10 @@ export function ChangesSurface({ state, onRecordedChange }: { state: Live<BlockD
                   {f.binary ? <span className="shrink-0 text-2xs text-muted-foreground">binary</span> : <DiffStatLabel additions={f.additions} deletions={f.deletions} className="shrink-0 text-xs" />}
                 </button>
                 {isOpen ? (
-                  <div data-changes-file={f.path} onKeyDown={(e) => rememberLine(f.path, navigatePatch(e, f.patch))}
+                  <div data-changes-file={f.path} onKeyDown={(e) => rememberLine(f.path, navigatePatch(e))}
+                    onBlur={patchBlur}
                     onClick={(e) => rememberLine(f.path, focusedLine(e.nativeEvent.composedPath()))}
-                    onFocus={(e) => rememberLine(f.path, focusedLine(e.nativeEvent.composedPath()))} title="Arrow keys move by line. Page Up and Page Down move by hunk.">
+                    onFocus={(e) => rememberLine(f.path, focusedLine(e.nativeEvent.composedPath()))} title="Tab enters each diff column. Arrow keys move by line. Page Up and Page Down move by hunk.">
                     {f.truncated && f.patch ? <Note>This file is too large to show in full. Counts include all changes.</Note> : null}
                     {f.patch ? (
                       <PatchDiff

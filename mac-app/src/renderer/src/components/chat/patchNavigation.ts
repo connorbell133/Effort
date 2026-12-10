@@ -1,5 +1,32 @@
-// Pierre renders code rows in a shadow root. Keep navigation tied to file-side line numbers across patches.
-export type ReadingPosition = { path: string; line?: string; side?: string; offset: number };
+// Pierre replaces its shadow-DOM rows when patch text changes.
+const columnOf = (row: HTMLElement) => row.closest<HTMLElement>("[data-code]");
+const columnSide = (column?: HTMLElement | null) => column?.hasAttribute("data-deletions") ? "before"
+  : column?.hasAttribute("data-additions") ? "after" : "unified";
+const neighbor = (element: Element | null) => element?.hasAttribute("data-line") ? element.textContent : null;
+
+export function lineAddress(row: HTMLElement) {
+  return { number: Number(row.dataset.line), kind: row.dataset.lineType, side: columnSide(columnOf(row)),
+    text: row.textContent, hunk: row.dataset.patchHunk,
+    previous: neighbor(row.previousElementSibling), next: neighbor(row.nextElementSibling) };
+}
+
+export type LineAddress = ReturnType<typeof lineAddress>;
+export type ReadingPosition = { path: string; address?: LineAddress; offset: number };
+
+function matchingLine(rows: HTMLElement[], address: LineAddress) {
+  const eligible = rows.filter(row => row.dataset.lineType === address.kind);
+  const matches = eligible.filter(row => row.textContent === address.text);
+  // Repeated statements are distinguished by surrounding code, then hunk and proximity.
+  const context = (row: HTMLElement) =>
+    2 * Number(address.previous !== null && neighbor(row.previousElementSibling) === address.previous) +
+    2 * Number(address.next !== null && neighbor(row.nextElementSibling) === address.next) +
+    Number(row.dataset.patchHunk === address.hunk);
+  const distance = (row: HTMLElement) => Math.abs(Number(row.dataset.line) - address.number);
+  const nearest = (a: HTMLElement, b: HTMLElement) => distance(a) - distance(b);
+  return matches.sort((a, b) => context(b) - context(a) || nearest(a, b))[0]
+    ?? eligible.find(row => distance(row) === 0)
+    ?? eligible.filter(row => row.dataset.patchHunk === address.hunk).sort(nearest)[0];
+}
 
 export function readingPosition(view: HTMLElement): ReadingPosition | null {
   const bounds = view.getBoundingClientRect();
@@ -8,7 +35,7 @@ export function readingPosition(view: HTMLElement): ReadingPosition | null {
   const section = hit?.closest<HTMLElement>("[data-patch-path]");
   if (!section || !view.contains(section)) return null;
   const row = hit?.shadowRoot?.elementFromPoint(x, y)?.closest<HTMLElement>("[data-line]");
-  return { path: section.dataset.patchPath!, line: row?.dataset.line, side: row?.dataset.lineType,
+  return { path: section.dataset.patchPath!, address: row ? lineAddress(row) : undefined,
     offset: (row ?? section).getBoundingClientRect().top - bounds.top };
 }
 
@@ -16,43 +43,63 @@ export function restorePosition(view: HTMLElement, pos: ReadingPosition, host?: 
   const section = view.querySelector<HTMLElement>(`[data-patch-path="${CSS.escape(pos.path)}"]`);
   if (!section || (host && !section.contains(host))) return;
   const shadow = section.querySelector(".diff-render-surface")?.shadowRoot;
-  const line = pos.line && shadow?.querySelector<HTMLElement>(`[data-line="${pos.line}"][data-line-type="${pos.side}"]`);
+  const columns = Array.from(shadow?.querySelectorAll<HTMLElement>("[data-code]") ?? []);
+  const column = columns.find(col => columnSide(col) === pos.address?.side) ?? columns[0];
+  const line = column && pos.address && matchingLine(Array.from(column.querySelectorAll("[data-line]")), pos.address);
   view.scrollTop += (line || section).getBoundingClientRect().top - view.getBoundingClientRect().top - pos.offset;
 }
 
-type LineAddress = { line?: string; lineType?: string };
 export function focusedLine(path: EventTarget[]) {
   return path.find((el): el is HTMLElement => el instanceof HTMLElement && el.hasAttribute("data-line"));
 }
 
 export function preparePatch(host: HTMLElement, address?: LineAddress) {
-  const rows = host.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]");
-  if (!rows?.length) return;
-  const entry = address && Array.from(rows).find(row => row.dataset.line === address.line && row.dataset.lineType === address.lineType);
-  for (const row of rows) {
-    const kind = row.dataset.lineType?.replace("change-", "") ?? "context";
-    row.setAttribute("role", "group");
-    row.tabIndex = row === (entry || rows[0]) ? 0 : -1;
-    row.setAttribute("aria-label", `${kind} line ${row.dataset.line}, ${row.textContent?.trimEnd()}`);
+  for (const column of host.shadowRoot?.querySelectorAll<HTMLElement>("[data-code]") ?? []) {
+    const side = columnSide(column);
+    let hunk = 0;
+    const rows: HTMLElement[] = [];
+    for (const cell of column.querySelectorAll<HTMLElement>("[data-content] > [data-line], [data-content] > [data-separator]")) {
+      if (cell.hasAttribute("data-separator")) { hunk++; continue; }
+      rows.push(cell);
+      cell.dataset.patchHunk = String(hunk);
+      const kind = cell.dataset.lineType?.replace("change-", "") ?? "context";
+      cell.setAttribute("role", "group");
+      cell.setAttribute("aria-label", `${side === "unified" ? "" : side + ", "}${kind} line ${cell.dataset.line}, ${cell.textContent?.trimEnd()}`);
+      cell.tabIndex = -1;
+    }
+    const sameSide = address && (side === "unified" || address.side === "unified" || side === address.side);
+    const entry = (sameSide && matchingLine(rows, address)) || rows[0];
+    if (entry) entry.tabIndex = 0;
   }
 }
 
-export function navigatePatch(event: React.KeyboardEvent, patch: string) {
+// A manual blur leaves the old row connected. Restore only focus lost with a replaced row.
+export function patchBlur(event: React.FocusEvent) {
+  const row = focusedLine(event.nativeEvent.composedPath());
+  if (!row || event.relatedTarget) return;
+  const host = (row.getRootNode() as ShadowRoot).host;
+  const side = columnSide(columnOf(row));
+  queueMicrotask(() => {
+    if (row.isConnected || !host?.isConnected || document.activeElement !== document.body || !document.hasFocus()) return;
+    const column = Array.from(host.shadowRoot?.querySelectorAll<HTMLElement>("[data-code]") ?? []).find(col => columnSide(col) === side);
+    column?.querySelector<HTMLElement>('[data-line][tabindex="0"]')?.focus({ preventScroll: true });
+  });
+}
+
+export function navigatePatch(event: React.KeyboardEvent) {
   const key = event.key;
   if (!["ArrowDown", "ArrowUp", "PageDown", "PageUp"].includes(key)) return;
   const row = focusedLine(event.nativeEvent.composedPath());
   if (!row) return;
-  const column = row.closest("[data-code]");
+  const column = columnOf(row);
   if (!column) return;
   const rows = Array.from(column.querySelectorAll<HTMLElement>("[data-line]"));
   const index = rows.indexOf(row), next = key.endsWith("Down") ? 1 : -1;
   let target: HTMLElement | undefined = rows[index + next];
   if (key.startsWith("Page")) {
-    const starts = Array.from(patch.matchAll(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/gm));
-    const firstRows = starts.map(([, old, added]) => rows.find(el =>
-      el.dataset.line === (column.hasAttribute("data-deletions") || el.dataset.lineType === "change-deletion" ? old : added)));
+    const firstRows = rows.filter((el, i) => el.dataset.patchHunk !== rows[i - 1]?.dataset.patchHunk);
     const candidates = next === 1 ? firstRows : firstRows.reverse();
-    target = candidates.find(el => el && (rows.indexOf(el) - index) * next > 0);
+    target = candidates.find(el => (rows.indexOf(el) - index) * next > 0);
   }
   event.preventDefault();
   target?.focus({ preventScroll: true });
