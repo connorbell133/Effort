@@ -398,3 +398,47 @@ test("a Board yields its effort lock during service startup, before the service 
   const [code] = await once(child, "exit");
   assert.equal(code, 0, stderr);
 });
+
+test("first portfolio response on an empty Lua host", async (t) => {
+  const { dir, env } = fixture();
+  writeFileSync(join(dir, "rex"), [
+    "#!" + process.execPath,
+    'const fs = require("node:fs");',
+    'const { createInterface } = require("node:readline");',
+    'const { fifo } = JSON.parse(process.argv.at(-1));',
+    'const rows = createInterface({input: fs.createReadStream(fifo)});',
+    'rows.on("line", line => {',
+    '  const q = JSON.parse(line);',
+    '  const fixture = q.args?.fixture;',
+    '  const sessions = fixture === "nonempty" ? [{session_id:"session:keep",label:"Keep",extra:12}] : fixture === "array" ? [] : fixture === "malformed" ? {unexpected:1} : {};',
+    '  const result = {sessions, extra:"keep"};',
+    '  console.log(JSON.stringify(fixture === "error" ? {id:q.id,error:"session list denied"} : {id:q.id,result}));',
+    '});',
+  ].join("\n"), { mode: 0o700 });
+  const p = runner(env);
+  t.after(async () => {
+    p.child.kill("SIGTERM");
+    await p.exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const send = async (id: number, op: string, fields: Bag = {}) => {
+    p.child.stdin.write(JSON.stringify({ id, op, ...fields }) + "\n");
+    for (let attempt = 0; attempt < 360; attempt++) {
+      const reply = p.messages().find(m => m.id === id);
+      if (reply) return reply;
+      await delay(50);
+    }
+    throw new Error("no reply to " + op + " " + p.errors());
+  };
+  // First application read; the service starts its model from the empty wire shape.
+  const first = await send(1, "portfolio");
+  assert.deepEqual(first, { id: 1, result: [] }, p.errors());
+  const rpc = (id: number, fixture: string, method = "session.list") =>
+    send(id, "call", { method, args: { fixture } });
+  assert.deepEqual((await rpc(2, "empty")).result, { sessions: [], extra: "keep" });
+  assert.deepEqual((await rpc(3, "array")).result, { sessions: [], extra: "keep" });
+  assert.deepEqual((await rpc(4, "nonempty")).result, { sessions: [{ session_id: "session:keep", label: "Keep", extra: 12 }], extra: "keep" });
+  assert.match((await rpc(5, "malformed")).error, /session\.list/);
+  assert.equal((await rpc(6, "error")).error, "session list denied");
+  assert.deepEqual((await rpc(7, "empty", "unrelated")).result, { sessions: {}, extra: "keep" });
+});

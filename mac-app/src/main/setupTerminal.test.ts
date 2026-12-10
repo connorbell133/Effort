@@ -19,6 +19,14 @@ test("every checklist row has a fixed setup action; unknown IDs and custom wrapp
   assert.match(setupAction("skills","claude","/repo","/home","github.com").command,/plugin enable re@rex-effort/);
   assert(!setupAction("skills","codex","/repo","/home","github.com").command.includes("ln -sf"));
 });
+test("a missing project harness opens its own installer regardless of the global profile", () => {
+  for (const [agent, global] of [["codex", "claude"], ["claude", "codex"]] as const) {
+    const action = (id: string, kind: string) => setupAction(id, kind, "/repo", "/home", "github.com");
+    assert.deepEqual(action(agent + "-install", global), action("harness", agent));
+  }
+  assert.throws(() => setupAction("custom-install", "claude", "/repo", "/home", "github.com"), /Unknown/);
+});
+
 const runScript=(script:string,input:string)=>new Promise<{code:number|null;out:string}>((resolve,reject)=>{
   const p=execFile("/bin/sh",["-c",script],{timeout:3000},(error,out)=>error && (error as any).killed ? reject(error) : resolve({code:error ? (error as any).code : 0,out}));
   p.stdin!.end(input);

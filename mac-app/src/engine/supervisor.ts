@@ -1,6 +1,6 @@
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once, EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
@@ -9,15 +9,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { root, type Bag } from "./core.ts";
 
 export function runtimeCommand(entry: string, ...argv: string[]) {
-  const paths = ["REX_EFFORT_HOME", "REX_EFFORT_STATE"].flatMap((k) =>
+  const paths = ["REX_EFFORT_HOME", "REX_EFFORT_STATE", "CODEX_HOME"].flatMap((k) =>
     process.env[k] !== undefined ? [k + "=" + process.env[k]] : [],
   );
   if (process.versions.electron || process.env.ELECTRON_RUN_AS_NODE === "1") paths.push("ELECTRON_RUN_AS_NODE=1");
   const cmd = [process.execPath, entry, ...argv];
   return paths.length ? ["/usr/bin/env", ...paths, ...cmd] : cmd;
 }
-export function supervisorCommand(argv: string[]) {
-  return runtimeCommand(join(root, "mac-app/src/engine/supervisor.ts"), "--", ...argv);
+export function supervisorCommand(argv: string[], effort?: string) {
+  return runtimeCommand(join(root, "mac-app/src/engine/supervisor.ts"), ...(effort ? ["--effort", effort] : []), "--", ...argv);
 }
 export function address(bid: string, create = false) {
   if (!/^block:[\w-]{1,64}$/.test(bid)) throw Error("expected a Rex block ID");
@@ -195,9 +195,13 @@ class Job extends EventEmitter {
     }
   }
 }
-async function startJob(argv: string[]) {
+async function startJob(argv: string[], effort?: string) {
   const job = new Job();
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, REX_EFFORT_NODE: process.execPath };
+  // Rex assigns the block at spawn. Bind it here so an early SessionStart hook can
+  // register without waiting for session.create to return or asking Rex to rediscover it.
+  if (effort) env.REX_EFFORT_HOOK_TARGET = JSON.stringify({ effort, block: env.REX_BLOCK });
+  else delete env.REX_EFFORT_HOOK_TARGET;
   // The flag starts our Node engine inside Electron. Descendant harness tools may
   // launch their own Electron GUI and must receive their ordinary environment.
   delete env.ELECTRON_RUN_AS_NODE;
@@ -247,8 +251,10 @@ function modes(...args: string[]) {
 function foreground(pgid: number, attrs: string) {
   terminal('POSIX::tcsetpgrp(0,shift)==0 or die $!; exec "/bin/stty", @ARGV; die $!', String(pgid), attrs);
 }
-function executable(cmd: string) {
-  return (cmd.includes("/") ? [cmd] : (process.env.PATH || "").split(delimiter).map((d) => join(d, cmd))).some((p) => {
+export function executable(cmd: string, cwd = process.cwd()) {
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH || "").split(delimiter);
+  return dirs.some(dir => {
+    const p = resolve(cwd, dir, cmd);
     try {
       accessSync(p, constants.X_OK);
       return !lstatSync(p).isDirectory();
@@ -258,7 +264,9 @@ function executable(cmd: string) {
   });
 }
 
-export async function supervise(argv: string[]) {
+export const harnessExitedNotice = "Harness exited. Press Enter to restart it, or use rex-effort switch.";
+
+export async function supervise(argv: string[], effort?: string) {
   if (!argv.length) throw Error("usage: rex-effort supervise -- COMMAND [ARG ...]");
   const bid = process.env.REX_BLOCK || "",
     path = address(bid, true),
@@ -282,7 +290,7 @@ export async function supervise(argv: string[]) {
   async function start(args: string[]) {
     process.stdin.pause();
     foreground(myGroup, base);
-    const job = await startJob(args);
+    const job = await startJob(args, effort);
     job.on("change", () => {
       if (job === active && !switching && !exiting) offerInput();
     });
@@ -298,7 +306,7 @@ export async function supervise(argv: string[]) {
     console.log(
       active
         ? "\rHarness suspended. Press Enter to resume."
-        : "\rHarness exited. Press Enter to restart it, or use rex-effort switch.",
+        : "\r" + harnessExitedNotice,
     );
     process.stdin.resume();
   }
@@ -441,7 +449,9 @@ export async function supervise(argv: string[]) {
 }
 if (import.meta.main) {
   try {
-    await supervise(process.argv.slice(process.argv[2] === "--" ? 3 : 2));
+    const args = process.argv.slice(2);
+    const effort = args[0] === "--effort" ? args.splice(0, 2)[1] : undefined;
+    await supervise(args[0] === "--" ? args.slice(1) : args, effort);
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;

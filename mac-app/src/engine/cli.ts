@@ -40,9 +40,11 @@ async function execute(cmd: string, raw: string[], effort: string) {
     try {
       const bid = process.env.REX_BLOCK;
       if (bid) {
-        const hook = JSON.parse(readFileSync(0, "utf8")),
-          cfg = loadConfig(effort);
-        if (cfg._path && hook.session_id)
+        const hook = JSON.parse(readFileSync(0, "utf8"));
+        const target = JSON.parse(process.env.REX_EFFORT_HOOK_TARGET || "null");
+        const bound = !effort && target?.block === bid && typeof target.effort === "string" && target.effort;
+        const cfg = loadConfig(bound || effort);
+        if ((cfg._path || bound) && hook.session_id)
           recordTranscript(cfg, bid, hook, undefined, process.env.REX_EFFORT_GENERATION);
       }
     } catch {

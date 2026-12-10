@@ -241,8 +241,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   git("worktree", "add", "-qb", "tree", tree);
   const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
   const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
-  let refuseThread = false;
-  const socketDir = join(dir, ".codex/app-server-control");
+  let refuseThread = false, requireLogin = false;
+  const socketDir = join(dir, "codex-profile/app-server-control");
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
   const server = createServer((peer) => {
     let head = true, buf: Buffer = Buffer.alloc(0);
@@ -260,6 +260,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
         if (m.id === undefined) continue;
         seen.push(m);
         const result = m.method === "initialize" ? { userAgent: "fixture", codexHome: join(dir, ".codex") }
+          : m.method === "account/read" ? { account: null, requiresOpenaiAuth: requireLogin }
           : m.method === "thread/start" && !refuseThread ? { thread: { id: thread, path: rollout } }
           : m.method === "thread/read" ? { thread: { turns: [{ id: "first", status: "inProgress" }] } } : {};
         const text = Buffer.from(JSON.stringify({ id: m.id, result }));
@@ -269,8 +270,14 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(join(socketDir, "app-server-control.sock"), resolve));
+  await new Promise<void>((resolve) => server.listen(join(socketDir, "ready.sock"), resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  writeFileSync(join(dir, "codex"), `#!${process.execPath}
+    const fs=require("node:fs");
+    if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(["app-server","daemon","start"])) process.exit(1);
+    fs.symlinkSync("ready.sock", ${JSON.stringify(join(socketDir, "app-server-control.sock"))});
+  `, { mode: 0o700 });
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\n" + `echo '{"loggedIn":true}'`, { mode: 0o700 });
   writeFileSync(config, legacy);
   writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
   writeFileSync(join(dir, "rex"), `#!${process.execPath}
@@ -282,21 +289,27 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
     else if(a[0]==='window') out={window_id:'window:board'};
     else if(a[0]==='api' && a[2]==='session.create') {
       if(fs.existsSync(${JSON.stringify(join(dir, "fail-create"))})) {console.error('fixture create failed');process.exit(1);}
-      const spec=JSON.parse(a[3]); sessions.push({label:spec.label,session_id:'session:lead'});
+      const spec=JSON.parse(a[3]), id='lead'+(sessions.filter(s=>s.label!=='Legacy').length || '');
+      const failed=fs.existsSync(${JSON.stringify(join(dir, "exit-on-start"))});
+      sessions.push({label:spec.label,session_id:'session:'+id,block_id:'block:'+id,status:failed?'exited':'idle'});
       fs.writeFileSync(db,JSON.stringify(sessions));
-      out={session_id:'session:lead',initial_windows:[{block_ids:['block:lead']}]};
+      out={session_id:'session:'+id,initial_windows:[{block_ids:['block:'+id]}]};
     } else if(a[0]==='do') {
-      if(a[1]==='-s') out={blocks:a[2]==='session:lead' && fs.existsSync(${JSON.stringify(join(dir, "stopped"))})?[]:[{
-        block:{creator_name:'com.superlogical.terminal',block_id:'block:lead',label:'Orchestrator'},
-        status:{records:[{app:'claude'}]}, process:{foreground:{cwd:${JSON.stringify(tree)}}}
-      }],view:{windows:[]}};
+      if(a[1]==='-s') {
+        const session=sessions.find(s=>s.session_id===a[2]);
+        const id=session.block_id || 'block:legacy', label=session.block_label || 'Orchestrator';
+        out={blocks:session.empty?[]:[{
+          block:{creator_name:'com.superlogical.terminal',block_id:id,label},
+          status:{records:session.starting?[]:[{app:'claude',state:session.status || 'idle'}]}, process:{foreground:{cwd:${JSON.stringify(tree)}}}
+        }],view:{windows:[]}};
+      }
       else { const args=JSON.parse(a.at(-1)); out={sid:sessions.find(s=>s.label===args.name)?.session_id}; }
     }
     console.log(JSON.stringify(out));`);
   chmodSync(join(dir, "rex"), 0o700);
   const core = new URL("./core.ts", import.meta.url).href, cli = new URL("./cli.ts", import.meta.url).href;
   const program = `import {defaults} from ${JSON.stringify(core)}; defaults.board_window=true; import {main} from ${JSON.stringify(cli)}; await main(['-e','legacy','project-lead','--host','local','--json']);`;
-  const env = { ...process.env, HOME: dir, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
+  const env = { ...process.env, HOME: dir, CODEX_HOME: join(dir, "codex-profile"), PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
   const invoke = (code = program) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env });
   const projectModule = new URL("./projectConfig.ts", import.meta.url).href;
   await invoke(`import {loadConfig} from ${JSON.stringify(core)}; import {projectConfigUpdate} from ${JSON.stringify(projectModule)}; projectConfigUpdate(loadConfig('legacy'), {'name':'Shared repo','folders':${JSON.stringify(JSON.stringify([{path:repo,prefixes:['ABC']}]))},'linear_projects':'[{"id":"linear-fixture"}]','burst.profiles.backend.model':'gpt-project'});`);
@@ -330,6 +343,9 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
   const again = await invoke();
   assert.deepEqual(JSON.parse(again.stdout), made);
+  const reopenLead = await invoke(program.replace("'legacy'", JSON.stringify(made.name)));
+  assert.deepEqual(JSON.parse(reopenLead.stdout), made);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8")).transcripts, state.transcripts);
   const fromCheckout = (path: string) => program.replace(
     "['-e','legacy','project-lead','--host','local','--json']",
     JSON.stringify(["project-lead", "--repo=" + path, "--json"]),
@@ -346,28 +362,175 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   await assert.rejects(invoke(fromCheckout("relative/path")), /existing project directory/);
   await assert.rejects(invoke(fromCheckout(join(dir, "missing"))), /existing project directory/);
   await assert.rejects(invoke(program.replace("'local'", "'remote'")), /remote hosts are not supported/);
-  writeFileSync(join(dir, "stopped"), "");
-  await assert.rejects(invoke(), /archived or not running/);
-  writeFileSync(db, JSON.stringify([{ label: "Legacy", session_id: "session:legacy" }]));
-  await assert.rejects(invoke(), /archived or not running/);
-  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  const fromOldLead = program.replace("'legacy'", JSON.stringify(made.name));
+  const sessionList = () => JSON.parse(readFileSync(db, "utf8")) as Bag[];
+  const replaceSessions = (list: Bag[]) => writeFileSync(db, JSON.stringify(list));
+  const original = sessionList();
+  const originalLead = original.find(s => s.label === made.session)!;
+  const ordinary = original.find(s => s.label === "Legacy")!;
+  const oldStatePath = join(dir, "state", made.name, "state.json");
+  // Renaming a Rex session keeps the IDs. A new sibling occupying its old label does not inherit the lead.
+  const renamed = { ...originalLead, label: "Renamed dedicated lead" };
+  const labelSibling = { label: originalLead.label, session_id: "session:other", block_id: "block:other" };
+  replaceSessions([ordinary, renamed, labelSibling]);
+  const resultAfterRename = { ...made, session: renamed.label };
+  for (const call of [fromOldLead, fromCheckout(repo)]) {
+    assert.deepEqual(JSON.parse((await invoke(call)).stdout), resultAfterRename);
+    assert.equal(sessionList().length, 3);
+  }
+  assert.equal(JSON.parse(readFileSync(made.path, "utf8")).session, renamed.label);
+  const model = new URL("./model.ts", import.meta.url).href;
+  const navigated = JSON.parse((await invoke(`import {loadConfig} from ${JSON.stringify(core)};
+    import {collect,summary} from ${JSON.stringify(model)};
+    const cfg=loadConfig(${JSON.stringify(made.name)}), board=await collect(cfg,{prs:()=>[],engine:null});
+    const member=summary(cfg,true,board); console.log(JSON.stringify([board.sid,member.name,member.session,member.orchestrator]));`)).stdout);
+  assert.deepEqual(navigated, [originalLead.session_id, made.name, renamed.label, made.orchestrator]);
+  // A renamed session sharing a label with another configured effort cannot be routed safely by the board.
+  replaceSessions([ordinary, { ...renamed, label: ordinary.label }, labelSibling]);
+  await assert.rejects(invoke(fromOldLead), /unique Rex session label/);
+  assert.equal(sessionList().length, 3);
+  assert.equal(JSON.parse(readFileSync(made.path, "utf8")).session, renamed.label);
+  replaceSessions(original);
+  assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), made);
+  const savedConfig = readFileSync(made.path, "utf8");
+  const preUpgrade = JSON.parse(readFileSync(oldStatePath, "utf8"));
+  delete preUpgrade.project_lead;
+  writeFileSync(oldStatePath, JSON.stringify(preUpgrade));
+  // On the affected upgrade path Codex is alive at its sign-in screen and already has a rollout.
+  requireLogin = true;
+  const callsBeforeReopen = seen.filter(m => m.method === "thread/start").length;
+  await assert.rejects(invoke(fromOldLead), /codex login/);
+  assert.equal(seen.filter(m => m.method === "thread/start").length, callsBeforeReopen);
+  assert.deepEqual(JSON.parse(readFileSync(oldStatePath, "utf8")).transcripts, preUpgrade.transcripts);
+  requireLogin = false;
+  // A lead created by the previous release already has its own Codex transcript under its block ID.
+  assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), made);
+  const savedState = readFileSync(oldStatePath, "utf8");
+  assert.deepEqual(JSON.parse(savedState).transcripts, preUpgrade.transcripts);
+  // Status is populated asynchronously, even though session.create already supplied the exact block.
+  replaceSessions([ordinary, { ...originalLead, starting: true }]);
+  assert.deepEqual(JSON.parse((await invoke()).stdout), made);
+  // A retry may arrive after the first process persisted "starting" but lost its exact block.
+  const interrupted = JSON.parse(savedState);
+  interrupted.project_lead.starting = true;
+  writeFileSync(oldStatePath, JSON.stringify(interrupted));
+  const interruptedBytes = readFileSync(oldStatePath, "utf8");
+  // A sibling using the same label cannot take the recorded lead's place.
+  replaceSessions([ordinary, { ...originalLead, block_id: "block:sibling" }]);
+  const [recovered, repeatedRecovery] = (await Promise.all([invoke(fromOldLead), invoke(fromCheckout(tree))]))
+    .map(({stdout}) => JSON.parse(stdout));
+  assert.deepEqual(recovered, repeatedRecovery);
+  assert.notEqual(recovered.name, made.name);
+  assert.notEqual(recovered.orchestrator, "block:sibling");
+  assert.equal(sessionList().length, 3);
+  assert.equal(readFileSync(made.path, "utf8"), savedConfig);
+  assert.equal(readFileSync(oldStatePath, "utf8"), interruptedBytes);
+  assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), recovered);
+  // An old session returning later cannot win back the current lead.
+  replaceSessions(sessionList().map(s => s.label === made.session ? originalLead : s));
+  assert.deepEqual(JSON.parse((await invoke()).stdout), recovered);
+  const recoveredState = join(dir, "state", recovered.name, "state.json");
+  const archived = JSON.stringify({ ...JSON.parse(readFileSync(recoveredState, "utf8")), closed: "2026-01-01",
+    archived: { [recovered.orchestrator]: { name: "Orchestrator", screen: "preserve" } } });
+  writeFileSync(recoveredState, archived);
+  const afterArchive = JSON.parse((await invoke(fromOldLead)).stdout);
+  assert.notEqual(afterArchive.name, recovered.name);
+  assert.equal(readFileSync(recoveredState, "utf8"), archived);
+  replaceSessions(sessionList().map(s => s.label === afterArchive.session ? { ...s, status: "exited" } : s));
+  const afterExit = JSON.parse((await invoke()).stdout);
+  assert.notEqual(afterExit.name, afterArchive.name);
+  replaceSessions(sessionList().filter(s => s.label !== afterExit.session));
+  const afterMissing = JSON.parse((await invoke()).stdout);
+  assert.notEqual(afterMissing.name, afterExit.name);
+  assert.equal(JSON.parse((await invoke()).stdout).name, afterMissing.name);
+  // Even if every Rex session stops, the recorded histories still reserve their names.
+  replaceSessions([ordinary]);
+  requireLogin = true;
+  const signIn = await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)), "-e", made.name, "project-lead", "--host", "local", "--json"],
+    { env }).then(() => assert.fail("expected Codex sign-in action"), error => JSON.parse(error.stderr));
+  assert.equal(signIn.code, "harness_sign_in");
+  assert.match(signIn.message, /codex login/);
+  assert.equal(sessionList().length, 1);
+  requireLogin = false;
   refuseThread = true;
-  rmSync(made.path);
   await assert.rejects(invoke(), /project lead was not created/);
-  assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+  assert.equal(sessionList().length, 1);
   refuseThread = false;
   writeFileSync(join(dir, "fail-create"), "");
   await assert.rejects(invoke(), /fixture create failed/);
   assert.deepEqual(seen.find((m) => m.method === "turn/interrupt")!.params, { threadId: thread, turnId: "first" });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
   rmSync(join(dir, "fail-create"));
-  rmSync(join(dir, "stopped"));
+
+  writeFileSync(join(dir, "exit-on-start"), "");
+  await assert.rejects(invoke(fromOldLead), /codex exited while starting.*Orchestrator in Rex session/);
+  const failedCount = sessionList().length;
+  await assert.rejects(invoke(fromOldLead), /codex exited while starting/);
+  assert.equal(sessionList().length, failedCount);
+  rmSync(join(dir, "exit-on-start"));
+  const choose = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)), ...args, "--json"], { env })).stdout);
+  const alternate = await choose("-e", made.name, "project-lead", "--host", "local", "--agent", "claude");
+  assert.equal(JSON.parse(readFileSync(alternate.path, "utf8")).agent_cmd, "claude");
+  assert.equal(sessionList().length, failedCount + 1);
+  assert.deepEqual(await choose("project-lead", "--repo", tree, "--agent", "codex"), alternate);
   rmSync(config);
   writeFileSync(db, "[]");
   const [added, repeated] = (await Promise.all([invoke(fromCheckout(tree)), invoke(fromCheckout(repo))]))
     .map(({ stdout }) => JSON.parse(stdout));
   assert.deepEqual(added, repeated);
+  const addCalls = readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s));
+  const addCommand: string[] = JSON.parse(addCalls.findLast(args => args[2] === "session.create")[3]).initial_windows[0].layout.block.options.command;
+  assert.equal(addCommand[addCommand.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../", import.meta.url))));
+  assert.ok(addCommand.includes(added.name), "the supervisor binds the launch effort to its actual Rex block");
   assert.equal(added.orchestrator, "block:lead");
+  assert.notEqual(added.name, made.name);
   assert.deepEqual(JSON.parse(readFileSync(added.path, "utf8")).project, { host: "local", root: repo });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+});
+
+test("Add Project reports the selected missing or signed-out harness before creating a Rex session", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-lead-setup-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "project"), log = join(dir, "rex.log");
+  mkdirSync(repo);
+  writeFileSync(join(dir, "rex"), `#!/bin/sh
+echo "$*" >> "${log}"
+if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit 1; fi
+`, { mode: 0o700 });
+  const env = { ...process.env, HOME: dir, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir,
+    REX_EFFORT_STATE: join(dir, "state"), REX_SESSION: "", REX_BLOCK: "" };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const open = () => promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--json"], { env });
+  const failure = () => open().then(() => assert.fail("expected a recovery action"), error => JSON.parse(error.stderr));
+  writeFileSync(join(dir, "burst.json"), JSON.stringify({ profiles: { backend: { agent: "codex" } } }));
+  const missingCodex = await failure();
+  assert.equal(missingCodex.code, "harness_missing");
+  assert.equal(missingCodex.agent, "codex");
+  assert.equal(missingCodex.installAgent, "codex");
+  for (const cmd of ["custom-wrapper", join(dir, "codex"), "claude"]) {
+    writeFileSync(join(dir, "burst.json"), JSON.stringify({
+      profiles: { backend: { agent: "codex" } }, agents: { codex: { kind: "codex", cmd } },
+    }));
+    const custom = await failure();
+    assert.equal(custom.code, "harness_missing");
+    assert.equal(custom.agent, "codex");
+    assert.equal(custom.installAgent, undefined);
+  }
+  const override = promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--agent", "claude", "--json"], { env });
+  await assert.rejects(override, (err: { stderr: string }) => JSON.parse(err.stderr).agent === "claude");
+  writeFileSync(join(dir, "burst.json"), "{}");
+  const missing = await failure();
+  assert.equal(missing.code, "harness_missing");
+  assert.equal(missing.agent, "claude");
+  assert.equal(missing.installAgent, "claude");
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\n" + `echo '{"loggedIn":false}'; exit 1`, { mode: 0o700 });
+  const signIn = await failure();
+  assert.equal(signIn.code, "harness_sign_in");
+  assert.match(signIn.message, /claude auth login/);
+  assert.doesNotMatch(readFileSync(log, "utf8"), /session.create/);
+  assert.equal(existsSync(join(dir, "efforts")), false);
+  rmSync(join(dir, "rex"));
+  assert.equal((await failure()).code, "rex_missing");
 });

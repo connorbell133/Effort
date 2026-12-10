@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 
-import type { Block, InboxItem } from "../../../../shared/effort";
+import type { ActivityBlock, Block, InboxItem } from "../../../../shared/effort";
 import { isBurst } from "~/lib/blocks";
 import { sentAt, useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { sentPending, unreadCompletion } from "~/lib/blockSeen.logic";
@@ -36,13 +36,15 @@ export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; clas
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
+type RowBlock = ActivityBlock & Partial<Pick<Block, "unfinished" | "prs" | "ports" | "harness" | "now" | "task">>;
+
 type TopStatus = { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string };
 
 /**
  * Rex block state → t3code's run status pill. Idle and unknown states show nothing. `needsYou` (an inbox item, see
  * `needsYou` in Sidebar.logic) wins over the state.
  */
-export function useBlockTopStatus(block: Block, needsYou = false, report?: InboxItem): TopStatus | null {
+export function useBlockTopStatus(block: RowBlock, needsYou = false, report?: InboxItem): TopStatus | null {
   const gt = useGT();
   useSeenVersion();
   // You just sent it something: working, before Rex says so.
@@ -70,7 +72,8 @@ export function useBlockTopStatus(block: Block, needsYou = false, report?: Inbox
 const MAX_INDENT = 4;
 
 type SidebarThreadRowProps = {
-  block: Block;
+  block: RowBlock;
+  ownerLabel?: string;
   /** Nesting in its section: 0 at the top, 1 for a block another one started, and so on. */
   depth: number;
   /** Shown only because a block it started is: recedes like an idle row. */
@@ -84,7 +87,7 @@ type SidebarThreadRowProps = {
   /** The folder row this row sits in. */
   navigationParent: string;
   /** A click or Enter; the event says whether it selects (cmd / shift) instead of opening. */
-  onActivate: (block: Block, event: MouseEvent | KeyboardEvent) => void;
+  onActivate: (event: MouseEvent | KeyboardEvent) => void;
   /** Its ⋯ and right-click menu. */
   actions?: readonly RowAction[];
 };
@@ -118,7 +121,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const burst = isBurst(block);
   const harness = burst && block.harness ? harnessName(block.harness) : null;
   const Icon = burst ? ZapIcon : block.role === "agent" || block.role === "orchestrator" ? BotIcon : TerminalIcon;
-  const pr = burst ? block.prs[0] : undefined;
+  const pr = burst ? block.prs?.[0] : undefined;
   const status = pr ? prStatus(pr) : null;
   const prLabel = pr && status ? `PR #${pr.n}, ${status.label}` : null;
   const indent = Math.min(props.depth, MAX_INDENT);
@@ -137,17 +140,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-sidebar-parent={props.navigationParent}
         aria-current={props.isActive ? "page" : undefined}
         aria-selected={props.selected || undefined}
-        aria-label={`${block.name}${harness ? `, ${harness}` : ""}${topStatus ? `, ${topStatus.label}` : ""}${prLabel ? `, ${prLabel}` : ""}`}
-        title={[block.name, harness, block.now || block.task, prLabel].filter(Boolean).join(" · ")}
+        aria-label={`${block.name}${props.ownerLabel ? `, ${props.ownerLabel}` : ""}${harness ? `, ${harness}` : ""}${topStatus ? `, ${topStatus.label}` : ""}${prLabel ? `, ${prLabel}` : ""}`}
+        title={[block.name, props.ownerLabel, harness, block.now || block.task, prLabel].filter(Boolean).join(" · ")}
         data-testid="sidebar-row-folder"
         className={cn(rowSurfaceClassName, "flex h-9 items-center gap-2.5 px-2.5 ps-(--row-start) [-webkit-touch-callout:none]")}
         // Lines titles up with the folder name, past its chevron and icon; each nesting level indents once more.
         style={{ "--row-start": `${2.25 + indent * 0.875}rem` } as CSSProperties}
-        onClick={(event) => props.onActivate(block, event)}
+        onClick={props.onActivate}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            props.onActivate(block, event);
+            props.onActivate(event);
           }
         }}
       >
@@ -164,9 +167,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             actions.length > 0 && "pointer-fine:group-hover/block-row:invisible pointer-fine:group-has-data-popup-open/block-row:invisible",
           )}
         >
-          {burst && !harness ? <span className="max-w-16 truncate">{block.profile}</span> : null}
+          {props.ownerLabel ? <span className="max-w-24 truncate">{props.ownerLabel}</span> : null}
+          {burst && !harness && !props.ownerLabel ? <span className="max-w-16 truncate">{block.profile}</span> : null}
           {pr ? <span className={cn("font-mono", status?.color)}>#{pr.n}</span> : null}
-          {!burst && block.ports.length > 0 ? <span className="font-mono">:{block.ports.join(" :")}</span> : null}
+          {!burst && !!block.ports?.length ? <span className="font-mono">:{block.ports.join(" :")}</span> : null}
           {harness && block.harness ? (
             <span title={harness} className="inline-flex shrink-0 text-sidebar-muted-foreground/65 [&>svg]:fill-current">
               <HarnessIcon harness={block.harness} className="size-3" />

@@ -1,17 +1,17 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { isElectron } from "../env";
-import { api, refreshEfforts, sampleData, useEffortsState } from "~/lib/api";
+import { api, sampleData, useEffortsState } from "~/lib/api";
 import { effortIconColor } from "../projectIconColors";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { projectAttentionSummary } from "~/lib/notifications.logic";
 import { LoadError } from "./LoadError";
 import { ProjectMonogram } from "./ProjectMonogram";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
-import type { SidebarProject } from "./Sidebar.logic";
-import { openPickerProject, pickerProjects, projectPath } from "./ProjectPicker.logic";
+import { useLeadRecovery } from "./LeadRecovery";
+import { pickerProjects, projectPath } from "./ProjectPicker.logic";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { SidebarInset } from "./ui/sidebar";
@@ -19,33 +19,12 @@ import { SidebarInset } from "./ui/sidebar";
 const rowClass = "flex min-h-14 w-full min-w-0 items-center gap-3 rounded-(--control-radius) px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 export function ProjectPicker() {
-  const navigate = useNavigate();
+  const { open, opening } = useLeadRecovery();
   useSeenVersion();
   const { value: efforts, error, retry } = useEffortsState();
   const [query, setQuery] = useState("");
-  const [opening, setOpening] = useState<string | null>(null);
-  const openingRef = useRef(false);
-  const [openError, setOpenError] = useState<string | null>(null);
   const { projects, ungrouped } = pickerProjects(sampleData ? [] : efforts ?? [], query);
   const loadError = sampleData ? "The local app bridge is unavailable. Open the Effort app, then reload this page." : error;
-  const open = async (project: SidebarProject) => {
-    if (openingRef.current) return;
-    openingRef.current = true;
-    setOpening(project.key);
-    setOpenError(null);
-    try {
-      const params = await openPickerProject(project, api);
-      if (!params) return;
-      void refreshEfforts();
-      await navigate({ to: "/$host/$effort/$block", params });
-    } catch (e) {
-      setOpenError(e instanceof Error ? e.message : String(e));
-    } finally {
-      openingRef.current = false;
-      setOpening(null);
-    }
-  };
-
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="border-b border-border">
@@ -66,7 +45,6 @@ export function ProjectPicker() {
             onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
           />
           {loadError ? <LoadError title="Could not list projects" error={loadError} retry={sampleData ? () => window.location.reload() : retry} /> : null}
-          {openError ? <p role="alert" className="text-sm text-destructive-foreground">{openError}</p> : null}
           {!efforts && !loadError ? <p role="status" className="text-sm text-muted-foreground">Loading projects…</p> : null}
           {projects.length ? (
             <ul aria-label="Projects" className="space-y-1">
@@ -75,7 +53,7 @@ export function ProjectPicker() {
                 const path = projectPath(project);
                 return (
                   <li key={project.key} className="flex min-w-0 items-center gap-1">
-                    <button type="button" className={`${rowClass} flex-1 disabled:cursor-wait disabled:opacity-64`} disabled={opening !== null} onClick={() => void open(project)}>
+                    <button type="button" className={`${rowClass} flex-1 disabled:cursor-wait disabled:opacity-64`} disabled={opening !== null} onClick={() => void open({ kind: "project", project })}>
                       <ProjectMonogram text={project.name.slice(0, 1).toUpperCase()} color={effortIconColor(`project:${project.key}`)} className="size-7" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{project.name}</span>

@@ -27,11 +27,16 @@ test("picker uses real project identities, excludes archives and keeps unowned s
   assert.equal(projectPath(pickerProjects([effort("Legacy", { projectKey: "/legacy" })], "").projects[0]!), "/legacy");
 });
 
-test("opening an existing live lead makes no creation or board call", async () => {
+test("explicit selection validates a cached local lead and routes to its current block", async () => {
   const project = pickerProjects([effort("Work"), effort("Lead", { isProjectLead: true, orchestrator: "block:lead" })], "").projects[0]!;
   const unexpected = async () => { assert.fail("Existing lead must be reused"); };
+  assert.deepEqual(await openPickerProject(project, { openProjectLead: async name => {
+    assert.equal(name, "Lead");
+    return { name: "Current", session: "Current", path: "/fixture/current", orchestrator: "block:new" };
+  }, board: unexpected }), { host: "local", effort: "Current", block: "block:new" });
+  project.lead!.host = "remote";
   assert.deepEqual(await openPickerProject(project, { openProjectLead: unexpected, board: unexpected }),
-    { host: "local", effort: "Lead", block: "block:lead" });
+    { host: "remote", effort: "Lead", block: "block:lead" });
 });
 
 test("first explicit selection creates through the supplied helper and opens the returned lead immediately", async () => {

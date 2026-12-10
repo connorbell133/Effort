@@ -84,7 +84,11 @@ export const effortsStore = { subscribe: portfolio.subscribe, get: portfolio.get
 export const refreshEfforts = () => portfolio.refresh();
 export function useEffortsState(): Live<EffortSummary[]> {
   const s = useSyncExternalStore(portfolio.subscribe, portfolio.get);
-  return { ...s, retry: () => void portfolio.refresh() };
+  // Keep the original diagnostic in the store. Older engines report a missing Rex executable through stderr.
+  const error = s.error && /\bspawnSync rex ENOENT\b/.test(s.error)
+    ? "Install and open Rex, then retry to load your projects. Settings → Setup has the installation steps."
+    : s.error;
+  return { ...s, error, retry: () => void portfolio.refresh() };
 }
 export const useEfforts = () => useEffortsState().value;
 
@@ -96,6 +100,7 @@ const boardOf = keyedLoad(
   (effort) => api.board(effort),
   (effort, reload) => api.onChange((c) => void ((c.effort === effort || everything(c)) && reload())),
 );
+export const refreshEffortHome = (effort: string) => boardOf(effort).refresh();
 const NO_BOARD = { value: null, error: null, loading: false };
 const noBoard = { subscribe: () => () => {}, get: () => NO_BOARD, refresh: async () => {} };
 export function useEffortHomeState(effort: string | null): Live<EffortHome> {

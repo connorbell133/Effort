@@ -1,11 +1,13 @@
+import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { projectConfig, projectIdentity } from "./projectConfig.ts";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
   api,
@@ -26,9 +28,11 @@ import {
   scope,
   sessionId,
   sessions,
+  stateDir,
   successor,
   updateState,
   writeJson,
+  withLock,
   type Bag,
 } from "./core.ts";
 import {
@@ -51,6 +55,7 @@ import {
   settings,
   modelChoice,
   shellJoin,
+  splitArgs,
   writePrompt,
 } from "./burst.ts";
 import { discoverable, recorded, requireAvailable, selectSkills } from "./skills.ts";
@@ -58,9 +63,9 @@ import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
-import { serverStart, interruptThread } from "./codex.ts";
+import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
-import { runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
+import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
 const cli = join(root, "bin/rex-effort");
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
@@ -103,10 +108,10 @@ async function newEffort(name: string, a: Bag) {
     context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
     first = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
       "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator) + (context ? "\n\n" + context : ""),
-    p = { agent: a.agent || "claude", model: a.model, effort: a.level };
-  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first));
-  if (a.projectLead && kind(c, p, "claude") === "codex" && !thread)
-    throw Error("Codex could not start a thread on its daemon; the project lead was not created");
+    p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
+  const leadKind = a.projectLead && kind(c, p);
+  if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
+  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex");
   let created: Bag;
   try {
     created = JSON.parse(
@@ -123,7 +128,7 @@ async function newEffort(name: string, a: Bag) {
                 block: {
                   flavor: "com.superlogical.terminal.shell",
                   label: "Orchestrator",
-                  options: { command: supervisorCommand(cmd), cwd: path, login: true, interactive: true },
+                  options: { command: supervisorCommand(cmd, leadKind === "claude" ? slug : undefined), cwd: path, login: true, interactive: true },
                 },
               },
             },
@@ -139,12 +144,18 @@ async function newEffort(name: string, a: Bag) {
     raw = readJson(config);
   raw.orchestrator = "Orchestrator";
   raw.project = project && { host: project.host, root: project.root };
-  if (a.projectLead) raw.project_lead = project.key;
+  if (a.projectLead) {
+    raw.project_lead = project.key;
+    raw.project_lead_generation = a.generation;
+  }
   if (a.agent) raw.agent_cmd = a.agent;
   writeJson(config, raw);
   const made = loadConfig(config);
   const orchestrator = created.initial_windows?.[0]?.block_ids?.[0] ?? null;
-  if (thread && orchestrator) updateState(made, (st) => putTranscript(st, orchestrator, thread, "codex"));
+  if ((a.projectLead || thread) && orchestrator) updateState(made, (st) => {
+    if (a.projectLead) st.project_lead = { session: created.session_id, block: orchestrator, starting: true };
+    if (thread) putTranscript(st, orchestrator, thread, "codex");
+  });
   if (made.board_window) {
     const board = openBoard(made);
     if (!a.json && !a.quiet) console.log(board);
@@ -163,8 +174,117 @@ async function newEffort(name: string, a: Bag) {
   else if (!a.quiet) console.log(config);
   return result;
 }
+function checkLeadHarness(c: Bag, agent: string, cwd: string) {
+  const h = harness(c, { agent });
+  const [cmd] = splitArgs(h.cmd);
+  const provider = h.kind || agent;
+  if (!cmd || !executable(cmd, cwd)) {
+    const installAgent = (cmd === "codex" || cmd === "claude") && provider === cmd ? cmd : undefined;
+    throw new ProjectLeadError("harness_missing", `Install ${cmd || agent} or configure an available harness in Settings → Agents, then add the project again.`, { agent, installAgent });
+  }
+  // Only built-in CLIs have a known sign-in check. Custom commands may authenticate differently.
+  if (cmd !== "claude" || provider !== "claude") return;
+  const status = spawnSync(cmd, ["auth", "status", "--json"], { cwd, timeout: 5000, maxBuffer: 65536, encoding: "utf8" });
+  let result: { loggedIn?: boolean };
+  try { result = JSON.parse(status.stdout); }
+  catch { return; } // Older versions may not provide structured auth status.
+  if (result?.loggedIn === false)
+    throw new ProjectLeadError("harness_sign_in", `${agent} is installed. Run claude auth login, then add the project again.`, { agent });
+}
+
+async function leadExited(block: Bag) {
+  if (block.state === "exited") return true;
+  // A supervisor can report false while its first child is starting. Its final notice distinguishes an exit.
+  return block.screen.trimEnd().replace(/\s+/g, " ").endsWith(harnessExitedNotice) && (await running(block.id)) !== true;
+}
+
+function failedLead(name: string, agent: string) {
+  return new ProjectLeadError("harness_exited", `${agent} exited while starting the team lead. Open the Orchestrator in Rex session "${name}" to see its error and restart the harness.`, { session: name, agent });
+}
+
+async function checkNewLead(candidate: Bag) {
+  const saved = loadState(candidate).project_lead;
+  if (!saved?.session || !saved.block) throw new ProjectLeadError("lead_identity", "Rex did not return the new team lead's session and block IDs.", { session: candidate.session });
+  const { session, block } = saved;
+  // A newly bound supervisor may report false until its first child starts. Only return a verified launch.
+  for (let i = 0; i < 12; i++) {
+    await delay(200);
+    const current = rawBlocks(session, candidate).find(b => b.id === block);
+    if (!current) continue;
+    if (await leadExited(current)) {
+      updateState(candidate, st => {
+        delete st.project_lead.starting;
+        st.project_lead.failed_start = true;
+      });
+      throw failedLead(candidate.session, candidate.agent_cmd);
+    }
+    const active = await running(block);
+    if (active || (active === null && current.app)) {
+      updateState(candidate, st => { delete st.project_lead.starting; });
+      return;
+    }
+  }
+  throw new ProjectLeadError("lead_starting", `The team lead in Rex session "${candidate.session}" is still starting. Reopen the project to check the same block.`, { session: candidate.session });
+}
+
+function followLeadLabel(candidate: Bag, session: Bag, live: Bag[], configs: Bag[]) {
+  const label = session.label;
+  if (label === candidate.session) return;
+  if (!label || live.some(s => s.label === label && s.session_id !== session.session_id) ||
+      configs.some(c => c._path !== candidate._path && c.session === label))
+    throw new ProjectLeadError("lead_identity", "The renamed team lead needs a unique Rex session label. Rename its session and retry.", { session: session.session_id });
+  withLock(candidate._path + ".lock", () => {
+    const raw = readJson(candidate._path);
+    if (raw.session !== candidate.session || raw.project_lead !== candidate.project_lead)
+      throw new ProjectLeadError("lead_identity", "The team lead configuration changed. Reopen the project to check its current session.", { session: session.session_id });
+    writeJson(candidate._path, { ...raw, session: label });
+  });
+  candidate.session = label;
+}
+
+/** Rex may publish program status after session.create returns. Its IDs are available immediately. */
+async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requestedAgent?: string) {
+  const state = loadState(candidate);
+  if (state.closed) return null;
+  const saved = state.project_lead;
+  const matches = live.filter(s => saved ? s.session_id === saved.session : s.label === candidate.session);
+  if (!matches.length) return null;
+  if (matches.length > 1) throw new ProjectLeadError("lead_identity", "More than one Rex session matches the team lead " + candidate.session, { session: candidate.session });
+  const session = matches[0]!;
+  const sid = session.session_id;
+  const blocks = rawBlocks(sid, candidate);
+  let block: Bag | undefined;
+  if (saved) block = blocks.find(b => b.id === saved.block);
+  else {
+    // Old configs have a label. The effort's transcript map can establish a live block's identity.
+    const possible = blocks.filter(b => b.label === candidate.orchestrator && !state.spawned[b.id] && !state.archived[b.id]);
+    const active = [];
+    for (const b of possible) if (!(await leadExited(b))) active.push(b);
+    const recorded = active.filter(b => state.transcripts[b.id]);
+    if (recorded.length === 1) block = recorded[0];
+    else if (active.length) throw new ProjectLeadError("lead_identity", "Could not verify the identity of the existing team lead in " +
+      candidate.session + ". Open its Rex session to inspect the orchestrator.", { session: candidate.session });
+  }
+  if (!block || state.archived[block.id]) return null;
+  if (saved) followLeadLabel(candidate, session, live, configs);
+  if (saved?.starting) await checkNewLead(candidate);
+  if (await leadExited(block)) {
+    if (saved?.failed_start && (!requestedAgent || requestedAgent === candidate.agent_cmd)) throw failedLead(candidate.session, candidate.agent_cmd);
+    return null;
+  }
+  const id = block.id;
+  if (state.transcripts[id]?.kind === "codex") {
+    const c = loadBurst(candidate);
+    const configured = candidate.agent_cmd;
+    const agent = configured && kind(c, { agent: configured }) === "codex" ? configured : "codex";
+    await checkExistingCodex(harness(c, { agent }), candidate.project.root, agent);
+  }
+  if (!saved || saved.failed_start) updateState(candidate, st => { st.project_lead = { session: sid, block: id }; });
+  return { name: candidate.name, session: candidate.session, path: candidate._path, host: "local", orchestrator: id };
+}
+
 /** The lock covers lookup and normal launch, including CLI callers in other processes. */
-export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string) {
+export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string) {
   if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
   if (checkout !== undefined) {
     if (!isAbsolute(checkout) || checkout.includes("\0") || !directory(checkout))
@@ -172,21 +292,38 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
   } else if (!cfg._path) throw Error("Project leads require a configured effort");
   const release = await acquireLock(join(effortHome, "project-leads.lock"));
   try {
+    const live = sessions();
     const project = projectIdentity(checkout === undefined ? cfg : { checkout });
     if (!project) throw Error("This effort has no known project checkout");
     if (project.host !== host) throw Error("Project host does not match the requested host");
-    for (const file of configFiles()) {
-      const candidate = loadConfig(file);
-      if (ownsProjectLead(candidate, project.key) && projectIdentity(candidate)?.key === project.key) {
-        const orchestrator = !loadState(candidate).closed && sessions().some((s) => s.label === candidate.session) &&
-          roles(candidate, rawBlocks(sessionId(candidate.session), candidate)).find((b) => b.role === "orchestrator" && b.state !== "exited");
-        if (!orchestrator) throw Error("The dedicated project lead is archived or not running: " + candidate.name);
-        return { name: candidate.name, session: candidate.session, path: file, host, orchestrator: orchestrator.id };
-      }
+    const configs = configFiles().map(file => loadConfig(file));
+    const leads = configs.filter(c => ownsProjectLead(c, project.key) && projectIdentity(c)?.key === project.key);
+    const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
+    const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
+    for (const candidate of latest) {
+      const current = await currentLead(candidate, live, configs, requestedAgent);
+      if (current) return current;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
-    const name = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
-    return await newEffort(name, { repo: project.root, project, projectLead: true, agent: cfg.agent_cmd || undefined, quiet: true });
+    const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
+    const occupied = new Set([...configs.flatMap(c => [basename(c._path, ".json"), c.session]), ...live.map(s => s.label)]);
+    let name = base;
+    for (let n = 2; ; n++) {
+      const slug = name.replaceAll(" ", "-");
+      if (!occupied.has(name) && !occupied.has(slug) && !existsSync(join(stateDir, slug))) break;
+      name = base + "-" + n;
+    }
+    const conf = loadBurst({ project });
+    const agent = requestedAgent || cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
+    checkLeadHarness(conf, agent, project.root);
+    const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true });
+    await checkNewLead(loadConfig(made.path));
+    return made;
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (err.code === "ENOENT" && err.syscall === "spawnSync rex")
+      throw new ProjectLeadError("rex_missing", "Install and open Rex, then add the project again. Check Settings → Setup for its connection.");
+    throw error;
   } finally {
     release!();
   }
@@ -435,7 +572,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
-  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host, a.repo));
+  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host, a.repo, a.agent));
   if (cmd === "open") {
     console.log(openBoard(cfg));
     return;
