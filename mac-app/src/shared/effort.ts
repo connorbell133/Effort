@@ -540,6 +540,50 @@ export interface ProjectConfig {
   conflicts: { key: string; efforts: string[] }[];
 }
 
+/** Coverage of one mapped repository or Linear project. Empty source arrays mean unconfigured. */
+export interface ActivitySource {
+  id: string;
+  name: string;
+  branch?: string; // default branch used for GitHub history
+  status: "ok" | "partial" | "error" | "disconnected";
+  detail?: string;
+  checked_at: string;
+}
+
+export interface ActivityPR {
+  repo: string;
+  n: number;
+  url: string;
+  title: string;
+  author: string | null;
+  sha: string | null;
+  merged_at: string;
+  folders: string[]; // distinct repository-relative folders, "." for files at the root
+  folders_complete: boolean;
+  efforts: string[]; // config names with explicit matching PR evidence
+}
+
+export interface ActivityIssue {
+  id: string; // Linear UUID, stable across teams
+  identifier: string;
+  project: string; // mapped project ID
+  url: string;
+  title: string;
+  completed_at: string;
+  milestone: string | null;
+  efforts: string[]; // config names explicitly tracking this issue
+}
+
+export interface ProjectActivity {
+  project_key: string;
+  start: string; // inclusive UTC midnight, 27 days before the snapshot day
+  end: string; // inclusive snapshot instant
+  github: ActivitySource[];
+  linear: ActivitySource[];
+  prs: ActivityPR[];
+  issues: ActivityIssue[];
+}
+
 /** `rex-effort -e NAME profiles --json`: the burst profiles as this effort resolves them (built-in < global < effort). */
 export interface Profile {
   name: string;
@@ -655,6 +699,7 @@ export const NEW_EFFORT_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
 
 /** Session-level actions and setup. Optional until the main process has them; the renderer then uses fixtures. */
 export interface EffortActions {
+  projectActivity?(effort: string, host?: Host): Promise<ProjectActivity>;
   projectConfig?(effort: string, host?: Host): Promise<ProjectConfig>;
   /** Dotted config keys; JSON/plain string values, null removes an override. Atomic and project scoped. */
   projectConfigUpdate?(effort: string, changes: Record<string, string | null>, host?: Host): Promise<ProjectConfig>;
