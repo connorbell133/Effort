@@ -9,7 +9,7 @@ const names = [
   "upload", "file", "findFiles", "readFile", "openInRex", "commands",
   "diff", "capture", "models", "key", "switchTargets", "switchHarness", "switchCheck", "burstCheck", "profileModels",
   "newTargets", "favorites", "favorite", "live", "session", "approve",
-  "run", "settings", "profiles", "projectConfig", "projectConfigUpdate", "configPatch", "configSet", "configUnset",
+  "run", "settings", "profiles", "projectActivity", "projectConfig", "projectConfigUpdate", "configPatch", "configSet", "configUnset",
   "prompt", "promptSet", "which", "burst", "sweep", "retire",
   "doctor", "closeBlock", "archived", "closeEffort", "init", "handoff",
   "notes", "addNote", "newEffort", "openProjectLead", "poll", "dictate", "dictation", "dictationModels",

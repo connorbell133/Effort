@@ -412,6 +412,10 @@ const handlers = {
   },
   settings: async (effort: string, global?: boolean): Promise<SettingRow[]> =>
     global ? globalSettings() : JSON.parse(await cli("rex-effort", ...effortArgs(effort, "settings", "--json"))),
+  projectActivity: async (effort: string, host = "local") => {
+    if (host !== "local") throw Error("Project activity on remote hosts is unavailable");
+    return readEffort<import("../shared/effort").ProjectActivity>("project-activity", effort);
+  },
   projectConfig: async (effort: string, host?: string) =>
     JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host))),
   projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string) => {

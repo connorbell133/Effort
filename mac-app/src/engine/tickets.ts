@@ -6,12 +6,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Bag } from "./core.ts";
 
-async function linear(key: string, query: string, variables?: Bag): Promise<Bag> {
+export async function linear(key: string, query: string, variables?: Bag, signal = AbortSignal.timeout(20_000)): Promise<Bag> {
   const response = await fetch("https://api.linear.app/graphql", {
     method: "POST",
     headers: { Authorization: key, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(20_000),
+    signal,
     redirect: "error",
   });
   if (!response.ok) throw Error("Linear returned HTTP " + response.status);
