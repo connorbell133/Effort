@@ -15,6 +15,7 @@ export interface EffortSummary {
   host: Host;
   projectKey?: string; // stable host + canonical checkout root; absent when ownership is unknown
   projectName?: string;
+  projectLeadGeneration?: number; // newer replacements take precedence over earlier leads
   isProjectLead?: boolean; // only an explicitly created dedicated project lead
   live: boolean; // the Rex session exists
   problems: string[]; // from doctor; [] = healthy
@@ -60,6 +61,8 @@ export interface Block {
   predecessor?: string; // the direct-command block this agent replaced
   name: string;
   role: Role;
+  /** An unadopted legacy Team Lead with a registered Codex rollout for this block. */
+  needsLeadCheck?: boolean;
   state: string; // Rex status: working, idle, blocked, done, exited, …
   folder: string | null; // label prefix when detached
   placed: boolean;
@@ -692,7 +695,7 @@ export interface EffortActions {
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
   /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
-  openProjectLead?(effort: string, host: Host): Promise<NewEffort>;
+  openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex"): Promise<NewEffort>;
 }
 
 /** The keys the chat's terminal peek can press: enough to work a picker, nothing that types text. */

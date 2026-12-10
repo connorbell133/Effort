@@ -190,12 +190,12 @@ export class Link {
       rmSync(dir, { recursive: true, force: true });
     }
   }
-  request(op: string, params: Bag = {}): Promise<any> {
+  async request(op: string, params: Bag = {}): Promise<any> {
     const fd = this.fd;
     if (fd === null) return Promise.reject(new Error("Rex link down"));
     const id = ++this.id,
       data = Buffer.from(JSON.stringify({ ...params, id, op }) + "\n");
-    return new Promise((resolve, reject) => {
+    const result = await new Promise<any>((resolve, reject) => {
       const timeout = () => {
         this.pending.delete(id);
         reject(new Error("Rex link: no answer to " + op + " in 10 s"));
@@ -222,6 +222,13 @@ export class Link {
         }
       });
     });
+    if (op !== "call" || params.method !== "session.list") return result;
+    const sessions = result?.sessions;
+    if (Array.isArray(sessions)) return result;
+    // Rex serializes an empty Lua table as an object.
+    if (sessions !== null && typeof sessions === "object" && Object.keys(sessions).length === 0)
+      return { ...result, sessions: [] };
+    throw new Error("Rex session.list returned an invalid sessions list");
   }
 }
 

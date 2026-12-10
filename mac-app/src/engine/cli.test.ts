@@ -33,3 +33,29 @@ test("installed CLI updates existing efforts, notes, and hook signals with only 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the bundled Claude hook registers its exact Rex block before project config exists, without Node or Rex on PATH", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "effort-hook-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const effort = "Fixture-lead", block = "block:lead";
+  const env = {
+    HOME: home, PATH: home, REX_EFFORT_HOME: home, REX_EFFORT_STATE: home,
+    CLAUDE_PLUGIN_ROOT: root, REX_EFFORT_NODE: process.execPath,
+    REX_BLOCK: block, REX_EFFORT_HOOK_TARGET: JSON.stringify({ block, effort }),
+  };
+  const { command } = JSON.parse(readFileSync(join(root, "hooks/hooks.json"), "utf8")).hooks.SessionStart[0].hooks[0];
+  const hook = (bid: string, session: string) => execFileSync("/bin/sh", ["-c", command], {
+    env: { ...env, REX_BLOCK: bid }, input: JSON.stringify({ session_id: session, transcript_path: join(home, session + ".jsonl") }),
+  });
+  hook(block, "first");
+  mkdirSync(join(home, "efforts"));
+  writeFileSync(join(home, "efforts", effort + ".json"), JSON.stringify({ session: "Fixture lead" }));
+  hook("block:sibling", "unrelated");
+  hook(block, "first");
+  hook(block, "second");
+  const { transcripts } = JSON.parse(readFileSync(join(home, effort, "state.json"), "utf8"));
+  assert.deepEqual(transcripts, { [block]: {
+    session_id: "second", transcript_path: join(home, "second.jsonl"),
+    previous: [{ session_id: "first", transcript_path: join(home, "first.jsonl") }],
+  } });
+});

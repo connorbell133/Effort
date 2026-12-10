@@ -13,7 +13,7 @@ process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
 const { defaults, loadState, updateState } = await import("./core.ts");
-const { collect, home, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
+const { collect, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
@@ -213,6 +213,41 @@ test("handoff uses the effort's configured orchestrator guidance", async () => {
   assert.doesNotMatch(text, /Delegate substantive/);
 });
 
+test("a missing project lead keeps its own recorded conversation accessible through the archive", () => {
+  const lead = { ...cfg, state: join(scratch, "missing-lead.json"), project_lead: "project" };
+  const transcript = join(scratch, "lead.jsonl");
+  writeFileSync(transcript, "");
+  const data = JSON.stringify({
+    project_lead: { session: "session:original", block: "block:lead" },
+    transcripts: {
+      "block:lead": { transcript_path: transcript, kind: "codex", previous: [{ session_id: "previous" }] },
+      "block:sibling": { transcript_path: "/sibling.jsonl" },
+    },
+  });
+  writeFileSync(lead.state, data);
+  assert.deepEqual(archived(lead), []); // An unavailable Rex inventory cannot establish absence.
+  const rows = archived(lead, new Set(["block:sibling"]));
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0]!.id, rows[0]!.role, rows[0]!.transcript, rows[0]!.kind],
+    ["block:lead", "orchestrator", transcript, "codex"]);
+  assert.deepEqual(rows[0]!.previous, [{ session_id: "previous" }]);
+  assert.equal(readFileSync(lead.state, "utf8"), data);
+});
+
+test("an explicitly archived legacy lead recorded as a service opens its verified chat", () => {
+  const lead = { ...cfg, state: join(scratch, "old-service-lead.json"), project_lead: "project" };
+  const row = { name: cfg.orchestrator, role: "service", transcript: "/logs/lead.jsonl", kind: "codex" };
+  const data = JSON.stringify({
+    transcripts: { "block:lead": { session_id: "thread", transcript_path: row.transcript } },
+    archived: { "block:lead": row, "block:service": { ...row, name: "Build" } },
+  });
+  writeFileSync(lead.state, data);
+  const rows = archived(lead);
+  assert.equal(rows.find(b => b.id === "block:lead")?.role, "orchestrator");
+  assert.equal(rows.find(b => b.id === "block:service")?.role, "service");
+  assert.equal(readFileSync(lead.state, "utf8"), data);
+});
+
 test("portfolio emits real ownership without promoting ordinary efforts", () => {
   const d = { asks: [], done: [], merge: [], blocks: [{ role: "orchestrator", cwd: scratch }], agent_blocks: [] };
   const member = summary(cfg, true, d);
@@ -259,4 +294,52 @@ test("Board CLI projection includes mapped Linear project issues without excludi
   } finally {
     if (old === undefined) delete process.env.LINEAR_API_KEY; else process.env.LINEAR_API_KEY = old;
   }
+});
+
+test("the restored Team Lead check belongs only to its recorded unadopted Codex block", () => {
+  const project = { ...cfg, project_lead: true };
+  const row = (id: string, label: string): Bag => ({ ...base, app: "", proc: "codex", id, name: "Lead", label, folder: "services" });
+  const rows = [row("original", "Lead"), row("sibling", "Worker/Lead")];
+  const record = { kind: "codex", session_id: "thread", transcript_path: "/fixture/rollout.jsonl" };
+  const state = { transcripts: { original: record, sibling: record }, spawned: {}, archived: {} };
+  const checks = (st: Bag, bl: Bag[] = rows, config: Bag = project) =>
+    roles(config, bl, st).filter(b => b.needsLeadCheck).map(b => b.id);
+  assert.deepEqual(checks(state), ["original"]);
+  assert.equal(rows[0]!.role, "service");
+  assert.deepEqual(checks(state, [row("original", "Lead"), row("sibling", "Lead")]), []);
+  assert.deepEqual(checks({ ...state, archived: { original: {} } }), []);
+  assert.deepEqual(checks({ ...state, spawned: { original: {} } }), []);
+  assert.deepEqual(checks({ ...state, project_lead: { block: "sibling" } }), []);
+  assert.deepEqual(checks(state, rows, cfg), []);
+});
+
+test("legacy Team Lead recovery survives a running sibling with the same short name", async () => {
+  const project = {
+    ...cfg, orchestrator: "Orchestrator", project: { host: "local", root: scratch },
+    project_lead: JSON.stringify(["local", scratch]), state: join(scratch, "legacy-lead.json"),
+  };
+  const original = { ...base, id: "block:original", name: "Orchestrator", label: "Orchestrator", app: "", proc: "codex" };
+  const sibling = { ...base, id: "block:sibling", name: "Orchestrator", label: "Worker/Orchestrator", app: "codex" };
+  const rollout = join(scratch, "original.jsonl");
+  updateState(project, st => {
+    st.transcripts[original.id] = { kind: "codex", session_id: "original-thread", transcript_path: rollout };
+  });
+  const model = await collect(project, {
+    sid: "session:legacy", blocks: [sibling, original], engine: null, prs: () => [],
+  });
+  const board = await home(project, model);
+  assert.equal(board.orchestrator, null);
+  const [worker, lead] = board.blocks;
+  assert.equal(worker.role, "agent");
+  assert.ok(!worker.needsLeadCheck);
+  assert.equal(lead.id, original.id);
+  assert.equal(lead.role, "service");
+  assert.equal(lead.needsLeadCheck, true);
+  assert.equal(lead.transcript, rollout);
+
+  // An ordinary effort can configure the short name. A saved binding takes precedence over any label.
+  assert.equal(roles({ ...project, project_lead: null }, [{ ...sibling }])[0]!.role, "orchestrator");
+  const bound = { project_lead: { session: "session:legacy", block: sibling.id } };
+  assert.equal(roles(project, [{ ...sibling }], bound)[0]!.role, "orchestrator");
+  assert.equal(roles(project, [{ ...original, app: "codex" }])[0]!.role, "orchestrator");
 });

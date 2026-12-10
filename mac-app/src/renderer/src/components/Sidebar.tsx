@@ -4,7 +4,7 @@ import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { doneReport, unreadCompletion } from "~/lib/blockSeen.logic";
 import { attentionStatus, effortAttentionSummary } from "~/lib/notifications.logic";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { openPickerProject } from "./ProjectPicker.logic";
+import { useLeadRecovery } from "./LeadRecovery";
 import {
   ArchiveIcon,
   BotIcon,
@@ -37,7 +37,6 @@ import {
   closeVerb,
   finishedAgents,
   projectGroups,
-  projectLeadRoute,
   projectLocation,
   projectLeadTree,
   type SidebarProject,
@@ -496,7 +495,7 @@ export default function Sidebar() {
     if (routeScope) setSelectedScope(routeScope);
     if (routeScope === "*archived") setHostCollapsed(ARCHIVED_SHELF, false);
   }, [routeEffortKey, routeScope]);
-  const [openingLead, setOpeningLead] = useState<string | null>(null);
+  const { open: openProject, opening: openingLead } = useLeadRecovery();
   // A route change reveals its own ancestry; a chevron can still fold it manually afterwards.
   useEffect(() => {
     if (!routeEffortKey) return;
@@ -519,31 +518,11 @@ export default function Sidebar() {
     if (e.orchestrator) void navigate({ to: "/$host/$effort/$block", params: { host: e.host, effort: e.name, block: e.orchestrator } });
     else void navigate({ to: "/$host/$effort", params: { host: e.host, effort: e.name } });
   };
-  const openLead = async (project: SidebarProject, reason = "item-press") => {
-    if (openingLead !== null) return;
-    setOpeningLead(project.key);
-    try {
-      const route = await openPickerProject(project, api, reason);
-      if (!route) return;
-      void refreshEfforts();
-      openEffort({ name: route.effort, host: route.host, orchestrator: route.block });
-    } catch (e) {
-      toastManager.add({ type: "error", title: "Could not open the team lead", description: String(e) });
-    } finally { setOpeningLead(null); }
+  const openLead = (project: SidebarProject, reason = "item-press") => {
+    if (reason === "item-press") void openProject({ kind: "project", project });
   };
   const addProject = async () => {
-    if (openingLead !== null || !window.desktopBridge?.addProject) return;
-    setOpeningLead(ADD_PROJECT);
-    try {
-      const made = await window.desktopBridge.addProject();
-      if (!made) return;
-      const route = await projectLeadRoute(made, "local", api.board);
-      void refreshEfforts();
-      setSearchQuery("");
-      openEffort({ name: route.effort, host: route.host, orchestrator: route.block });
-    } catch (e) {
-      toastManager.add({ type: "error", title: "Could not add the project", description: String(e) });
-    } finally { setOpeningLead(null); }
+    if (await openProject({ kind: "add" })) setSearchQuery("");
   };
 
   const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {

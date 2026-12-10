@@ -1,3 +1,4 @@
+import { leadFailureMessage } from "../shared/leadRecovery.ts";
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -40,6 +41,8 @@ export async function cli(cmd: string, ...args: string[]): Promise<string> {
     }
     return (await run(cmd, args, { maxBuffer: 64 << 20 })).stdout;
   } catch (e: any) {
+    if (cmd === "rex-effort" && (args[0] === "project-lead" || (args[0] === "-e" && args[2] === "project-lead")))
+      throw new Error(leadFailureMessage(String(e.stderr || "")));
     if (cmd === "rex" && e.code === "ENOENT")
       throw new Error("Effort could not start the Rex CLI. Install and open Rex, or add its directory to your login shell's PATH, then restart Effort.");
     throw new Error(`${cmd} ${args.join(" ")}: ${(e.stderr || e.message || "").trim()}`);

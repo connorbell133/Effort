@@ -732,15 +732,18 @@ parallelogram for real efforts, lightning for bursts and a terminal for plain se
 Burst rows also show their registered harness as a small muted mark before status, replacing secondary profile text
 when known. The row tooltip and accessible name identify it; the chat's model picker keeps full harness/model detail.
 
-The project sidebar can explicitly create or open a dedicated project lead through
-`rex-effort -e EFFORT project-lead --host local --json`. It uses normal effort launch, records its own project ownership,
-and never promotes an existing ordinary effort. Concurrent requests create one lead. An archived or stopped lead
-returns an error instead of opening a dead conversation; remote lead launch is currently unsupported.
-Codex leads start a persistent daemon thread and record its exact rollout against the new Rex block, so Team lead
-opens the normal chat with structured sends and live responses. If the daemon is unavailable, Codex lead creation
-fails before creating a session. New Codex orchestrators also use this lifecycle when the daemon is available.
-An older live lead can recover its chat by recording its own verified thread and rollout through the existing
-transcript recorder; never choose a rollout by checkout alone, restart the lead, or copy another block's metadata.
+**Add project…** opens a local checkout with `rex-effort project-lead --repo /absolute/checkout --json`. To open
+the current lead from a saved effort, use `rex-effort -e EFFORT project-lead --host local --json`. Both commands
+serialize creation and reuse the registered Rex block, including when several callers open the project together.
+If its session or block has disappeared, or the effort was archived, Effort creates a replacement with its own
+config and state. The old block keeps its original route. **Settings → Archived** lists closed blocks with recorded history.
+
+A first lead uses the default burst profile’s harness. An explicit effort’s configured `agent_cmd` takes precedence.
+Either command accepts `--agent codex` or `--agent claude` when creating a replacement or a first lead. A running
+lead keeps its harness. A verified Codex lead uses its own persistent daemon thread and rollout for structured chat.
+Claude’s built-in harness loads the bundled transcript hook for a new team lead. When a provider requires sign-in,
+use **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. Known launch failures with `--json` return a nonzero
+exit status and write a JSON object on stderr with `code`, `message` and, when known, `agent` or `session`. A missing built-in executable also identifies its installer in `installAgent`. Project lead creation supports local hosts.
 
 When asked to create a separate effort for a known project, the Team Lead uses the project checkout, host, and
 applicable defaults. It asks only about a decision that blocks the start and creates the effort as soon as the goal

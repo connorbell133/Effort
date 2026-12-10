@@ -1,3 +1,4 @@
+import { recoveryAgentArgs } from "../shared/leadRecovery";
 import { registerTerminalBridge } from "./terminalBridge";
 import { openInRex } from "./openInRex";
 import { openSetupTerminal, setupAction } from "./setupTerminal";
@@ -477,9 +478,9 @@ const handlers = {
     rex.changed({ portfolio: true }); // serve's model takes the new config within a second; its {summary} patch follows
     return out;
   },
-  openProjectLead: async (effort: string, host: string): Promise<NewEffort> => {
+  openProjectLead: async (effort: string, host: string, agent?: string): Promise<NewEffort> => {
     if (host !== "local") throw new Error("Project leads on remote hosts are not supported yet");
-    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, "--json"));
+    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, ...recoveryAgentArgs(agent), "--json"));
   },
   favorites: async (): Promise<string[]> => favoritesFrom(await globalSettings()),
   // One write at a time, each on the list as the last one left it: two quick stars both land.
@@ -530,17 +531,28 @@ export function registerBridge() {
     disposeModel();
   });
   const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
-  ipcMain.handle("desktop:addProject", async (event) => {
+  const selectedFolders = new WeakMap<Electron.WebContents, string>();
+  ipcMain.handle("desktop:openRexApp", async (event) => {
+    if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
+      throw Error("Opening Rex requires the trusted desktop main frame");
+    await cli("/usr/bin/open", "-a", "Rex");
+  });
+  ipcMain.handle("desktop:addProject", async (event, retry?: boolean, agent?: string) => {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
       throw Error("Adding a project requires the trusted desktop main frame");
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) throw Error("The project picker has no app window");
-    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-      title: "Add project",
-      buttonLabel: "Add project",
-      properties: ["openDirectory"],
-    });
-    return canceled || !filePaths[0] ? null : launchProjectLead("project-lead", `--repo=${filePaths[0]}`, "--json");
+    let folder = selectedFolders.get(event.sender);
+    if (retry !== true) {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        title: "Add project", buttonLabel: "Add project", properties: ["openDirectory"],
+      });
+      if (canceled || !filePaths[0]) return null;
+      folder = filePaths[0];
+      selectedFolders.set(event.sender, folder);
+    }
+    if (!folder) throw Error("Choose the project folder again.");
+    return launchProjectLead("project-lead", `--repo=${folder}`, ...recoveryAgentArgs(agent), "--json");
   });
   for (const [name, handler] of Object.entries(handlers) as [string, (...a: unknown[]) => Promise<unknown>][])
     ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {

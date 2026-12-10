@@ -61,13 +61,22 @@ are available in row tooltips/accessibility labels and the chat model picker, wi
 Burst PR numbers and indicators in the Mac app show green for merge-ready, orange for queued or running CI, red
 for failed CI or requested changes, and purple for merged. Closed PRs and unconfirmed readiness use a neutral
 color. Read the status in the tooltip or accessible label.
-Repeated requests reuse its durable `project_lead` metadata; existing ordinary efforts are never repurposed.
-Archived or stopped leads return an error instead of a dead conversation. Remote lead creation is unsupported.
-Codex leads use a persistent daemon thread with its exact rollout recorded against their Rex block: normal chat,
-structured sends and live responses. Creation fails before making a session if the daemon cannot start the thread.
-New Codex orchestrators use the same lifecycle when the daemon is available. For an older live lead missing chat,
-record only its own verified thread and rollout through the existing transcript recorder; checkout alone is not
-identity. Preserve the live process and all existing transcript history.
+For an existing lead, `rex-effort -e EFFORT project-lead --host local --json` resolves the current Rex session
+and block under the project lock. A verified older Codex lead reuses the thread recorded against its own block.
+When the lead was archived, its session stopped, or its block disappeared, the command creates one replacement.
+A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
+Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
+be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
+
+**Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
+`agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
+the harness for a new or replacement lead. A healthy existing lead keeps its harness. With `--json`, a known
+startup failure writes a recovery code and message to stderr and exits nonzero.
+
+Codex leads start or reconnect to the configured daemon, check whether its provider requires sign-in, and record
+the new thread and rollout on the Rex block. Claude leads using the built-in harness load the bundled transcript
+hook. Normal chat uses the recorded conversation. For older live leads, recover only their own verified thread and
+rollout through the transcript recorder. Preserve prior history when recording a new session.
 The lead coordinates bursts and reports through its own normal effort; its role comes from `texts.project_lead` and
 persists in harness switches and regenerated handoffs. Do not edit ownership metadata to promote legacy efforts.
 

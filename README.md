@@ -77,7 +77,9 @@ Review **Settings → Agents** before launching. The starter Claude and Codex co
 
 Choose **New effort +**, give it a fresh name, enter the absolute path to your project, and select your signed-in harness and model. Open the orchestrator from its live dashboard. Paste the researcher request above and name the harness you want the worker to use.
 
-In the Mac app, open the sidebar project dropdown and choose **Add project…** to select an existing checkout and open its dedicated team lead. The checkout stays in the project list and choosing it again reuses the lead. Use the sidebar **+** to create a named effort.
+To open a project’s **Team lead**, choose **Add project…** in the sidebar and select its local checkout. Effort uses the harness in the project’s default burst profile for the first lead. Selecting the project again reconnects to the same Rex block. If the previous lead was archived or its session ended, Effort opens a replacement and keeps its recorded conversations. Open **Settings → Archived** to read a closed block’s saved chat.
+
+A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. If the other harness is installed, choose **Try Codex** or **Try Claude** to use it for this lead. Use the sidebar **+** to create a separate named effort.
 
 Open the worker’s conversation, switch to **Terminal** and back, then choose **View report** in the Inbox. You have a working effort when you can open the worker’s report and see evidence from the selected checkout.
 

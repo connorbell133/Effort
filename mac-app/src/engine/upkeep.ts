@@ -67,11 +67,30 @@ export function archived(cfg: Bag, liveIds?: Set<string>): Bag[] {
   const out: Bag[] = Object.keys(st.archived)
     .filter((k) => !prior.has(k))
     .map((id) => ({ id, ...st.archived[id] }));
-  for (const id of liveIds ? Object.keys(st.spawned) : []) {
-    if (liveIds!.has(id) || id in st.archived || prior.has(id)) continue;
-    const t = st.transcripts[id]?.transcript_path,
-      at = t && statSync(t, { throwIfNoEntry: false })?.mtime.toISOString();
-    out.push({ id, ...archiveEntry({ id }, st, null, at || st.spawned[id].at) });
+  if (cfg.project_lead) {
+    // Older releases identified an orchestrator by program status. A sign-in screen could be archived as a service.
+    const recorded = out.filter(b => b.role === "service" && b.name === cfg.orchestrator && !st.spawned[b.id] &&
+      b.transcript && b.transcript === st.transcripts[b.id]?.transcript_path);
+    const lead = st.project_lead ? recorded.find(b => b.id === st.project_lead.block) : recorded.length === 1 ? recorded[0] : undefined;
+    if (lead) lead.role = "orchestrator";
+  }
+  if (liveIds) {
+    // A lost Rex session never ran archive. Its dedicated lead can have a transcript without a spawn record.
+    const ids = new Set(Object.keys(st.spawned));
+    if (cfg.project_lead) {
+      for (const [id, tr] of Object.entries<Bag>(st.transcripts))
+        if (tr.transcript_path || tr.previous?.length) ids.add(id);
+    }
+    for (const id of ids) {
+      if (liveIds.has(id) || id in st.archived || prior.has(id)) continue;
+      const t = st.transcripts[id]?.transcript_path,
+        at = t && statSync(t, { throwIfNoEntry: false })?.mtime.toISOString();
+      const block = st.project_lead?.block === id
+        ? { id, name: cfg.orchestrator, role: "orchestrator", cwd: cfg.project?.root }
+        : { id };
+      const activity = at || st.spawned[id]?.at || st.closed || statSync(cfg.state).mtime.toISOString();
+      out.push({ id, ...archiveEntry(block, st, null, activity) });
+    }
   }
   return out.sort((a, b) => Date.parse(b.closed_at) - Date.parse(a.closed_at));
 }

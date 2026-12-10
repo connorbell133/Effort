@@ -2,6 +2,7 @@
 // hosts are dropped; the providers and the app shell stay.
 import { Outlet, createRootRoute } from "@tanstack/react-router";
 
+import { LeadRecoveryProvider } from "../components/LeadRecovery";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
@@ -15,9 +16,9 @@ function RootRouteView() {
     <ToastProvider>
       <AnchoredToastProvider>
         <SharedTooltipProvider>
-          <AppSidebarLayout>
-            <Outlet />
-          </AppSidebarLayout>
+          <LeadRecoveryProvider>
+            <AppSidebarLayout><Outlet /></AppSidebarLayout>
+          </LeadRecoveryProvider>
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>

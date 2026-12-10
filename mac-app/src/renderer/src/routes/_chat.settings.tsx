@@ -4,6 +4,7 @@
 import { Outlet, createFileRoute, useLocation } from "@tanstack/react-router";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { SettingsLeadRecovery } from "../components/LeadRecovery";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -29,6 +30,7 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
+          <SettingsLeadRecovery />
           <div className="min-h-0 flex flex-1 flex-col">
             <Outlet />
           </div>
