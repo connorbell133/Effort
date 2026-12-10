@@ -19,6 +19,9 @@ for stable updates at startup and every four hours. Use **Effort → Check for U
 Choose **Download update**, then **Restart to update** when ready. **Later** defers that version until the next launch,
 a newer version, or a manual check.
 
+For a desktop release, run **Prepare macOS release** on `main` and review the version PR linked in its summary.
+Landing the version bump builds a signed draft. A maintainer tests the download before publishing it.
+
 ## Reading live terminals from a source checkout
 
 Use `rex-effort live sessions`, then `rex-effort live blocks SESSION_ID` and `rex-effort live capture BLOCK_ID`.

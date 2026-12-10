@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,13 +12,13 @@ const version = JSON.parse(readFileSync(join(app, "package.json"))).version;
 const tag = "v" + version;
 function run(command, env = {}, cwd = app) {
   return spawnSync("bash", [join(app, "scripts/macos-release.sh"), command], {
-    cwd, encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_REF_NAME: tag, ...env },
+    cwd, encoding: "utf8", env: { PATH: process.env.PATH, RELEASE_TAG: tag, ...env },
   });
 }
 
 test("only the tag matching the desktop version can be released", () => {
   assert.equal(run("check-tag").status, 0);
-  assert.match(run("check-tag", { GITHUB_REF_NAME: "v" + version + "1" }).stderr, /must match/);
+  assert.match(run("check-tag", { RELEASE_TAG: "v" + version + "1" }).stderr, /must match/);
 });
 
 test("every signing credential is required before running the packager", () => {
@@ -31,9 +31,25 @@ test("every signing credential is required before running the packager", () => {
   }
 });
 
-test("draft uploads preserve completed assets across retries and publication", t => {
+test("draft uploads preserve completed assets across retries and publication", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "--bare", "origin.git");
+  git("init");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.test");
+  mkdirSync(join(dir, "mac-app"));
+  writeFileSync(join(dir, "mac-app/package.json"), JSON.stringify({ version }));
+  git("add", "mac-app/package.json");
+  git("commit", "-m", "Landed version");
+  git("tag", "-a", tag, "-m", tag);
+  git("remote", "add", "origin", join(dir, "origin.git"));
+  git("push", "origin", "refs/tags/" + tag);
+  const tagOid = git("rev-parse", "refs/tags/" + tag);
+  const landed = git("rev-parse", "HEAD");
   const name = `Effort-${version}-arm64.dmg`;
   mkdirSync(join(dir, "dist"));
   const names = [name, name.replace(".dmg", ".zip"), name.replace(".dmg", ".zip.blockmap"), "latest-mac.yml"];
@@ -45,10 +61,11 @@ test("draft uploads preserve completed assets across retries and publication", t
   const save = state => writeFileSync(statePath, JSON.stringify(state));
   const mock = fileURLToPath(new URL("./fixtures/release-gh.cjs", import.meta.url));
   symlinkSync(mock, join(dir, "gh"));
+  const manifestSha = () => sha(names.map(asset => sha(readFileSync(join(dir, "dist", asset))) + "  " + asset + "\n").join(""));
   const upload = (env = {}) => run("upload", {
     PATH: dir + ":" + process.env.PATH,
-    GITHUB_REPOSITORY: "owner/repo",
-    VERIFIED_SET_SHA256: sha(names.map(asset => sha(readFileSync(join(dir, "dist", asset))) + "  " + asset + "\n").join("")),
+    GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: landed, TAG_OID: tagOid,
+    VERIFIED_SET_SHA256: manifestSha(),
     ...env,
   }, dir);
   writeFileSync(dmg, "original");
@@ -64,6 +81,36 @@ test("draft uploads preserve completed assets across retries and publication", t
   assert.equal(complete.uploads, 5);
   assert.equal(complete.release.assets[0].bytes, "original");
   assert.deepEqual(complete.release.assets.map(asset => asset.name), names);
+  for (const extra of ["other.dmg", names[1]]) {
+    await t.test("an extra entry for " + extra + " stops a partial upload before any write", () => {
+      const unexpected = structuredClone(complete);
+      unexpected.release.assets.shift();
+      unexpected.release.assets.push({ ...complete.release.assets[0], name: extra });
+      save(unexpected);
+      const result = upload();
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Unexpected or duplicate/);
+      assert.deepEqual(read(), unexpected);
+    });
+  }
+  await t.test("an unexpected asset attached during the final upload prevents completion", () => {
+    save({ creates: 0, uploads: 0, release: null });
+    const result = upload({ ADD_EXTRA_ON_UPLOAD: names.at(-1) });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Unexpected or duplicate/);
+    assert.deepEqual(read().release.assets.map(asset => asset.name), [...names, "unverified.txt"]);
+  });
+  for (const asset of [names[0], names.at(-1)]) {
+    await t.test("a tag moved during upload of " + asset + " fails the job", () => {
+      save({ creates: 0, uploads: 0, release: null });
+      git("--git-dir=origin.git", "update-ref", "refs/tags/" + tag, tagOid);
+      const result = upload({ MOVE_TAG_ON_UPLOAD: asset });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /changed after preflight/);
+      assert.equal(read().uploads, names.indexOf(asset) + 1);
+    });
+  }
+  git("--git-dir=origin.git", "update-ref", "refs/tags/" + tag, tagOid);
   const partial = structuredClone(complete);
   partial.release.assets.shift();
   partial.release.assets.at(-1).digest = "sha256:" + "1".repeat(64);
@@ -92,6 +139,16 @@ test("draft uploads preserve completed assets across retries and publication", t
   }
 
   complete.release.assets = [];
+  save(complete);
+  assert.notEqual(upload().status, 0, "an empty draft from a different package must retain its original receipt");
+  assert.deepEqual(read(), complete);
+  complete.release.body = `<!-- verified-set-sha256 ${manifestSha()} -->`;
+  for (const fields of [{ isPrerelease: true }, { targetCommitish: "b".repeat(40) }]) {
+    const wrong = { ...complete, release: { ...complete.release, ...fields } };
+    save(wrong);
+    assert.notEqual(upload().status, 0);
+    assert.deepEqual(read(), wrong);
+  }
   save(complete);
   assert.notEqual(upload({ FAIL: "view" }).status, 0);
   assert.notEqual(upload({ PUBLISH: "after-list" }).status, 0);

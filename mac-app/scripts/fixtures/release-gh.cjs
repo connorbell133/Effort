@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Offline release state persists across separate gh processes, just as it does across job retries.
+const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { basename } = require("node:path");
 
 const [group, command, target, ...args] = process.argv.slice(2);
-const tag = process.env.GITHUB_REF_NAME;
+const tag = process.env.RELEASE_TAG;
 const state = JSON.parse(readFileSync("release.json"));
 const save = () => writeFileSync("release.json", JSON.stringify(state));
 function publish() {
@@ -21,7 +22,10 @@ if (group === "api" && command === "--paginate" && target === "repos/owner/repo/
   switch (command) {
     case "create":
       if (state.release || !args.includes("--draft") || !args.includes("--verify-tag")) process.exit(1);
-      state.release = { tagName: tag, isDraft: true, assets: [] };
+      const targetCommitish = args[args.indexOf("--target") + 1];
+      const body = args[args.indexOf("--notes") + 1];
+      if (targetCommitish !== process.env.GITHUB_SHA || body !== `<!-- verified-set-sha256 ${process.env.VERIFIED_SET_SHA256} -->`) process.exit(1);
+      state.release = { tagName: tag, isDraft: true, isPrerelease: false, targetCommitish, body, assets: [] };
       state.creates++;
       save();
       break;
@@ -43,7 +47,13 @@ if (group === "api" && command === "--paginate" && target === "repos/owner/repo/
       const bytes = readFileSync(args[0]);
       const digest = "sha256:" + createHash("sha256").update(bytes).digest("hex");
       state.release.assets.push({ name, state: "uploaded", digest, bytes: bytes.toString() });
+      if (process.env.ADD_EXTRA_ON_UPLOAD === name) {
+        state.release.assets.push({ name: "unverified.txt", state: "uploaded", digest });
+      }
       save();
+      if (process.env.MOVE_TAG_ON_UPLOAD === name) {
+        execFileSync("git", ["--git-dir=origin.git", "update-ref", "refs/tags/" + tag, process.env.GITHUB_SHA]);
+      }
       if (process.env.FAIL === "lost-response") process.exit(1);
       break;
     }
