@@ -1002,7 +1002,7 @@ class Doctor(unittest.TestCase):
 
 # keys of mac-app/src/shared/effort.ts: the JSON must carry exactly these
 KEYS = {
-    "EffortSummary": {"name", "session", "effort", "host", "live", "problems", "needs_you", "live_bursts", "merge_ready", "last_activity", "orchestrator", "archived", "inbox"},
+    "EffortSummary": {"name", "session", "effort", "host", "live", "problems", "needs_you", "live_bursts", "merge_ready", "last_activity", "orchestrator", "archived", "inbox", "activity"},
     "PR": {"repo", "n", "url", "title", "state", "draft", "ci", "review", "merge_ready", "tickets", "block", "via"},
     "Block": {"id", "name", "role", "state", "folder", "placed", "host", "cwd", "ports", "holds", "now", "task", "ticket", "prs",
               "parent", "profile", "until", "checks", "unfinished", "transcript", "brief", "report", "branch", "harness", "since"},
@@ -1165,7 +1165,7 @@ class MacJson(unittest.TestCase):
                 effort.json.dump({"session": session, "orchestrator": "Orchestrator"}, f)
         d = self.collected()
         since = effort.dt.datetime(2026, 12, 7, 11, 0, tzinfo=effort.dt.timezone.utc)
-        d["blocks"][1]["since"] = since
+        d["blocks"][1].update(state="working", since=since)
         d["blocks"].insert(0, block("Board", "cockpit"))
 
         def collect(cfg, dry=False, sid=None):
@@ -1196,6 +1196,9 @@ class MacJson(unittest.TestCase):
         self.assertEqual([i["kind"] for i in live["inbox"]], ["merge", "ask", "done"])  # the items, for the app's notifications
         self.assertEqual((gone["inbox"], plain["inbox"]), (None, None))  # not collected: unknown, not empty
         self.assertEqual(live["last_activity"], since.isoformat())
+        self.assertEqual(live["activity"], [{"id": "block:a", "name": "a", "role": "agent", "state": "working",
+                                             "profile": "backend", "since": since.isoformat()}])
+        self.assertEqual((gone["activity"], plain["activity"]), (None, None))
 
     def test_portfolio_survives_a_failing_doctor(self):
         home = tempfile.mkdtemp()

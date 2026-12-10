@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortSummary, InboxItem } from "../../../shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
-import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
+import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, projectActivity, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
 
 const b = (id: string, role: Block["role"], profile: string | null = null, parent: string | null = null) =>
   ({ id, name: id, role, profile, parent }) as Block;
@@ -213,6 +213,40 @@ test("bulk read targets unread completions of the current Bursts group", () => {
 const effort = (name: string, extra: Partial<EffortSummary> = {}): EffortSummary => ({
   name, session: name, host: "local", live: true, effort: true, archived: null, problems: [], needs_you: 0,
   live_bursts: 0, merge_ready: 0, last_activity: null, orchestrator: null, ...extra,
+});
+
+test("project activity stays flat and scoped, and follows each completion generation", () => {
+  const lead = s("lead", "working", { name: "Review", role: "orchestrator", profile: null });
+  const direct = s("direct", "working", { name: "Review", parent: lead.id });
+  const nested = s("nested", "working", { name: "Review", parent: "idle" });
+  const member = s("orch", "working", { role: "orchestrator", profile: null });
+  const projectKey = "/a";
+  const a = effort("Lead", { projectKey, isProjectLead: true, activity: [lead, direct] });
+  const b = effort("Member", { projectKey, activity: [nested, member, nested], inbox: [] });
+  const missing = effort("Pending", { projectKey });
+  const closed = effort("Gone", { projectKey, live: false });
+  const other = effort("Other", { projectKey: "/b", activity: [s("foreign", "working")] });
+  const project = projectGroups([a, b, missing, closed, other]).projects.find(p => p.lead === a)!;
+  const read = new Map<string, string>();
+  const list = (query = "") => projectActivity(project, (id, report) =>
+    read.has(id) && read.get(id) === report?.generation ? 1 : undefined, query);
+  const ids = () => list().rows.map(row => row.block.id);
+  assert.deepEqual(ids(), ["lead", "direct", "nested", "orch"]);
+  assert.deepEqual(list().unavailable, ["Pending"]);
+  assert.deepEqual(list("member").rows.map(row => row.effort.name), ["Member", "Member"]);
+  for (const block of [nested, member]) {
+    const report = { ...inboxFor(block.id), kind: "done" as const, generation: "first" };
+    block.state = "idle";
+    b.inbox!.push(report);
+    assert.ok(ids().includes(block.id));
+    read.set(block.id, "first");
+    assert.ok(!ids().includes(block.id));
+    report.generation = "second";
+    assert.ok(ids().includes(block.id));
+  }
+  lead.state = "done";
+  const visited = projectActivity(project, id => id === lead.id ? 1 : undefined, "");
+  assert.ok(!visited.rows.some(row => row.block.id === lead.id));
 });
 
 test("projects use host and root identity, never their display name or ordinary effort position", () => {
