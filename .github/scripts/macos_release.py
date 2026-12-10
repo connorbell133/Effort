@@ -92,14 +92,16 @@ def create_tag(tag, sha, message):
     git("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
         "tag", "-a", tag, sha, "-m", message)
     # Only create. Validate the winning remote object even after an uncertain push response.
-    subprocess.run(["git", "push", f"--force-with-lease={ref}:", "origin", f"{ref}:{ref}"])
+    result = subprocess.run(["git", "push", "--porcelain", f"--force-with-lease={ref}:", "origin", f"{ref}:{ref}"],
+                            stdout=subprocess.PIPE, text=True)
+    return result.returncode == 0 and any(row.startswith("*\t") for row in result.stdout.splitlines())
 
 
-def checked_tag(tag, sha):
+def checked_tag(tag, sha, expected_oid=None):
     ref = "refs/tags/" + tag
     git("fetch", "--no-tags", "origin", ref)
     oid = git("rev-parse", "FETCH_HEAD")
-    if (git("cat-file", "-t", oid) != "tag" or
+    if ((expected_oid is not None and oid != expected_oid) or git("cat-file", "-t", oid) != "tag" or
             git("cat-file", "-p", oid).splitlines()[:3] != [f"object {sha}", "type commit", f"tag {tag}"] or
             tag_ref(tag) != oid):
         raise SystemExit(f"{tag} must be an annotated tag pointing directly at {sha}. Preserving existing refs.")
@@ -107,30 +109,59 @@ def checked_tag(tag, sha):
 
 
 def reserve(tag, sha):
+    original_oid = tag_ref(tag)
     complete = completed_draft(tag, sha)
-    if not tag_ref(tag):
+    if not original_oid:
         if complete:
             raise SystemExit(f"Draft {tag} has lost its tag. Inspect it before retrying.")
         create_tag(tag, sha, f"Effort {tag}")
-    oid = checked_tag(tag, sha)
+    oid = checked_tag(tag, sha, original_oid)
     output("tag_oid", oid)
     output("package", "false" if complete else "true")
     if complete:
         print(f"Draft {tag} already contains the verified files.")
 
 
+def allocation_message(run):
+    if not re.fullmatch(r"[1-9][0-9]*", run):
+        raise SystemExit("Missing or invalid Actions run ID.")
+    return f"RC allocation for Actions run {run}, package attempt 1"
+
+
+def check_allocation(tag, sha, run, expected_oid):
+    oid = checked_tag(tag + "-allocation", sha, expected_oid)
+    if git("cat-file", "-p", oid).partition("\n\n")[2] != allocation_message(run):
+        raise SystemExit("RC number belongs to another Actions run.")
+    return oid
+
+
 def rc_preflight(tag, sha):
     release = release_for(tag)
-    if not tag_ref(tag):
+    original_oid = tag_ref(tag)
+    if not original_oid:
         if release is not None:
             raise SystemExit("An RC release already exists without its protected tag.")
+        allocation = tag + "-allocation"
+        existing = tag_ref(allocation)
+        if existing:
+            oid = checked_tag(allocation, sha, existing)
+            message = git("cat-file", "-p", oid).partition("\n\n")[2]
+            raise SystemExit(f"{message}. Retry its original draft job, or use a new RC number.")
+        if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+            raise SystemExit("RC allocation requires a fresh dispatch attempt.")
+        run = os.environ["GITHUB_RUN_ID"]
+        if not create_tag(allocation, sha, allocation_message(run)):
+            raise SystemExit("RC allocation creation was unconfirmed. Use a new number.")
+        oid = check_allocation(tag, sha, run, git("rev-parse", "refs/tags/" + allocation))
+        output("tag_oid", oid)
         output("package", "true")
         return
-    oid = checked_tag(tag, sha)
+    oid = checked_tag(tag, sha, original_oid)
     message = git("cat-file", "-p", oid).partition("\n\n")[2]
     match = re.fullmatch(r"Actions run ([1-9][0-9]*), artifact ([1-9][0-9]*), verified-set-sha256 ([0-9a-f]{64})", message)
     if not match:
         raise SystemExit("Existing RC tag has no verified package identity.")
+    check_allocation(tag, sha, match[1], None)
     name = f"Effort-{tag[1:]}-arm64.dmg"
     assets = release["assets"] if release else []
     if (release and not release["draft"] and release["prerelease"] and release["target_commitish"] == sha and
@@ -151,6 +182,7 @@ def bind_rc(tag, sha):
     if not (re.fullmatch(r"[1-9][0-9]*", run) and re.fullmatch(r"[1-9][0-9]*", artifact)
             and re.fullmatch(r"[a-f0-9]{64}", digest)):
         raise SystemExit("Missing or invalid Actions package identity.")
+    check_allocation(tag, sha, run, os.environ["TAG_OID"])
     message = f"Actions run {run}, artifact {artifact}, verified-set-sha256 {digest}"
     if not tag_ref(tag):
         if release_for(tag) is not None:
@@ -192,6 +224,7 @@ if __name__ == "__main__":
         else:
             reserve(tag, sha)
     elif command == "verify-signing" and rc:
+        check_allocation(tag, sha, os.environ["GITHUB_RUN_ID"], os.environ["TAG_OID"])
         if os.environ["GITHUB_RUN_ATTEMPT"] != "1" or tag_ref(tag):
             raise SystemExit("An allocated RC or rerun cannot sign again. Use a new RC number.")
     elif command == "bind-rc" and rc:

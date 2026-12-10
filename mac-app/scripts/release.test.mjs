@@ -194,12 +194,16 @@ test("draft uploads preserve completed assets across retries and publication", a
   assert.equal(read().release.assets[0].bytes, "freshly signed");
   await t.test("RC transfer and publication retries preserve the original DMG and public prerelease", () => {
     const rc = "v999.0.0-rc.2";
+    const allocation = rc + "-allocation";
+    git("tag", "-a", allocation, "-m", "RC allocation for Actions run 201, package attempt 1");
+    git("push", "origin", "refs/tags/" + allocation);
+    const allocationOid = git("rev-parse", allocation);
     const asset = "Effort-999.0.0-rc.2-arm64.dmg";
     const candidate = join(dir, "dist", asset);
     writeFileSync(candidate, "candidate");
     const retry = (options = {}) => upload({
       RELEASE_TAG: rc, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main",
-      GITHUB_RUN_ID: "201", ARTIFACT_ID: "710", VERIFIED_SET_SHA256: sha(sha(readFileSync(candidate)) + "  " + asset + "\n"),
+      TAG_OID: allocationOid, GITHUB_RUN_ID: "201", ARTIFACT_ID: "710", VERIFIED_SET_SHA256: sha(sha(readFileSync(candidate)) + "  " + asset + "\n"),
       ...options,
     });
     save({ creates: 0, uploads: 0, release: null });

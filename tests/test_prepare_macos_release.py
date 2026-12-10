@@ -256,8 +256,16 @@ class LandedMacOSRelease(ReleaseRepo):
                          {"RELEASE_TAG": "v0.9.9-rc.1"}, {"RELEASE_TAG": "v0.10.0-rc.01"},
                          {"RELEASE_TAG": "v0.10.0"}, {"RELEASE_TAG": "v0.10.0-rc.1\ntag=other"}]:
             self.run_step("detect", success=False, **{**env, **override})
-        self.assertEqual(self.run_step("tag", **env), {"package": "true"})
-        self.assertFalse(self.git("tag", cwd=self.origin))
+        state = self.run_step("tag", **env)
+        self.assertEqual(state["package"], "true")
+        allocation = env["RELEASE_TAG"] + "-allocation"
+        self.assertEqual(self.git("tag", cwd=self.origin), allocation)
+        env["TAG_OID"] = state["tag_oid"]
+        # Cancellation after artifact upload leaves only the allocation. No dispatch can repackage it.
+        for replay in [{}, {"GITHUB_RUN_ATTEMPT": "2"}, {"GITHUB_RUN_ID": "201"}]:
+            self.run_step("tag", success=False, **{**env, **replay})
+        self.run_step("verify-signing", success=False, **{**env, "GITHUB_RUN_ID": "201"})
+        self.run_step("verify-signing", success=False, **{**env, "TAG_OID": self.base})
         self.run_step("verify-signing", **env)
         self.run_step("verify-signing", success=False, **{**env, "GITHUB_RUN_ATTEMPT": "2"})
         name = "Effort-0.10.0-rc.1-arm64.dmg"
@@ -270,7 +278,7 @@ class LandedMacOSRelease(ReleaseRepo):
         self.assertIn("Actions run 200, artifact 705, verified-set-sha256 " + fingerprint(digest),
                       self.git("cat-file", "-p", oid))
         self.run_step("verify-signing", success=False, **env)
-        self.run_step("verify-tag", TAG_OID=oid, **{**env, "GITHUB_RUN_ATTEMPT": "2"})
+        self.run_step("verify-tag", **{**env, "TAG_OID": oid, "GITHUB_RUN_ATTEMPT": "2"})
         self.run_step("tag", success=False, error="run 200 with artifact 705", **env)
         self.run_step("bind-rc", **package)
         for wrong in [{"GITHUB_RUN_ID": "201"}, {"ARTIFACT_ID": "706"}, {"VERIFIED_SET_SHA256": "0" * 64}]:
@@ -289,6 +297,17 @@ class LandedMacOSRelease(ReleaseRepo):
         self.git("checkout", "--detach", self.base)
         self.assertEqual(self.run_step("detect", **env), {"tag": env["RELEASE_TAG"]})
         self.assertEqual(self.git("rev-parse", env["RELEASE_TAG"] + "^{}", cwd=self.origin), self.base)
+
+    def test_matching_allocation_racing_the_create_cannot_start_packaging(self):
+        hook = self.checkout / ".git/hooks/pre-push"
+        hook.write_text('#!/bin/sh\nread -r _ candidate ref _\n'
+                        'git -c core.hooksPath=/dev/null push origin "$candidate:$ref"\n')
+        hook.chmod(0o755)
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+               "RELEASE_TAG": "v0.10.0-rc.2", "GITHUB_RUN_ID": "200", "GITHUB_RUN_ATTEMPT": "1"}
+        self.run_step("tag", success=False, **env)
+        self.assertEqual(self.git("tag", cwd=self.origin), "v0.10.0-rc.2-allocation")
+        self.run_step("tag", success=False, **env)
 
     def test_bad_versions_and_wrong_checkouts_stop(self):
         for version in ["0.1.0", "0.10.0-beta", "9007199254740992.0.0", "0.01.0"]:
