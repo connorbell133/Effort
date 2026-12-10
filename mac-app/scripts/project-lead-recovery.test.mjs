@@ -56,7 +56,8 @@ try {
     if (name === "transcriptSlice" && args[0] === "block:original") return { log: "original", rev: 1, total: 1, start: 0, changed: [],
       messages: [{ id: "recorded", role: "assistant", text: "Reply on original Codex thread", at: null }] };
     if (name === "openSetupTerminal") return;
-    if (name === "archived" && args[0] === "Old") return [{ id: "block:old", name: "Orchestrator", role: "orchestrator",
+    if (name === "archived" && ["Old", "Stopped"].includes(args[0])) return [{ id: "block:old", name: "Orchestrator",
+      role: args[0] === "Old" ? "orchestrator" : "agent",
       kind: "codex", cwd: "/fixture/demo", transcript: "/fixture/old.jsonl", closed_at: new Date().toISOString(), prs: [] }];
     if (name === "transcriptSlice" && args[0] === "block:old") return { log: "old", rev: 1, total: 1, start: 0, changed: [],
       messages: [{ id: "archived", role: "assistant", text: "Exact saved lead reply", at: null }] };
@@ -130,15 +131,31 @@ try {
   assert.equal(calls.filter(c => c[0] === "openProjectLead" && c[1] === "Legacy").length, 2);
   console.log("Restored original lead retained its own reply through sign-in and same-block retry. Sibling had no recovery action.");
 
-  portfolio = [...portfolio, { ...lead, name: "Old", session: "Old", archived: new Date().toISOString(), live: false, orchestrator: null }];
+  portfolio = [...portfolio, ...["Old", "Stopped"].map(name => ({
+    ...lead, name, session: name, archived: name === "Old" ? new Date().toISOString() : null, live: false, orchestrator: null,
+  }))];
   await page.goto(origin + "/index.html#/local/Old/block%3Aold");
   await page.reload();
   await page.getByText("Exact saved lead reply", { exact: true }).waitFor();
+  signedIn = false;
   await page.getByRole("button", { name: "Open current Team Lead" }).click();
+  await dialog.getByRole("button", { name: "Sign in to Codex" }).waitFor();
+  assert.match(decodeURIComponent(page.url()), /Old\/block:old$/);
+  signedIn = true;
+  await dialog.getByRole("button", { name: "Retry" }).click();
   await page.waitForURL(/#\/local\/Demo\/block/);
   assert.ok(calls.some(c => c[0] === "openProjectLead" && c[1] === "Old" && c[2] === "local"));
   assert.deepEqual(errors, []);
   console.log("Archived lead kept its exact read-only reply and opened the current lead from the old effort.");
+
+  await page.goto(origin + "/index.html#/local/Stopped/block%3Aold");
+  await page.reload();
+  await page.getByText("Exact saved lead reply", { exact: true }).waitFor();
+  assert.equal(await page.locator('[contenteditable="true"]').count(), 0);
+  await page.getByRole("button", { name: "Open current Team Lead" }).click();
+  await page.waitForURL(/#\/local\/Demo\/block/);
+  assert.ok(calls.some(c => c[0] === "openProjectLead" && c[1] === "Stopped" && c[2] === "local"));
+  console.log("Stopped project offered its current lead from read-only history with the legacy agent role.");
 
   rexMissing = true;
   await page.goto(origin + "/index.html#/");

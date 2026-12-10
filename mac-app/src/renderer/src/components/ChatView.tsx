@@ -200,6 +200,8 @@ export default function ChatView(props: ChatViewProps) {
   const isOrchestrator = block.id === home.orchestrator;
   const teamLeadId = (isOrchestrator || block.role === "orchestrator") && listed?.isProjectLead ? block.id : undefined;
   const stoppedLead = !!(teamLeadId && (closed || live?.state === "exited"));
+  // A stopped lead effort can own a saved conversation without knowing which legacy block led it.
+  const stoppedProjectHistory = closed && chat && localLead && listed.live === false;
   const noLeadHistory = teamLeadId && !stoppedLead && !terminalOpen &&
     (terminalChat || chatState.error || chatState.messages?.length === 0);
   const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
@@ -290,8 +292,9 @@ export default function ChatView(props: ChatViewProps) {
               <SampleDataBadge />
             </ChatHeader>
           </header>
-          {stoppedLead && reopen && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-            <span>This Team Lead has stopped. Its saved conversation is read-only.</span>{reopen}
+          {(stoppedLead || stoppedProjectHistory) && reopen && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+            <span>{stoppedLead ? "This Team Lead has stopped. Its saved conversation is read-only." :
+              "This effort has stopped. Its saved conversation is read-only."}</span>{reopen}
           </div>}
           {legacyLead && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span>Check this Team Lead to reconnect its saved conversation.</span>
