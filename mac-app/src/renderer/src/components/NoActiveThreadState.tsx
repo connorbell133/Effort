@@ -1,4 +1,5 @@
 // Ported from t3code apps/web/src/components/NoActiveThreadState.tsx: "thread" reads "effort" here.
+import type { ReactNode } from "react";
 import { T } from "~/lib/i18n";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -6,9 +7,11 @@ import { isElectron } from "../env";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 export function NoActiveThreadState({
+  action,
   title = "Pick an effort",
   description = "Select an effort in the sidebar to open its dashboard.",
 }: {
+  action?: ReactNode;
   title?: string;
   description?: string;
 }) {
@@ -34,6 +37,7 @@ export function NoActiveThreadState({
             <EmptyHeader className="max-w-none">
               <EmptyTitle>{title}</EmptyTitle>
               <EmptyDescription>{description}</EmptyDescription>
+              {action}
             </EmptyHeader>
           </div>
         </Empty>

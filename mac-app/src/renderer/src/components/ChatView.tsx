@@ -11,7 +11,7 @@ import { openInRex } from "~/lib/openInRex";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { usePageTitle } from "~/hooks/usePageTitle";
-import { api, useArchived, useEfforts, useEffortHome, useModels } from "~/lib/api";
+import { api, useArchived, useEfforts, useEffortHomeState, useModels } from "~/lib/api";
 import { doneReport } from "~/lib/blockSeen.logic";
 import { markSent, markVisited } from "~/lib/blockSeen";
 import { RunCommandContext } from "./chat/runCommand";
@@ -44,6 +44,7 @@ import { archivedAsBlock, blockTitle, hasChat } from "~/lib/blocks";
 import { EffortViewToggle } from "./EffortViewToggle";
 import { PanelLayoutControls, WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 import { observeResize } from "~/lib/observeResize";
+import { useLeadRecovery } from "./LeadRecovery";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { SampleDataBadge } from "./SampleDataBadge";
 import { SidebarInset, useSidebar } from "./ui/sidebar";
@@ -71,9 +72,10 @@ export interface ChatViewProps {
 export default function ChatView(props: ChatViewProps) {
   const { host, effort } = props;
   const navigate = useNavigate();
-  const home = useEffortHome(effort);
+  const { value: home, error: homeError } = useEffortHomeState(effort);
+  const recovery = useLeadRecovery();
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
-  const listed = useEfforts()?.find((e) => e.name === effort);
+  const listed = useEfforts()?.find((e) => e.name === effort && e.host === host);
   const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
   const live = home?.blocks.find((b) => b.predecessor === requested) ?? home?.blocks.find((b) => b.id === requested) ?? null;
   const archived = useArchived(home && !live && requested ? home : null);
@@ -157,11 +159,18 @@ export default function ChatView(props: ChatViewProps) {
     return () => document.removeEventListener("visibilitychange", seen);
   }, [block?.id, block?.since, block?.state, generation, report?.at, report?.text]);
 
+  const localLead = host === "local" && listed?.isProjectLead && !!api.openProjectLead;
+  const reopen = localLead ? <Button size="sm" variant="outline" disabled={recovery.opening !== null}
+    onClick={() => void recovery.open({ kind: "lead", host, effort })}>Open current Team Lead</Button> : null;
+
   if (!home || (!block && props.blockId && archived === null)) {
     // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
     return (
       <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
         <div aria-hidden className="h-[var(--workspace-topbar-height)] shrink-0" />
+        {reopen && (!listed?.live || homeError) && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+          <span>The Team Lead is unavailable.</span>{reopen}
+        </div>}
         <div className="relative flex min-h-0 flex-1 flex-col">
           <MessagesTimeline key={blockId} messages={messages?.length ? messages : null} author="" contentInsetEnd={0} />
         </div>
@@ -171,9 +180,10 @@ export default function ChatView(props: ChatViewProps) {
   if (!block) {
     return (
       <NoActiveThreadState
-        title={props.blockId ? "Block not found" : "No orchestrator"}
+        action={reopen}
+        title={localLead ? "Conversation unavailable" : props.blockId ? "Block not found" : "No orchestrator"}
         description={
-          props.blockId
+          localLead ? "Open the current Team Lead to continue working on this project." : props.blockId
             ? "This block is not in the effort's Rex session any more, and not in its archive."
             : "This effort has no orchestrator block; set `orchestrator` in its config."
         }
@@ -187,7 +197,10 @@ export default function ChatView(props: ChatViewProps) {
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
   const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
   const isOrchestrator = block.id === home.orchestrator;
-  const teamLeadId = isOrchestrator && listed?.isProjectLead ? block.id : undefined;
+  const teamLeadId = (isOrchestrator || block.role === "orchestrator") && listed?.isProjectLead ? block.id : undefined;
+  const stoppedLead = !!(teamLeadId && (closed || live?.state === "exited"));
+  const noLeadHistory = teamLeadId && !stoppedLead && !terminalOpen &&
+    (terminalChat || chatState.error || chatState.messages?.length === 0);
   const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
   // null = the effort's dashboard.
   const openBlock = (id: string | null) =>
@@ -276,6 +289,16 @@ export default function ChatView(props: ChatViewProps) {
               <SampleDataBadge />
             </ChatHeader>
           </header>
+          {stoppedLead && reopen && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+            <span>This Team Lead has stopped. Its saved conversation is read-only.</span>{reopen}
+          </div>}
+          {noLeadHistory && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+            <span>{terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
+              "The live terminal is shown while structured chat history is unavailable.") :
+              "Structured chat history is unavailable for this Team Lead."}</span>
+            {localLead && block.harness !== "opencode" && <Button variant="outline" size="sm" disabled={recovery.opening !== null}
+              onClick={() => void recovery.open({ kind: "lead", host, effort })}>Check Team Lead</Button>}
+          </div>}
 
           <div className="relative flex min-h-0 min-w-0 flex-1">
             {terminalOpen && (
@@ -357,7 +380,7 @@ export default function ChatView(props: ChatViewProps) {
                             blockName={conversationName}
                             harness={live?.harness ?? null}
                             channel={models?.channel}
-                            disabled={null}
+                            disabled={stoppedLead ? "This Team Lead has stopped." : null}
                             upload={async (f) => api.upload(home.name, block.id, f.name, await base64(f))}
                             footerControl={
                               models ? (

@@ -37,7 +37,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () => ipcRenderer.removeListener("desktop:update:changed", listener);
     },
   } } : {}),
-  addProject: () => ipcRenderer.invoke("desktop:addProject"),
+  addProject: (retry?: boolean, agent?: string) => ipcRenderer.invoke("desktop:addProject", retry === true, agent),
+  openRexApp: () => ipcRenderer.invoke("desktop:openRexApp"),
   terminal: Object.fromEntries(["open", "refresh", "read", "input", "size", "resize", "close"].map(method => [
     method, (...args: unknown[]) => ipcRenderer.invoke(`desktop:terminal:${method}`, ...args),
   ])),

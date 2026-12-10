@@ -16,6 +16,9 @@ export function setupAction(id: unknown, kind: string, root: string, home: strin
       if (kind === "claude") return {label:"Set up Claude",command:install("claude","brew install --cask claude-code","https://code.claude.com/docs/en/quickstart")};
       if (kind === "codex") return {label:"Set up Codex",command:install("codex","brew install --cask codex","https://developers.openai.com/codex/cli")};
       return {label:"Check harness settings",command:`env REX_EFFORT_HOME=${quote(home)} ${effort} settings --global --problems`};
+    case "codex-login": return {label:"Sign in to Codex",command:"codex login"};
+    case "claude-login": return {label:"Sign in to Claude",command:"claude auth login"};
+    case "codex-daemon": return {label:"Start Codex daemon",command:"codex app-server daemon start"};
     case "harness-auth":
       if (kind === "claude") return {label:"Sign in to Claude",command:"claude auth login"};
       if (kind === "codex") return {label:"Sign in to Codex",command:"codex login"};

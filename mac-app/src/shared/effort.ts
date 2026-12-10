@@ -693,7 +693,7 @@ export interface EffortActions {
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
   /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
-  openProjectLead?(effort: string, host: Host): Promise<NewEffort>;
+  openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex"): Promise<NewEffort>;
 }
 
 /** The keys the chat's terminal peek can press: enough to work a picker, nothing that types text. */
