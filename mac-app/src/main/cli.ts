@@ -18,8 +18,8 @@ let pathReady: Promise<void> | undefined;
 // The inherited entries stay first, so a PATH set by whoever launched us (a terminal, a test) still wins.
 export function loginPath() {
   const home = process.env.HOME || homedir();
-  return pathReady ??= run(process.env.SHELL || "/bin/zsh", ["-ilc", 'printf "\\n__PATH__%s" "$PATH"'], { timeout: 10_000 })
-    .then(({ stdout }) => stdout.match(/^__PATH__(.*)$/m)?.[1]?.split(":") ?? [])
+  return pathReady ??= run(process.env.SHELL || "/bin/zsh", ["-ilc", 'printf "\\000__PATH__%s\\000" "$PATH"'], { timeout: 10_000 })
+    .then(({ stdout }) => stdout.match(/\0__PATH__([^\0]*)\0/)?.[1]?.split(":") ?? [])
     .catch(() => [join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
     .then((login) => {
       const dirs = [...(process.env.PATH ?? "").split(":"), ...login];
