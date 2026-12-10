@@ -69,25 +69,11 @@ Open **Actions → Prepare macOS release → Run workflow**, select `main`, and 
 gh workflow run prepare-macos-release.yml --ref main -f version=0.1.0
 ```
 
-Open the run summary and follow its compare link. For `0.1.0`, the head is `release/v0.1.0` and the base is `main`. Review the one-line version change in `mac-app/package.json`, open the PR (or follow the existing PR), wait for CI, and merge it after review. Run one version proposal through merge at a time. Retrying the same version reuses a matching branch. If branch history, its diff, or the package baseline differs, inspect the existing PR against current main. An unrelated manifest edit on main can prevent automatic reuse. Keep using the PR if its diff changes only the requested version and it merges cleanly with passing checks.
+The run summary links to the open version PR. For `0.1.0`, the workflow validates and reuses the already-prepared `release/v0.1.0` branch and opens its PR against `main` if needed. A retry checks the branch history and the entire diff, the current main and branch tips, and tag availability. If validation fails, inspect the existing refs and PR before continuing. Run one version proposal through merge at a time.
 
-Before writing the compare link, the workflow rechecks both branch tips and whether the release tag exists. If main advanced during the run, dispatch again from main. If the tag appeared or the version branch changed, inspect the refs before retrying. The summary records the two verified SHAs. The link follows live branches, so later pushes or tag creation can invalidate that check. Confirm the PR diff and tag availability again before release.
+Keep the repository’s default workflow token read-only. Under **Settings → Actions → General → Workflow permissions**, enable **Allow GitHub Actions to create and approve pull requests**. Only the prepare job requests both `contents: write` and `pull-requests: write`. A writer opens the linked PR, checks that only the desktop version changed, and selects **Approve workflows to run** when GitHub displays the CI approval banner. After the checks pass, a maintainer reviews and merges the PR. [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token)
 
-The workflow uses the built-in token with only `contents: write`. A maintainer opens the PR so normal pull request CI runs with the repository’s current Actions settings. GitHub puts CI triggered by a token-created or token-updated PR in an approval-required state. [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token)
-
-Once the tag-driven **macOS release** workflow is present in the reviewed merge commit, tag that exact commit. Replace `PR_NUMBER` with the merged version PR number.
-
-```sh
-release_sha=$(gh pr view PR_NUMBER --json mergeCommit --jq '.mergeCommit.oid // empty') &&
-  test -n "$release_sha" &&
-  git fetch origin main &&
-  git merge-base --is-ancestor "$release_sha" FETCH_HEAD &&
-  test "$(git show "${release_sha}:mac-app/package.json" | jq -r .version)" = 0.1.0 &&
-  git tag -a v0.1.0 "$release_sha" -m "Effort 0.1.0" &&
-  git push origin refs/tags/v0.1.0
-```
-
-The tag starts the separate build. Verify the downloaded assets from the draft release before publishing it manually.
+The push to `main` automatically tags the landed commit, signs and verifies the installer and updater files, and uploads a draft. Follow the download and smoke-test instructions before publishing the stable release. [macOS release guide](docs/macos-release.md#verify-the-github-download-and-publish)
 
 ## Verify the real flow
 

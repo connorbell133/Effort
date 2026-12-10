@@ -180,7 +180,7 @@ Choose models your harness supports and your account can use. Effort is extensib
 
 ## Contributing
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development loop, code map, test commands, and what to include in a pull request. Maintainers can [prepare a macOS version PR](CONTRIBUTING.md#prepare-a-macos-release) from GitHub Actions.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development loop, code map, test commands, and what to include in a pull request. GitHub Actions can open the version PR. Merging a desktop version increase into `main` builds a signed draft for a maintainer to test and publish. [Prepare a macOS release](CONTRIBUTING.md#prepare-a-macos-release)
 
 Useful contributions include reproducible setup fixes, harness compatibility, accessibility and mobile improvements, and regression tests for coordination logic. For behavior changes, update the documentation and agent conventions alongside the code.
 

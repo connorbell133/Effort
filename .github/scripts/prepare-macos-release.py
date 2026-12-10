@@ -1,23 +1,9 @@
 """Prepare the desktop version branch from a fresh Actions checkout of main."""
 import json
 import os
-from pathlib import Path
-import re
 import subprocess
 
-PACKAGE = Path("mac-app/package.json")
-
-
-def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
-
-
-def numeric(version):
-    part = r"(0|[1-9][0-9]{0,15})"
-    match = re.fullmatch(rf"{part}\.{part}\.{part}", version)
-    if not match or any(int(n) > 2**53 - 1 for n in match.groups()):
-        raise SystemExit("Expected a stable MAJOR.MINOR.PATCH version with npm-safe integers.")
-    return tuple(map(int, match.groups()))
+from macos_release import PACKAGE, git, numeric
 
 
 def remote_head(ref, tag, base):
@@ -41,6 +27,37 @@ def verify_existing(ref, base, candidate):
             return tip
     raise SystemExit(f"{ref} already exists and its history, diff, or package baseline differs. "
                      "Review its PR against current main before retrying.")
+
+
+def version_pr(branch, head, version):
+    repo = os.environ["GITHUB_REPOSITORY"]
+    endpoint = f"repos/{repo}/pulls"
+
+    def lookup():
+        raw = subprocess.check_output(["gh", "api", "--method", "GET", endpoint, "-f", "state=open",
+                                       "-f", "base=main", "-f", f"head={repo.split('/')[0]}:{branch}"])
+        matches = [pr for pr in json.loads(raw)
+                   if (pr["head"]["repo"] or {}).get("full_name") == repo
+                   and pr["head"]["ref"] == branch and pr["base"]["ref"] == "main"
+                   and pr["base"]["repo"]["full_name"] == repo and pr["state"] == "open"]
+        if not matches:
+            return None
+        if len(matches) != 1 or matches[0]["head"]["sha"] != head:
+            raise SystemExit("Version PR head changed or is ambiguous. Inspect the open PRs.")
+        return matches[0]["html_url"]
+
+    url = lookup()
+    if url:
+        return url
+    # A competing dispatch or a lost response can leave the correct PR open.
+    subprocess.run(["gh", "api", "--method", "POST", endpoint, "-f", f"head={branch}", "-f", "base=main",
+                    "-f", f"title=Bump Effort for macOS to {version}",
+                    "-f", "body=Review the desktop version change and approve its CI before merging."],
+                   stdout=subprocess.DEVNULL)
+    url = lookup()
+    if not url:
+        raise SystemExit("Could not open or confirm the version PR. Inspect the API error and retry.")
+    return url
 
 
 def main():
@@ -80,11 +97,12 @@ def main():
     if remote_head(ref, tag, base) != head:
         raise SystemExit(f"{ref} changed during preparation. Inspect the branch before retrying.")
 
-    repo_url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}'
-    link = f"{repo_url}/compare/main...{branch}?expand=1"
+    link = version_pr(branch, head, version)
+    if remote_head(ref, tag, base) != head:
+        raise SystemExit("Release branch changed while opening its PR. Inspect it before retrying.")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(f"Prepared `{branch}` at `{head}` against `main` at `{base}`. "
-              f"[Review the diff and open or view the version PR]({link}).", file=summary)
+              f"[Review the version PR]({link}).", file=summary)
     print(link)
 
 

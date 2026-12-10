@@ -90,7 +90,7 @@ if [[ ${1:-} != --local ]]; then
   xcrun stapler validate "$zip_app"
   spctl --assess --type execute --verbose=2 "$zip_app"
 fi
-manifest=$(GITHUB_REF_NAME="v$version" bash scripts/macos-release.sh checksums)
+manifest=$(RELEASE_TAG="v$version" bash scripts/macos-release.sh checksums)
 printf '%s\n' "$manifest"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   checksum=$(printf '%s\n' "$manifest" | shasum -a 256)
