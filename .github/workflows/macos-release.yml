@@ -1,0 +1,79 @@
+name: macOS release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    outputs:
+      artifact_id: ${{ steps.artifact.outputs.artifact-id }}
+      set_sha256: ${{ steps.verify.outputs.set_sha256 }}
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: mac-app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+      - name: Check architecture and tag
+        run: |
+          test "$(uname -m)" = arm64
+          bash scripts/macos-release.sh check-tag
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: uv run --with 'textual>=8,<9' python -m unittest discover tests
+        working-directory: .
+      - run: pnpm build
+      - name: Sign, notarize and staple
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: bash scripts/macos-release.sh sign
+      - name: Verify distributed image and bundled runtime
+        id: verify
+        run: bash scripts/verify-macos-dmg.sh
+      - id: artifact
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: macos-arm64-${{ github.run_attempt }}
+          path: |
+            mac-app/dist/Effort-*-arm64.dmg
+            mac-app/dist/Effort-*-arm64.zip
+            mac-app/dist/Effort-*-arm64.zip.blockmap
+            mac-app/dist/latest-mac.yml
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
+          path: mac-app/dist
+      - name: Upload to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SET_SHA256: ${{ needs.package.outputs.set_sha256 }}
+        working-directory: mac-app
+        run: bash scripts/macos-release.sh upload

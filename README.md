@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/connorbell133/Effort/releases">Download for Apple Silicon</a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#install-effort-skills">Install skills</a> ·
   <a href="#use-it-from-your-phone">Remote access</a> ·
@@ -47,9 +48,11 @@ Install and open Rex. Check `rex version`, `node --version` (24.x), `pnpm --vers
 
 Choose one harness. For Claude Code, run `claude --version` and `claude auth status --json`. For Codex, run `codex --version` and `codex login status`. Complete any sign-in in the harness’s own terminal or browser.
 
-### 2. Build and open Effort
+### 2. Install and open Effort
 
-**For people with repository access.** GitHub requires read access to the private `connorbell133/Effort` repository. Clone it into a stable directory where you keep tools.
+For the packaged app, download the arm64 DMG from [Releases](https://github.com/connorbell133/Effort/releases), drag **Effort** into **Applications**, eject the image, and open Effort. An installation that predates the updater needs this manual replacement once. After installing the signed release, use **Effort → Check for Updates…** or the notice near sidebar Settings to download a new version and restart when ready. Continue with step 3. For terminal commands, add `/Applications/Effort.app/Contents/Resources/bin` to your PATH. Maintainers can [build and verify a release](docs/macos-release.md).
+
+**To build from source.** Clone Effort into a stable directory where you keep tools.
 
 ```sh
 git clone https://github.com/connorbell133/Effort.git
@@ -94,7 +97,7 @@ Inspect the harness, model, checkout, and `unavailable` list. Remove `--check` a
 
 ## Install Effort skills
 
-These GitHub routes require repository read access. To run the Mac app and have a stable shell CLI, follow the source install above.
+To use `rex-effort` from your shell with either the packaged app or a source checkout, follow the PATH instructions in [Quickstart step 2](#2-install-and-open-effort).
 
 ### Claude Code
 
@@ -177,7 +180,7 @@ Choose models your harness supports and your account can use. Effort is extensib
 
 ## Contributing
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development loop, code map, test commands, and what to include in a pull request.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development loop, code map, test commands, and what to include in a pull request. Maintainers can [prepare a macOS version PR](CONTRIBUTING.md#prepare-a-macos-release) from GitHub Actions.
 
 Useful contributions include reproducible setup fixes, harness compatibility, accessibility and mobile improvements, and regression tests for coordination logic. For behavior changes, update the documentation and agent conventions alongside the code.
 

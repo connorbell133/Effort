@@ -5,6 +5,7 @@ declare global {
     /** The desktop app's own calls (preload): not Bridge methods, so never served over HTTP. */
     desktopBridge?: {
       platform: string;
+      updates?: import("../../shared/appUpdate").DesktopUpdates;
       terminal?: NativeTerminal;
       addProject?(): Promise<NewEffort | null>;
       /** The dock badge: Needs you across efforts; 0 clears it. */
