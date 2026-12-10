@@ -1,6 +1,6 @@
 // What a chat card shows for a recorded rex-effort action (a DONE / NEEDS YOU signal among them): the block it names as the
 // effort's board has it NOW (state, PR, CI), not as it was when the action was recorded.
-import type { Block, ChatMessage, EffortAction, EffortHome, PR } from "../../../../shared/effort";
+import type { ArchivedBlock, Block, ChatMessage, EffortAction, EffortHome, EffortSummary, PR } from "../../../../shared/effort";
 
 export interface CardBlock {
   id: string | null; // null: a name the board does not know
@@ -16,6 +16,37 @@ export function cardBlock(home: EffortHome | null, effort: string, id: string | 
   const live = mine?.blocks.find((b) => (id ? b.id === id : b.name === name)) ?? null;
   const pr = live?.prs.length ? live.prs.reduce((a, b) => (b.n > a.n ? b : a)) : null;
   return { id: id ?? live?.id ?? null, name, effort, live, pr };
+}
+
+/** Match the same saved identities as the chat route, including harness replacements. */
+export function recipientBlock<T extends Pick<Block | ArchivedBlock, "id" | "predecessor">>(rows: T[] | undefined | null, id: string) {
+  return id ? rows?.find(b => b.predecessor === id) ?? rows?.find(b => b.id === id) : undefined;
+}
+
+type Send = Extract<EffortAction, { action: "send" }>;
+type Endpoint = { host: string; effort: string; block: string; name?: string };
+
+export function sendDirection(action: Send, home: EffortHome | null, viewing: string | null) {
+  const target = { host: home?.host ?? "", effort: action.effort, block: action.block, name: action.name };
+  const incoming = home?.name === action.effort && !!viewing &&
+    (action.block === viewing || recipientBlock(home.blocks, action.block)?.id === viewing);
+  // Legacy within-effort receipts retain the calling Rex block in by. A loose log
+  // entry shown in the orchestrator's timeline does not make the orchestrator its author.
+  const source = action.source ?? (action.by?.startsWith("block:") && home?.name === action.effort
+    ? { host: home.host, effort: home.name, block: action.by } : null);
+  const self = incoming && source?.host === home?.host && source?.effort === home?.name &&
+    (source?.block === viewing || (!!source && recipientBlock(home!.blocks, source.block)?.id === viewing));
+  return { received: incoming && !self, endpoint: incoming && !self ? source : target, self };
+}
+
+export function conversationDestination(endpoint: Endpoint, home: EffortHome | null, summary: EffortSummary | undefined,
+  recipient: Block | ArchivedBlock | undefined) {
+  const verified = home && home.name === endpoint.effort && home.host === endpoint.host;
+  const block = verified ? recipient : undefined;
+  const lead = summary?.isProjectLead && summary.name === home?.name && summary.host === home?.host;
+  const label = block?.role === "orchestrator" ? (lead ? "Team Lead" : "Orchestrator") : block?.name ?? endpoint.name ?? "Sender";
+  const route = block && home ? { host: home.host, effort: home.name, block: block.id } : null;
+  return { label, session: verified ? home.session : endpoint.effort, route };
 }
 
 /** The card's heading. */

@@ -73,7 +73,7 @@ export default function ChatView(props: ChatViewProps) {
   const navigate = useNavigate();
   const home = useEffortHome(effort);
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
-  const listed = useEfforts()?.find((e) => e.name === effort);
+  const listed = useEfforts()?.find((e) => e.host === host && e.name === effort);
   const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
   const live = home?.blocks.find((b) => b.predecessor === requested) ?? home?.blocks.find((b) => b.id === requested) ?? null;
   const archived = useArchived(home && !live && requested ? home : null);

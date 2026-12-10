@@ -79,6 +79,8 @@ Choose **New effort +**, give it a fresh name, enter the absolute path to your p
 
 In the Mac app, open the sidebar project dropdown and choose **Add project…** to select an existing checkout and open its dedicated team lead. The checkout stays in the project list and choosing it again reuses the lead. Use the sidebar **+** to create a named effort.
 
+In chat, select **From** on a received card to open the sender’s conversation, or **To** on a sent card to open the recipient’s.
+
 Open the worker’s conversation, switch to **Terminal** and back, then choose **View report** in the Inbox. You have a working effort when you can open the worker’s report and see evidence from the selected checkout.
 
 ### Run the same exercise from a terminal
