@@ -22,18 +22,33 @@ import { delivery } from "./projectActivity.logic";
 import { ProjectSetup } from "./ProjectSetup";
 import { projectMembers } from "./projectDashboard.logic";
 import type { EffortSummary, InboxItem } from "../../../../shared/effort";
-import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
+import { useKnownFiles } from "~/lib/fileLinks";
+import { markVisited, useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { attentionCount } from "~/lib/notifications.logic";
 
 type SettingsNavigation = { settingsOpen: boolean; setSettings: (open: boolean) => void };
 
 function InboxAction({ effort, item }: { effort: EffortSummary; item: InboxItem }) {
   const params = { host: effort.host, effort: effort.name };
+  const report = item.kind === "done";
+  const known = useKnownFiles(
+    effort.host === "local" && report ? effort.name : null,
+    report ? item.block : null,
+    report ? [item.text] : [],
+  );
+  const file = known.values().next().value;
   const url = item.kind === "merge" && item.id.startsWith("pr:https://") ? item.id.slice(3) : null;
   const target = url ? (
     <a href={url} target="_blank" rel="noreferrer" />
   ) : item.block ? (
-    <Link to="/$host/$effort/$block" params={{ ...params, block: item.block }} />
+    <Link
+      to="/$host/$effort/$block"
+      params={{ ...params, block: item.block }}
+      search={file ? { file } : {}}
+      onClick={() => {
+        if (report && item.block) markVisited({ id: item.block, generation: item.generation });
+      }}
+    />
   ) : (
     <Link to="/$host/$effort" params={params} />
   );
@@ -46,7 +61,7 @@ function InboxAction({ effort, item }: { effort: EffortSummary; item: InboxItem 
         </p>
       </div>
       <Button variant="outline" size="xs" render={target}>
-        {item.kind === "merge" ? "Review PR" : item.kind === "done" ? "Read report" : "Open question"}
+        {item.kind === "merge" ? "Review PR" : report ? (file ? "View report" : "Open conversation") : "Open question"}
       </Button>
     </div>
   );

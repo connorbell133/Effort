@@ -113,6 +113,13 @@ export function DeliveryActivity({
   const [week, setWeek] = useState(0);
   const [selection, select] = useState<Selection | null>(null);
   const view = useMemo(() => activityView(data, zone, effort || null), [data, zone, effort]);
+  const topFolders = view.rows.filter((row) => !row.folder.includes("/")).slice(0, 6);
+  const folderGroups = new Map<string, typeof view.rows>();
+  for (const row of allFolders ? view.rows : topFolders) {
+    const group = folderGroups.get(row.repo) ?? [];
+    group.push(row);
+    folderGroups.set(row.repo, group);
+  }
   const git = coverage(data.github),
     linear = coverage(data.linear);
   const until = Math.max(1, view.days.length - week * 7);
@@ -299,44 +306,67 @@ export function DeliveryActivity({
                         {columns}
                       </tr>
                     </thead>
-                    <tbody>
-                      {(allFolders ? view.rows : view.rows.slice(0, 6)).map((row) => (
-                        <tr key={JSON.stringify([row.repo, row.folder])}>
-                          <th scope="row" className={labelClass + " break-all py-1"}>
-                            <span className="block text-[10px] font-normal text-muted-foreground">{row.repo}</span>
-                            <span className="font-mono">{row.folder === "." ? "(root)" : row.folder}</span>
+                    {[...folderGroups].map(([repo, rows]) => (
+                      <tbody key={repo}>
+                        <tr>
+                          <th
+                            scope="rowgroup"
+                            colSpan={days.length + 1}
+                            className="pt-2 pb-1 text-left text-xs font-medium text-muted-foreground"
+                          >
+                            {repo}
                           </th>
-                          {days.map((day) => {
-                            const n = row.days.get(day)?.length ?? 0;
-                            return (
-                              <td key={day} className="p-0.5">
-                                <button
-                                  className={cellClass + " " + tint(n)}
-                                  aria-label={
-                                    row.repo + " " + row.folder + ", " + shortDay(day) + ", " + n + " observed PRs"
-                                  }
-                                  aria-pressed={
-                                    cell?.kind === "folder" &&
-                                    cell.repo === row.repo &&
-                                    cell.folder === row.folder &&
-                                    cell.day === day
-                                  }
-                                  onClick={() => select({ day, kind: "folder", repo: row.repo, folder: row.folder })}
-                                >
-                                  {n}
-                                </button>
-                              </td>
-                            );
-                          })}
                         </tr>
-                      ))}
-                    </tbody>
+                        {rows.map((row) => (
+                          <tr key={JSON.stringify([row.repo, row.folder])}>
+                            <th scope="row" className={labelClass + " break-all py-1"}>
+                              <span className="font-mono">{row.folder === "." ? "(root)" : row.folder}</span>
+                            </th>
+                            {days.map((day) => {
+                              const n = row.days.get(day)?.length ?? 0;
+                              return (
+                                <td key={day} className="p-0.5">
+                                  <button
+                                    className={cellClass + " " + tint(n)}
+                                    aria-label={
+                                      row.repo + " " + row.folder + ", " + shortDay(day) + ", " + n + " observed PRs"
+                                    }
+                                    aria-pressed={
+                                      cell?.kind === "folder" &&
+                                      cell.repo === row.repo &&
+                                      cell.folder === row.folder &&
+                                      cell.day === day
+                                    }
+                                    onClick={() => select({ day, kind: "folder", repo: row.repo, folder: row.folder })}
+                                  >
+                                    {n}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    ))}
                   </table>
                 </div>
               ) : (
                 <p className={muted}>No touched folders observed in this period.</p>
               )}
-              {view.rows.length > 6 && (
+              {view.rows.length > 0 && (
+                <div
+                  className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground"
+                  aria-label="Distinct merged PR count scale"
+                >
+                  <span>PRs per cell</span>
+                  {["0", "1", "2–3", "4–6", "7+"].map((label, i) => (
+                    <span key={label} className={"rounded-sm px-1.5 py-0.5 text-foreground " + tones[i]}>
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {view.rows.length > topFolders.length && (
                 <Button size="xs" variant="ghost-muted" onClick={() => setAllFolders(!allFolders)}>
                   {allFolders ? "Show top folders" : "Show all " + view.rows.length + " folders"}
                 </Button>
