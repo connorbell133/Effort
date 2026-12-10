@@ -508,12 +508,23 @@ if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit
   const missingCodex = await failure();
   assert.equal(missingCodex.code, "harness_missing");
   assert.equal(missingCodex.agent, "codex");
+  assert.equal(missingCodex.installAgent, "codex");
+  for (const cmd of ["custom-wrapper", join(dir, "codex"), "claude"]) {
+    writeFileSync(join(dir, "burst.json"), JSON.stringify({
+      profiles: { backend: { agent: "codex" } }, agents: { codex: { kind: "codex", cmd } },
+    }));
+    const custom = await failure();
+    assert.equal(custom.code, "harness_missing");
+    assert.equal(custom.agent, "codex");
+    assert.equal(custom.installAgent, undefined);
+  }
   const override = promisify(execFile)(process.execPath, [cli, "project-lead", "--repo", repo, "--agent", "claude", "--json"], { env });
   await assert.rejects(override, (err: { stderr: string }) => JSON.parse(err.stderr).agent === "claude");
   writeFileSync(join(dir, "burst.json"), "{}");
   const missing = await failure();
   assert.equal(missing.code, "harness_missing");
   assert.equal(missing.agent, "claude");
+  assert.equal(missing.installAgent, "claude");
   writeFileSync(join(dir, "claude"), "#!/bin/sh\n" + `echo '{"loggedIn":false}'; exit 1`, { mode: 0o700 });
   const signIn = await failure();
   assert.equal(signIn.code, "harness_sign_in");

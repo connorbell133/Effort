@@ -177,10 +177,12 @@ async function newEffort(name: string, a: Bag) {
 function checkLeadHarness(c: Bag, agent: string, cwd: string) {
   const h = harness(c, { agent });
   const [cmd] = splitArgs(h.cmd);
-  if (!cmd || !executable(cmd, cwd))
-    throw new ProjectLeadError("harness_missing", `Install ${cmd || agent} or configure an available harness in Settings → Agents, then add the project again.`, { agent });
-  // Only built-in CLIs have a known sign-in check. Custom commands may authenticate differently.
   const provider = h.kind || agent;
+  if (!cmd || !executable(cmd, cwd)) {
+    const installAgent = (cmd === "codex" || cmd === "claude") && provider === cmd ? cmd : undefined;
+    throw new ProjectLeadError("harness_missing", `Install ${cmd || agent} or configure an available harness in Settings → Agents, then add the project again.`, { agent, installAgent });
+  }
+  // Only built-in CLIs have a known sign-in check. Custom commands may authenticate differently.
   if (cmd !== "claude" || provider !== "claude") return;
   const status = spawnSync(cmd, ["auth", "status", "--json"], { cwd, timeout: 5000, maxBuffer: 65536, encoding: "utf8" });
   let result: { loggedIn?: boolean };
