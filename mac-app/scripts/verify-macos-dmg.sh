@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run from mac-app. Inspect and exercise the app on the read-only image.
+# Disposable proof that changing the verifier selects Apple Silicon packaging.
 set -euo pipefail
 version=$(node -p "require('./package.json').version")
 dmg="dist/Effort-$version-arm64.dmg"
