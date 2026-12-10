@@ -10,7 +10,7 @@ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 
 /** An action under a section's Show / Sort (Retire finished, Mark all read, Select). */
-export type SectionAction = { label: string; icon?: ReactNode; onClick: () => void; disabled?: boolean };
+export type SectionAction = { label: string; icon?: ReactNode; onClick: () => void; disabled?: boolean; pressed?: boolean; title?: string };
 
 export type SectionMenuGroup = {
   label: string;
@@ -22,7 +22,7 @@ export type SectionMenuGroup = {
 
 export function SidebarSectionHeader(props: {
   label: string;
-  count: number;
+  count: number | null;
   expanded: boolean;
   onToggle: () => void;
   /** This header's sidebar row id and its folder's. */
@@ -53,8 +53,8 @@ export function SidebarSectionHeader(props: {
         // Left of the chevron; always shown, so it works on touch.
         <span className="absolute inset-y-0 end-6 flex items-center gap-1">
           {quickAction ? (
-            <Button size="icon-xs" variant="ghost-muted" className="disabled:pointer-events-auto"
-              aria-label={quickAction.label} title={quickAction.label}
+            <Button size="icon-xs" variant="ghost-muted" className={cn("disabled:pointer-events-auto", quickAction.pressed && "text-primary")}
+              aria-label={quickAction.label} title={quickAction.title ?? quickAction.label} aria-pressed={quickAction.pressed}
               disabled={quickAction.disabled} onClick={quickAction.onClick}>
               {quickAction.icon}
             </Button>

@@ -163,6 +163,21 @@ test("sweep protects checked-out blocks, dirty worktrees, and unpublished commit
   assert.equal(sweepable(true, "", []), null);
 });
 
+test("portfolio activity projects working and completion candidates from collected blocks", () => {
+  const lead = { ...base, id: "lead", name: "Lead", role: "orchestrator", state: "working" };
+  const burst = { ...base, id: "nested", name: "Check", spawn: { profile: "ui", parent: "idle" } };
+  const done = { ...burst, id: "reported", done: "Ready" };
+  const d = { asks: [], merge: [], done: [done], agent_blocks: [lead],
+    blocks: [lead, burst, done, { ...burst, id: "finished", state: "done" },
+      { ...burst, id: "manual", state: "working", spawn: {} }, { ...lead, id: "shell", role: "shell" }] };
+  assert.deepEqual(summary(cfg, true, d).activity, [
+    { id: "lead", name: "Lead", role: "orchestrator", state: "working", profile: null, since: base.since },
+    { id: "reported", name: "Check", role: "agent", state: "idle", profile: "ui", since: base.since },
+    { id: "finished", name: "Check", role: "agent", state: "done", profile: "ui", since: base.since },
+  ]);
+  assert.equal(summary(cfg, true).activity, null);
+});
+
 test("a timestamped DONE report remains in the inbox without raising needs_you", () => {
   const d = { asks: [], done: [{ id: "b", name: "burst", done: "Ready", signal: { at: base.since } }], merge: [], blocks: [], agent_blocks: [] };
   assert.equal(inbox(d)[0]?.at, base.since);

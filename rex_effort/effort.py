@@ -1529,8 +1529,15 @@ def summary(cfg, live, d=None, problems=()):
     st = load_state(cfg)
     spawned = st["spawned"]
     since = [b["since"] for b in (d or {}).get("blocks", []) if b.get("since")]
+    completed = {b["id"] for b in d["done"]} if d else set()
+    activity = [{**{key: b[key] for key in ("id", "name", "role", "state")},
+                 "profile": (b.get("spawn") or {}).get("profile"),
+                 "since": b["since"].isoformat() if b.get("since") else None}
+                for b in d["blocks"] if (b["role"] == "orchestrator" or (b.get("spawn") or {}).get("profile") is not None)
+                and (b["state"] in ("working", "done") or b["id"] in completed)] if d else None
     return {"name": cfg["name"], "session": cfg["session"], "effort": "_path" in cfg, "host": host(), "live": live, "problems": list(problems),
             "needs_you": len(d["asks"]) + len(d["merge"]) if d else 0,  # what the dashboard's Needs you lists
+            "activity": activity,
             "inbox": inbox(d) if d else None,  # those items, for the app's notifications; None = not collected
             "live_bursts": sum(b["id"] in spawned for b in d["blocks"]) if d else 0,
             "merge_ready": len(d["merge"]) if d else 0, "last_activity": max(since).isoformat() if since else None,

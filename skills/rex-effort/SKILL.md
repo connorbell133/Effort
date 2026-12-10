@@ -54,6 +54,7 @@ Effort titles open their orchestrators; each effort's fold keeps its bursts. Pro
 and descendants only. **Mark all read** beside a Bursts count clears unread completions for that group on this
 device, including bursts hidden by filters. Completions detected from a printed `DONE:` marker stay read across
 refresh and recording. The lead's Dashboard keeps services and other lead blocks reachable.
+The **Show active only** eye beside **Efforts** lists the project's working orchestrators and bursts at one level, including nested bursts, plus unread completions. Each row opens its original block. Reading a completion clears the row. Each project remembers its eye setting and the normal hierarchy keeps its folds.
 Each **Completed** group starts collapsed and remembers its own disclosure setting across navigation and parent folds.
 Tiny muted Bot, parallelogram, lightning and terminal marks identify the lead, real efforts, bursts and plain sessions respectively;
 group labels have no glyph.

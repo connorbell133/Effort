@@ -744,6 +744,12 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     since: string[] = (d?.blocks || []).map((b: Bag) => b.since).filter(Boolean);
   since.sort((a, b) => Date.parse(b) - Date.parse(a));
   const items = d ? inbox(d) : null;
+  const completions = new Set(d?.done.map((b: Bag) => b.id));
+  const activity = d?.blocks
+    .filter((b: Bag) => (b.role === "orchestrator" || b.spawn?.profile != null)
+      && (b.state === "working" || b.state === "done" || completions.has(b.id)))
+    .map((b: Bag) => ({ id: b.id, name: b.name, role: b.role, profile: b.spawn?.profile ?? null,
+      state: b.state, since: b.since || null })) ?? null;
   return {
     name: cfg.name,
     session: cfg.session,
@@ -754,6 +760,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     problems,
     needs_you: (d?.asks.length ?? 0) + (d?.merge.length ?? 0),
     inbox: items,
+    activity,
     live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned).length || 0,
     merge_ready: d?.merge.length || 0,
     last_activity: since[0] || null,

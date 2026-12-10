@@ -1,7 +1,7 @@
 import type { ArchivedBlock, Block } from "../../../shared/effort";
 
 /** A burst is a block `rex-effort burst` started: it has a profile. */
-export const isBurst = (b: Block) => b.profile !== null;
+export const isBurst = (b: Pick<Block, "profile">) => b.profile !== null;
 
 /** Blocks with a chat: agents and the orchestrator. Every other role opens the terminal view. */
 export const hasChat = (b: Block) => b.role === "agent" || b.role === "orchestrator";

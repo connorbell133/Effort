@@ -83,6 +83,8 @@ The Team Lead page opens as soon as Effort identifies the project. You can read 
 
 A plain folder supports a first conversation. When you want independent Git worktrees, choose **Dashboard → Project setup → Set up Git…** and confirm the empty base commit. The Work panel reports GitHub and Linear availability separately. For an archived or stopped lead, open **Settings → Archived** to read saved chat and **Open current Team Lead** to continue in the current conversation.
 
+Use the eye beside **Efforts** to see working orchestrators and bursts across the selected project, plus completions you still need to read. Opening a completion clears its row and keeps the conversation open. Turn the eye off to return to your folders.
+
 A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. If the other harness is installed, choose **Try Codex** or **Try Claude** to use it for this lead. Use the sidebar **+** to create a separate named effort.
 
 Open the worker’s conversation, switch to **Terminal** and back, then choose **View report** in the Inbox. You have a working effort when you can open the worker’s report and see evidence from the selected checkout.

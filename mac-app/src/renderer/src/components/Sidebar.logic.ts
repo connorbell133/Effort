@@ -1,5 +1,5 @@
 // Ported from t3code apps/web/src/components/Sidebar.logic.ts: only the tree order, filter and sort rex-effort needs.
-import type { Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
+import type { ActivityBlock, Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
 
 import { doneReport, unreadCompletion, type CompletionVisit } from "../lib/blockSeen.logic.ts";
 import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
@@ -50,7 +50,7 @@ export function unreadAgentIds(
 }
 
 /** A block needs you: it asks or is blocked, or has an ask or merge-ready PR. */
-export const needsYou = (b: Block, inbox: readonly InboxItem[]) =>
+export const needsYou = (b: Pick<Block, "state" | "id">, inbox: readonly InboxItem[]) =>
   b.state === "blocked" || b.state === "asking" || inbox.some((i) => i.block === b.id && i.kind !== "done");
 
 export type AgentShow = "active" | "needs-you" | "all";
@@ -152,6 +152,29 @@ export function projectGroups(efforts: readonly EffortSummary[]) {
     else project.efforts.push(e);
   }
   return { projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key)), ungrouped };
+}
+
+/** The project portfolio already contains these blocks. Reading a completion only filters its row. */
+export function projectActivity(project: SidebarProject, visitedAt: CompletionVisit, query: string) {
+  const rows: { effort: EffortSummary; block: ActivityBlock; report?: InboxItem }[] = [];
+  const seen = new Set<string>();
+  const unavailable: string[] = [];
+  for (const effort of [project.lead, ...project.efforts]) {
+    if (!effort?.live) continue;
+    if (!effort.activity) {
+      unavailable.push(effort.session);
+      continue;
+    }
+    const effortMatches = [project.name, effort.session, effort.name].some(name => name.toLowerCase().includes(query));
+    for (const block of effort.activity) {
+      if (seen.has(block.id) || (!effortMatches && !block.name.toLowerCase().includes(query))) continue;
+      const report = doneReport(effort.inbox ?? [], block.id);
+      if (block.state !== "working" && !unreadCompletion(block, report, visitedAt(block.id, report))) continue;
+      seen.add(block.id);
+      rows.push({ effort, block, report });
+    }
+  }
+  return { rows, unavailable };
 }
 
 /** Deep links select their host-qualified project, or the shelf that owns an ungrouped/archived session. */
