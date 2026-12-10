@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { createProjectFolder } from "./projectFolder";
-import { recordedLead } from "./leadBinding";
-import { sameBinding, type LeadBinding, type ProjectSelection } from "../shared/projectOpen";
+import { ownsActiveLead, recordedLead } from "./leadBinding";
+import { sameBinding, type LeadBinding, type TerminalLead, type ProjectSelection } from "../shared/projectOpen";
 import { recoveryAgentArgs } from "../shared/leadRecovery";
 import { registerTerminalBridge } from "./terminalBridge";
 import { openInRex } from "./openInRex";
@@ -325,15 +325,20 @@ const handlers = {
     return chatImage(STATE_DIR, blockId, tool, index);
   },
   leadBinding,
-  send: (effort: string, blockId: string, text: string, binding?: LeadBinding) => {
+  send: (effort: string, blockId: string, text: string, binding?: LeadBinding | TerminalLead) => {
     if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) return Promise.reject(new Error("send: a block id"));
     if (typeof text !== "string") return Promise.reject(new Error("send: text"));
     // One at a time per block: two sends at once (a picker's /model and a message) interleave their typing.
     const done = (sending.get(blockId) ?? Promise.resolve()).catch(() => {}).then(async () => {
       if (binding !== undefined) {
-        if (!binding || binding.effort !== effort || binding.block !== blockId ||
-            !sameBinding(binding, await leadBinding(effort, blockId, binding.project)))
-          throw Error("The Team Lead conversation changed. Reconnect before sending.");
+        const changed = () => Error("The Team Lead conversation changed. Reconnect before sending.");
+        if (!binding || binding.effort !== effort || binding.block !== blockId) throw changed();
+        if (binding.kind === "opencode") {
+          const cfg = loadConfig(checkEffort(effort));
+          if (!cfg._path || !ownsActiveLead(blockId, binding.project, cfg, JSON.parse(await readFile(cfg.state, "utf8"))) ||
+              blockHarness(undefined, await foregroundOf(blockId)) !== "opencode") throw changed();
+        } else if (!sameBinding(binding, await leadBinding(effort, blockId, binding.project))) throw changed();
+
         if (binding.kind === "codex" && !text.startsWith("/")) {
           const sent = await harnessFor(binding.kind)!.server!.send(homedir(), binding.session, text);
           if (!sent) throw Error("The Codex thread is unavailable. Reconnect before sending.");

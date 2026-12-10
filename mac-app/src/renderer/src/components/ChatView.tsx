@@ -239,7 +239,12 @@ export default function ChatView(props: ChatViewProps) {
     );
   }
 
-  const terminalChat = !guarded && !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
+  // Without the embedded PTY (browser/mobile), OpenCode uses the existing captured screen and Rex text input.
+  // A temporarily unbound native conversation must never fall back to terminal typing.
+  const terminalLead = guarded && !nativeTerminal && live?.id === home.orchestrator && live?.id === requested &&
+    live?.harness === "opencode" && live.state !== "exited" && !!api.capture ?
+    { project: owner, effort, block: live.id, kind: "opencode" as const } : null;
+  const terminalChat = !!terminalLead || !guarded && !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
   const terminalOpen = view.terminal;
   const hostLabel = host === "local" ? "This Mac" : host;
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
@@ -250,7 +255,7 @@ export default function ChatView(props: ChatViewProps) {
   // A stopped lead effort can own a saved conversation without knowing which legacy block led it.
   const stoppedProjectHistory = closed && chat && localLead && listed?.live === false;
   const noLeadHistory = teamLeadId && !stoppedLead && !terminalOpen &&
-    (guarded ? !!leadDisabled : (terminalChat || chatState.error || chatState.messages?.length === 0));
+    (guarded && !terminalLead ? !!leadDisabled : (terminalChat || chatState.error || chatState.messages?.length === 0));
   const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
   // null = the effort's dashboard.
   const openBlock = (id: string | null) =>
@@ -353,7 +358,7 @@ export default function ChatView(props: ChatViewProps) {
               onClick={() => void recovery.open({ kind: "lead", host, effort, historyBlock: block.id })}>Check Team Lead</Button>
           </div>}
           {noLeadHistory && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-            <span>{guarded ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
+            <span>{guarded && !terminalLead ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
               "The live terminal is shown while structured chat history is unavailable.") :
               "Structured chat history is unavailable for this Team Lead."}</span>
             {localLead && block.harness !== "opencode" && <Button variant="outline" size="sm" disabled={recovery.opening !== null}
@@ -434,14 +439,16 @@ export default function ChatView(props: ChatViewProps) {
                         <div className="relative z-10">
                           <ChatComposer
                             visible={!terminalOpen}
-                            key={draft ?? block.id}
-                            draftKey={draft}
+                            key={terminalLead ? "terminal:" + block.id : draft ?? block.id}
+                            draftKey={terminalLead ? undefined : draft}
+                            terminalInput={!!terminalLead}
+                            placeholder={terminalLead ? "Type in the Team Lead terminal…" : undefined}
                             effort={home.name}
                             blockId={block.id}
                             blockName={conversationName}
                             harness={live?.harness ?? null}
                             channel={models?.channel}
-                            disabled={stoppedLead ? "This Team Lead has stopped." : leadDisabled}
+                            disabled={stoppedLead ? "This Team Lead has stopped." : terminalLead ? null : leadDisabled}
                             upload={async (f) => api.upload(home.name, block.id, f.name, await base64(f))}
                             footerControl={
                               models ? (
@@ -458,7 +465,10 @@ export default function ChatView(props: ChatViewProps) {
                             onBareCommand={models ? () => setPickerFor(block.id) : undefined}
                             onSend={async (text, paths) => {
                               const message = composeMessage(text, paths);
-                              if (guarded) {
+                              if (terminalLead) {
+                                await api.send(effort, block.id, message, terminalLead);
+                                markSent(block.id);
+                              } else if (guarded) {
                                 if (!channel.writable || !sameBinding(channel.writable, destination.current)) throw Error("Reconnect the Team Lead before sending.");
                                 await sendMessage(home.name, block.id, message, undefined, channel.writable, selected?.trace);
                               } else if (terminalChat) {

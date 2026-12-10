@@ -19,7 +19,7 @@ try {
   const inventory = Promise.withResolvers();
   const panels = Promise.withResolvers();
   let openingA = Promise.withResolvers();
-  let recordTyped, retryLegacy, retryLegacyStarted;
+  let recordTyped, retryLegacy, retryLegacyStarted, typedTerminal = "";
   let legacy = false;
   let nextInspection, inspectionStarted, lateRoot = false, terminalOnly = false;
   const registered = new Set(), calls = [];
@@ -72,7 +72,12 @@ try {
     if (name === "board" && holdPanels) await panels.promise;
     if (name === "board") return { ...baseBoard, ...target(first), name: first, session: first, orchestrator: block(first),
       leadProject: key(first), blocks: [{ ...baseBoard.blocks[0], id: block(first), role: "orchestrator", name: "Orchestrator",
-        transcript: "/fixture/log", harness: "codex", state: "idle" }], workSources: { github: "unavailable", linear: "disconnected" }, tickets: [], prs: [], inbox: [] };
+        transcript: terminalOnly ? null : "/fixture/log", harness: terminalOnly ? "opencode" : binding(first).kind, state: "idle" }], workSources: { github: "unavailable", linear: "disconnected" }, tickets: [], prs: [], inbox: [] };
+    if (name === "capture" && terminalOnly) {
+      assert.equal(first, block("B"));
+      return "OpenCode terminal prompt" + (typedTerminal ? "\n" + typedTerminal : "");
+    }
+    if (name === "transcriptSlice" && terminalOnly) return { log: "no-transcript", rev: 0, total: 0, start: 0, messages: [], changed: [] };
     if (name === "transcriptSlice") {
       const n = first.slice(6), messages = rows[n];
       return { log: "log-" + n, rev: messages.length, binding: { kind: binding(n).kind, session: "thread-" + n, block: first },
@@ -80,7 +85,13 @@ try {
     }
     if (name === "send") {
       const [n, recipient, text, address] = args;
-      assert.equal(recipient, block(n)); assert.deepEqual(address, binding(n));
+      assert.equal(recipient, block(n));
+      if (terminalOnly) {
+        assert.deepEqual([n, recipient, address], ["B", "block:B", { project: key("B"), effort: "B", block: "block:B", kind: "opencode" }]);
+        typedTerminal = text;
+        return;
+      }
+      assert.deepEqual(address, binding(n));
       if (loseAcknowledgement) throw Error("native acknowledgement lost");
       const record = () => rows[n].push({ id: n + "-user", role: "user", text, at: null }, { id: n + "-assistant", role: "assistant", text: "Reply in " + n, at: null });
       if (n === "A") recordTyped = record; else record();
@@ -194,6 +205,39 @@ try {
   assert.ok(await send.isDisabled());
   await button("Open Team Lead terminal").click();
   await page.waitForURL(/#\/local\/B\/block/);
+  // Use browser/mobile capabilities only: no desktop PTY, no transcript and no native binding.
+  await page.evaluate(() => { window.fixtureDesktop = window.desktopBridge; delete window.desktopBridge; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin + "/index.html#/");
+  await projects.getByRole("button").filter({ hasText: "/second/Notes" }).click();
+  await button("Open Team Lead terminal").click();
+  const screen = page.getByLabel("Orchestrator screen", { exact: true });
+  await screen.getByText("OpenCode terminal prompt").waitFor();
+  assert.equal(await send.count(), 0);
+  const terminalText = "inspect this project from the OpenCode terminal";
+  await page.getByPlaceholder("Type in the Team Lead terminal…").fill(terminalText);
+  await button("Type in terminal").click();
+  assert.equal(typedTerminal, terminalText);
+  await emit({ block: block("B") });
+  await screen.getByText(terminalText, { exact: false }).waitFor();
+  assert.equal(rows.B.some(m => m.text === terminalText), false);
+
+  // The same picker action in Electron must attach the embedded PTY to B's exact local block.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => {
+    window.desktopBridge = window.fixtureDesktop;
+    window.desktopBridge.terminal = {
+      open: async (_id, target) => { window.terminalTarget = target; return { block: target.block, session: "rex-session:B" }; },
+      read: () => new Promise(() => {}),
+      close: async () => {},
+    };
+  });
+  await page.goto(origin + "/index.html#/");
+  await projects.getByRole("button").filter({ hasText: "/second/Notes" }).click();
+  await button("Open Team Lead terminal").click();
+  await page.locator('[data-terminal-block="block:B"][data-attached-block="block:B"][data-session="rex-session:B"]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.terminalTarget), target("B"));
+  await page.evaluate(() => { delete window.desktopBridge.terminal; });
   // A pre-upgrade lead has a real rollout, but no durable adopted block yet. The engine verifies that block
   // before reporting sign-in. Retry must keep history visible until the provider returns the same lead.
   terminalOnly = false; lateRoot = false; legacy = true;

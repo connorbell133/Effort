@@ -44,6 +44,7 @@ export function ChatComposer({
   blockId,
   blockName,
   draftKey,
+  terminalInput = false,
   harness = null,
   disabled,
   onSend,
@@ -59,6 +60,7 @@ export function ChatComposer({
   blockId: string;
   blockName: string;
   draftKey?: string;
+  terminalInput?: boolean;
   /** The board's harness for the block (its burst's kind), over the guess from its process. */
   harness?: string | null;
   /** In place of "Message BLOCK…". */
@@ -208,7 +210,7 @@ export function ChatComposer({
 
   const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
 
-  const submitLabel = gt`Send message`;
+  const submitLabel = terminalInput ? gt`Type in terminal` : gt`Send message`;
 
   return (
     <form
