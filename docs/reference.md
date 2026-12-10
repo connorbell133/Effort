@@ -743,7 +743,7 @@ Either command accepts `--agent codex` or `--agent claude` when creating a repla
 lead keeps its harness. A verified Codex lead uses its own persistent daemon thread and rollout for structured chat.
 Claude’s built-in harness loads the bundled transcript hook for a new team lead. When a provider requires sign-in,
 use **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. Known launch failures with `--json` return a nonzero
-exit status and write `{code,message,agent?,session?}` on stderr. Project lead creation supports local hosts.
+exit status and write a JSON object on stderr with `code`, `message` and, when known, `agent` or `session`. A missing built-in executable also identifies its installer in `installAgent`. Project lead creation supports local hosts.
 
 When asked to create a separate effort for a known project, the Team Lead uses the project checkout, host, and
 applicable defaults. It asks only about a decision that blocks the start and creates the effort as soon as the goal
