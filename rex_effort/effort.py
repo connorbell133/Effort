@@ -594,9 +594,21 @@ def close_effort(cfg, d, dry=True):
     st = load_state(cfg)
     keep = [b for b in d["blocks"] if b["role"] != "cockpit"]
     out = []
+    warned = set()
+
+    def warn_jj(path, name):
+        top, git_dir = gitinfo.checkout_of(path)
+        if not top or git_dir:
+            return False
+        if top not in warned:
+            out.append(f"Live changes unchecked in jj workspace {name} ({top}).")
+            warned.add(top)
+        return True
+
+    for b in keep:
+        warn_jj(b.get("cwd"), b["name"])
     for sp in {s["dir"]: s for s in st["spawned"].values() if s.get("dir")}.values():
-        if gitinfo.jj_only(sp["dir"]):
-            out.append(f"Live changes unchecked in jj workspace {sp['name']} ({sp['dir']}).")
+        if warn_jj(sp["dir"], sp["name"]):
             continue
         try:
             dirty = rexapi.run("git", "-C", sp["dir"], "status", "--porcelain").splitlines()

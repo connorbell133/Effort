@@ -109,6 +109,12 @@ test("the nearest workspace owns the writer and secondary jj workspaces share a 
   writeFileSync(join(main, ".jj/repo/store/git/worktrees/secondary/commondir"), "../..");
   assert.deepEqual(repoOf(mixed), [main, null]);
   assert.equal(checkoutOf(mixed)[0], mixed);
+  mkdirSync(join(root, "external/.git/worktrees/secondary"), { recursive: true });
+  writeFileSync(join(root, "external/.git/worktrees/secondary/commondir"), "../..");
+  writeFileSync(join(mixed, ".git"), "gitdir: ../external/.git/worktrees/secondary");
+  writeFileSync(join(mixed, ".jj/repo"), "../../main/.jj/repo");
+  assert.deepEqual(repoOf(mixed), [main, null]);
+  assert.deepEqual(checkoutOf(mixed), [mixed, join(root, "external/.git")]);
   writeFileSync(join(second, ".jj/repo"), "../../.git");
   assert.deepEqual(repoOf(second), [second, null]);
 });

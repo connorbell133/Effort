@@ -167,3 +167,44 @@ test("normal CLI resolves legacy live cwd/worktrees and shares edits and resets 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("saved jj workspace owners survive canonical grouping and ambiguous efforts keep a portfolio row", (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "effort-jj-upgrade-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const names = ["primary", "secondary", "ambiguous", "unrelated"];
+  mkdirSync(join(home, "efforts"));
+  for (const name of names) {
+    const path = join(home, name);
+    mkdirSync(path);
+    writeFileSync(join(home, "efforts", name + ".json"), JSON.stringify({ session: name, checkout: path }));
+  }
+  writeFileSync(join(home, "rex"), '#!/bin/sh\necho \'{"sessions":[]}\'\n', { mode: 0o755 });
+  const env = { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state"), PATH: home + ":" + process.env.PATH };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { env, encoding: "utf8" }));
+  const settings = (name: string, ...args: string[]) => run("-e", name, "project-config", "--json", ...args);
+  // Save the same per-directory records produced before jj discovery.
+  for (const name of names.slice(0, 2)) settings(name, "--update", JSON.stringify({ name: name + " settings" }));
+  mkdirSync(join(home, "primary/.jj/repo"), { recursive: true });
+  for (const name of ["secondary", "ambiguous"]) {
+    mkdirSync(join(home, name, ".jj"));
+    writeFileSync(join(home, name, ".jj/repo"), "../../primary/.jj/repo");
+  }
+  for (const name of names.slice(0, 2)) {
+    assert.equal(settings(name).name, name + " settings");
+    assert.equal(settings(name, "--update", JSON.stringify({ name })).root, join(home, name));
+  }
+  assert.equal(settings("unrelated").root, join(home, "unrelated"));
+  const rows = run("portfolio", "--json");
+  assert.equal(rows.length, 4);
+  for (const name of names) {
+    const row = rows.find((r: { name: string }) => r.name === name);
+    if (name === "ambiguous") {
+      assert.equal(row.projectKey, undefined);
+      assert.ok(row.problems.some((p: string) => p.includes("belongs to multiple projects")));
+    } else {
+      assert.equal(row.projectKey, JSON.stringify(["local", join(home, name)]));
+      assert.ok(!row.problems.some((p: string) => p.includes("multiple projects")));
+    }
+  }
+});

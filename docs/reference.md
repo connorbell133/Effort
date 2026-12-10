@@ -501,7 +501,8 @@ becomes that effort's default (a block's Changes does not); a closed block still
 In a non-colocated Jujutsu workspace, Changes shows the last recorded `@` patch. Reads use
 `jj --at-op=@ --ignore-working-copy`, so edits appear after jj snapshots them. With multiple operation heads,
 Changes reports the ambiguity and leaves the heads intact. Secondary workspaces show their own change
-and share their primary project. Use `burst --dir` to select an existing jj workspace.
+and share their primary project by default. Workspaces with separately saved project settings keep their owners.
+Use `burst --dir` to select an existing jj workspace.
 
 In a Git checkout, including a colocated jj workspace, the right panel's Changes tab lists what the block changed, with +/-
 counts and the number of files on the tab: its branch against the merge-base with the default branch's remote

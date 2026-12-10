@@ -3,10 +3,14 @@ import { statSync, realpathSync } from "node:fs";
 import { jjOnly, repoOf } from "./gitinfo.ts";
 import type { Bag } from "./core.ts";
 
+export function projectPath(cfg: Bag, blocks: Bag[] = []) {
+  return cfg.project?.root || cfg.checkout || blocks.find((b) => b.role === "orchestrator")?.cwd;
+}
+
 /** Unknown ownership stays unknown; a GitHub name alone cannot identify a checkout. */
 export function projectOf(cfg: Bag, blocks: Bag[] = []) {
   const host = cfg.project?.host ?? "local";
-  const path = cfg.project?.root || cfg.checkout || blocks.find((b) => b.role === "orchestrator")?.cwd;
+  const path = projectPath(cfg, blocks);
   if (typeof host !== "string" || !host || typeof path !== "string" || !isAbsolute(path)) return null;
   let root = normalize(path);
   if (host === "local" && statSync(root, { throwIfNoEntry: false })?.isDirectory())

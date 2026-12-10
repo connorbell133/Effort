@@ -13,7 +13,7 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
-import { branch, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
+import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 
@@ -101,11 +101,17 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
   const dirs = new Map<string, Bag>();
   for (const sp of Object.values(st.spawned) as Bag[]) if (sp.dir) dirs.set(sp.dir, sp);
   const out: string[] = [];
+  const warned = new Set<string>();
+  const warnJj = (dir: string, name: string) => {
+    const [top, gitDir] = checkoutOf(dir);
+    if (!top || gitDir) return false;
+    if (!warned.has(top)) out.push(`Live changes unchecked in jj workspace ${name} (${top}).`);
+    warned.add(top);
+    return true;
+  };
+  for (const b of keep) warnJj(b.cwd, b.name);
   for (const [dir, sp] of dirs) {
-    if (jjOnly(dir)) {
-      out.push(`Live changes unchecked in jj workspace ${sp.name} (${dir}).`);
-      continue;
-    }
+    if (warnJj(dir, sp.name)) continue;
     let status: string;
     try {
       status = run("git", "-C", dir, "status", "--porcelain");

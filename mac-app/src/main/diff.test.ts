@@ -144,6 +144,9 @@ test("a jj refresh leaves concurrent operation heads intact and reports the ambi
   const cwd = join(root, "repo");
   const env = { ...process.env, JJ_CONFIG: join(root, "config.toml"), JJ_USER: "Fixture", JJ_EMAIL: "test@example.com" };
   writeFileSync(env.JJ_CONFIG, "");
+  const previous = process.env.JJ_CONFIG;
+  process.env.JJ_CONFIG = env.JJ_CONFIG;
+  t.after(() => { if (previous === undefined) delete process.env.JJ_CONFIG; else process.env.JJ_CONFIG = previous; });
   const jj = (...args: string[]) => execFileSync("jj", args, { cwd, env, encoding: "utf8", stdio: "pipe" }).trim();
   execFileSync("jj", ["git", "init", "--no-colocate", cwd], { env, stdio: "pipe" });
   const base = jj("--at-op=@", "--ignore-working-copy", "op", "log", "--no-graph", "-n1", "-T", "id");

@@ -1454,6 +1454,16 @@ class Archive(unittest.TestCase):
         self.assertTrue(st["closed"])
         self.assertEqual(st["archived"]["block:x"]["name"], "BURST-1")
 
+    def test_orchestrator_only_jj_archive_warns_once_for_its_workspace(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, ".jj", "repo"))
+            os.makedirs(os.path.join(root, "src"))
+            cfg = self.cfg()
+            lead = block("Lead", "orchestrator", cwd=os.path.join(root, "src"))
+            lines = effort.close_effort(cfg, {"blocks": [lead]}, dry=True)
+            self.assertEqual([line for line in lines if "Live changes unchecked" in line],
+                             [f"Live changes unchecked in jj workspace Lead ({os.path.realpath(root)})."])
+
     def test_close_previews_then_archives_everything_and_kills_last(self):
         cfg = self.cfg()
         effort.update_state(cfg, lambda st: st["spawned"].update({"block:a": {"name": "a", "dir": "/wt/a"}, "block:b": {"name": "b", "dir": "/wt/b"}}))
@@ -1766,6 +1776,13 @@ class OneSnapshot(unittest.TestCase):
                 self.assertEqual(gitinfo.repo_of(second), (main, "o/r"))
                 self.assertEqual(gitinfo.worktrees(second), {})
                 self.assertEqual(gitinfo.branch(second), "")
+                os.makedirs(os.path.join(root, "external/.git/worktrees/secondary"))
+                with open(os.path.join(second, ".git"), "w") as f:
+                    f.write("gitdir: ../external/.git/worktrees/secondary")
+                with open(os.path.join(root, "external/.git/worktrees/secondary/commondir"), "w") as f:
+                    f.write("../..")
+                self.assertEqual(gitinfo.repo_of(second), (main, "o/r"))
+                self.assertEqual(gitinfo.checkout_of(second), (second, os.path.join(root, "external/.git")))
                 git.assert_called_once_with("git", "-C", main, "--git-dir=" + main + "/.jj/repo/store/git",
                                             "remote", "get-url", "origin")
 

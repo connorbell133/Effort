@@ -145,9 +145,14 @@ test("archive flags unchecked live jj edits and sweep leaves the surrounding Git
   mkdirSync(join(root, ".git"), { recursive: true });
   mkdirSync(join(inner, ".jj/repo"), { recursive: true });
   const fixture = { ...cfg, state: join(scratch, "jj/state.json") };
+  mkdirSync(join(inner, "sub"));
+  const lead = { id: "lead", role: "orchestrator", name: "Lead", cwd: join(inner, "sub") };
+  const preview = await closeEffort(fixture, { sid: "isolated", blocks: [lead] });
+  assert.ok(preview.some(line => line.includes("Live changes unchecked in jj workspace Lead")));
   updateState(fixture, (st) => { st.spawned.worker = { name: "jj worker", dir: inner }; });
   const board = { sid: null, retire: [], blocks: [{ id: "worker", name: "jj worker", cwd: inner }] };
-  assert.ok((await closeEffort(fixture, board)).some(line => line.includes("Live changes unchecked in jj workspace")));
+  const shared = await closeEffort(fixture, { ...board, blocks: [lead, ...board.blocks] });
+  assert.equal(shared.filter(line => line.includes("Live changes unchecked in jj workspace")).length, 1);
   assert.deepEqual(await sweep(fixture, board, false), []);
 });
 

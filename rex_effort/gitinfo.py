@@ -75,11 +75,11 @@ def repo_of(cwd):
     top, common = checkout_of(cwd)
     if not top:
         return None, None
+    primary = jj_project(top)
+    if primary != top:
+        return repo_of(primary)
     if not common:
-        main = jj_project(top)
-        if main != top and not jj_only(main):
-            return repo_of(main)
-        return main, origin(main, jj_git_dir(main))
+        return top, origin(top, jj_git_dir(top))
     if common.endswith("/.jj/repo/store/git"):
         main = os.path.realpath(os.path.join(common, "../../../.."))
         return main, origin(main, common)
