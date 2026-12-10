@@ -250,30 +250,44 @@ class LandedMacOSRelease(ReleaseRepo):
 
     def test_rc_dispatch_pins_main_without_bumping_stable(self):
         env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-               "RELEASE_TAG": "v0.10.0-rc.1"}
+               "RELEASE_TAG": "v0.10.0-rc.1", "GITHUB_RUN_ID": "200", "GITHUB_RUN_ATTEMPT": "1"}
         self.assertEqual(self.run_step("detect", **env), {"tag": env["RELEASE_TAG"]})
         for override in [{"GITHUB_REF": "refs/heads/topic"}, {"GITHUB_REF": "refs/tags/main"},
                          {"RELEASE_TAG": "v0.9.9-rc.1"}, {"RELEASE_TAG": "v0.10.0-rc.01"},
                          {"RELEASE_TAG": "v0.10.0"}, {"RELEASE_TAG": "v0.10.0-rc.1\ntag=other"}]:
             self.run_step("detect", success=False, **{**env, **override})
-        state = self.run_step("tag", **env)
-        self.assertEqual(self.run_step("tag", **env), state)
-        self.assertEqual(self.git("rev-parse", env["RELEASE_TAG"] + "^{}", cwd=self.origin), self.base)
+        self.assertEqual(self.run_step("tag", **env), {"package": "true"})
+        self.assertFalse(self.git("tag", cwd=self.origin))
+        self.run_step("verify-signing", **env)
+        self.run_step("verify-signing", success=False, **{**env, "GITHUB_RUN_ATTEMPT": "2"})
         name = "Effort-0.10.0-rc.1-arm64.dmg"
+        def fingerprint(digest):
+            return hashlib.sha256(f"{digest}  {name}\n".encode()).hexdigest()
         digest = "a" * 64
-        fingerprint = hashlib.sha256(f"{digest}  {name}\n".encode()).hexdigest()
-        release = {"tag_name": env["RELEASE_TAG"], "target_commitish": self.base, "prerelease": True,
-                   "draft": False, "body": f"<!-- verified-set-sha256 {fingerprint} tag-oid {state['tag_oid']} -->",
-                   "assets": [{"name": name, "state": "uploaded", "digest": f"sha256:{digest}"}]}
-        self.releases.write_text(json.dumps([[release]]))
-        self.assertEqual(self.run_step("tag", **env), {**state, "package": "false"})
-        for wrong in [{"draft": True}, {"prerelease": False}, {"body": ""}, {"assets": []},
-                      {"assets": release["assets"] + [{"name": "latest-mac.yml"}]}]:
-            self.releases.write_text(json.dumps([[{**release, **wrong}]]))
-            self.run_step("tag", success=False, **env)
-        self.releases.write_text("[[]]")
-        self.git("commit", "--allow-empty", "-m", "New main")
+        package = {**env, "ARTIFACT_ID": "705", "VERIFIED_SET_SHA256": fingerprint(digest)}
+        self.run_step("bind-rc", **package)
+        oid = self.git("rev-parse", env["RELEASE_TAG"], cwd=self.origin)
+        self.assertIn("Actions run 200, artifact 705, verified-set-sha256 " + fingerprint(digest),
+                      self.git("cat-file", "-p", oid))
+        self.run_step("verify-signing", success=False, **env)
+        self.run_step("verify-tag", TAG_OID=oid, **{**env, "GITHUB_RUN_ATTEMPT": "2"})
+        self.run_step("tag", success=False, error="run 200 with artifact 705", **env)
+        self.run_step("bind-rc", **package)
+        for wrong in [{"GITHUB_RUN_ID": "201"}, {"ARTIFACT_ID": "706"}, {"VERIFIED_SET_SHA256": "0" * 64}]:
+            self.run_step("bind-rc", success=False, **{**package, **wrong})
+        def release(asset_digest):
+            return {"tag_name": env["RELEASE_TAG"], "target_commitish": self.base, "draft": False, "prerelease": True,
+                    "assets": [{"name": name, "state": "uploaded", "digest": "sha256:" + asset_digest}],
+                    "body": f"<!-- verified-set-sha256 {fingerprint(asset_digest)} tag-oid {oid} -->"}
+        self.releases.write_text(json.dumps([[release(digest)]]))
+        self.assertEqual(self.run_step("tag", **env), {"package": "false"})
+        self.releases.write_text(json.dumps([[release("b" * 64)]]))
         self.run_step("tag", success=False, **env)
+        self.git("commit", "--allow-empty", "-m", "Unlanded commit")
+        self.run_step("detect", success=False, **env)
+        self.git("push", "origin", "HEAD:main")
+        self.git("checkout", "--detach", self.base)
+        self.assertEqual(self.run_step("detect", **env), {"tag": env["RELEASE_TAG"]})
         self.assertEqual(self.git("rev-parse", env["RELEASE_TAG"] + "^{}", cwd=self.origin), self.base)
 
     def test_bad_versions_and_wrong_checkouts_stop(self):

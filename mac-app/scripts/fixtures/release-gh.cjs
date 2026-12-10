@@ -14,19 +14,28 @@ function publish() {
   save();
 }
 
-if (group === "api" && command === "--paginate" && target === "repos/owner/repo/releases") {
+if (group === "api" && command === "--paginate" && target === "--slurp" && args[0] === "repos/owner/repo/releases") {
+  console.log(JSON.stringify([state.release ? [{ tag_name: tag }] : []]));
+} else if (group === "api" && command === "--paginate" && target === "repos/owner/repo/releases") {
   if (process.env.FAIL === "lookup") process.exit(1);
   console.log(JSON.stringify(state.release ? [{ tag_name: tag, draft: state.release.isDraft }] : []));
   if (process.env.PUBLISH === "after-list") publish();
 } else if (group === "api" && command === "--method" && target === "PATCH") {
   if (args.join(" ") !== "repos/owner/repo/releases/18 -F draft=false -F prerelease=true -f make_latest=false" ||
-      !state.release.isPrerelease || state.release.assets.length !== 1 || process.env.FAIL === "publish") process.exit(1);
+      state.release.databaseId !== 18 || process.env.FAIL === "publish") process.exit(1);
+  if (process.env.FAIL === "edit-before-publish") state.release.assets.push({name: "extra.dmg"});
   publish();
   if (process.env.FAIL === "lost-publish") process.exit(1);
+} else if (group === "api" && command === "--method" && target === "POST") {
+  const name = basename(args[3]);
+  if (args[0] !== "-H" || args[1] !== "Content-Type: application/octet-stream" || args[2] !== "--input" ||
+      args[4] !== `https://uploads.github.com/repos/owner/repo/releases/${state.release.databaseId}/assets?name=${name}`) process.exit(1);
+  execFileSync(process.execPath, [__filename, "release", "upload", tag, args[3]], {stdio: "inherit"});
 } else if (group === "release" && target === tag) {
   switch (command) {
     case "create":
       if (state.release || !args.includes("--draft") || !args.includes("--verify-tag")) process.exit(1);
+      if (process.env.FAIL === "create") process.exit(1);
       const targetCommitish = args[args.indexOf("--target") + 1];
       const body = args[args.indexOf("--notes") + 1];
       const isPrerelease = args.includes("--prerelease");
@@ -40,6 +49,10 @@ if (group === "api" && command === "--paginate" && target === "repos/owner/repo/
     case "view":
       if (process.env.FAIL === "view") process.exit(1);
       console.log(JSON.stringify(state.release));
+      if (process.env.FAIL === "replace-after-view") {
+        state.release.databaseId++;
+        save();
+      }
       if (process.env.PUBLISH === "after-view") {
         state.views = (state.views || 0) + 1;
         save();

@@ -43,22 +43,26 @@ def detect(sha):
         output("tag", f"v{new}")
 
 
-def completed_release(tag, sha, rc, oid):
+def release_for(tag):
     repo = os.environ["GITHUB_REPOSITORY"]
     pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases"]))
     matches = [r for page in pages for r in page if r["tag_name"] == tag]
     if not matches:
-        return False
+        return None
     if len(matches) != 1:
         raise SystemExit(f"Multiple releases match {tag}. Inspect them before retrying.")
-    release = matches[0]
-    if release["draft"] != (not rc) or release["prerelease"] != rc or release["target_commitish"] != sha:
-        raise SystemExit(f"{tag} has incompatible release state or target. Retry the original upload job for a partial RC.")
+    return matches[0]
+
+
+def completed_draft(tag, sha):
+    release = release_for(tag)
+    if release is None:
+        return False
+    if not release["draft"] or release["prerelease"] or release["target_commitish"] != sha:
+        raise SystemExit(f"{tag} is published, a prerelease, or targets another commit. Preserving it.")
     # A completed rerun must match the signed job's original manifest before skipping packaging.
     stem = f"Effort-{tag[1:]}-arm64"
     names = [stem + suffix for suffix in [".dmg", ".zip", ".zip.blockmap"]] + ["latest-mac.yml"]
-    if rc:
-        names = [stem + ".dmg"]
     assets = {a["name"]: a for a in release["assets"]}
     if assets.keys() - set(names) or len(assets) != len(release["assets"]):
         raise SystemExit(f"Unexpected or duplicate draft assets on {tag}. Preserved for inspection.")
@@ -72,8 +76,7 @@ def completed_release(tag, sha, rc, oid):
             manifest += f"{digest[1]}  {name}\n"
         else:
             fingerprint = hashlib.sha256(manifest.encode()).hexdigest()
-            identity = f" tag-oid {oid}" if rc else ""
-            if f"<!-- verified-set-sha256 {fingerprint}{identity} -->" in (release["body"] or "").splitlines():
+            if f"<!-- verified-set-sha256 {fingerprint} -->" in (release["body"] or "").splitlines():
                 return True
     raise SystemExit(f"{tag} has an incomplete or conflicting draft. Retry its original draft job for missing files. "
                      "Inspect conflicts before choosing a new version.")
@@ -84,27 +87,79 @@ def tag_ref(tag):
     return rows.split()[0] if rows else None
 
 
-def reserve(tag, sha, rc):
+def create_tag(tag, sha, message):
     ref = "refs/tags/" + tag
-    original_oid = tag_ref(tag)
-    complete = completed_release(tag, sha, rc, original_oid)
-    if not original_oid:
-        if complete:
-            raise SystemExit(f"Draft {tag} has lost its tag. Inspect it before retrying.")
-        git("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-            "tag", "-a", tag, sha, "-m", f"Effort {tag}")
-        # Only create: a race or lost response is resolved by validating the remote object below.
-        subprocess.run(["git", "push", f"--force-with-lease={ref}:", "origin", f"{ref}:{ref}"])
+    git("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "tag", "-a", tag, sha, "-m", message)
+    # Only create. Validate the winning remote object even after an uncertain push response.
+    subprocess.run(["git", "push", f"--force-with-lease={ref}:", "origin", f"{ref}:{ref}"])
+
+
+def checked_tag(tag, sha):
+    ref = "refs/tags/" + tag
     git("fetch", "--no-tags", "origin", ref)
     oid = git("rev-parse", "FETCH_HEAD")
-    if ((original_oid and original_oid != oid) or git("cat-file", "-t", oid) != "tag" or
+    if (git("cat-file", "-t", oid) != "tag" or
             git("cat-file", "-p", oid).splitlines()[:3] != [f"object {sha}", "type commit", f"tag {tag}"] or
             tag_ref(tag) != oid):
         raise SystemExit(f"{tag} must be an annotated tag pointing directly at {sha}. Preserving existing refs.")
+    return oid
+
+
+def reserve(tag, sha):
+    complete = completed_draft(tag, sha)
+    if not tag_ref(tag):
+        if complete:
+            raise SystemExit(f"Draft {tag} has lost its tag. Inspect it before retrying.")
+        create_tag(tag, sha, f"Effort {tag}")
+    oid = checked_tag(tag, sha)
     output("tag_oid", oid)
     output("package", "false" if complete else "true")
     if complete:
-        print(f"Release {tag} already contains the verified files.")
+        print(f"Draft {tag} already contains the verified files.")
+
+
+def rc_preflight(tag, sha):
+    release = release_for(tag)
+    if not tag_ref(tag):
+        if release is not None:
+            raise SystemExit("An RC release already exists without its protected tag.")
+        output("package", "true")
+        return
+    oid = checked_tag(tag, sha)
+    message = git("cat-file", "-p", oid).partition("\n\n")[2]
+    match = re.fullmatch(r"Actions run ([1-9][0-9]*), artifact ([1-9][0-9]*), verified-set-sha256 ([0-9a-f]{64})", message)
+    if not match:
+        raise SystemExit("Existing RC tag has no verified package identity.")
+    name = f"Effort-{tag[1:]}-arm64.dmg"
+    assets = release["assets"] if release else []
+    if (release and not release["draft"] and release["prerelease"] and release["target_commitish"] == sha and
+            len(assets) == 1 and assets[0]["name"] == name and assets[0]["state"] == "uploaded"):
+        digest = re.fullmatch(r"sha256:([0-9a-f]{64})", assets[0]["digest"] or "")
+        receipt = f"<!-- verified-set-sha256 {match[3]} tag-oid {oid} -->"
+        if (digest and hashlib.sha256(f"{digest[1]}  {name}\n".encode()).hexdigest() == match[3] and
+                receipt in (release["body"] or "").splitlines()):
+            output("package", "false")
+            return
+    raise SystemExit(f"RC already allocated. Retry draft in Actions run {match[1]} with artifact {match[2]}, or use a new RC number.")
+
+
+def bind_rc(tag, sha):
+    run = os.environ["GITHUB_RUN_ID"]
+    artifact = os.environ["ARTIFACT_ID"]
+    digest = os.environ["VERIFIED_SET_SHA256"]
+    if not (re.fullmatch(r"[1-9][0-9]*", run) and re.fullmatch(r"[1-9][0-9]*", artifact)
+            and re.fullmatch(r"[a-f0-9]{64}", digest)):
+        raise SystemExit("Missing or invalid Actions package identity.")
+    message = f"Actions run {run}, artifact {artifact}, verified-set-sha256 {digest}"
+    if not tag_ref(tag):
+        if release_for(tag) is not None:
+            raise SystemExit("Existing RC release has no protected tag.")
+        create_tag(tag, sha, message)
+    oid = checked_tag(tag, sha)
+    if git("cat-file", "-p", oid).partition("\n\n")[2] != message:
+        raise SystemExit("Protected RC tag belongs to a different run, artifact or digest.")
+    print(oid)
 
 
 if __name__ == "__main__":
@@ -114,25 +169,35 @@ if __name__ == "__main__":
     command, = sys.argv[1:]
     rc = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     tag = os.environ.get("RELEASE_TAG", "")
+    version = version_at(sha)
+    if not rc and command != "detect":
+        numeric(version)
     if rc:
         match = re.fullmatch(r"v([0-9.]+)-rc\.([1-9][0-9]{0,15})", tag)
         if (os.environ.get("GITHUB_REF") != "refs/heads/main" or not match or
-                int(match[2]) > 2**53 - 1 or numeric(match[1]) <= numeric(version_at(sha))):
+                int(match[2]) > 2**53 - 1 or numeric(match[1]) <= numeric(version)):
             raise SystemExit("Dispatch on main with a future MAJOR.MINOR.PATCH-rc.N version (N >= 1).")
     if command == "detect":
         if rc:
+            git("fetch", "--no-tags", "origin", "refs/heads/main")
+            git("merge-base", "--is-ancestor", sha, "FETCH_HEAD")
             output("tag", tag)
         else:
             detect(sha)
-    else:
-        version = version_at(sha)
-        numeric(version)
-        if not rc and tag != "v" + version:
-            raise SystemExit("Release tag does not match the landed desktop version.")
-        if command == "tag":
-            reserve(tag, sha, rc)
-        elif command == "verify-tag":
-            if tag_ref(tag) != os.environ["TAG_OID"]:
-                raise SystemExit(f"Remote tag {tag} changed after preflight.")
+    elif not rc and tag != "v" + version:
+        raise SystemExit("Release tag does not match the landed desktop version.")
+    elif command == "tag":
+        if rc:
+            rc_preflight(tag, sha)
         else:
-            raise SystemExit("Expected detect, tag or verify-tag.")
+            reserve(tag, sha)
+    elif command == "verify-signing" and rc:
+        if os.environ["GITHUB_RUN_ATTEMPT"] != "1" or tag_ref(tag):
+            raise SystemExit("An allocated RC or rerun cannot sign again. Use a new RC number.")
+    elif command == "bind-rc" and rc:
+        bind_rc(tag, sha)
+    elif command in ("verify-tag", "verify-signing"):
+        if tag_ref(tag) != os.environ["TAG_OID"]:
+            raise SystemExit(f"Remote tag {tag} changed after preflight.")
+    else:
+        raise SystemExit("Unknown macOS release operation.")

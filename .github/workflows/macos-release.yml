@@ -26,6 +26,13 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Require the main-only signing environment before reserving an RC
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/macos-release"
+          curl --fail --silent --show-error "$api" | jq -e '.deployment_branch_policy.custom_branch_policies == true'
+          curl --fail --silent --show-error "$api/deployment-branch-policies" |
+            jq -e '.total_count == 1 and [.branch_policies[] | [.type, .name]] == [["branch", "main"]]'
       - id: version
         env:
           RELEASE_TAG: v${{ inputs.rc_version }}
@@ -59,6 +66,7 @@ jobs:
     outputs:
       artifact_id: ${{ steps.artifact.outputs.artifact-id }}
       set_sha256: ${{ steps.verify.outputs.set_sha256 }}
+    environment: macos-release
     runs-on: macos-15
     defaults:
       run:
@@ -90,14 +98,14 @@ jobs:
           TAG_OID: ${{ needs.tag.outputs.tag_oid }}
         run: |
           gh auth setup-git
-          python3 .github/scripts/macos_release.py verify-tag
+          python3 .github/scripts/macos_release.py verify-signing
       - name: Sign, notarize and staple
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CSC_LINK: ${{ secrets[github.event_name == 'workflow_dispatch' && 'RC_CSC_LINK' || 'CSC_LINK'] }}
+          CSC_KEY_PASSWORD: ${{ secrets[github.event_name == 'workflow_dispatch' && 'RC_CSC_KEY_PASSWORD' || 'CSC_KEY_PASSWORD'] }}
+          APPLE_API_KEY_P8: ${{ secrets[github.event_name == 'workflow_dispatch' && 'RC_APPLE_API_KEY_P8' || 'APPLE_API_KEY_P8'] }}
+          APPLE_API_KEY_ID: ${{ secrets[github.event_name == 'workflow_dispatch' && 'RC_APPLE_API_KEY_ID' || 'APPLE_API_KEY_ID'] }}
+          APPLE_API_ISSUER: ${{ secrets[github.event_name == 'workflow_dispatch' && 'RC_APPLE_API_ISSUER' || 'APPLE_API_ISSUER'] }}
         run: bash scripts/macos-release.sh sign
       - name: Verify distributed image and bundled runtime
         id: verify
@@ -130,17 +138,18 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
           path: mac-app/dist
-      - name: Recheck release tag before upload
+      - name: Configure authenticated Git and recheck the stable tag
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_OID: ${{ needs.tag.outputs.tag_oid }}
         run: |
           gh auth setup-git
-          python3 .github/scripts/macos_release.py verify-tag
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then python3 .github/scripts/macos_release.py verify-tag; fi
       - name: Upload verified release files
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_OID: ${{ needs.tag.outputs.tag_oid }}
+          ARTIFACT_ID: ${{ needs.package.outputs.artifact_id }}
           VERIFIED_SET_SHA256: ${{ needs.package.outputs.set_sha256 }}
         working-directory: mac-app
         run: bash scripts/macos-release.sh upload

@@ -49,6 +49,11 @@ case "${1:-}" in
       echo "Downloaded release files differ from the verified package job." >&2
       exit 1
     fi
+    tag_check="$(dirname "$0")/../../.github/scripts/macos_release.py"
+    if [[ $rc == true ]]; then
+      TAG_OID=$(python3 "$tag_check" bind-rc)
+      export TAG_OID
+    fi
     # Authenticated listing includes drafts. An API failure must never look like an absent tag.
     draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" |
       jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .draft')
@@ -66,14 +71,15 @@ case "${1:-}" in
       *) echo "Ambiguous release state for $RELEASE_TAG." >&2; exit 1 ;;
     esac
     names=$(jq -Rn '[inputs | split("  ")[1]]' <<< "$manifest")
+    release_id=null
     snapshot() {
       gh release view "$RELEASE_TAG" --json databaseId,tagName,isDraft,isPrerelease,targetCommitish,assets,body |
-        jq -e --argjson names "$names" '
+        jq -e --argjson names "$names" --argjson id "$release_id" '
+          if $id != null and .databaseId != $id then error("Release ID changed during upload.") else . end |
           [.assets[].name] as $found |
           if ($found - $names | length) > 0 or ($found | unique | length) != ($found | length)
           then error("Unexpected or duplicate draft assets. Preserved for inspection.") else . end'
     }
-    tag_check="$(dirname "$0")/../../.github/scripts/macos_release.py"
     draft_asset() {
       printf '%s\n' "$1" |
         jq -er --argjson rc "$rc" --arg tag "$RELEASE_TAG" --arg name "$name" --arg sha "${GITHUB_SHA:?}" '
@@ -99,6 +105,7 @@ case "${1:-}" in
     }
     # Detect conflicting assets anywhere in the set before adding a missing file.
     release=$(snapshot)
+    if [[ $rc == true ]]; then release_id=$(jq -er '.databaseId | numbers' <<< "$release"); fi
     while read -r digest name; do
       existing=$(draft_asset "$release")
       if [[ $existing != absent ]]; then verify_digest; fi
@@ -111,7 +118,13 @@ case "${1:-}" in
         jq -e '.isDraft' <<< "$release" >/dev/null
         verify_receipt
         python3 "$tag_check" verify-tag
-        gh release upload "$RELEASE_TAG" "dist/$name" || echo "Upload unconfirmed; checking the draft." >&2
+        if [[ $rc == true ]]; then
+          gh api --method POST -H 'Content-Type: application/octet-stream' --input "dist/$name" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets?name=$name" >/dev/null ||
+            echo "Upload unconfirmed; checking the draft." >&2
+        else
+          gh release upload "$RELEASE_TAG" "dist/$name" || echo "Upload unconfirmed; checking the draft." >&2
+        fi
         release=$(snapshot)
         existing=$(draft_asset "$release")
       fi
@@ -126,8 +139,7 @@ case "${1:-}" in
     python3 "$tag_check" verify-tag
     if [[ $rc == true ]]; then
       if jq -e '.isDraft' <<< "$release" >/dev/null; then
-        id=$(jq -er '.databaseId' <<< "$release")
-        gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=true -f make_latest=false >/dev/null ||
+        gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false -F prerelease=true -f make_latest=false >/dev/null ||
           echo "Publication unconfirmed; checking the prerelease." >&2
       fi
       release=$(snapshot)

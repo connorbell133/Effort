@@ -194,17 +194,23 @@ test("draft uploads preserve completed assets across retries and publication", a
   assert.equal(read().release.assets[0].bytes, "freshly signed");
   await t.test("RC transfer and publication retries preserve the original DMG and public prerelease", () => {
     const rc = "v999.0.0-rc.2";
-    git("tag", "-a", rc, "-m", rc);
-    git("push", "origin", "refs/tags/" + rc);
     const asset = "Effort-999.0.0-rc.2-arm64.dmg";
     const candidate = join(dir, "dist", asset);
     writeFileSync(candidate, "candidate");
     const retry = (options = {}) => upload({
       RELEASE_TAG: rc, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main",
-      TAG_OID: git("rev-parse", rc), VERIFIED_SET_SHA256: sha(sha(readFileSync(candidate)) + "  " + asset + "\n"),
+      GITHUB_RUN_ID: "201", ARTIFACT_ID: "710", VERIFIED_SET_SHA256: sha(sha(readFileSync(candidate)) + "  " + asset + "\n"),
       ...options,
     });
     save({ creates: 0, uploads: 0, release: null });
+    assert.notEqual(retry({ FAIL: "create" }).status, 0);
+    assert.equal(read().release, null);
+    assert.notEqual(retry({ GITHUB_RUN_ID: "202" }).status, 0);
+    assert.notEqual(retry({ ARTIFACT_ID: "711" }).status, 0);
+    writeFileSync(candidate, "different bytes before draft exists");
+    assert.notEqual(retry().status, 0);
+    assert.equal(read().release, null);
+    writeFileSync(candidate, "candidate");
     assert.notEqual(retry({ FAIL: "transfer" }).status, 0);
     assert.deepEqual(read().release.assets, []);
     writeFileSync(candidate, "rebuilt");
@@ -212,6 +218,13 @@ test("draft uploads preserve completed assets across retries and publication", a
     writeFileSync(candidate, "candidate");
     assert.notEqual(retry({ FAIL: "publish" }).status, 0);
     assert.equal(read().release.isDraft, true);
+    const draft = read();
+    assert.notEqual(retry({ FAIL: "replace-after-view" }).status, 0);
+    assert.equal(read().release.isDraft, true);
+    save(draft);
+    assert.notEqual(retry({ FAIL: "edit-before-publish" }).status, 0);
+    assert.equal(read().release.isDraft, false, "GitHub has no asset-digest condition on PATCH");
+    save(draft);
     const result = retry({ FAIL: "lost-publish" });
     assert.equal(result.status, 0, result.stderr);
     const published = read();
