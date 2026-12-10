@@ -373,6 +373,13 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const preUpgrade = JSON.parse(readFileSync(oldStatePath, "utf8"));
   delete preUpgrade.project_lead;
   writeFileSync(oldStatePath, JSON.stringify(preUpgrade));
+  // On the affected upgrade path Codex is alive at its sign-in screen and already has a rollout.
+  requireLogin = true;
+  const callsBeforeReopen = seen.filter(m => m.method === "thread/start").length;
+  await assert.rejects(invoke(fromOldLead), /codex login/);
+  assert.equal(seen.filter(m => m.method === "thread/start").length, callsBeforeReopen);
+  assert.deepEqual(JSON.parse(readFileSync(oldStatePath, "utf8")).transcripts, preUpgrade.transcripts);
+  requireLogin = false;
   // A lead created by the previous release already has its own Codex transcript under its block ID.
   assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), made);
   const savedState = readFileSync(oldStatePath, "utf8");
@@ -380,6 +387,11 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   // Status is populated asynchronously, even though session.create already supplied the exact block.
   replaceSessions([ordinary, { ...originalLead, starting: true }]);
   assert.deepEqual(JSON.parse((await invoke()).stdout), made);
+  // A retry may arrive after the first process persisted "starting" but lost its exact block.
+  const interrupted = JSON.parse(savedState);
+  interrupted.project_lead.starting = true;
+  writeFileSync(oldStatePath, JSON.stringify(interrupted));
+  const interruptedBytes = readFileSync(oldStatePath, "utf8");
   // A sibling using the same label cannot take the recorded lead's place.
   replaceSessions([ordinary, { ...originalLead, block_id: "block:sibling" }]);
   const [recovered, repeatedRecovery] = (await Promise.all([invoke(fromOldLead), invoke(fromCheckout(tree))]))
@@ -389,7 +401,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.notEqual(recovered.orchestrator, "block:sibling");
   assert.equal(sessionList().length, 3);
   assert.equal(readFileSync(made.path, "utf8"), savedConfig);
-  assert.equal(readFileSync(oldStatePath, "utf8"), savedState);
+  assert.equal(readFileSync(oldStatePath, "utf8"), interruptedBytes);
+  assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), recovered);
   // An old session returning later cannot win back the current lead.
   replaceSessions(sessionList().map(s => s.label === made.session ? originalLead : s));
   assert.deepEqual(JSON.parse((await invoke()).stdout), recovered);

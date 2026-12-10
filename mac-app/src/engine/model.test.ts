@@ -213,6 +213,27 @@ test("handoff uses the effort's configured orchestrator guidance", async () => {
   assert.doesNotMatch(text, /Delegate substantive/);
 });
 
+test("a missing project lead keeps its own recorded conversation accessible through the archive", () => {
+  const lead = { ...cfg, state: join(scratch, "missing-lead.json"), project_lead: "project" };
+  const transcript = join(scratch, "lead.jsonl");
+  writeFileSync(transcript, "");
+  const data = JSON.stringify({
+    project_lead: { session: "session:original", block: "block:lead" },
+    transcripts: {
+      "block:lead": { transcript_path: transcript, kind: "codex", previous: [{ session_id: "previous" }] },
+      "block:sibling": { transcript_path: "/sibling.jsonl" },
+    },
+  });
+  writeFileSync(lead.state, data);
+  assert.deepEqual(archived(lead), []); // An unavailable Rex inventory cannot establish absence.
+  const rows = archived(lead, new Set(["block:sibling"]));
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0]!.id, rows[0]!.role, rows[0]!.transcript, rows[0]!.kind],
+    ["block:lead", "orchestrator", transcript, "codex"]);
+  assert.deepEqual(rows[0]!.previous, [{ session_id: "previous" }]);
+  assert.equal(readFileSync(lead.state, "utf8"), data);
+});
+
 test("portfolio emits real ownership without promoting ordinary efforts", () => {
   const d = { asks: [], done: [], merge: [], blocks: [{ role: "orchestrator", cwd: scratch }], agent_blocks: [] };
   const member = summary(cfg, true, d);

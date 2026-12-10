@@ -62,7 +62,7 @@ import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
-import { serverStart, interruptThread } from "./codex.ts";
+import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
@@ -233,7 +233,6 @@ async function currentLead(candidate: Bag, live: Bag[]) {
   if (!matches.length) return null;
   if (matches.length > 1) throw new ProjectLeadError("lead_identity", "More than one Rex session matches the team lead " + candidate.session, { session: candidate.session });
   const sid = matches[0]!.session_id;
-  if (saved?.starting) await checkNewLead(candidate);
   const blocks = rawBlocks(sid, candidate);
   let block: Bag | undefined;
   if (saved) block = blocks.find(b => b.id === saved.block);
@@ -248,11 +247,18 @@ async function currentLead(candidate: Bag, live: Bag[]) {
       candidate.session + ". Open its Rex session to inspect the orchestrator.", { session: candidate.session });
   }
   if (!block || state.archived[block.id]) return null;
+  if (saved?.starting) await checkNewLead(candidate);
   if (await leadExited(block)) {
     if (saved?.failed_start) throw failedLead(candidate.session, candidate.agent_cmd);
     return null;
   }
   const id = block.id;
+  if (state.transcripts[id]?.kind === "codex") {
+    const c = loadBurst(candidate);
+    const configured = candidate.agent_cmd;
+    const agent = configured && kind(c, { agent: configured }) === "codex" ? configured : "codex";
+    await checkExistingCodex(harness(c, { agent }), candidate.project.root, agent);
+  }
   if (!saved || saved.failed_start) updateState(candidate, st => { st.project_lead = { session: sid, block: id }; });
   return { name: candidate.name, session: candidate.session, path: candidate._path, host: "local", orchestrator: id };
 }

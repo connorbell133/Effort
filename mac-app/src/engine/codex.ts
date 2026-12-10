@@ -7,6 +7,46 @@ import { connect, daemonSocket, type Conn } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
 import { harness, modelOf, splitArgs } from "./burst.ts";
 
+async function openDaemon(h: Bag, cwd: string, start: boolean): Promise<Conn> {
+  const socket = daemonSocket(homedir());
+  let c = await connect(socket, 5000);
+  if (!c && start && !lstatSync(socket, { throwIfNoEntry: false })) {
+    const resume = splitArgs(h.resume || "");
+    const verb = resume.indexOf("resume");
+    if (verb > 0) {
+      try {
+        await promisify(execFile)(resume[0]!, [...resume.slice(1, verb), "app-server", "daemon", "start"], { cwd, timeout: 30_000 });
+      } catch {
+        // execFile errors can contain private wrapper arguments.
+        throw Error("run your configured Codex CLI with `app-server daemon start`, then retry");
+      }
+      c = await connect(socket, 5000);
+    }
+  }
+  if (!c) throw Error("start the configured Codex daemon and retry");
+  return c;
+}
+
+async function checkAccount(c: Conn, agent: string) {
+  // Third-party providers can start a thread without an OpenAI account.
+  const auth = await c.request("account/read", { refreshToken: false });
+  if (auth.requiresOpenaiAuth === true && !auth.account)
+    throw new ProjectLeadError("harness_sign_in", "Run codex login, then open the project again.", { agent });
+}
+
+export async function checkExistingCodex(h: Bag, cwd: string, agent: string) {
+  let c: Conn | undefined;
+  try {
+    c = await openDaemon(h, cwd, true);
+    await checkAccount(c, agent);
+  } catch (error) {
+    if (error instanceof ProjectLeadError) throw error;
+    throw new ProjectLeadError("codex_daemon", "Could not connect to the saved Codex lead: " + (error as Error).message, { agent });
+  } finally {
+    c?.close();
+  }
+}
+
 export async function serverStart(
   conf: Bag,
   p: Bag,
@@ -20,32 +60,8 @@ export async function serverStart(
   let c: Conn | null = null;
   try {
     if (!h.thread || !h.resume) throw Error("the configured harness needs thread and resume settings");
-    const socket = daemonSocket(homedir());
-    c = await connect(socket, 5000);
-    if (!c && projectLead && !lstatSync(socket, { throwIfNoEntry: false })) {
-      // Keep the configured CLI (including its wrapper or absolute path). Custom
-      // resume commands with a different interface can still use a running daemon.
-      const resume = splitArgs(h.resume);
-      const verb = resume.indexOf("resume");
-      if (verb > 0) {
-        try {
-          await promisify(execFile)(resume[0]!, [...resume.slice(1, verb), "app-server", "daemon", "start"], {
-            cwd, timeout: 30_000,
-          });
-        } catch {
-          // execFile errors contain the entire configured command, including any wrapper arguments.
-          throw Error("run your configured Codex CLI with `app-server daemon start`, then retry");
-        }
-        c = await connect(socket, 5000);
-      }
-    }
-    if (!c) throw Error("start the configured Codex daemon and retry");
-    if (projectLead) {
-      // Third-party providers can start a thread without an OpenAI account.
-      const auth = await c.request("account/read", { refreshToken: false });
-      if (auth.requiresOpenaiAuth === true && !auth.account)
-        throw new ProjectLeadError("harness_sign_in", "Run codex login, then open the project again.", { agent: p.agent });
-    }
+    c = await openDaemon(h, cwd, projectLead);
+    if (projectLead) await checkAccount(c, p.agent);
     const params: Bag = { ...h.thread, cwd };
     const model = modelOf(conf, p, fallback)[0];
     if (model) params.model = model;
