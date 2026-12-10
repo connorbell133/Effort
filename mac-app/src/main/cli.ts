@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 const effortEntry = (appPath: string) => join(appPath, "../bin/rex-effort");
@@ -16,12 +17,15 @@ let pathReady: Promise<void> | undefined;
 // A GUI app starts with launchd's bare PATH; add the user's login shell PATH so `rex-effort` and `rex` resolve.
 // The inherited entries stay first, so a PATH set by whoever launched us (a terminal, a test) still wins.
 export function loginPath() {
+  const home = process.env.HOME || homedir();
   return pathReady ??= run(process.env.SHELL || "/bin/zsh", ["-ilc", 'printf "\\n__PATH__%s" "$PATH"'], { timeout: 10_000 })
-    .then(({ stdout }) => stdout.split("__PATH__").pop()?.trim() ?? "")
-    .catch(() => `${process.env.HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin`)
+    .then(({ stdout }) => stdout.match(/^__PATH__(.*)$/m)?.[1]?.split(":") ?? [])
+    .catch(() => [join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
     .then((login) => {
-      const dirs = `${process.env.PATH ?? ""}:${login}`.split(":").filter(Boolean);
-      process.env.PATH = [...new Set(dirs)].join(":");
+      const dirs = [...(process.env.PATH ?? "").split(":"), ...login];
+      if (process.platform === "darwin")
+        dirs.push(join(home, "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"));
+      process.env.PATH = [...new Set(dirs.filter(d => isAbsolute(d) && !d.includes(":")))].join(":") || "/usr/bin:/bin";
     });
 }
 
@@ -36,6 +40,8 @@ export async function cli(cmd: string, ...args: string[]): Promise<string> {
     }
     return (await run(cmd, args, { maxBuffer: 64 << 20 })).stdout;
   } catch (e: any) {
+    if (cmd === "rex" && e.code === "ENOENT")
+      throw new Error("Effort could not start the Rex CLI. Install and open Rex, or add its directory to your login shell's PATH, then restart Effort.");
     throw new Error(`${cmd} ${args.join(" ")}: ${(e.stderr || e.message || "").trim()}`);
   }
 }
