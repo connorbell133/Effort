@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   configFiles,
@@ -60,6 +60,11 @@ function stored(): Bag[] {
 
 export class AmbiguousProject extends Error {}
 
+function jjWorkspace(path: string) {
+  const top = topLevel(path);
+  return top && statSync(join(top, ".jj"), { throwIfNoEntry: false })?.isDirectory() ? top : null;
+}
+
 /** The named config often has no checkout. Read the actual orchestrator cwd, never this process's cwd. */
 export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
   const cache = resolution.getStore();
@@ -83,28 +88,25 @@ export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
     cache?.identities.set(cacheKey, null);
     return null;
   }
-  let matches = stored().filter(saved => {
-    if (saved.host !== project.host) return false;
-    return saved.key === project.key || [saved.root, ...(saved.folders ?? []).map((f: Bag) => f.path)].some(root =>
-      projectOf({ project: { host: saved.host, root } })?.key === project.key,
-    );
-  });
-  if (matches.length > 1 && project.host === "local") {
-    const cwd = projectPath(cfg, sourceBlocks);
-    const top = topLevel(cwd);
-    if (top && existsSync(join(top, ".jj"))) {
-      // Before jj discovery, each workspace or nested folder could own separate saved settings.
-      for (let path = realpathSync(cwd); ; path = dirname(path)) {
-        const original = matches.filter(saved => saved.root === path || saved.folders?.some((f: Bag) => f.path === path));
-        if (original.length) {
-          matches = original;
-          break;
-        }
-        if (path === top || path === dirname(path)) break;
+  const cwd = projectPath(cfg, sourceBlocks);
+  const top = project.host === "local" ? jjWorkspace(cwd) : null;
+  const sharesProject = (path: string) => projectOf({ project: { host: project.host, root: path } })?.key === project.key;
+  let matches = stored().filter(saved => saved.host === project.host && (
+    saved.key === project.key || saved.folders?.some((f: Bag) => sharesProject(f.path)) ||
+    (top && jjWorkspace(saved.root) && sharesProject(saved.root))
+  ));
+  if (matches.length > 1 && top) {
+    // Before jj discovery, each workspace or nested folder could own separate saved settings.
+    for (let path = realpathSync(cwd); ; path = dirname(path)) {
+      const original = matches.filter(saved => saved.root === path || saved.folders?.some((f: Bag) => f.path === path));
+      if (original.length) {
+        matches = original;
+        break;
       }
+      if (path === top || path === dirname(path)) break;
     }
   }
-  if (matches.length > 1) throw new AmbiguousProject("Project folder belongs to multiple projects: " + projectPath(cfg, sourceBlocks));
+  if (matches.length > 1) throw new AmbiguousProject("Project folder belongs to multiple projects: " + cwd);
   const saved = matches[0];
   const result = saved ? { key: saved.key, host: saved.host, root: saved.root, name: saved.name } : project;
   cache?.identities.set(cacheKey, result);
