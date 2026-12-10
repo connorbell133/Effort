@@ -75,6 +75,10 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (cmd === "done" || cmd === "ask") return console.log(signal(cfg, cmd, a.text.join(" ")));
   if (cmd === "note") return console.log(note(cfg, a));
   if (cmd === "config") return console.log(config(cfg, a));
+  if (cmd === "project-activity") {
+    const { projectActivity } = await import("./projectActivity.ts");
+    return console.log(JSON.stringify(await projectActivity(cfg)));
+  }
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
   if (cfg.session && !["settings", "profiles", "prompt"].includes(cmd)) {
     try {

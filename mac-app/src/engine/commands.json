@@ -1,4 +1,5 @@
 {
+  "project-activity": {"description": "read project merged PR and completed issue history", "args": [{"key": "json", "flags": ["--json"], "boolean": true}]},
   "project-config": {"description": "read or atomically update the effort project configuration", "args": [{"key": "json", "flags": ["--json"], "boolean": true}, {"key": "update", "flags": ["--update"], "help": "JSON object of dotted config keys to JSON/plain strings; null resets"}]},
   "supervise": {"description": "keep a Rex agent block open across harness changes", "args": [{"key": "command", "count": "...", "help": "the harness command and its arguments"}]},
   "tui": {"description": "the cockpit", "args": []},

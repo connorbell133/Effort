@@ -1,3 +1,4 @@
+import { clearActivityCache, projectActivity } from "./projectActivity.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
 import { clearLinearCaches } from "./tickets.ts";
 import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
@@ -18,7 +19,7 @@ import {
   writeSync,
 } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -570,6 +571,7 @@ export class ServiceModel {
         await Promise.all([...this.lives.values()].map(lv => lv.running));
         retryLinearCredentialAccess();
         clearLinearCaches();
+        clearActivityCache();
         await Promise.all([...this.lives.values()].map(lv => lv.mark(false, true)));
         return { ok: true };
       case "poll":
@@ -577,6 +579,15 @@ export class ServiceModel {
           if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) lv.poked = true;
         this.wake();
         return { ok: true };
+      case "project-activity": {
+        if (q.host !== undefined && q.host !== "local") throw Error("Project activity is unavailable for remote hosts.");
+        const file = configFiles().find(f => basename(f, ".json") === q.effort);
+        if (!file) throw Error("Unknown effort.");
+        const cfg = loadConfig(file);
+        const boards = new Map<string, Bag>();
+        for (const lv of this.lives.values()) if (lv.page) boards.set(lv.cfg.name, lv.page);
+        return projectActivity(cfg, boards);
+      }
       case "portfolio":
       case "board": {
         const deadline = Date.now() + 15000;
