@@ -22,7 +22,7 @@ The image is in `mac-app/dist/`. Its app has an ad hoc signature for local testi
 
 ## Configure release credentials
 
-Set these five **repository Actions secrets** in GitHub under **Settings → Secrets and variables → Actions**. Use a Developer ID Application certificate with its private key and an App Store Connect team API key authorized for notarization. The signing step creates temporary files in a private directory and removes them on exit. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+The stable signing step reads these five Actions secrets. Existing installations use repository scope. Use a Developer ID Application certificate with its private key and an App Store Connect team API key authorized for notarization. The signing step creates temporary files in a private directory and removes them on exit. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 | Secret | Expected value |
 | --- | --- |
@@ -41,6 +41,43 @@ The release workflow uses GitHub's Apple Silicon `macos-15` runner. electron-bui
 3. Open the **macOS release** run for the push to `main`. Its read-only first job compares the manifest versions at the push’s before and after commits. Equal versions skip tagging, packaging and signing, including on workflow installation. The comparison works for direct pushes, squash merges, merge commits and pushes containing multiple commits. A decrease, invalid version or non-fast-forward history fails detection. A branch creation starts no release.
 4. For a stable numeric increase, that same run creates or validates an annotated tag on the exact after SHA, even if main moves on. It builds and verifies that commit, then creates the draft containing the DMG, ZIP, ZIP blockmap and update manifest. Manual tag pushes do not start this workflow. The signing job runs only after tag and release preflight.
 5. Wait for the draft upload to finish, then verify the browser download and smoke-test the app before publishing. [Verification and publication](#verify-the-github-download-and-publish)
+
+## Publish a release candidate
+
+Before the first dispatch, the maintainer must provision the `macos-release` environment in **Settings → Environments**. Choose **Selected branches and tags** with exactly one branch rule named `main` and no tag rules. In that environment only, provision the five signing inputs above with the prefix `RC_` (for example, `RC_CSC_LINK`). The RC step selects those distinct names. Missing inputs stop signing. Verify the branch rule and environment secret **names** using these read-only commands.
+
+```sh
+repo=connorbell133/Effort
+gh api "repos/$repo/environments/macos-release" --jq .deployment_branch_policy
+gh api "repos/$repo/environments/macos-release/deployment-branch-policies" --jq '.branch_policies[] | [.type,.name]'
+gh secret list --env macos-release --repo "$repo"
+gh secret list --repo "$repo"
+```
+
+Protecting main and checking its SHA constrain the reviewed workflow. While the five unprefixed inputs exist at repository scope, writers who can change workflow code remain trusted with the stable signing identity. For a main-only boundary across both paths, provision the unprefixed stable inputs in the same protected environment, verify their names and a separately authorized stable signing run, then retire their repository copies. Confirm the RC names exist only in the environment and check for organization secrets granting equivalent access. The existing stable workflow can continue using its repository inputs during that cutover. [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+
+Choose a future stable version and a positive candidate number. For example, while stable is `0.1.2`, this command starts a public candidate.
+
+```sh
+gh workflow run macos-release.yml --ref main -f rc_version=0.1.3-rc.1
+```
+
+GitHub pins main's SHA at dispatch. The workflow verifies the signing environment's branch policy and confirms that SHA is still in main's history. Before packaging, a create-only protected tag such as `v0.1.3-rc.1-allocation` reserves the number for the original Actions run and its first attempt. A fresh dispatch finding that reservation cannot sign the same number again, even if the original run ended between artifact upload and release creation. electron-builder sets the version only in the package. The verifier checks the mounted app's identity, plist and embedded versions, signature, tickets, runtime and update provider. After the signed DMG has a verified Actions artifact, the upload job creates an annotated tag on the source SHA recording the run ID, artifact ID and verified filename-and-SHA-256 manifest digest. Keep update/deletion protection enabled for both tag names. Only the release tag gets a download URL.
+
+Give testers the tag, source SHA, DMG SHA-256 from the original **package** job and the direct asset link, for example `https://github.com/connorbell133/Effort/releases/download/v0.1.3-rc.1/Effort-0.1.3-rc.1-arm64.dmg`. Verify the download with `shasum -a 256`. Test in a separate macOS account or machine because the RC shares the stable app identity and profile. Install each RC manually and check **About Effort**. Only the DMG is attached to the prerelease, published with `make_latest=false`.
+
+### Recover a candidate upload
+
+After an interrupted transfer or publication, use the original **workflow_dispatch** run. Read its ID, artifact ID and digest from the annotated tag (`git fetch origin refs/tags/v0.1.3-rc.1 && git cat-file -p FETCH_HEAD`), or read the original run ID from the protected `-allocation` tag if the release tag is missing. If the package job succeeded, retry only its dependent draft job. If the package failed or the verified artifact is unavailable, use a new number. Confirm its **package** log's one DMG digest, then rerun its **draft** job.
+
+```sh
+draft_job=$(gh run view "$run_id" --json jobs --jq '.jobs[] | select(.name == "draft") | .databaseId')
+gh run rerun --job "$draft_job"
+```
+
+The job downloads the immutable original artifact by ID and verifies the manifest against the independent package output and protected tag. It can restore a missing draft using only those bytes. A new dispatch verifies a complete public RC against the protected tag and skips signing. Missing or conflicting release data stops it before another build. If original artifact recovery fails or the tag conflicts, investigate and use a fresh RC number.
+
+Give the workflow exclusive control of its draft until publication and readback finish. Asset upload and publication use the pinned release ID. GitHub's release PATCH has no documented condition on asset digests. An intervening maintainer edit can therefore become public before readback detects it. If final verification fails after publication, stop distribution, alert testers, inspect the release ID and original package digest, and issue a fresh RC number for corrected bytes. [GitHub update-release API](https://docs.github.com/en/rest/releases/releases#update-a-release)
 
 ## Retry a draft upload
 

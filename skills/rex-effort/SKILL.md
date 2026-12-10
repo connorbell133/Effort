@@ -21,6 +21,8 @@ a newer version, or a manual check.
 
 For a desktop release, run **Prepare macOS release** on `main` and review the version PR linked in its summary.
 Landing the version bump builds a signed draft. A maintainer tests the download before publishing it.
+For an authorized public RC, dispatch **macOS release** on `main` with a future version such as `0.1.3-rc.1`.
+Testers install the prerelease DMG manually. After a partial upload, retry the original **draft** job.
 
 ## Reading live terminals from a source checkout
 

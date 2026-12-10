@@ -1,20 +1,39 @@
 name: macOS preflight
 on:
   pull_request:
-    paths:
-      - '.github/workflows/macos-preflight.yml'
-      - '.github/workflows/macos-release.yml'
-      - 'mac-app/src/main/cli.ts'
-      - 'mac-app/src/main/cli.test.ts'
-      - 'mac-app/package.json'
-      - 'mac-app/pnpm-lock.yaml'
-      - 'mac-app/electron-builder.yml'
-      - 'mac-app/scripts/**'
+    types: [opened, reopened, synchronize, edited]
 permissions:
   contents: read
 
 jobs:
-  preflight:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.paths.outputs.package }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          selector=.github/scripts/macos-preflight-paths.sh
+          entry=$(git ls-tree "$BASE_SHA" -- "$selector")
+          if [[ -z "$entry" ]]; then
+            # On the PR introducing the selector, build unconditionally.
+            echo 'package=true' >> "$GITHUB_OUTPUT"
+          else
+            git show "$BASE_SHA:$selector" > "$RUNNER_TEMP/select-paths.sh"
+            bash "$RUNNER_TEMP/select-paths.sh" >> "$GITHUB_OUTPUT"
+          fi
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
     runs-on: macos-15
     defaults:
       run:
@@ -48,3 +67,22 @@ jobs:
           codesign --verify --deep --strict dist/mac-arm64/Effort.app
           codesign --display --verbose=2 dist/mac-arm64/Effort.app 2>&1 | grep -Fx 'Signature=adhoc'
       - run: bash scripts/verify-macos-dmg.sh --local
+
+  gate:
+    name: macOS preflight gate
+    needs: [changes, package]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify required outcome
+        env:
+          DETECTION: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.package }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+        run: |
+          echo "Detection=$DETECTION package_required=$REQUIRED package_result=$PACKAGE_RESULT"
+          case "$DETECTION/$REQUIRED/$PACKAGE_RESULT" in
+            success/true/success|success/false/skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac
