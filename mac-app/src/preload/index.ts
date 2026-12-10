@@ -26,6 +26,17 @@ ipcRenderer.on("desktop:notificationClick", (_e, id: number) => {
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   platform: process.platform,
+  ...(process.isMainFrame && process.argv.includes("--effort-updates") ? { updates: {
+    state: () => ipcRenderer.invoke("desktop:update:state"),
+    download: () => ipcRenderer.invoke("desktop:update:download"),
+    defer: () => ipcRenderer.invoke("desktop:update:defer"),
+    restart: () => ipcRenderer.invoke("desktop:update:restart"),
+    onChange(cb: (value: import("../shared/appUpdate").AppUpdate) => void) {
+      const listener = (_event: unknown, value: import("../shared/appUpdate").AppUpdate) => cb(value);
+      ipcRenderer.on("desktop:update:changed", listener);
+      return () => ipcRenderer.removeListener("desktop:update:changed", listener);
+    },
+  } } : {}),
   addProject: () => ipcRenderer.invoke("desktop:addProject"),
   terminal: Object.fromEntries(["open", "refresh", "read", "input", "size", "resize", "close"].map(method => [
     method, (...args: unknown[]) => ipcRenderer.invoke(`desktop:terminal:${method}`, ...args),

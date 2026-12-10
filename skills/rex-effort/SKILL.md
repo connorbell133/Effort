@@ -14,6 +14,10 @@ id `block:…`), **placed** / **detached** (in a window / running in no window),
 
 For an Apple Silicon DMG installation, move Effort to `/Applications` before starting a session. Its bundled CLI is
 `/Applications/Effort.app/Contents/Resources/bin/rex-effort`. Use that path when the CLI is absent from PATH.
+For an installation that predates in-app updates, replace it once with the signed release DMG. The packaged app checks
+for stable updates at startup and every four hours. Use **Effort → Check for Updates…** or the sidebar notice by Settings.
+Choose **Download update**, then **Restart to update** when ready. **Later** defers that version until the next launch,
+a newer version, or a manual check.
 
 ## Reading live terminals from a source checkout
 

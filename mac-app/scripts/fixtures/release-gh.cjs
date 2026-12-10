@@ -28,7 +28,11 @@ if (group === "api" && command === "--paginate" && target === "repos/owner/repo/
     case "view":
       if (process.env.FAIL === "view") process.exit(1);
       console.log(JSON.stringify(state.release));
-      if (process.env.PUBLISH === "after-view") publish();
+      if (process.env.PUBLISH === "after-view") {
+        state.views = (state.views || 0) + 1;
+        save();
+        if (state.views === 2) publish();
+      }
       break;
     case "upload": {
       state.uploads++;

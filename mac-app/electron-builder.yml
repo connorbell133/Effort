@@ -28,11 +28,18 @@ extraResources:
       - mac-app/src/main/harness/appserver.ts
       - mac-app/src/node/linearCredential.ts
       - '!**/*.test.ts'
+publish:
+  provider: github
+  owner: connorbell133
+  repo: Effort
+  private: false
 dmg:
   writeUpdateInfo: false
 mac:
   icon: src/renderer/public/icon-512.png
   target:
+    - target: zip
+      arch: [arm64]
     - target: dmg
       arch: [arm64]
   type: distribution

@@ -50,7 +50,7 @@ Choose one harness. For Claude Code, run `claude --version` and `claude auth sta
 
 ### 2. Install and open Effort
 
-For the packaged app, download the arm64 DMG from [Releases](https://github.com/connorbell133/Effort/releases), drag **Effort** into **Applications**, eject the image, and open Effort. Continue with step 3. For terminal commands, add `/Applications/Effort.app/Contents/Resources/bin` to your PATH. Maintainers can [build and verify a release](docs/macos-release.md).
+For the packaged app, download the arm64 DMG from [Releases](https://github.com/connorbell133/Effort/releases), drag **Effort** into **Applications**, eject the image, and open Effort. An installation that predates the updater needs this manual replacement once. After installing the signed release, use **Effort → Check for Updates…** or the notice near sidebar Settings to download a new version and restart when ready. Continue with step 3. For terminal commands, add `/Applications/Effort.app/Contents/Resources/bin` to your PATH. Maintainers can [build and verify a release](docs/macos-release.md).
 
 **To build from source.** Clone Effort into a stable directory where you keep tools.
 

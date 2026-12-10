@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Notification, session, shell } from "electron";
+import { registerDesktopUpdates } from "./desktopUpdates";
 import { registerBridge } from "./bridge";
 import { isAppUrl, isExternalUrl } from "./links";
 
@@ -16,6 +17,10 @@ if (process.env.REX_EFFORT_USER_DATA) app.setPath("userData", process.env.REX_EF
 const windowlessBridge = process.env.REX_EFFORT_WINDOWLESS_BRIDGE === "1";
 if (windowlessBridge) app.setActivationPolicy("prohibited");
 
+const indexHtml = join(__dirname, "../renderer/index.html");
+const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(indexHtml).href;
+const enableUpdates = app.isPackaged && process.platform === "darwin" && !windowlessBridge && !process.env.ELECTRON_RENDERER_URL;
+
 function open() {
   const win = new BrowserWindow({
     width: 1280,
@@ -23,10 +28,8 @@ function open() {
     // As t3code's DesktopWindow: traffic lights centred in the 52px workspace topbar.
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 52 / 2 - 7 },
-    webPreferences: { preload: join(__dirname, "../preload/index.cjs") },
+    webPreferences: { preload: join(__dirname, "../preload/index.cjs"), additionalArguments: enableUpdates ? ["--effort-updates"] : [] },
   });
-  const indexHtml = join(__dirname, "../renderer/index.html");
-  const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(indexHtml).href;
   // Links never open app windows or replace the app: http(s) and mailto go to the system browser, the rest nowhere.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) void shell.openExternal(url);
@@ -82,6 +85,7 @@ ipcMain.handle("desktop:notify", (e, id: unknown, title: unknown, body: unknown)
 });
 
 app.whenReady().then(() => {
+  if (enableUpdates) registerDesktopUpdates(appUrl);
   registerBridge();
   if (!windowlessBridge) open();
 });
