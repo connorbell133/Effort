@@ -44,9 +44,20 @@ export function folder(cfg: Bag, b: Bag): string {
   return override?.name ?? cfg.role_folders?.[role(cfg, b)] ?? basename(repoOf(b.cwd)[0] || "Other");
 }
 export function roles(cfg: Bag, bl: Bag[], st?: Bag): Bag[] {
-  const leadBlock = cfg.project_lead && cfg.state ? (st ?? loadState(cfg)).project_lead?.block : undefined;
+  const state = cfg.project_lead && cfg.state ? st ?? loadState(cfg) : null;
+  const leadBlock = state?.project_lead?.block;
+  // The opener verifies the live Rex session and account before adopting a pre-upgrade lead.
+  // This hint exposes that check only on the original block with its own registered rollout.
+  const recorded = state && !state.project_lead && !state.closed && cfg.orchestrator
+    ? bl.filter(b => b.label === cfg.orchestrator && b.state !== "exited" && !state.spawned[b.id] && !state.archived[b.id]
+        && state.transcripts[b.id])
+    : [];
+  const candidate = recorded.length === 1 ? recorded[0] : null;
+  const transcript = candidate && state?.transcripts[candidate.id];
   for (const b of bl) {
     b.role = role(cfg, b, leadBlock);
+    b.needsLeadCheck = b.role === "service" && b === candidate && transcript?.kind === "codex"
+      && !!transcript.session_id && !!transcript.transcript_path;
     b.folder ||= folder(cfg, b);
   }
   return bl;
@@ -586,6 +597,7 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
     id: b.id,
     name: b.name,
     role: b.role,
+    ...(b.needsLeadCheck && { needsLeadCheck: true }),
     state: b.state,
     folder: b.placed ? null : b.folder || null,
     placed: b.placed,

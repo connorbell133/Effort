@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { readLeadFailure, type LeadFailure, type RecoveryAgent } from "../../../shared/leadRecovery";
-import { api, refreshEfforts } from "../lib/api";
+import { api, refreshEffortHome, refreshEfforts } from "../lib/api";
 import { openPickerProject } from "./ProjectPicker.logic";
 import { projectLeadRoute, type SidebarProject } from "./Sidebar.logic";
 import { Button } from "./ui/button";
@@ -36,6 +36,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       }
       if (!route) return false;
       void refreshEfforts();
+      if (request.kind === "lead" && request.effort === route.effort) void refreshEffortHome(route.effort);
       await navigate({ to: "/$host/$effort/$block", params: route });
       setPending(null);
       return true;
@@ -64,8 +65,8 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
 }
 
 function description(failure: LeadFailure) {
-  return failure.code === "harness_missing" && failure.agent
-    ? `The configured agent (${failure.agent}) is unavailable. Install it in Setup or choose another installed agent.`
+  return failure.code === "harness_missing" && failure.installAgent
+    ? `The configured agent (${failure.installAgent}) is unavailable. Set it up, then retry, or choose another installed agent.`
     : failure.message;
 }
 
@@ -91,7 +92,9 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   const inspect = code === "lead_identity" || code === "harness_exited";
   const settings = code !== "lead_starting" && !inspect;
   const agent = pending.failure.agent;
-  const terminal = code === "harness_sign_in" && (agent === "codex" || agent === "claude") ?
+  const installer = pending.failure.installAgent;
+  const terminal = installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
+    code === "harness_sign_in" && (agent === "codex" || agent === "claude") ?
     { id: agent + "-login", label: agent === "codex" ? "Sign in to Codex" : "Sign in to Claude" } :
     code === "codex_daemon" && agent === "codex" ? { id: "codex-daemon", label: "Start Codex daemon" } : null;
   return <>
@@ -99,7 +102,7 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
       <Button variant="outline" onClick={() => { void window.desktopBridge!.openRexApp!().catch(() => setNotice("Open Rex from Applications and select the session named above.")); }}>Open Rex</Button>}
     {terminal && window.desktopBridge && <Button variant="outline" onClick={() => {
       void api.openSetupTerminal(terminal.id).then(() => setNotice("Press Enter in Terminal to run the command, then retry here."),
-        () => setNotice("Terminal could not open. Follow the command in the message above, then retry."));
+        () => setNotice(installer ? "Open Terminal to install " + installer + ", then retry here." : "Terminal could not open. Follow the command in the message above, then retry."));
     }}>{terminal.label}</Button>}
     {notice && <span role="status" className="text-xs">{notice}</span>}
     {!inSettings && settings && <Button variant="outline" onClick={() => void navigate({ to: "/settings/setup" })}>Open setup</Button>}

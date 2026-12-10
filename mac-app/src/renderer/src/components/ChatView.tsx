@@ -86,7 +86,8 @@ export default function ChatView(props: ChatViewProps) {
     if (props.blockId && blockId && blockId !== props.blockId)
       void navigate({ to: "/$host/$effort/$block", params: { host, effort, block: blockId }, search: true, replace: true });
   }, [props.blockId, blockId, host, effort, navigate]);
-  const chat = block ? hasChat(block) : false;
+  const legacyLead = !!(live?.needsLeadCheck && listed?.isProjectLead && host === "local" && !home?.orchestrator);
+  const chat = block ? legacyLead || hasChat(block) : false;
   // Asked at once, before the board answers (main finds the transcript without it); a block that turns out to be no
   // chat (a shell) stops asking.
   const chatState = useChat(block ? (chat ? block.id : null) : home ? null : blockId);
@@ -136,7 +137,7 @@ export default function ChatView(props: ChatViewProps) {
   const peek = peekFor === blockId;
   const setPeek = (on: boolean) => setPeekFor(on ? blockId : null);
   // The composer's model picker: a live chat block whose harness is known (models answers null for a shell).
-  const models = useModels(live && chat ? live.id : null, live?.harness ?? null);
+  const models = useModels(live && chat && !legacyLead ? live.id : null, live?.harness ?? null);
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   // The open file lives in the URL: back closes it, and a link from the dashboard or settings opens it here.
   const showFile = (path: string | null, target = block?.id) =>
@@ -292,6 +293,11 @@ export default function ChatView(props: ChatViewProps) {
           {stoppedLead && reopen && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span>This Team Lead has stopped. Its saved conversation is read-only.</span>{reopen}
           </div>}
+          {legacyLead && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+            <span>Check this Team Lead to reconnect its saved conversation.</span>
+            <Button variant="outline" size="sm" disabled={recovery.opening !== null}
+              onClick={() => void recovery.open({ kind: "lead", host, effort })}>Check Team Lead</Button>
+          </div>}
           {noLeadHistory && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span>{terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
               "The live terminal is shown while structured chat history is unavailable.") :
@@ -356,7 +362,7 @@ export default function ChatView(props: ChatViewProps) {
                           </span>
                         ) : null}
                       </div>
-                    ) : chat ? (
+                    ) : legacyLead ? null : chat ? (
                     <>
                     <LiveCards effort={home.name} blockId={block.id} channel={models?.channel} />
                     {nativeTerminal ? null : peek ? (

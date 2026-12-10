@@ -13,7 +13,7 @@ process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
 const { defaults, loadState, updateState } = await import("./core.ts");
-const { collect, home, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
+const { collect, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
@@ -294,4 +294,21 @@ test("Board CLI projection includes mapped Linear project issues without excludi
   } finally {
     if (old === undefined) delete process.env.LINEAR_API_KEY; else process.env.LINEAR_API_KEY = old;
   }
+});
+
+test("the restored Team Lead check belongs only to its recorded unadopted Codex block", () => {
+  const project = { ...cfg, project_lead: true };
+  const row = (id: string, label: string): Bag => ({ ...base, app: "", proc: "codex", id, name: "Lead", label, folder: "services" });
+  const rows = [row("original", "Lead"), row("sibling", "Worker/Lead")];
+  const record = { kind: "codex", session_id: "thread", transcript_path: "/fixture/rollout.jsonl" };
+  const state = { transcripts: { original: record, sibling: record }, spawned: {}, archived: {} };
+  const checks = (st: Bag, bl: Bag[] = rows, config: Bag = project) =>
+    roles(config, bl, st).filter(b => b.needsLeadCheck).map(b => b.id);
+  assert.deepEqual(checks(state), ["original"]);
+  assert.equal(rows[0]!.role, "service");
+  assert.deepEqual(checks(state, [row("original", "Lead"), row("sibling", "Lead")]), []);
+  assert.deepEqual(checks({ ...state, archived: { original: {} } }), []);
+  assert.deepEqual(checks({ ...state, spawned: { original: {} } }), []);
+  assert.deepEqual(checks({ ...state, project_lead: { block: "sibling" } }), []);
+  assert.deepEqual(checks(state, rows, cfg), []);
 });

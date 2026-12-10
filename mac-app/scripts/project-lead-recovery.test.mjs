@@ -16,10 +16,10 @@ try {
   page.setDefaultTimeout(8_000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  let portfolio = [], signedIn = false;
+  let portfolio = [], signedIn = false, codexInstalled = true, adopted = false;
   const calls = [];
-  const fail = (code, message, agent) => {
-    throw Error("Error invoking remote method 'desktop:addProject': Error: Effort project lead: " + JSON.stringify({ code, message, agent }));
+  const fail = (code, message, agent, installAgent) => {
+    throw Error("Error invoking remote method 'desktop:addProject': Error: Effort project lead: " + JSON.stringify({ code, message, agent, installAgent }));
   };
   await page.route("**/*", route => {
     const url = new URL(route.request().url()), path = resolve(out, "." + url.pathname);
@@ -29,16 +29,27 @@ try {
   await page.exposeFunction("fixture", async (name, args) => {
     calls.push([name, ...args]);
     if (name === "portfolio") return portfolio;
-    if (name === "which") return { codex: { path: "/bin/codex", version: "0.174.0" } };
+    if (name === "which") return codexInstalled ? { codex: { path: "/bin/codex", version: "0.174.0" } } : {};
     if (name === "addProject") {
-      if (args[1] !== "codex") fail("harness_missing", "Install claude", "claude");
+      if (args[1] !== "codex") fail("harness_missing", "Install claude", "claude", "claude");
       if (!signedIn) fail("harness_sign_in", "Run codex login, then open the project again.", "codex");
       portfolio = [lead]; return made;
     }
+    if (name === "board" && args[0] === "Legacy") {
+      const board = await fixtureBridge.board("Demo"), original = board.blocks[0];
+      return { ...board, name: "Legacy", session: "Legacy", orchestrator: adopted ? "block:original" : null, blocks: [
+        { ...original, id: "block:original", role: adopted ? "orchestrator" : "service", needsLeadCheck: !adopted, harness: "codex" },
+        { ...original, id: "block:sibling", name: "Other service", role: "service", transcript: null },
+      ] };
+    }
     if (name === "openProjectLead") {
+      if (!codexInstalled) fail("harness_missing", "Install codex", "codex", "codex");
       if (!signedIn) fail("harness_sign_in", "Run codex login, then open the project again.", "codex");
+      if (args[0] === "Legacy") { adopted = true; return { ...made, name: "Legacy", orchestrator: "block:original" }; }
       return made;
     }
+    if (name === "transcriptSlice" && args[0] === "block:original") return { log: "original", rev: 1, total: 1, start: 0, changed: [],
+      messages: [{ id: "recorded", role: "assistant", text: "Reply on original Codex thread", at: null }] };
     if (name === "openSetupTerminal") return;
     if (name === "archived" && args[0] === "Old") return [{ id: "block:old", name: "Orchestrator", role: "orchestrator",
       kind: "codex", cwd: "/fixture/demo", transcript: "/fixture/old.jsonl", closed_at: new Date().toISOString(), prs: [] }];
@@ -80,6 +91,39 @@ try {
   await page.waitForURL(/#\/local\/Demo\/block/);
   assert.equal(calls.filter(c => c[0] === "openProjectLead" && c[1] === "Demo").length, 2);
   console.log("Known project retried the same lead through the picker.");
+
+  codexInstalled = false;
+  await page.goto(origin + "/index.html#/");
+  await page.getByRole("list", { name: "Projects" }).getByRole("button").first().click();
+  await dialog.getByRole("button", { name: "Open setup" }).click();
+  await page.getByRole("button", { name: "Set up Codex", exact: true }).click();
+  assert.ok(calls.some(c => c[0] === "openSetupTerminal" && c[1] === "codex-install"));
+  assert.equal(await page.getByRole("button", { name: "Try Claude" }).count(), 0);
+  codexInstalled = true;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.waitForURL(/#\/local\/Demo\/block/);
+  console.log("Saved Codex lead opened its own installer with no installed alternate, then retried the same request.");
+
+  signedIn = false;
+  portfolio = [...portfolio, { ...lead, name: "Legacy", session: "Legacy", orchestrator: null }];
+  await page.goto(origin + "/index.html#/local/Legacy/block%3Asibling");
+  await page.reload();
+  await page.getByText("Other service", { exact: true }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "Check Team Lead" }).count(), 0);
+  await page.goto(origin + "/index.html#/local/Legacy/block%3Aoriginal");
+  await page.reload();
+  await page.getByText("Reply on original Codex thread").waitFor();
+  assert.equal(await page.locator('[contenteditable="true"]').count(), 0);
+  await page.getByRole("button", { name: "Check Team Lead" }).click();
+  await dialog.getByRole("button", { name: "Sign in to Codex" }).click();
+  signedIn = true;
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Check Team Lead" }).waitFor({ state: "hidden" });
+  assert.match(decodeURIComponent(page.url()), /Legacy\/block:original$/);
+  await page.getByText("Reply on original Codex thread").waitFor();
+  assert.equal(calls.filter(c => c[0] === "openProjectLead" && c[1] === "Legacy").length, 2);
+  console.log("Restored original lead retained its own reply through sign-in and same-block retry. Sibling had no recovery action.");
 
   portfolio = [...portfolio, { ...lead, name: "Old", session: "Old", archived: new Date().toISOString(), live: false, orchestrator: null }];
   await page.goto(origin + "/index.html#/local/Old/block%3Aold");

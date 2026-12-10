@@ -12,10 +12,14 @@ export function setupAction(id: unknown, kind: string, root: string, home: strin
     case "rex-link": return {label:"Connect Rex",command:`open -a Rex\nenv REX_EFFORT_HOME=${quote(home)} ${effort} serve --install`};
     case "github": return {label:"Set up GitHub CLI",command:install("gh","brew install gh","https://cli.github.com")};
     case "github-auth": return {label:"Sign in to GitHub",command:`gh auth login --hostname ${quote(host)}`};
-    case "harness":
-      if (kind === "claude") return {label:"Set up Claude",command:install("claude","brew install --cask claude-code","https://code.claude.com/docs/en/quickstart")};
-      if (kind === "codex") return {label:"Set up Codex",command:install("codex","brew install --cask codex","https://developers.openai.com/codex/cli")};
+    case "codex-install":
+    case "claude-install":
+    case "harness": {
+      const agent = id === "harness" ? kind : id === "codex-install" ? "codex" : "claude";
+      if (agent === "claude") return {label:"Set up Claude",command:install("claude","brew install --cask claude-code","https://code.claude.com/docs/en/quickstart")};
+      if (agent === "codex") return {label:"Set up Codex",command:install("codex","brew install --cask codex","https://developers.openai.com/codex/cli")};
       return {label:"Check harness settings",command:`env REX_EFFORT_HOME=${quote(home)} ${effort} settings --global --problems`};
+    }
     case "codex-login": return {label:"Sign in to Codex",command:"codex login"};
     case "claude-login": return {label:"Sign in to Claude",command:"claude auth login"};
     case "codex-daemon": return {label:"Start Codex daemon",command:"codex app-server daemon start"};

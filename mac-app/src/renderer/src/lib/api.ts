@@ -96,6 +96,7 @@ const boardOf = keyedLoad(
   (effort) => api.board(effort),
   (effort, reload) => api.onChange((c) => void ((c.effort === effort || everything(c)) && reload())),
 );
+export const refreshEffortHome = (effort: string) => boardOf(effort).refresh();
 const NO_BOARD = { value: null, error: null, loading: false };
 const noBoard = { subscribe: () => () => {}, get: () => NO_BOARD, refresh: async () => {} };
 export function useEffortHomeState(effort: string | null): Live<EffortHome> {

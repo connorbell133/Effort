@@ -6,7 +6,7 @@ export function recoveryAgentArgs(agent: unknown): string[] {
   if (agent === "claude" || agent === "codex") return ["--agent", agent];
   throw Error("Choose Claude or Codex for this Team Lead.");
 }
-export type LeadFailure = { code: Code; message: string; session?: string; agent?: string };
+export type LeadFailure = { code: Code; message: string; session?: string; agent?: string; installAgent?: RecoveryAgent };
 const prefix = "Effort project lead: ";
 const unknown: LeadFailure = { code: "unknown", message: "Effort could not open this Team Lead. Check the Rex connection and agent in Setup, then retry." };
 
@@ -14,7 +14,8 @@ function parse(value: string): LeadFailure | null {
   try {
     const data = JSON.parse(value);
     if (!codes.some(code => code === data?.code) || typeof data.message !== "string" || !data.message.trim()) return null;
-    return { code: data.code, message: data.message, ...(typeof data.session === "string" && { session: data.session }),
+    return { code: data.code, message: data.message,
+      ...(data.code === "harness_missing" && ["codex", "claude"].includes(data.installAgent) && { installAgent: data.installAgent }), ...(typeof data.session === "string" && { session: data.session }),
       ...(typeof data.agent === "string" && { agent: data.agent }) };
   } catch { return null; }
 }

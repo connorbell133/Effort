@@ -61,6 +61,8 @@ export interface Block {
   predecessor?: string; // the direct-command block this agent replaced
   name: string;
   role: Role;
+  /** An unadopted legacy Team Lead with a registered Codex rollout for this block. */
+  needsLeadCheck?: boolean;
   state: string; // Rex status: working, idle, blocked, done, exited, …
   folder: string | null; // label prefix when detached
   placed: boolean;
