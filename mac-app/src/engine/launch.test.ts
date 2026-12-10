@@ -369,6 +369,29 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const originalLead = original.find(s => s.label === made.session)!;
   const ordinary = original.find(s => s.label === "Legacy")!;
   const oldStatePath = join(dir, "state", made.name, "state.json");
+  // Renaming a Rex session keeps the IDs. A new sibling occupying its old label does not inherit the lead.
+  const renamed = { ...originalLead, label: "Renamed dedicated lead" };
+  const labelSibling = { label: originalLead.label, session_id: "session:other", block_id: "block:other" };
+  replaceSessions([ordinary, renamed, labelSibling]);
+  const resultAfterRename = { ...made, session: renamed.label };
+  for (const call of [fromOldLead, fromCheckout(repo)]) {
+    assert.deepEqual(JSON.parse((await invoke(call)).stdout), resultAfterRename);
+    assert.equal(sessionList().length, 3);
+  }
+  assert.equal(JSON.parse(readFileSync(made.path, "utf8")).session, renamed.label);
+  const model = new URL("./model.ts", import.meta.url).href;
+  const navigated = JSON.parse((await invoke(`import {loadConfig} from ${JSON.stringify(core)};
+    import {collect,summary} from ${JSON.stringify(model)};
+    const cfg=loadConfig(${JSON.stringify(made.name)}), board=await collect(cfg,{prs:()=>[],engine:null});
+    const member=summary(cfg,true,board); console.log(JSON.stringify([board.sid,member.name,member.session,member.orchestrator]));`)).stdout);
+  assert.deepEqual(navigated, [originalLead.session_id, made.name, renamed.label, made.orchestrator]);
+  // A renamed session sharing a label with another configured effort cannot be routed safely by the board.
+  replaceSessions([ordinary, { ...renamed, label: ordinary.label }, labelSibling]);
+  await assert.rejects(invoke(fromOldLead), /unique Rex session label/);
+  assert.equal(sessionList().length, 3);
+  assert.equal(JSON.parse(readFileSync(made.path, "utf8")).session, renamed.label);
+  replaceSessions(original);
+  assert.deepEqual(JSON.parse((await invoke(fromOldLead)).stdout), made);
   const savedConfig = readFileSync(made.path, "utf8");
   const preUpgrade = JSON.parse(readFileSync(oldStatePath, "utf8"));
   delete preUpgrade.project_lead;

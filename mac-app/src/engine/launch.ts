@@ -32,6 +32,7 @@ import {
   successor,
   updateState,
   writeJson,
+  withLock,
   type Bag,
 } from "./core.ts";
 import {
@@ -224,15 +225,31 @@ async function checkNewLead(candidate: Bag) {
   throw new ProjectLeadError("lead_starting", `The team lead in Rex session "${candidate.session}" is still starting. Reopen the project to check the same block.`, { session: candidate.session });
 }
 
+function followLeadLabel(candidate: Bag, session: Bag, live: Bag[], configs: Bag[]) {
+  const label = session.label;
+  if (label === candidate.session) return;
+  if (!label || live.some(s => s.label === label && s.session_id !== session.session_id) ||
+      configs.some(c => c._path !== candidate._path && c.session === label))
+    throw new ProjectLeadError("lead_identity", "The renamed team lead needs a unique Rex session label. Rename its session and retry.", { session: session.session_id });
+  withLock(candidate._path + ".lock", () => {
+    const raw = readJson(candidate._path);
+    if (raw.session !== candidate.session || raw.project_lead !== candidate.project_lead)
+      throw new ProjectLeadError("lead_identity", "The team lead configuration changed. Reopen the project to check its current session.", { session: session.session_id });
+    writeJson(candidate._path, { ...raw, session: label });
+  });
+  candidate.session = label;
+}
+
 /** Rex may publish program status after session.create returns. Its IDs are available immediately. */
-async function currentLead(candidate: Bag, live: Bag[], requestedAgent?: string) {
+async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requestedAgent?: string) {
   const state = loadState(candidate);
   if (state.closed) return null;
   const saved = state.project_lead;
-  const matches = live.filter(s => s.label === candidate.session && (!saved || s.session_id === saved.session));
+  const matches = live.filter(s => saved ? s.session_id === saved.session : s.label === candidate.session);
   if (!matches.length) return null;
   if (matches.length > 1) throw new ProjectLeadError("lead_identity", "More than one Rex session matches the team lead " + candidate.session, { session: candidate.session });
-  const sid = matches[0]!.session_id;
+  const session = matches[0]!;
+  const sid = session.session_id;
   const blocks = rawBlocks(sid, candidate);
   let block: Bag | undefined;
   if (saved) block = blocks.find(b => b.id === saved.block);
@@ -247,6 +264,7 @@ async function currentLead(candidate: Bag, live: Bag[], requestedAgent?: string)
       candidate.session + ". Open its Rex session to inspect the orchestrator.", { session: candidate.session });
   }
   if (!block || state.archived[block.id]) return null;
+  if (saved) followLeadLabel(candidate, session, live, configs);
   if (saved?.starting) await checkNewLead(candidate);
   if (await leadExited(block)) {
     if (saved?.failed_start && (!requestedAgent || requestedAgent === candidate.agent_cmd)) throw failedLead(candidate.session, candidate.agent_cmd);
@@ -281,7 +299,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
     const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
     for (const candidate of latest) {
-      const current = await currentLead(candidate, live, requestedAgent);
+      const current = await currentLead(candidate, live, configs, requestedAgent);
       if (current) return current;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
