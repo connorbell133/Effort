@@ -8,6 +8,11 @@ declare global {
       updates?: import("../../shared/appUpdate").DesktopUpdates;
       terminal?: NativeTerminal;
       openRexApp?(): Promise<void>;
+      projectGit?(effort: string, project: string, initialize: boolean): Promise<"plain" | "unborn" | "ready" | "workspace">;
+      chooseProjectFolder?(empty: boolean): Promise<{ ticket: string; path: string } | null>;
+      inspectFolder?(ticket: string): Promise<import("../../shared/projectOpen").ProjectSelection>;
+      folderProvider?(ticket: string): Promise<{ agent: string; existing: boolean }>;
+      openFolder?(ticket: string, key: string, agent?: "claude" | "codex"): Promise<NewEffort>;
       addProject?(retry?: boolean, agent?: "claude" | "codex"): Promise<NewEffort | null>;
       /** The dock badge: Needs you across efforts; 0 clears it. */
       setBadgeCount(count: number): Promise<void>;

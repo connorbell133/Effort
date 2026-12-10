@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { recordedLead } from "./leadBinding";
+import { sameBinding, type LeadBinding, type ProjectSelection } from "../shared/projectOpen";
 import { recoveryAgentArgs } from "../shared/leadRecovery";
 import { registerTerminalBridge } from "./terminalBridge";
 import { openInRex } from "./openInRex";
@@ -12,7 +16,7 @@ import { trustedCredentialFrame } from "./setupBoundary";
 import { desktopSetupMethods, publicHandlers } from "../shared/setup";
 import { manageLinearKey, retryLinearCredentialAccess } from "../node/linearCredential";
 import { type FSWatcher, watch, watchFile } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { access, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
@@ -125,6 +129,20 @@ async function harnessIn(blockId: string, board?: unknown) {
   const harness = blockHarness(board, fg);
   const args = harness && fg.pid ? await cli("ps", "-ww", "-o", "args=", "-p", String(fg.pid)).catch(() => "") : "";
   return { harness, cwd: String(fg.cwd ?? ""), args };
+}
+
+async function leadBinding(effort: string, block: string, project: string): Promise<LeadBinding | null> {
+  const cfg = loadConfig(checkEffort(effort));
+  if (!cfg._path || typeof project !== "string") return null;
+  const state = JSON.parse(await readFile(cfg.state, "utf8"));
+  const saved = recordedLead(effort, block, project, cfg.project_lead, state);
+  if (!saved) return null;
+  const { binding, path } = saved;
+  const current = blockHarness(undefined, await foregroundOf(block));
+  if (current !== binding.kind || !(await stat(path).catch(() => null))?.isFile()) return null;
+  const server = harnessFor(current)?.server;
+  if (server && !await server.ready(homedir(), binding.session)) return null;
+  return binding;
 }
 
 /** session (a thread) → the block it is recorded for: whose chat a server's live change is. */
@@ -305,11 +323,28 @@ const handlers = {
     if (typeof tool !== "string") throw new Error("bad tool id");
     return chatImage(STATE_DIR, blockId, tool, index);
   },
-  send: (effort: string, blockId: string, text: string) => {
+  leadBinding,
+  send: (effort: string, blockId: string, text: string, binding?: LeadBinding) => {
     if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) return Promise.reject(new Error("send: a block id"));
     if (typeof text !== "string") return Promise.reject(new Error("send: text"));
     // One at a time per block: two sends at once (a picker's /model and a message) interleave their typing.
     const done = (sending.get(blockId) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      if (binding !== undefined) {
+        if (!binding || binding.effort !== effort || binding.block !== blockId ||
+            !sameBinding(binding, await leadBinding(effort, blockId, binding.project)))
+          throw Error("The Team Lead conversation changed. Reconnect before sending.");
+        if (binding.kind === "codex" && !text.startsWith("/")) {
+          const sent = await harnessFor(binding.kind)!.server!.send(homedir(), binding.session, text);
+          if (!sent) throw Error("The Codex thread is unavailable. Reconnect before sending.");
+        } else {
+          await cli("rex", ...sendArgs(blockId, text));
+          const pause = harnessFor(binding.kind)?.submitPause;
+          if (pause) await new Promise(r => setTimeout(r, pause));
+          await cli("rex", "send-key", "-b", blockId, "enter");
+        }
+        rex.changed({ effort, block: blockId });
+        return;
+      }
       // Which harness is asked beside the typing, so a Claude send waits on nothing more than before.
       const harness = foregroundOf(blockId).then((fg) => blockHarness(undefined, fg), () => null);
       // A slash command stays typed: it is the TUI's (Codex's /model), not a message for the model.
@@ -478,9 +513,13 @@ const handlers = {
     rex.changed({ portfolio: true }); // serve's model takes the new config within a second; its {summary} patch follows
     return out;
   },
-  openProjectLead: async (effort: string, host: string, agent?: string): Promise<NewEffort> => {
+  inspectProject: async (effort: string): Promise<ProjectSelection> =>
+    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "project-lead", "--inspect", "--json"))),
+  projectProvider: async (effort: string): Promise<{ agent: string; existing: boolean }> =>
+    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "project-lead", "--provider", "--json"))),
+  openProjectLead: async (effort: string, host: string, agent?: string, expectedProject?: string): Promise<NewEffort> => {
     if (host !== "local") throw new Error("Project leads on remote hosts are not supported yet");
-    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, ...recoveryAgentArgs(agent), "--json"));
+    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, ...recoveryAgentArgs(agent), ...(expectedProject ? ["--project-key=" + expectedProject] : []), "--json"));
   },
   favorites: async (): Promise<string[]> => favoritesFrom(await globalSettings()),
   // One write at a time, each on the list as the last one left it: two quick stars both land.
@@ -536,6 +575,58 @@ export function registerBridge() {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
       throw Error("Opening Rex requires the trusted desktop main frame");
     await cli("/usr/bin/open", "-a", "Rex");
+  });
+  // A renderer may reopen only folders its own native chooser granted. A later selection does not
+  // change the folder an earlier request or its Retry refers to.
+  const grants = new WeakMap<Electron.WebContents, Map<string, string>>();
+  const trusted = (event: Electron.IpcMainInvokeEvent) => {
+    if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
+      throw Error("Project folders require the trusted desktop main frame.");
+  };
+  ipcMain.handle("desktop:projectGit", async (event, effort: string, project: string, initialize: boolean) => {
+    trusted(event);
+    const args = effortArgs(effort, "project-lead", "--json");
+    if (initialize === true) {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw Error("The project has no window.");
+      const owner: ProjectSelection = JSON.parse(await cli("rex-effort", ...args, "--inspect"));
+      if (owner.key !== project) throw Error("The project working folder changed.");
+      const answer = await dialog.showMessageBox(win, { type: "question", buttons: ["Cancel", "Create base commit"],
+        defaultId: 0, cancelId: 0, message: "Set up Git for parallel work?",
+        detail: owner.root + "\n\nEffort will initialize Git if needed and create an empty first commit. Your files stay outside that commit." });
+      if (answer.response === 1) return JSON.parse(await cli("rex-effort", ...args, "--initialize-git", "--project-key=" + project));
+    }
+    return JSON.parse(await cli("rex-effort", ...args, "--git-state"));
+  });
+  ipcMain.handle("desktop:chooseProjectFolder", async (event, empty: boolean) => {
+    trusted(event);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw Error("The project picker has no app window.");
+    const picked = await dialog.showOpenDialog(win, {
+      title: empty ? "Choose or create an empty folder" : "Open existing folder",
+      buttonLabel: empty ? "Use empty folder" : "Open folder",
+      properties: empty ? ["openDirectory", "createDirectory"] : ["openDirectory"],
+    });
+    const path = picked.filePaths[0];
+    if (picked.canceled || !path) return null;
+    if (empty && (await readdir(path)).length)
+      throw Error("This folder contains files. Choose Open existing folder or select an empty folder.");
+    if (empty) await access(path, constants.W_OK);
+    const folders = grants.get(event.sender) ?? new Map<string, string>();
+    const ticket = randomUUID();
+    folders.set(ticket, path);
+    grants.set(event.sender, folders);
+    return { ticket, path };
+  });
+  ipcMain.handle("desktop:projectFolder", async (event, ticket: string, action: string, project?: string, agent?: string) => {
+    trusted(event);
+    const folder = grants.get(event.sender)?.get(ticket);
+    if (!folder) throw Error("Choose the project folder again.");
+    const args = ["project-lead", "--repo=" + folder, "--json"];
+    if (action === "inspect" || action === "provider")
+      return JSON.parse(await cli("rex-effort", ...args, "--" + action));
+    if (action !== "open" || typeof project !== "string" || !project) throw Error("Confirm the project working root.");
+    return launchProjectLead(...args, "--project-key=" + project, ...recoveryAgentArgs(agent));
   });
   ipcMain.handle("desktop:addProject", async (event, retry?: boolean, agent?: string) => {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))

@@ -160,13 +160,13 @@ export function loadConfig(spec = ""): Bag {
   cfg.archive ??= join(stateDir, cfg.name, "archive");
   return cfg;
 }
-export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-")) {
+export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-"), fields: Bag = {}) {
   const dir = join(effortHome, "efforts");
   mkdirSync(dir, { recursive: true });
   const path = join(dir, name + ".json");
   writeFileSync(
     path,
-    JSON.stringify({ session: label, orchestrator: null, tickets_dir: null, recorder: null }, null, 2) + "\n",
+    JSON.stringify({ session: label, orchestrator: null, tickets_dir: null, recorder: null, ...fields }, null, 2) + "\n",
     { flag: "wx", mode: 0o600 },
   );
   return path;

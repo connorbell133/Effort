@@ -78,7 +78,7 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (cmd === "note") return console.log(note(cfg, a));
   if (cmd === "config") return console.log(config(cfg, a));
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
-  if (cfg.session && !["settings", "profiles", "prompt"].includes(cmd)) {
+  if (cfg.session && !(cmd === "project-lead" && (a.inspect || a.provider)) && !["settings", "profiles", "prompt"].includes(cmd)) {
     try {
       scope(cfg);
     } catch {

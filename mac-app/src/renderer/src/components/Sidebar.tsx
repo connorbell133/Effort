@@ -3,7 +3,7 @@ import { openInRex } from "~/lib/openInRex";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { doneReport, unreadCompletion } from "~/lib/blockSeen.logic";
 import { attentionStatus, effortAttentionSummary } from "~/lib/notifications.logic";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useLeadRecovery } from "./LeadRecovery";
 import {
   ArchiveIcon,
@@ -487,15 +487,26 @@ export default function Sidebar() {
   // Archived starts folded; a search looks inside it anyway.
   const archivedOpen = query.length > 0 || !(hostsCollapsed[ARCHIVED_SHELF] ?? true);
 
+  const recovery = useLeadRecovery();
+  const inLeadShell = useSearch({ strict: false }).lead === true;
   const { projects, ungrouped } = projectGroups(current);
-  const routeScope = sidebarScopeForRoute(efforts ?? [], params.host, params.effort, params.projectKey);
+  for (const selection of recovery.selections.values()) {
+    const key = JSON.stringify([selection.host, selection.key]);
+    if (!projects.some(p => p.key === key))
+      projects.push({ key, name: selection.name, host: selection.host, efforts: [], lead: null });
+  }
+  const provisional = (project: SidebarProject) => [...recovery.selections.values()]
+    .find(s => JSON.stringify([s.host, s.key]) === project.key);
+  const selectedShell = params.projectKey ? recovery.selections.get(params.projectKey) : null;
+  const routeScope = sidebarScopeForRoute(efforts ?? [], params.host, params.effort, params.projectKey) ??
+    (selectedShell ? JSON.stringify([selectedShell.host, selectedShell.key]) : null);
   const selectedProject = projects.find((p) => p.key === selectedScope);
   const selectedLabel = selectedProject?.name ?? (selectedScope === "*sessions" ? "Other sessions" : selectedScope === "*archived" ? "Archived" : "Choose project");
   useEffect(() => {
     if (routeScope) setSelectedScope(routeScope);
     if (routeScope === "*archived") setHostCollapsed(ARCHIVED_SHELF, false);
   }, [routeEffortKey, routeScope]);
-  const { open: openProject, opening: openingLead } = useLeadRecovery();
+  const { open: openProject, opening: openingLead } = recovery;
   // A route change reveals its own ancestry; a chevron can still fold it manually afterwards.
   useEffect(() => {
     if (!routeEffortKey) return;
@@ -519,7 +530,10 @@ export default function Sidebar() {
     else void navigate({ to: "/$host/$effort", params: { host: e.host, effort: e.name } });
   };
   const openLead = (project: SidebarProject, reason = "item-press") => {
-    if (reason === "item-press") void openProject({ kind: "project", project });
+    if (reason !== "item-press") return;
+    const saved = !project.lead && !project.efforts.length && provisional(project);
+    if (saved) recovery.resume(saved);
+    else void openProject({ kind: "project", project });
   };
   const addProject = async () => {
     if (await openProject({ kind: "add" })) setSearchQuery("");
@@ -558,6 +572,7 @@ export default function Sidebar() {
     const rowId = `project:${project.key}`;
     const projectMatches = !!query && project.name.toLowerCase().includes(query);
     const lead = project.lead;
+    const projectKey = (lead ?? project.efforts[0])?.projectKey ?? provisional(project)?.key;
     const leadSummary = lead ? effortAttentionSummary(lead, visitedAt) : undefined;
     const effortsKey = `${project.key}:efforts`;
     const effortsOpen = !!query || !(projectsCollapsed[effortsKey] ?? false);
@@ -569,17 +584,17 @@ export default function Sidebar() {
           <SidebarProjectFolderHeader title={openingLead === project.key ? "Starting team lead…" : "Team lead"}
             icon={<BotIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
             rowId={`${rowId}:lead`} parentRowId={rowId} collapsed={false} hiddenCount={0}
-            active={!!lead && effortKey(lead) === routeEffortKey && params.block === lead.orchestrator}
+            active={(inLeadShell && params.projectKey === projectKey) || (!!lead && effortKey(lead) === routeEffortKey && params.block === lead.orchestrator)}
             live={lead?.live} dot={leadSummary ? attentionStatus(leadSummary, !!lead?.problems.length) : null}
             summary={leadSummary} problems={lead?.problems}
             actions={lead ? effortActions(lead) : []}
-            disabled={openingLead !== null || (!lead && !api.openProjectLead)}
+            disabled={!lead && !api.openProjectLead}
             onOpen={() => void openLead(project)} />
           <SidebarProjectFolderHeader title="Dashboard"
             icon={<LayoutDashboardIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
             rowId={`${rowId}:dashboard`} parentRowId={rowId} collapsed={false} hiddenCount={0}
-            active={params.projectKey === (lead ?? project.efforts[0])?.projectKey}
-            onOpen={() => { const projectKey = (lead ?? project.efforts[0])?.projectKey; if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey } }); } }} />
+            active={!inLeadShell && !!projectKey && params.projectKey === projectKey}
+            onOpen={() => { if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey }, search: {} }); } }} />
           <SidebarSectionHeader label="Efforts" count={project.efforts.length} projectLevel
             expanded={effortsOpen} onToggle={() => setProjectCollapsed(effortsKey, effortsOpen)}
             rowId={`group:${effortsKey}`} parentRowId={rowId} />
@@ -610,6 +625,7 @@ export default function Sidebar() {
                 if (details.reason === "item-press") void addProject();
                 return;
               }
+              if (details.reason !== "item-press") return;
               setSelectedScope(key);
               setSearchQuery("");
               const project = projects.find((p) => p.key === key);
@@ -623,13 +639,13 @@ export default function Sidebar() {
                 {projects.map((p) => <SelectItem key={p.key} value={p.key}>
                   <span className="block truncate">{p.name}</span>
                   {projects.filter((other) => other.name === p.name).length > 1 || p.host !== "local"
-                    ? <span className="block truncate text-xs text-muted-foreground">{hostLabel(p.host)} · {projectLocation(p)}</span> : null}
+                    ? <span className="block truncate text-xs text-muted-foreground">{hostLabel(p.host)} · {projectLocation(p) || provisional(p)?.root}</span> : null}
                 </SelectItem>)}
                 {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
                 {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
                 {window.desktopBridge?.addProject ? <>
                   {projects.length > 0 || ungrouped.length > 0 || archivedEfforts.length > 0 ? <SelectSeparator /> : null}
-                  <SelectItem value={ADD_PROJECT} disabled={openingLead !== null}>
+                  <SelectItem value={ADD_PROJECT}>
                     <span className="flex items-center gap-2"><PlusIcon aria-hidden />Add project…</span>
                   </SelectItem>
                 </> : null}

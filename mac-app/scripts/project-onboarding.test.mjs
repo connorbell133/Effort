@@ -1,0 +1,133 @@
+// Exercise the production renderer with controllable native boundaries (including delayed and failed opens).
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { fixtureBridge } from "../src/shared/fixtureBridge.ts";
+
+const out = fileURLToPath(new URL("../out/renderer", import.meta.url));
+const origin = "https://onboarding-fixture.invalid";
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const baseBoard = await fixtureBridge.board("Demo");
+  const [base] = await fixtureBridge.portfolio();
+  const inventory = Promise.withResolvers();
+  const openingA = Promise.withResolvers();
+  const registered = new Set(), calls = [];
+  const roots = { A: "/first/Notes", B: "/second/Notes" };
+  const key = name => JSON.stringify(["local", roots[name]]);
+  const block = name => "block:" + name;
+  const target = name => ({ host: "local", effort: name, block: block(name) });
+  const binding = name => ({ project: key(name), effort: name, block: block(name), kind: "codex", session: "thread-" + name });
+  const rows = { A: [], B: [] };
+  let nextFolder = "A", repair = false, allowBinding = true;
+  const selections = name => ({ key: key(name), root: roots[name], host: "local", name: "Notes",
+    selected: roots[name] + (name === "A" ? "/child" : ""), known: registered.has(name) ? target(name) : null });
+  const emit = event => page.evaluate(e => window.fixtureNotify(e), event);
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url()), path = resolve(out, "." + url.pathname);
+    return url.origin === origin && path.startsWith(out + "/") && existsSync(path)
+      ? route.fulfill({ path }) : route.fulfill({ status: 404, body: "" });
+  });
+  await page.exposeFunction("onboard", async (name, ...args) => {
+    const [first] = args;
+    calls.push([name,...args]);
+    if (name === "chooseProjectFolder") return { ticket: nextFolder, path: roots[nextFolder] };
+    if (name === "inspectFolder" || name === "inspectProject") return selections(first);
+    if (name === "folderProvider" || name === "projectProvider") return { agent: "codex", existing: registered.has(first) };
+    if (name === "portfolio") {
+      await inventory.promise;
+      return [...registered].map(n => ({ ...base, name: n, session: n, host: "local", projectName: "Notes", projectKey: key(n),
+        isProjectLead: true, orchestrator: block(n), live: true, archived: null }));
+    }
+    if (name === "openFolder" || name === "openProjectLead") {
+      if (first === "A") await openingA.promise;
+      if (first === "B" && !repair) throw Error('Effort project lead: {"code":"harness_sign_in","agent":"codex","message":"Sign in and retry."}');
+      const existing = registered.has(first);
+      registered.add(first);
+      return { name: first, session: first, host: "local", orchestrator: block(first), disposition: existing ? "reused" : "created" };
+    }
+    if (name === "leadBinding") return allowBinding ? binding(first) : null;
+    if (name === "board") return { ...baseBoard, ...target(first), name: first, session: first, orchestrator: block(first),
+      leadProject: key(first), blocks: [{ ...baseBoard.blocks[0], id: block(first), role: "orchestrator", name: "Orchestrator",
+        transcript: "/fixture/log", harness: "codex", state: "idle" }], workSources: { github: "unavailable", linear: "disconnected" }, tickets: [], prs: [], inbox: [] };
+    if (name === "transcriptSlice") {
+      const n = first.slice(6), messages = rows[n];
+      return { log: "log-" + n, rev: messages.length, binding: { kind: "codex", session: "thread-" + n, block: first },
+        total: messages.length, start: 0, messages, changed: [] };
+    }
+    if (name === "send") {
+      const [n, recipient, text, address] = args;
+      assert.equal(recipient, block(n)); assert.deepEqual(address, binding(n));
+      rows[n].push({ id: n + "-user", role: "user", text, at: null }, { id: n + "-assistant", role: "assistant", text: "Reply in " + n, at: null });
+      return;
+    }
+    return fixtureBridge[name]?.(...args);
+  });
+  await page.addInitScript(methods => {
+    const listeners = new Set();
+    window.rexEffort = Object.fromEntries(methods.map(name => [name, (...args) => window.onboard(name, ...args)]));
+    window.rexEffort.onChange = cb => { listeners.add(cb); return () => listeners.delete(cb); };
+    window.fixtureNotify = event => listeners.forEach(cb => cb(event));
+    window.desktopBridge = { platform: "darwin", setBadgeCount: async () => {},
+      ...Object.fromEntries(["chooseProjectFolder","inspectFolder","folderProvider","openFolder","addProject"]
+        .map(name => [name,(...args) => window.onboard(name,...args)])) };
+  }, [...Object.keys(fixtureBridge), "inspectProject","projectProvider","openProjectLead","leadBinding"]);
+  await page.goto(origin + "/index.html");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const editor = page.getByTestId("composer-editor");
+  const send = button("Send message");
+  await button("Open existing folder").click();
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.innerText(), /first\/Notes\/child/);
+  assert.equal(calls.some(c => c[0] === "openFolder"), false);
+  await dialog.getByRole("button", { name: "Open owning project" }).click();
+  await editor.fill("draft A");
+  assert.ok(await send.isDisabled());
+  await page.waitForFunction(() => document.body.innerText.includes("Connecting codex to Rex"));
+  await page.goBack();
+  nextFolder = "B";
+  await button("Start in an empty folder").click();
+  await editor.fill("draft B");
+  await button("Retry").waitFor();
+  assert.equal(calls.filter(c => c[0] === "chooseProjectFolder").length, 2);
+  openingA.resolve(); inventory.resolve();
+  repair = true;
+  await button("Retry").click();
+  await page.waitForURL(/#\/local\/B\/block/);
+  assert.equal(await editor.inputValue(), "draft B");
+  await send.click();
+  await page.getByText("Reply in B", { exact: true }).waitFor();
+  const metrics = await page.evaluate(() => performance.getEntriesByType("mark").filter(e => e.name.startsWith("effort.project.")).map(e => [e.name,e.detail]));
+  assert.ok(metrics.some(([n]) => n === "effort.project.assistant-reply"));
+  assert.ok(metrics.every(([, details]) => Object.keys(details).join() === "attempt" && typeof details.attempt === "number"));
+  await editor.fill("B retained");
+  await page.goBack();
+  const projects = page.getByRole("list", { name: "Projects", exact: true });
+  await projects.getByRole("button").filter({ hasText: "/first/Notes" }).click();
+  await page.waitForURL(/#\/local\/A\/block/);
+  assert.equal(await editor.inputValue(), "draft A");
+  assert.equal(await page.getByText("Reply in B", {exact:true}).count(), 0);
+  await send.click();
+  await page.getByText("Reply in A", {exact:true}).waitFor();
+  await page.goBack();
+  await projects.getByRole("button").filter({hasText:"/second/Notes"}).click();
+  await page.waitForURL(/#\/local\/B\/block/);
+  assert.equal(await editor.inputValue(), "B retained");
+  await page.reload();
+  await page.getByText("Reply in B", {exact:true}).waitFor();
+  assert.equal(await editor.inputValue(), "B retained");
+  allowBinding = false;
+  await emit({block: block("B")});
+  await page.waitForFunction(() => document.querySelector('[data-chat-composer-form] button[type=submit]')?.disabled);
+  assert.deepEqual(calls.filter(c => c[0] === "send").map(c => c.slice(1,4)), [["B","block:B","draft B"], ["A","block:A","draft A"]]);
+  assert.deepEqual(errors, []);
+  console.log("PASS · project shell during discovery, root confirmation, concurrent A/B, retry, two exact recipients, retained drafts and history, reload, transport loss and private milestones");
+} finally {
+  await browser.close();
+}

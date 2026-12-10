@@ -3,6 +3,7 @@
 import type { ChatMessage, TranscriptContinuity, TranscriptSlice } from "../../../shared/effort";
 
 export interface Chat {
+  binding?: TranscriptSlice["binding"];
   log: string;
   rev: number;
   continuity?: TranscriptContinuity;
@@ -16,7 +17,7 @@ export interface Chat {
  * and their memoized views skip. A slice of another read (or nothing held) replaces it all.
  */
 export function applySlice(held: Chat | null, s: TranscriptSlice, earlier = false): Chat {
-  const identity = { log: s.log, rev: s.rev, total: s.total, ...(s.continuity && { continuity: s.continuity }) };
+  const identity = { ...(s.binding && { binding: s.binding }), log: s.log, rev: s.rev, total: s.total, ...(s.continuity && { continuity: s.continuity }) };
   if (held && s.restored) {
     const messages = s.messages.map((message, i) => {
       const old = held.messages[s.start + i - held.start];
@@ -52,8 +53,9 @@ export interface PendingSend {
   /** The transcript's message count when it was sent: its own line comes after. */
   after: number;
   at: number; // Date.now() when sent
-  state: "sending" | "sent" | "failed";
+  state: "sending" | "sent" | "failed" | "checking";
   error?: string;
+  binding?: import("../../../shared/projectOpen").LeadBinding;
 }
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -74,7 +76,7 @@ export function unrecorded(pending: ReadonlyArray<PendingSend>, chat: Pick<Chat,
   let from = 0; // absolute index the next match may start at
   for (const p of pending) {
     let hit = -1;
-    if (chat && p.state !== "failed") {
+    if (chat && (p.state !== "failed" || p.binding)) {
       for (let i = Math.max(from, p.after, chat.start); i < chat.start + chat.messages.length; i++) {
         const m = chat.messages[i - chat.start]!;
         if (m.role === "user" && same(p.text, m.text)) {

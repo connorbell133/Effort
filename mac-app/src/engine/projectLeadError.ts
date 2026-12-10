@@ -1,4 +1,4 @@
-type FailureCode = "rex_missing" | "harness_missing" | "harness_sign_in" | "harness_exited" | "lead_starting" | "lead_identity" | "codex_daemon";
+type FailureCode = "folder_unavailable" | "rex_missing" | "harness_missing" | "harness_sign_in" | "harness_exited" | "lead_starting" | "lead_identity" | "codex_daemon";
 
 interface LeadContext {
   session?: string;

@@ -534,3 +534,22 @@ if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit
   rmSync(join(dir, "rex"));
   assert.equal((await failure()).code, "rex_missing");
 });
+
+test("folder inspection works before Rex and a changed owner cannot launch or adopt a sibling", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-owner-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir,"repo"), child = join(repo,"subdir");
+  mkdirSync(child, { recursive: true });
+  const env = { ...process.env, HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: join(dir,"config"),
+    REX_EFFORT_STATE: join(dir,"states"), REX_BLOCK: "", REX_SESSION: "" };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli,"project-lead","--repo", child,"--json",...args], { env });
+  const before = JSON.parse((await run("--inspect")).stdout);
+  assert.deepEqual(before, { key: JSON.stringify(["local",child]), name: "subdir", host: "local", root: child, selected: child, known: null });
+  execFileSync("git", ["-C",repo,"init","-q"]);
+  const after = JSON.parse((await run("--inspect")).stdout);
+  assert.equal(after.root, repo);
+  assert.equal(after.selected, child);
+  await assert.rejects(run("--project-key=" + before.key), (e: {stderr: string}) => JSON.parse(e.stderr).code === "folder_unavailable");
+  assert.equal(existsSync(join(env.REX_EFFORT_HOME,"efforts")), false);
+});

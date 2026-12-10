@@ -1,3 +1,4 @@
+import { WorkSourceStatus } from "../WorkSourceStatus";
 import { RexIcon } from "../RexIcon";
 import { openInRex } from "~/lib/openInRex";
 // The effort's own page: the Board (rex_effort/tui.py) laid out as a t3code workspace page (UsagePage's header,
@@ -232,7 +233,8 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
       title={reports ? "Unread reports" : "Needs you"}
       titleAction={items.length ? <Badge variant={reports ? "secondary" : "warning"}>{items.length}</Badge> : null}
     >
-      {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
+      <WorkSourceStatus home={home} />
+      {items.length === 0 && (!home.workSources || Object.values(home.workSources).every(s => s === "ready")) ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
       {items.map((item) => {
         if (item.kind === "done") return <InboxCompletion key={item.id} home={home} item={item} />;
         const block = item.block ? byId.get(item.block) : undefined;
@@ -461,7 +463,8 @@ function WorkSection({ home }: { home: EffortHome }) {
   const others = pageOf(otherPrs, otherPage, OTHER_PRS_PAGE);
   return (
     <SettingsSection title="Work" description="Parent tickets and their children's progress; PRs with CI and review.">
-      {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">No tickets or PRs yet.</p> : null}
+      <WorkSourceStatus home={home} />
+      {items.length === 0 && (!home.workSources || Object.values(home.workSources).every(s => s === "ready")) ? <p className="px-4 py-3 text-sm text-muted-foreground">No tickets or PRs yet.</p> : null}
       {shownParents.map(({ ticket, children, counts }) => (
         <div key={ticket.id} data-slot="settings-row" className="space-y-1.5 px-3 py-3 sm:px-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

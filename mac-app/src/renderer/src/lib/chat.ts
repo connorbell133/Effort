@@ -1,6 +1,8 @@
 // The chats this page has open or opened: each block's window of its transcript (chat.logic.ts), updated by slices
 // that carry only what changed, and its sends not yet in the transcript. A chat left keeps its tail, so coming back
 // shows it at once while the update since then loads.
+import { FirstExchange, type OpenTrace } from "./projectOpening";
+import { sameBinding, type LeadBinding } from "../../../shared/projectOpen";
 import { useEffect, useSyncExternalStore } from "react";
 import { type ChatMessage, TRANSCRIPT_PAGE } from "../../../shared/effort";
 import { serial } from "../../../shared/serial";
@@ -10,6 +12,7 @@ import { applySlice, type Chat, type PendingSend, tailOf, unrecorded } from "./c
 
 interface Entry {
   chat: Chat | null;
+  exchange?: FirstExchange;
   pending: PendingSend[];
   update: () => Promise<void>;
   enqueue: (load: () => Promise<void>) => Promise<void>;
@@ -46,6 +49,10 @@ function entry(blockId: string): Entry {
           } : {});
           const now = entries.get(blockId)!;
           const updated = applySlice(now.chat, s);
+          const tracking = now.exchange;
+          if (tracking && updated.binding?.session === tracking.binding.session &&
+              updated.binding.kind === tracking.binding.kind && updated.binding.block === blockId &&
+              tracking.observe(tracking.binding, updated.start, updated.messages)) delete now.exchange;
           const chat = listeners.get(blockId)?.size ? updated : tailOf(updated, TRANSCRIPT_PAGE);
           // A send the transcript has taken drops out; one never recorded (a picker's command) after ten minutes.
           const left = unrecorded(now.pending, updated).filter((p) => p.state !== "sent" || Date.now() - p.at < 600_000);
@@ -78,6 +85,7 @@ const subscribe = (blockId: string) => {
 };
 
 export interface ChatState {
+  binding?: Chat["binding"];
   /** The window of the transcript held; null until the first slice lands. */
   messages: ChatMessage[] | null;
   /** Messages before the window: "earlier" loads them. */
@@ -93,7 +101,7 @@ const stateOf = (e: Entry | undefined): ChatState => {
   if (!e) return NONE;
   let s = states.get(e);
   if (!s) {
-    s = { messages: e.chat?.messages ?? null, start: e.chat?.start ?? 0, pending: unrecorded(e.pending, e.chat), error: e.error };
+    s = { binding: e.chat?.binding, messages: e.chat?.messages ?? null, start: e.chat?.start ?? 0, pending: unrecorded(e.pending, e.chat), error: e.error };
     states.set(e, s);
   }
   return s;
@@ -123,6 +131,8 @@ export function useChat(blockId: string | null): ChatState {
 }
 
 /** Loads the page before the held window, once at a time; resolves when it is shown. */
+export const refreshChat = (block: string) => entry(block).update();
+
 export function loadEarlier(blockId: string): Promise<void> {
   const e = entries.get(blockId);
   if (!e?.chat || e.chat.start === 0) return Promise.resolve();
@@ -153,22 +163,35 @@ let keys = 0;
  * Sends a message: it shows in the chat (sending, then queued until the transcript records it) and the block's row
  * reads Working at once, before the bridge answers. A failed send stays, with its error, for retry.
  */
-export function sendMessage(effort: string, blockId: string, text: string, key = `send-${++keys}`): Promise<void> {
+export function sendMessage(effort: string, blockId: string, text: string, key = `send-${++keys}`, binding?: LeadBinding, trace?: OpenTrace): Promise<void> {
   const e = entry(blockId);
-  const p: PendingSend = { key, text, after: e.chat?.total ?? 0, at: Date.now(), state: "sending" };
+  if (binding && (e.chat?.binding?.block !== blockId || e.chat.binding.session !== binding.session ||
+      e.chat.binding.kind !== binding.kind)) return Promise.reject(Error("The conversation changed. Reconnect before sending."));
+  if (binding && trace && (!e.exchange || !sameBinding(e.exchange.binding, binding)))
+    e.exchange = new FirstExchange(trace, binding, text, e.chat?.total ?? 0);
+  const p: PendingSend = { ...(binding && { binding }), key, text, after: e.chat?.total ?? 0, at: Date.now(), state: "sending" };
   set(blockId, e, { pending: [...e.pending.filter((x) => x.key !== key), p] });
   markSent(blockId);
   const settle = (patch: Partial<PendingSend>) => {
     const now = entries.get(blockId)!;
     set(blockId, now, { pending: now.pending.map((x) => (x.key === key ? { ...x, ...patch } : x)) });
   };
-  return api.send(effort, blockId, text).then(
+  const delivery = binding ? api.send(effort, blockId, text, binding) : api.send(effort, blockId, text);
+  return delivery.then(
     () => {
+      if (binding && e.exchange && sameBinding(binding, e.exchange.binding)) e.exchange.accepted();
       settle({ state: "sent" });
       void entry(blockId).update();
     },
     (err: unknown) => {
+      if (binding && !(err instanceof Error && /Reconnect before sending/i.test(err.message))) {
+        settle({ state: "checking" });
+        void entry(blockId).update();
+        return;
+      }
       unmarkSent(blockId);
+      if (binding && e.exchange) delete entry(blockId).exchange;
+      void entry(blockId).update();
       settle({ state: "failed", error: err instanceof Error ? err.message : String(err) });
       throw err;
     },
@@ -176,9 +199,16 @@ export function sendMessage(effort: string, blockId: string, text: string, key =
 }
 
 /** A failed send again, as it was. */
-export function retrySend(effort: string, blockId: string, key: string): Promise<void> {
+export async function retrySend(effort: string, blockId: string, key: string): Promise<void> {
   const p = entries.get(blockId)?.pending.find((x) => x.key === key);
-  return p ? sendMessage(effort, blockId, p.text, key) : Promise.resolve();
+  if (p?.state === "checking") { await entry(blockId).update(); return; }
+  if (p?.binding) {
+    await entry(blockId).update();
+    const current = entry(blockId);
+    if (current.error) throw Error("Check the conversation before retrying delivery.");
+    if (!current.pending.some(item => item.key === key)) return;
+  }
+  return p ? sendMessage(effort, blockId, p.text, key, p.binding) : Promise.resolve();
 }
 
 /** A failed send dropped from the chat. */

@@ -1,4 +1,4 @@
-const codes = ["rex_missing", "harness_missing", "harness_sign_in", "harness_exited", "lead_starting", "lead_identity", "codex_daemon"] as const;
+const codes = ["folder_unavailable", "rex_missing", "harness_missing", "harness_sign_in", "harness_exited", "lead_starting", "lead_identity", "codex_daemon"] as const;
 type Code = typeof codes[number] | "unknown";
 export type RecoveryAgent = "claude" | "codex";
 export function recoveryAgentArgs(agent: unknown): string[] {

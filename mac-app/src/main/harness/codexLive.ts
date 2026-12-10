@@ -171,5 +171,11 @@ export function createCodexLive(connecting: (path: string) => Promise<Conn | nul
     }
   }
 
-  return { send, watch, liveOf, approve, onChange, models };
+  async function ready(home: string, session: string) {
+    const held = await loaded(home, session);
+    if (!held) return false;
+    const account = await held.c.request<{ requiresOpenaiAuth?: boolean; account?: unknown }>("account/read", { refreshToken: false });
+    return account.requiresOpenaiAuth !== true || !!account.account;
+  }
+  return { send, watch, liveOf, approve, onChange, models, ready };
 }

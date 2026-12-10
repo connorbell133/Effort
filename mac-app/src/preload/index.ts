@@ -37,6 +37,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () => ipcRenderer.removeListener("desktop:update:changed", listener);
     },
   } } : {}),
+  projectGit: (effort: string, project: string, initialize: boolean) => ipcRenderer.invoke("desktop:projectGit", effort, project, initialize),
+  chooseProjectFolder: (empty: boolean) => ipcRenderer.invoke("desktop:chooseProjectFolder", empty),
+  inspectFolder: (ticket: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "inspect"),
+  folderProvider: (ticket: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "provider"),
+  openFolder: (ticket: string, key: string, agent?: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "open", key, agent),
   addProject: (retry?: boolean, agent?: string) => ipcRenderer.invoke("desktop:addProject", retry === true, agent),
   openRexApp: () => ipcRenderer.invoke("desktop:openRexApp"),
   terminal: Object.fromEntries(["open", "refresh", "read", "input", "size", "resize", "close"].map(method => [

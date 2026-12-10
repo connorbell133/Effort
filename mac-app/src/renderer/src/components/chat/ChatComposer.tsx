@@ -8,10 +8,11 @@
 // The footer's right holds the model picker (ModelPicker), which a bare /model or /effort opens instead of sending, and
 // the mic button (DictateButton: speech to text on the Mac).
 import { FileIcon, PaperclipIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { formatSize, isImageName, MAX_UPLOAD_BYTES, pasteAttaches, uploadOnce } from "../../../../shared/attachments";
 import type { Channel, SlashCommand } from "../../../../shared/effort";
+import { projectDraft, writeDraft } from "~/lib/projectOpening";
 import { useCommands } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -24,6 +25,9 @@ import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { DictateButton } from "./DictateButton";
 import { applyCommand, searchCommands, slashQuery } from "./composerSlashCommands";
 import { bareCommand } from "./ModelPicker.logic";
+
+// Restore the caret only across the immediate shell-to-chat handoff for this same project.
+let editing: { project: string; start: number; end: number } | null = null;
 
 interface Attachment {
   id: string;
@@ -39,6 +43,7 @@ export function ChatComposer({
   effort,
   blockId,
   blockName,
+  draftKey,
   harness = null,
   disabled,
   onSend,
@@ -53,6 +58,7 @@ export function ChatComposer({
   effort?: string;
   blockId: string;
   blockName: string;
+  draftKey?: string;
   /** The board's harness for the block (its burst's kind), over the guess from its process. */
   harness?: string | null;
   /** In place of "Message BLOCK…". */
@@ -71,7 +77,13 @@ export function ChatComposer({
   onBareCommand?: (name: "model" | "effort") => void;
 }) {
   const gt = useGT();
-  const [prompt, setPrompt] = useState("");
+  const [prompt, updatePrompt] = useState(() => draftKey ? projectDraft(draftKey) : "");
+  const setPrompt = (value: string) => {
+    if (draftKey) writeDraft(draftKey, value);
+    updatePrompt(value);
+  };
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [isSendBusy, setIsSendBusy] = useState(false);
@@ -110,8 +122,26 @@ export function ChatComposer({
     setAttachments((prev) => prev.filter((x) => x.id !== a.id));
   };
 
-  const commands = useCommands(blockId, harness);
+  const commands = useCommands(blockId || null, harness);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!draftKey) return;
+    const input = textareaRef.current;
+    if (!input) return;
+    // The last slot changes from null to the new block during the first open.
+    const project = JSON.parse(draftKey.slice("effort.lead.draft.".length))[0] as string;
+    if (editing?.project === project && (document.activeElement === document.body || !document.activeElement)) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(editing.start, editing.end);
+    }
+    editing = null;
+    return () => {
+      if (document.activeElement !== input) return;
+      const saved = { project, start: input.selectionStart, end: input.selectionEnd };
+      editing = saved;
+      queueMicrotask(() => { if (editing === saved) editing = null; });
+    };
+  }, [draftKey]);
   const listId = useId();
   const [caret, setCaret] = useState(0);
   const [dismissedOn, setDismissedOn] = useState<string | null>(null); // the prompt Esc closed the menu on
@@ -162,8 +192,10 @@ export function ChatComposer({
     }
     setIsSendBusy(true);
     try {
-      await onSend(text, await uploadOnce(attachments, (a) => upload(a.file)));
-      setPrompt("");
+      const paths = await uploadOnce(attachments, (a) => upload(a.file));
+      if (!mounted.current) return;
+      await onSend(text, paths);
+      if (!draftKey || projectDraft(draftKey) === prompt) setPrompt("");
       setCaret(0);
       attachments.forEach(release);
       setAttachments([]);
@@ -212,6 +244,7 @@ export function ChatComposer({
           </ComposerCommandMenuLayer>
         ) : null}
         <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
+          {disabled && <span className="sr-only" id={listId + "-reason"}>{disabled}</span>}
           <div
             data-chat-composer-surface="true"
             className={cn("rounded-2xl transition-[background-color] duration-200", dragging && "bg-accent/60")}
@@ -269,10 +302,11 @@ export function ChatComposer({
                   "composer-tiptap -m-1 block max-h-52 min-h-[round(up,calc(2lh+--spacing(2)),1px)] w-[calc(100%+--spacing(2))] resize-none overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground [field-sizing:content] placeholder:text-placeholder focus:outline-none",
                   "text-(length:--font-size-prompt,var(--text-sm))",
                 )}
-                disabled={disabled !== null}
+                aria-describedby={disabled ? listId + "-reason" : undefined}
+                disabled={!draftKey && disabled !== null}
                 placeholder={
-                  disabled ??
                   placeholder ??
+                  disabled ??
                   (channel?.send === "server" ? gt`Message ${{ title: blockName }}… (to its thread, not typed)` : gt`Message ${{ title: blockName }}…`)
                 }
                 value={prompt}
@@ -282,6 +316,7 @@ export function ChatComposer({
                 }}
                 onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
                 onPaste={(event) => {
+                  if (disabled) return;
                   const pasted = Array.from(event.clipboardData.files);
                   if (!pasteAttaches(pasted.map((f) => f.name), event.clipboardData.getData("text/plain"))) return;
                   event.preventDefault();

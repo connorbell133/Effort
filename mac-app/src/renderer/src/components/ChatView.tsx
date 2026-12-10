@@ -44,6 +44,9 @@ import { archivedAsBlock, blockTitle, hasChat } from "~/lib/blocks";
 import { EffortViewToggle } from "./EffortViewToggle";
 import { PanelLayoutControls, WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 import { observeResize } from "~/lib/observeResize";
+import { draftKey } from "~/lib/projectOpening";
+import { useLeadChannel } from "~/lib/useLeadChannel";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useLeadRecovery } from "./LeadRecovery";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { SampleDataBadge } from "./SampleDataBadge";
@@ -91,6 +94,18 @@ export default function ChatView(props: ChatViewProps) {
   // Asked at once, before the board answers (main finds the transcript without it); a block that turns out to be no
   // chat (a shell) stops asking.
   const chatState = useChat(block ? (chat ? block.id : null) : home ? null : blockId);
+  const selected = [...recovery.selections.values()].find(p => p.known?.host === host &&
+    p.known.effort === effort && p.known.block === blockId);
+  const owner = selected?.key ?? (blockId && (blockId === home?.orchestrator || blockId === listed?.orchestrator) ?
+    (home?.leadProject || (listed?.isProjectLead && listed.projectKey)) : null);
+  const guarded = !!owner && host === "local" && !!api.leadBinding;
+  const channel = useLeadChannel(guarded && !closed && blockId ? { host, effort, block: blockId } : null,
+    guarded ? owner : null, chatState, selected?.trace);
+  const destination = useRef(channel.writable);
+  destination.current = channel.writable;
+  const leadDisabled = guarded && !channel.writable ? "Opening the native conversation…" : null;
+  const draft = guarded ? draftKey(owner, blockId) : undefined;
+
   // The effort's recorded actions as cards: on the tool call that ran each, or at their time (README: Action log).
   const orchestrating = !!block && block.id === home?.orchestrator;
   const messages = useMemo(
@@ -160,10 +175,28 @@ export default function ChatView(props: ChatViewProps) {
     return () => document.removeEventListener("visibilitychange", seen);
   }, [block?.id, block?.since, block?.state, generation, report?.at, report?.text]);
 
-  const localLead = host === "local" && listed?.isProjectLead && !!api.openProjectLead;
+  const localLead = host === "local" && (listed?.isProjectLead || guarded) && !!api.openProjectLead;
   const reopen = localLead ? <Button size="sm" variant="outline" disabled={recovery.opening !== null}
     onClick={() => void recovery.open({ kind: "lead", host, effort })}>Open current Team Lead</Button> : null;
 
+  if (selected && blockId && !home) {
+    return <SidebarInset className="flex h-dvh min-h-0 flex-col overflow-hidden">
+      <WorkspacePageHeader electron={isElectron} className="gap-3 border-b"><h1 className="text-sm font-medium">Team Lead</h1>
+        <span className="truncate text-xs text-muted-foreground">{selected.name} · {selected.root}</span></WorkspacePageHeader>
+      {leadDisabled && <p role="status" className="px-5 py-2 text-sm">{leadDisabled} {reopen}</p>}
+      {homeError && <div role="status" className="flex items-center gap-2 px-5 py-2 text-sm">Project panels unavailable.
+        <Button size="xs" variant="outline" onClick={() => void refreshEffortHome(effort)}>Retry panels</Button></div>}
+      <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} author="Team Lead" contentInsetEnd={0} /></div>
+      <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5"><ComposerSurface.Shell><ComposerSurface.Host>
+        <ChatComposer key={blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
+          upload={async f => api.upload(effort, blockId, f.name, await base64(f))}
+          onSend={async (text, paths) => {
+            if (!destination.current) throw Error("Reconnect the Team Lead before sending.");
+            await sendMessage(effort, blockId, composeMessage(text, paths), undefined, destination.current, selected.trace);
+          }} />
+      </ComposerSurface.Host></ComposerSurface.Shell></div>
+    </SidebarInset>;
+  }
   if (!home || (!block && props.blockId && archived === null)) {
     // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
     return (
@@ -192,18 +225,18 @@ export default function ChatView(props: ChatViewProps) {
     );
   }
 
-  const terminalChat = !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
+  const terminalChat = !guarded && !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
   const terminalOpen = view.terminal;
   const hostLabel = host === "local" ? "This Mac" : host;
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
   const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
   const isOrchestrator = block.id === home.orchestrator;
-  const teamLeadId = (isOrchestrator || block.role === "orchestrator") && listed?.isProjectLead ? block.id : undefined;
+  const teamLeadId = (isOrchestrator || block.role === "orchestrator") && (listed?.isProjectLead || guarded) ? block.id : undefined;
   const stoppedLead = !!(teamLeadId && (closed || live?.state === "exited"));
   // A stopped lead effort can own a saved conversation without knowing which legacy block led it.
   const stoppedProjectHistory = closed && chat && localLead && listed.live === false;
   const noLeadHistory = teamLeadId && !stoppedLead && !terminalOpen &&
-    (terminalChat || chatState.error || chatState.messages?.length === 0);
+    (guarded ? !!leadDisabled : (terminalChat || chatState.error || chatState.messages?.length === 0));
   const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
   // null = the effort's dashboard.
   const openBlock = (id: string | null) =>
@@ -302,7 +335,7 @@ export default function ChatView(props: ChatViewProps) {
               onClick={() => void recovery.open({ kind: "lead", host, effort })}>Check Team Lead</Button>
           </div>}
           {noLeadHistory && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-            <span>{terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
+            <span>{guarded ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
               "The live terminal is shown while structured chat history is unavailable.") :
               "Structured chat history is unavailable for this Team Lead."}</span>
             {localLead && block.harness !== "opencode" && <Button variant="outline" size="sm" disabled={recovery.opening !== null}
@@ -384,12 +417,13 @@ export default function ChatView(props: ChatViewProps) {
                           <ChatComposer
                             visible={!terminalOpen}
                             key={block.id}
+                            draftKey={draft}
                             effort={home.name}
                             blockId={block.id}
                             blockName={conversationName}
                             harness={live?.harness ?? null}
                             channel={models?.channel}
-                            disabled={stoppedLead ? "This Team Lead has stopped." : null}
+                            disabled={stoppedLead ? "This Team Lead has stopped." : leadDisabled}
                             upload={async (f) => api.upload(home.name, block.id, f.name, await base64(f))}
                             footerControl={
                               models ? (
@@ -406,7 +440,10 @@ export default function ChatView(props: ChatViewProps) {
                             onBareCommand={models ? () => setPickerFor(block.id) : undefined}
                             onSend={async (text, paths) => {
                               const message = composeMessage(text, paths);
-                              if (terminalChat) {
+                              if (guarded) {
+                                if (!destination.current) throw Error("Reconnect the Team Lead before sending.");
+                                await sendMessage(home.name, block.id, message, undefined, destination.current, selected?.trace);
+                              } else if (terminalChat) {
                                 await api.send(home.name, block.id, message);
                                 markSent(block.id);
                               } else {

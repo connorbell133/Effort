@@ -265,7 +265,8 @@ function PendingSendRow({ send, onRetry, onDiscard }: { send: PendingSend; onRet
             </span>
           ) : (
             <span className="text-muted-foreground" aria-live="polite">
-              {send.state === "sending" ? gt`Sending…` : gt`Queued`}
+              {send.state === "checking" ? <>Checking delivery… <Button size="xs" variant="outline" onClick={() => onRetry?.(send.key)}>Check conversation</Button></> :
+                send.state === "sending" ? gt`Sending…` : gt`Queued`}
             </span>
           )
         }

@@ -1,10 +1,12 @@
+import { projectGitState, initializeProjectGit } from "./projectGit.ts";
+import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
-import { projectConfig, projectIdentity } from "./projectConfig.ts";
+import { invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -93,6 +95,40 @@ function standing() {
   } else if (!existsSync(path)) initConfig(name, name);
   return loadConfig(path);
 }
+/** Complete only the exact Rex creation saved in this project’s journal. A label by itself
+ * cannot establish ownership of a session someone else might have created concurrently. */
+function persistLead(receipt: Bag) {
+  const { label, project, generation, agent, session, block, thread } = receipt;
+  const slug = label.replace(/[^A-Za-z0-9_.-]+/g, "-");
+  const path = join(effortHome, "efforts", slug + ".json");
+  if (!existsSync(path)) initConfig(label, slug, {
+    orchestrator: "Orchestrator", project: { host: project.host, root: project.root }, project_lead: project.key,
+    project_lead_generation: generation, agent_cmd: agent,
+  });
+  const cfg = loadConfig(path);
+  if (cfg.project_lead !== project.key || cfg.project_lead_generation !== generation)
+    throw new ProjectLeadError("lead_identity", "This effort name is already owned. Inspect its session in Rex and retry.");
+  updateState(cfg, st => {
+    if (st.closed || st.archived[block]) return;
+    if (st.project_lead && (st.project_lead.session !== session || st.project_lead.block !== block))
+      throw new ProjectLeadError("lead_identity", "The saved lead has changed. Inspect its session in Rex and retry.");
+    st.project_lead ??= { session, block, starting: true };
+    if (thread && !st.transcripts[block]) putTranscript(st, block, thread, "codex");
+  });
+  return cfg;
+}
+
+async function reconcileCreation(path: string, project: string, live: Bag[]) {
+  if (!existsSync(path)) return;
+  const pending = readJson(path);
+  if (pending.project?.key !== project) throw new ProjectLeadError("lead_identity", "The saved project launch needs inspection in Rex.");
+  if (pending.session && pending.block) persistLead(pending);
+  else if (live.some(s => s.label === pending.label))
+    throw new ProjectLeadError("lead_identity", "Rex has a session with the reserved Team Lead name, but its creation was interrupted before the block ID was recorded. Inspect the session in Rex before retrying.", { session: pending.label });
+  else if (pending.thread?.session_id) await interruptThread(pending.thread.session_id);
+  rmSync(path, { force: true });
+}
+
 async function newEffort(name: string, a: Bag) {
   const repo = resolve(expand(a.repo || process.cwd()));
   if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
@@ -112,6 +148,8 @@ async function newEffort(name: string, a: Bag) {
   const leadKind = a.projectLead && kind(c, p);
   if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
   const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex");
+  const receipt = a.journal && { label: name, project, generation: a.generation, agent: a.agent, thread };
+  if (receipt) writeJson(a.journal, receipt);
   let created: Bag;
   try {
     created = JSON.parse(
@@ -140,22 +178,21 @@ async function newEffort(name: string, a: Bag) {
     if (thread) await interruptThread(thread.session_id);
     throw error;
   }
-  const config = initConfig(name),
-    raw = readJson(config);
-  raw.orchestrator = "Orchestrator";
-  raw.project = project && { host: project.host, root: project.root };
-  if (a.projectLead) {
-    raw.project_lead = project.key;
-    raw.project_lead_generation = a.generation;
-  }
-  if (a.agent) raw.agent_cmd = a.agent;
-  writeJson(config, raw);
-  const made = loadConfig(config);
   const orchestrator = created.initial_windows?.[0]?.block_ids?.[0] ?? null;
-  if ((a.projectLead || thread) && orchestrator) updateState(made, (st) => {
-    if (a.projectLead) st.project_lead = { session: created.session_id, block: orchestrator, starting: true };
-    if (thread) putTranscript(st, orchestrator, thread, "codex");
-  });
+  let made: Bag;
+  if (receipt) {
+    if (!orchestrator || !created.session_id) throw new ProjectLeadError("lead_identity", "Rex did not return the new Team Lead's session and block IDs.");
+    const result = { ...receipt, session: created.session_id, block: orchestrator };
+    writeJson(a.journal, result);
+    made = persistLead(result);
+    rmSync(a.journal, { force: true });
+  } else {
+    const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
+      ...(a.agent && { agent_cmd: a.agent }) });
+    made = loadConfig(path);
+    if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
+  }
+  const config = made._path;
   if (made.board_window) {
     const board = openBoard(made);
     if (!a.json && !a.quiet) console.log(board);
@@ -283,26 +320,57 @@ async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requeste
   return { name: candidate.name, session: candidate.session, path: candidate._path, host: "local", orchestrator: id };
 }
 
-/** The lock covers lookup and normal launch, including CLI callers in other processes. */
-export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string) {
+function selectedOwner(cfg: Bag, host: unknown, checkout?: string) {
   if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
   if (checkout !== undefined) {
     if (!isAbsolute(checkout) || checkout.includes("\0") || !directory(checkout))
-      throw Error("Choose an existing project directory");
+      throw new ProjectLeadError("folder_unavailable", "Choose an existing project directory.");
   } else if (!cfg._path) throw Error("Project leads require a configured effort");
-  const release = await acquireLock(join(effortHome, "project-leads.lock"));
+  const project = projectIdentity(checkout === undefined ? cfg : { checkout });
+  if (!project) throw Error("This effort has no known project checkout");
+  if (project.host !== host) throw Error("Project host does not match the requested host");
+  return project;
+}
+
+function ownedLeads(configs: Bag[], key: string) {
+  return configs.filter(c => ownsProjectLead(c, key) && projectIdentity(c)?.key === key);
+}
+
+function effectiveAgent(cfg: Bag, conf: Bag) {
+  return cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
+}
+
+/** Identity and saved history can be read while Rex, the provider and optional services are offline. */
+export function inspectProject(cfg: Bag, host: unknown, checkout?: string): ProjectSelection {
+  const project = selectedOwner(cfg, host, checkout);
+  const lead = ownedLeads(configFiles().map(file => loadConfig(file)), project.key)
+    .sort((a, b) => (b.project_lead_generation ?? 0) - (a.project_lead_generation ?? 0))[0];
+  const block = lead && loadState(lead).project_lead?.block;
+  return { ...project, selected: checkout ? realpathSync(checkout) : project.root,
+    known: block ? { host: project.host, effort: lead!.name, block } : null };
+}
+
+/** All callers for one canonical project serialize, including separate windows and CLI processes. */
+export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string, expectedKey?: string) {
+  const project = selectedOwner(cfg, host, checkout);
+  if (expectedKey !== undefined && expectedKey !== project.key)
+    throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again to confirm its working root.");
+  const digest = createHash("sha256").update(project.key).digest("hex");
+  const release = await acquireLock(join(effortHome, "project-leads", digest + ".lock"));
   try {
+    invalidateResolution();
+    if (selectedOwner(cfg, host, checkout).key !== project.key)
+      throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again.");
     const live = sessions();
-    const project = projectIdentity(checkout === undefined ? cfg : { checkout });
-    if (!project) throw Error("This effort has no known project checkout");
-    if (project.host !== host) throw Error("Project host does not match the requested host");
+    const journal = join(effortHome, "project-leads", digest + ".json");
+    await reconcileCreation(journal, project.key, live);
     const configs = configFiles().map(file => loadConfig(file));
-    const leads = configs.filter(c => ownsProjectLead(c, project.key) && projectIdentity(c)?.key === project.key);
+    const leads = ownedLeads(configs, project.key);
     const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
     const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
     for (const candidate of latest) {
       const current = await currentLead(candidate, live, configs, requestedAgent);
-      if (current) return current;
+      if (current) return expectedKey ? { ...current, disposition: "reused" as const } : current;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
     const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
@@ -314,11 +382,11 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       name = base + "-" + n;
     }
     const conf = loadBurst({ project });
-    const agent = requestedAgent || cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
+    const agent = requestedAgent || effectiveAgent(cfg, conf);
     checkLeadHarness(conf, agent, project.root);
-    const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true });
+    const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true, journal });
     await checkNewLead(loadConfig(made.path));
-    return made;
+    return expectedKey ? { ...made, disposition: "created" as const } : made;
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === "ENOENT" && err.syscall === "spawnSync rex")
@@ -572,7 +640,23 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
-  if (cmd === "project-lead") return json(await openProjectLead(cfg, a.host, a.repo, a.agent));
+  if (cmd === "project-lead") {
+    if (a.git_state || a.initialize_git) {
+      const project = selectedOwner(cfg, a.host, a.repo);
+      if (a.initialize_git) {
+        if (project.key !== a.project_key) throw Error("Confirm the project before initializing Git.");
+        initializeProjectGit(project.root);
+      }
+      return json(projectGitState(project.root));
+    }
+    if (a.inspect) return json(inspectProject(cfg, a.host, a.repo));
+    if (a.provider) {
+      const project = inspectProject(cfg, a.host, a.repo);
+      const lead = project.known && loadConfig(project.known.effort);
+      return json({ agent: lead?.agent_cmd || effectiveAgent(cfg, loadBurst({ project })), existing: !!lead });
+    }
+    return json(await openProjectLead(cfg, a.host, a.repo, a.agent, a.project_key));
+  }
   if (cmd === "open") {
     console.log(openBoard(cfg));
     return;

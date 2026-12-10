@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import type { RecoveryAgent } from "../../../shared/leadRecovery";
 import { isElectron } from "../env";
 import { api, sampleData, useEffortsState } from "~/lib/api";
 import { effortIconColor } from "../projectIconColors";
@@ -22,6 +23,8 @@ export function ProjectPicker() {
   const { open, opening } = useLeadRecovery();
   useSeenVersion();
   const { value: efforts, error, retry } = useEffortsState();
+  const [agent, setAgent] = useState<RecoveryAgent>();
+  const [changeAgent, setChangeAgent] = useState(false);
   const [query, setQuery] = useState("");
   const { projects, ungrouped } = pickerProjects(sampleData ? [] : efforts ?? [], query);
   const loadError = sampleData ? "The local app bridge is unavailable. Open the Effort app, then reload this page." : error;
@@ -36,6 +39,14 @@ export function ProjectPicker() {
             <h2 className="text-sm font-medium">Choose a project</h2>
             {api.newEffort && !sampleData ? <Button variant="outline" size="sm" render={<Link to="/new" />}><PlusIcon />New effort</Button> : null}
           </div>
+          {window.desktopBridge?.chooseProjectFolder && <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => void open({ kind: "add", agent })}>Open existing folder</Button>
+            <Button size="sm" variant="outline" onClick={() => void open({ kind: "add", empty: true, agent })}>Start in an empty folder</Button>
+            {changeAgent ? <select aria-label="Agent for new Team Lead" className="rounded border bg-background px-2 py-1 text-xs"
+              value={agent ?? ""} onChange={e => setAgent(e.target.value as RecoveryAgent || undefined)}>
+              <option value="">Configured agent</option><option value="codex">Codex</option><option value="claude">Claude</option>
+            </select> : <Button size="xs" variant="ghost-muted" onClick={() => setChangeAgent(true)}>Change agent</Button>}
+          </div>}
           <Input
             type="search"
             aria-label="Search projects and sessions"
@@ -53,7 +64,7 @@ export function ProjectPicker() {
                 const path = projectPath(project);
                 return (
                   <li key={project.key} className="flex min-w-0 items-center gap-1">
-                    <button type="button" className={`${rowClass} flex-1 disabled:cursor-wait disabled:opacity-64`} disabled={opening !== null} onClick={() => void open({ kind: "project", project })}>
+                    <button type="button" className={`${rowClass} flex-1 disabled:cursor-wait disabled:opacity-64`} onClick={() => void open({ kind: "project", project, agent })}>
                       <ProjectMonogram text={project.name.slice(0, 1).toUpperCase()} color={effortIconColor(`project:${project.key}`)} className="size-7" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{project.name}</span>
@@ -75,7 +86,7 @@ export function ProjectPicker() {
           {efforts && !loadError && !projects.length && !ungrouped.length ? (
             <p role="status" className="text-sm text-muted-foreground">
               {query.trim() ? "No projects or sessions match your search." : window.desktopBridge?.addProject
-                ? "No projects yet. Choose Add project… from the sidebar project dropdown."
+                ? window.desktopBridge?.chooseProjectFolder ? "No projects yet." : "No projects yet. Choose Add project… from the sidebar project dropdown."
                 : "No projects yet. Start a new effort in your project checkout."}
             </p>
           ) : null}

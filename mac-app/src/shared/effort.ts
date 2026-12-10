@@ -112,6 +112,8 @@ export interface Ticket {
   prs: string[]; // PR urls
 }
 
+export type WorkSource = "ready" | "unconfigured" | "disconnected" | "loading" | "unavailable" | "stale";
+
 /** `rex-effort -e NAME board --json`: everything the effort home shows. */
 export interface EffortHome {
   name: string;
@@ -123,6 +125,7 @@ export interface EffortHome {
   inbox: InboxItem[];
   prs: PR[];
   tickets: Ticket[];
+  workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected
   /** How the engine types a signal into the orchestrator (burst.json texts.notice_done / notice_ask, with {name} and
    * {what}): the chat shows that line as the signal's card; absent for a closed effort. */
@@ -649,6 +652,7 @@ export interface NewEffortRequest {
 
 /** `rex-effort new --json`: the effort made. */
 export interface NewEffort {
+  disposition?: "created" | "reused";
   host?: Host;
   orchestrator?: string | null; // first-click lead chat; absent/null until the session is visible
   name: string; // the config name: what -e and the dashboard's route take
