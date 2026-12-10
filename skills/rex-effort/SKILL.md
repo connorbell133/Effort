@@ -62,8 +62,9 @@ color. Read the status in the tooltip or accessible label.
 For an existing lead, `rex-effort -e EFFORT project-lead --host local --json` resolves the current Rex session
 and block under the project lock. A verified older Codex lead reuses the thread recorded against its own block.
 When the lead was archived, its session stopped, or its block disappeared, the command creates one replacement.
-A closed block’s saved chat is available under **Settings → Archived**. Its read-only conversation offers **Open current Team Lead**. A lead still
-starting can be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
+A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
+Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
+be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
 
 **Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
 `agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
