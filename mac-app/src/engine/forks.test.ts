@@ -227,3 +227,63 @@ test("burst --fork: bare is true, --fork=FROM names the checkout", () => {
   assert.equal(a.prompt, "the task");
   assert.equal(a.from_last_commit, true);
 });
+
+test("merge-back never merges into a branch the parent switched to since the fork", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "h", from: repo }, await ctx());
+  commit(f.path, "h.txt", "h\n");
+  git(repo, "switch", "-q", "-c", "other");
+  const head = git(repo, "rev-parse", "HEAD");
+  await assert.rejects(mergeBack(cfg, "h", {}, await ctx()), /is on other now.*forked from main/);
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+  assert.ok(existsSync(f.path));
+  git(repo, "switch", "-q", "main");
+  assert.equal((await mergeBack(cfg, "h", {}, await ctx())).state, "merged");
+  await assert.rejects(mergeBack(cfg, "h", {}, await ctx()), /already merged back/);
+});
+
+test("merge-back with the fork's worktree detached from its branch still records the merge and removes both", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "k", from: repo }, await ctx());
+  commit(f.path, "k.txt", "k\n");
+  const first = git(f.path, "rev-parse", "HEAD");
+  commit(f.path, "late.txt", "late\n");
+  // HEAD detached behind the branch's tip: removal must check and delete the branch by its own tip, not HEAD's.
+  git(f.path, "checkout", "-q", "--detach", first);
+  const r = await mergeBack(cfg, "k", {}, await ctx());
+  assert.equal(r.state, "merged");
+  assert.ok(existsSync(join(repo, "late.txt")));
+  assert.equal(r.removed, true);
+  assert.equal(git(repo, "branch", "--list", "k"), "");
+  assert.ok(loadState(cfg).forks.k.merged);
+});
+
+test("sweep keeps a merged-back fork whose branch moved on, and never stops midway", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "m", from: repo }, await ctx());
+  commit(f.path, "m.txt", "m\n");
+  const there = [{ id: "y", name: "worker", role: "agent", cwd: f.path, state: "idle", spawn: {} }];
+  assert.equal((await mergeBack(cfg, "m", {}, await ctx(there))).state, "merged");
+  const merged = git(f.path, "rev-parse", "HEAD");
+  commit(f.path, "more.txt", "more\n"); // on branch m, not in main
+  git(f.path, "checkout", "-q", "--detach", merged);
+  const lines = sweepForks(cfg, [], false, new Set(), {});
+  assert.match(lines.join("\n"), /kept fork m.*not merged back/);
+  assert.ok(existsSync(f.path));
+  assert.notEqual(git(repo, "branch", "--list", "m"), "");
+});
+
+test("checkpoint refuses a helper only: a block that is neither writer nor helper may commit", async () => {
+  const { repo, cfg, ctx } = setup();
+  writeFileSync(join(repo, "a.txt"), "edited\n");
+  const here = process.cwd();
+  process.chdir(repo);
+  process.env.REX_BLOCK = "s1";
+  try {
+    const blocks = [{ id: "s1", name: "svc", role: "service", cwd: repo, spawn: {} }];
+    assert.equal((await checkpoint(cfg, "safe", await ctx(blocks))).files, 1);
+  } finally {
+    delete process.env.REX_BLOCK;
+    process.chdir(here);
+  }
+});

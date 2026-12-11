@@ -1048,14 +1048,15 @@ now. `--json` on each prints its result, with `backend: "git"`.
   records it in state (`checkpoints`). A helper is refused.
 - `merge-back NAME` merges the fork's branch into its parent's branch in the parent checkout (`--no-ff`,
   `texts.merge_back_commit`). It never touches a PR. It refuses a fork with uncommitted changes and a parent with
-  uncommitted changes to files the fork changed. Conflicts (`git merge-tree`) are listed and nothing changes (exit 1);
+  uncommitted changes to files the fork changed, and a parent now on another branch than the one the fork was made
+  from. Conflicts (`git merge-tree`) are listed and nothing changes (exit 1);
   `--resolve fork` merges the parent's branch into the fork and tells its agent (`texts.merge_back_resolve`),
   `--resolve parent` starts the merge in the parent and tells its writer (`texts.merge_back_resolve_here`); either way
   run merge-back again after the commit. Once merged, the fork's worktree and branch are removed when no block works
   there, nothing is uncommitted and every commit is merged; otherwise `sweep` removes them later. Every agent in the
   parent is sent `texts.merged_back` with the paths that changed. The parent's checkout row lists `merged_forks`, for
   the PR of that checkout.
-- `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: a fork's parent branch; else the
+- `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: the branch a fork was made from; else the
   base its burst recorded (`origin/BASE` when there is one, fetched); else its upstream or `origin/HEAD`. It says how
   far the base moved since the checkout was made and how many commits it took in. Uncommitted changes are refused
   (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused.

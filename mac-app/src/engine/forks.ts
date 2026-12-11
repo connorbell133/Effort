@@ -58,6 +58,34 @@ const inside = (dir: string, cwd: string) => {
   const rel = relative(dir, cwd);
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/"));
 };
+/**
+ * Remove a fork's worktree, then its branch, once every commit on either is in `into`. Checks the branch's own tip as
+ * well as the worktree's HEAD (they differ when HEAD was detached or moved). Returns why it kept them, or null.
+ */
+export function dropFork(f: Bag, into: string): string | null {
+  const head = tryGit(f.path, "rev-parse", "HEAD").out,
+    tip = tryGit(f.main, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch);
+  if (!head) return "its HEAD is unreadable";
+  if (!ancestor(f.main, head, into) || (tip.status === 0 && !ancestor(f.main, tip.out, into)))
+    return "its branch has commits not merged back";
+  const rm = tryGit(f.main, "worktree", "remove", f.path);
+  if (rm.status !== 0) return "git kept the worktree: " + rm.err.split("\n")[0];
+  // With its old value, so a branch that moved meanwhile is kept.
+  if (tip.status === 0) tryGit(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip.out);
+  return null;
+}
+/** A full or abbreviated commit id, not a branch name. */
+const isSha = (ref: string) => /^[0-9a-f]{7,64}$/.test(ref || "");
+/** After a failed `git merge`: a merge left to resolve, or an error (Git refused to start it and changed nothing). */
+function mergeStarted(path: string, m: { err: string; out: string }, expected: boolean) {
+  if (tryGit(path, "rev-parse", "-q", "--verify", "MERGE_HEAD").status !== 0)
+    throw Error("git merge in " + path + " did not start: " + (m.err || m.out).split("\n").slice(0, 3).join(" "));
+  if (!expected) {
+    // Git stopped for a reason merge-tree did not foresee (a hook): put the checkout back as it was.
+    tryGit(path, "merge", "--abort");
+    throw Error("git merge in " + path + " stopped (" + (m.err || m.out).split("\n")[0] + "); it was aborted and nothing changed");
+  }
+}
 export function listPaths(paths: string[], n = 20) {
   return paths.length <= n ? paths.join(", ") : paths.slice(0, n).join(", ") + ` and ${paths.length - n} more`;
 }
@@ -317,7 +345,7 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
   requireGit(path);
   const row = rowOf(ctx, path),
     me = ctx.blocks.find((b) => b.id === callerId());
-  if (me && row && row.writer !== me.name)
+  if (me && row?.helpers.includes(me.name))
     throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
   const dirty = uncommitted(path);
   if (dirty.length) {
@@ -341,12 +369,16 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   ctx ??= await context(cfg);
   const f = forkNamed(ctx, name);
   if (f.abandoned) throw Error(`${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`);
+  if (f.removed) throw Error(`${name} already merged back into ${f.merged?.into ?? f.base} and its worktree is gone`);
   const parent: string | null = f.parent;
   if (!parent || !isDir(parent))
     throw Error(`${name} has no parent checkout to merge back into (it was forked from ${f.base}); its branch ${f.branch} goes up as a PR instead`);
   requireGit(parent);
   const into = branch(parent);
   if (!into) throw Error(parent + " has no branch checked out: merge-back needs one to merge into");
+  // The parent's branch, the one the fork was made from: never whatever the parent has switched to since.
+  if (f.base && into !== f.base && tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.base).status === 0)
+    throw Error(`${parent} is on ${into} now, but ${name} was forked from ${f.base}: nothing was changed; merge-back merges into ${f.base} once ${parent} is on it again`);
   const out: Bag = { name, backend: "git", into, parent, branch: f.branch, conflicts: [], paths: [], removed: false, kept: null, told: [] };
   const live = isDir(f.path);
   if (live) {
@@ -372,8 +404,9 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
     const msg = fill(ctx.conf.texts.merge_back_commit, { name, branch: f.branch, into });
     if (out.conflicts.length && o.resolve === "fork") {
       if (!live) throw Error(f.path + " is gone: resolve in the parent instead (--resolve parent)");
-      tryGit(f.path, "merge", "--no-edit", into);
-      out.state = "resolving in fork";
+      const fm = tryGit(f.path, "merge", "--no-edit", "refs/heads/" + into);
+      if (fm.status !== 0) mergeStarted(f.path, fm, true);
+      out.state = fm.status === 0 ? "merged into the fork without conflicts: run merge-back again" : "resolving in fork";
       const here = ctx.blocks.filter((b) => inside(f.path, b.cwd) && ["agent", "orchestrator"].includes(b.role));
       out.told = tell(cfg, here, fill(ctx.conf.texts.merge_back_resolve, { name, into, files: listPaths(out.conflicts) }));
       record(cfg, "merge-back", { name, state: out.state, conflicts: out.conflicts.length });
@@ -381,6 +414,7 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
     }
     const m = tryGit(parent, "merge", "--no-ff", "-m", msg, "refs/heads/" + f.branch);
     if (m.status !== 0) {
+      mergeStarted(parent, m, out.conflicts.length > 0);
       updateState(cfg, (s) => {
         if (s.forks?.[name]) s.forks[name].merging = { at: new Date().toISOString(), from: head };
       });
@@ -399,14 +433,11 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   // Remove the worktree and branch once nothing would be lost: no block there, nothing uncommitted, every commit merged.
   if (live) {
     const users = ctx.blocks.filter((b) => inside(f.path, b.cwd) && b.state !== "exited").map((b) => b.name);
-    const now = git(f.path, "rev-parse", "HEAD");
     if (users.length) out.kept = users.join(", ") + " still works there; sweep removes it later";
     else if (uncommitted(f.path).length) out.kept = "it has uncommitted changes";
-    else if (!ancestor(parent, now, after)) out.kept = "its branch has commits not merged back";
     else {
-      git(f.main, "worktree", "remove", f.path);
-      git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, now);
-      out.removed = true;
+      out.kept = dropFork(f, after);
+      out.removed = !out.kept;
     }
   } else if (tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch).status === 0 && ancestor(parent, tip, after)) {
     git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
@@ -435,7 +466,8 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
 export function baseOf(path: string, forks: Bag, spawned: Bag): { ref: string; since: string | null } | null {
   const f = Object.values<Bag>(forks).find((f) => f.path === path && !f.removed && !f.abandoned);
   if (f) {
-    const ref = (f.parent && isDir(f.parent) && branch(f.parent)) || f.base;
+    // The branch it was forked from; a fork of a detached parent follows the parent's branch now.
+    const ref = !isSha(f.base) ? f.base : (f.parent && isDir(f.parent) && branch(f.parent)) || f.base;
     return { ref, since: f.caught_up?.commit ?? f.base_commit };
   }
   const sp = Object.values<Bag>(spawned).find((s) => s.dir === path && s.base);
@@ -490,6 +522,7 @@ export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConf
   if (out.conflicts.length && !o.allowConflicts) return { ...out, state: "conflicts" };
   const m = tryGit(path, "merge", "--no-edit", target);
   if (m.status !== 0) {
+    mergeStarted(path, m, out.conflicts.length > 0);
     record(cfg, "catch-up", { path, base: base.ref, state: "conflicts left to resolve", conflicts: out.conflicts.length });
     return { ...out, state: "resolving" };
   }
@@ -554,13 +587,17 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
     if (!isDir(f.path)) continue;
     const users = live.filter((b) => inside(f.path, b.cwd)).map((b) => b.name);
     let why: string | null = users.length ? users.join(", ") + " still works in it" : null;
-    let tip = "";
+    const into = "refs/heads/" + f.merged.into;
     if (!why) {
       try {
         if (uncommitted(f.path).length) why = "it has uncommitted changes";
-        tip = git(f.path, "rev-parse", "HEAD");
-        if (!why && !(f.parent && isDir(f.parent) && ancestor(f.parent, tip, "refs/heads/" + f.merged.into)))
-          why = "its branch has commits not merged back";
+        else if (tryGit(f.main, "rev-parse", "-q", "--verify", into).status !== 0) why = f.merged.into + " is gone";
+        else if (dry) {
+          const head = git(f.path, "rev-parse", "HEAD"),
+            tip = tryGit(f.main, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch);
+          if (!ancestor(f.main, head, into) || (tip.status === 0 && !ancestor(f.main, tip.out, into)))
+            why = "its branch has commits not merged back";
+        } else why = dropFork(f, into);
       } catch (e) {
         why = String((e as Error).message).slice(0, 120);
       }
@@ -570,8 +607,6 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
       continue;
     }
     if (!dry) {
-      git(f.main, "worktree", "remove", f.path);
-      git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
       updateState(cfg, (s) => {
         if (s.forks?.[f.name]) s.forks[f.name].removed = new Date().toISOString();
       });
