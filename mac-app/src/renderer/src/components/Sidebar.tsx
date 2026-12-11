@@ -193,7 +193,7 @@ function EffortFolderRows({
           onClick={() => {
             setMaking(true);
             api
-              .init!(effort.session)
+              .init!(effort.name)
               // The portfolio now lists the session as an effort.
               .then(refreshEfforts, (e) => alert(String(e))).finally(() => setMaking(false));
           }}
@@ -466,7 +466,7 @@ export default function Sidebar() {
               onClick: () => {
                 setMaking(e.session);
                 api
-                  .init!(e.session)
+                  .init!(e.name)
                   .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: String(err) }))
                   .finally(() => setMaking(null));
               },

@@ -1,4 +1,4 @@
-import type { ChatMessage, EffortAction } from "./effort";
+import type { ChatMessage, EffortAction } from "./effort.ts";
 
 // The effort's recorded actions (README: Action log), as EffortHome.actions carries them, placed in a block's chat: its
 // signals (DONE / NEEDS YOU) too. What another process wrote: validated, never thrown.

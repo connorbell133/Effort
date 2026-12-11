@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { BridgeEvent, EffortSummary } from "../shared/effort.ts";
+import * as fixtures from "../shared/fixtures.ts";
+import type { HostStatus } from "../shared/hostIds.ts";
+import { checkHostUrl, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
+import { type Handlers, PENDING, serveBridge } from "./http.ts";
+
+const until = async (ok: () => unknown, what: string, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!(await ok())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+const row = (name: string): EffortSummary => ({ ...fixtures.portfolio[0]!, name, session: name, host: "local", orchestrator: "block:lead1", projectKey: JSON.stringify(["local", `/src/${name}`]) });
+
+/** A host: its own handlers behind a real bridge on a free port, and a way to push its events. */
+async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean } = {}) {
+  const subs = new Set<(e: BridgeEvent) => void>();
+  const subscribe = (cb: (e: BridgeEvent) => void) => (subs.add(cb), () => subs.delete(cb));
+  const server = serveBridge(handlers, subscribe, undefined, undefined, {
+    ...(opts.info === false ? {} : { info: { version: opts.version ?? "1.0.0" } }),
+    ...(opts.own ? { own: { handlers: opts.own, subscribe } } : {}),
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => (server.closeAllConnections(), server.close()));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, emit: (e: BridgeEvent) => subs.forEach((cb) => cb(e)), subs, server };
+}
+
+/** This machine's router over `local`, with `hosts` as burst.json has them. */
+function router(t: TestContext, local: Handlers, hosts: Record<string, string>, extra: { stateDir?: string } = {}) {
+  const events: BridgeEvent[] = [];
+  const localSubs = new Set<(e: BridgeEvent) => void>();
+  const saved: Record<string, string>[] = [];
+  const all: Handlers = { portfolio: async () => [], poll: async () => {}, file: async () => { throw new Error("not an uploaded image"); }, dictate: async () => ({ text: "local" }), ...local };
+  const r = routeHosts(all, {
+    subscribe: (cb) => (localSubs.add(cb), () => localSubs.delete(cb)),
+    hosts: () => hosts,
+    saveHosts: async (next) => {
+      saved.push(next);
+      for (const k of Object.keys(hosts)) delete hosts[k];
+      Object.assign(hosts, next);
+    },
+    addProject: async (path) => ({ name: "made", session: "made", path }),
+    dictate: async (from, effort, block) => ({ text: `${effort} ${block} ${(await from.board(effort))?.name}` }),
+    version: "1.0.0",
+    retryMs: [20],
+    ...extra,
+  });
+  r.subscribe((e) => events.push(e));
+  t.after(r.stop);
+  const status = async (name: string) => ((await r.handlers.hosts()) as HostStatus[]).find((h) => h.name === name);
+  const up = (name: string) => until(async () => (await status(name))?.state === "up" && (await status(name))!.efforts > 0, `${name} up`);
+  return { ...r, events, saved, status, up, emitLocal: (e: BridgeEvent) => localSubs.forEach((cb) => cb(e)) };
+}
+
+test("a connection's address is a tailnet name or this machine, with nothing after it", () => {
+  assert.equal(checkHostUrl("https://studio.example-tailnet.ts.net:8445/"), "https://studio.example-tailnet.ts.net:8445");
+  assert.equal(checkHostUrl(" http://127.0.0.1:5199 "), "http://127.0.0.1:5199");
+  for (const bad of ["studio", "https://evil.com", "ftp://x.ts.net", "https://x.ts.net/bridge", "https://u:p@x.ts.net", "https://x.ts.net?a=1", 5, null])
+    assert.throws(() => checkHostUrl(bad), /hosts:/, String(bad));
+  const problems: string[] = [];
+  assert.deepEqual(parseHosts({ studio: "https://s.x.ts.net", local: "https://l.x.ts.net", Bad: "https://b.x.ts.net", mini: "https://evil.com" }, problems), [{ name: "studio", url: "https://s.x.ts.net" }]);
+  assert.equal(problems.length, 3);
+  assert.deepEqual(parseHosts(undefined), []);
+  assert.deepEqual(parseHosts(["https://s.x.ts.net"]), []);
+});
+
+test("every host's efforts are one portfolio, and a call goes to the host its ids name", async (t) => {
+  const asked: unknown[][] = [];
+  const studio = await host(t, {
+    portfolio: async () => [row("main")],
+    board: async (effort: string) => ({ ...fixtures.board("x"), name: effort, host: "local", orchestrator: "block:lead1" }),
+    send: async (...args: unknown[]) => void asked.push(args),
+    poll: async () => void asked.push(["poll"]),
+    file: async (path: string) => (path === "/studio/a.png" ? "data:studio" : Promise.reject(new Error("not an uploaded image"))),
+  });
+  const mine: unknown[][] = [];
+  const r = router(t, { portfolio: async () => [row("main")], board: async (effort: string) => ({ name: effort, host: "local" }), send: async (...args: unknown[]) => void mine.push(args) }, { studio: studio.url });
+  await r.up("studio");
+
+  const list = (await r.handlers.portfolio()) as EffortSummary[];
+  assert.deepEqual(list.map((e) => [e.name, e.host, e.orchestrator]), [["main", "local", "block:lead1"], ["main@studio", "studio", "block:lead1@studio"]]);
+  assert.deepEqual(JSON.parse(list[1]!.projectKey!), ["studio", "/src/main"]);
+
+  assert.equal(((await r.handlers.board("main")) as { host: string }).host, "local");
+  const home = (await r.handlers.board("main@studio")) as { name: string; host: string; orchestrator: string };
+  assert.deepEqual([home.name, home.host, home.orchestrator], ["main@studio", "studio", "block:lead1@studio"]);
+
+  await r.handlers.send("main@studio", "block:lead1@studio", "hello");
+  await r.handlers.send("main", "block:lead1", "hello");
+  assert.deepEqual(asked, [["main", "block:lead1", "hello"]]); // the host sees its own ids
+  assert.deepEqual(mine, [["main", "block:lead1", "hello"]]);
+
+  await r.handlers.poll();
+  assert.deepEqual(asked.at(-1), ["poll"]);
+  assert.equal(await r.handlers.file("/studio/a.png"), "data:studio"); // not this machine's: the host that has it
+  await assert.rejects(() => r.handlers.file("/nowhere.png"), /not an uploaded image/);
+  assert.deepEqual(await r.handlers.dictate("main@studio", "block:lead1@studio", "pcm"), { text: "main@studio block:lead1@studio main@studio" });
+  assert.deepEqual(await r.handlers.dictate("main", null, "pcm"), { text: "local" });
+});
+
+test("a host's events arrive named for it, and its summary patches keep the portfolio current", async (t) => {
+  let rows = [row("main")];
+  const studio = await host(t, { portfolio: async () => rows });
+  const r = router(t, {}, { studio: studio.url });
+  await r.up("studio");
+  r.events.length = 0;
+
+  studio.emit({ effort: "main", block: "block:aa11" });
+  await until(() => r.events.some((e) => !("patch" in e) && e.effort === "main@studio"), "the change");
+  assert.deepEqual(r.events.find((e) => !("patch" in e) && e.effort), { effort: "main@studio", block: "block:aa11@studio" });
+
+  studio.emit({ patch: { summary: { ...row("docs"), needs_you: 2 } } });
+  await until(async () => ((await r.handlers.portfolio()) as EffortSummary[]).some((e) => e.name === "docs@studio"), "the patched row");
+  assert.ok(r.events.some((e) => "patch" in e && "summary" in e.patch && e.patch.summary.name === "docs@studio" && e.patch.summary.host === "studio"));
+
+  rows = [row("main"), row("docs"), row("api")];
+  studio.emit({ portfolio: true }); // its list changed: read again
+  await until(async () => ((await r.handlers.portfolio()) as EffortSummary[]).length === 3, "the new list");
+  studio.emit({ dictation: true }); // its own speech model: nothing of this machine's
+  studio.emit({ effort: "api" });
+  await until(() => r.events.some((e) => !("patch" in e) && e.effort === "api@studio"), "the later change");
+  assert.ok(!r.events.some((e) => !("patch" in e) && e.dictation));
+});
+
+test("a request from another Effort is answered for the host alone, so two hosts never answer in circles", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main"), { ...row("far"), host: "elsewhere" }] }, { own: { portfolio: async () => [row("main")] } });
+  const r = router(t, {}, { studio: studio.url });
+  await r.up("studio");
+  assert.deepEqual(((await r.handlers.portfolio()) as EffortSummary[]).map((e) => e.name), ["main@studio"]);
+  // A browser (no header) still gets everything that host shows.
+  const all = await (await fetch(`${studio.url}/bridge/portfolio`, { method: "POST", headers: { "content-type": "application/json" }, body: "[]" })).json();
+  assert.equal(all.length, 2);
+  const own = await (await fetch(`${studio.url}/bridge/portfolio`, { method: "POST", headers: { "content-type": "application/json", [VIA_HEADER]: "1" }, body: "[]" })).json();
+  assert.equal(own.length, 1);
+  // The router's own handlers for such a request: this host's, and no connections to pass on.
+  assert.deepEqual(await r.own.hosts(), []);
+  await assert.rejects(() => r.own.hostSet(), /not through another host/);
+  assert.deepEqual(await r.own.addProject("studio", "/src/web"), { name: "made", session: "made", path: "/src/web" });
+});
+
+test("a host that is not reachable shows its last portfolio with nothing live, and fails its calls at once", async (t) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "effort-hosts-"));
+  const studio = await host(t, { portfolio: async () => [{ ...row("main"), live: true }], board: async () => ({ name: "main" }) });
+  const first = router(t, {}, { studio: studio.url }, { stateDir });
+  await first.up("studio");
+  await until(() => { try { return JSON.parse(readFileSync(join(stateDir, "hosts/studio.json"), "utf8")).summaries.length === 1; } catch { return false; } }, "the saved portfolio");
+  assert.equal(JSON.parse(readFileSync(join(stateDir, "hosts/studio.json"), "utf8")).summaries[0].name, "main"); // as the host said it
+  first.stop();
+  studio.server.closeAllConnections();
+  await new Promise((r) => studio.server.close(r));
+
+  const again = router(t, { board: async () => ({ name: "main" }) }, { studio: studio.url }, { stateDir });
+  await until(async () => (await again.status("studio"))?.state === "down", "down");
+  const status = (await again.status("studio"))!;
+  assert.match(status.error!, /studio is not reachable/);
+  assert.equal(status.efforts, 1);
+  const [saved] = (await again.handlers.portfolio()) as EffortSummary[];
+  assert.deepEqual([saved!.name, saved!.host, saved!.live], ["main@studio", "studio", false]);
+  const started = Date.now();
+  await assert.rejects(() => again.handlers.board("main@studio"), /studio is not reachable/);
+  assert.ok(Date.now() - started < 500);
+});
+
+test("a host comes back by itself", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")] });
+  const port = (studio.server.address() as AddressInfo).port;
+  const r = router(t, {}, { studio: studio.url });
+  await r.up("studio");
+  studio.server.closeAllConnections();
+  await new Promise((done) => studio.server.close(done));
+  await until(async () => (await r.status("studio"))?.state === "down", "down");
+  const back = serveBridge({ portfolio: async () => [row("main"), row("docs")] }, () => () => {}, undefined, undefined, { info: { version: "1.0.0" } });
+  await new Promise<void>((done) => back.listen(port, "127.0.0.1", done));
+  t.after(() => (back.closeAllConnections(), back.close()));
+  await until(async () => (await r.status("studio"))?.state === "up" && (await r.status("studio"))!.efforts === 2, "up again");
+});
+
+test("another version is said, and a method the host lacks fails with what to do", async (t) => {
+  const old = await host(t, { portfolio: async () => [row("main")] }, { version: "0.9.0" });
+  const older = await host(t, { portfolio: async () => [row("main")] }, { info: false }); // before /bridge/info
+  const r = router(t, { burst: async () => "local" }, { old: old.url, older: older.url });
+  await until(async () => (await r.status("old"))?.state === "outdated" && (await r.status("older"))?.state === "outdated", "outdated");
+  assert.match((await r.status("old"))!.error!, /It runs Effort 0\.9\.0; this is 1\.0\.0/);
+  assert.equal((await r.status("older"))!.version, null);
+  assert.equal(((await r.handlers.portfolio()) as EffortSummary[]).length, 2); // still used
+  await assert.rejects(() => r.handlers.burst("main@old", { task: "x" }), /old runs Effort 0\.9\.0, which has no burst\. Update Effort there\./);
+});
+
+test("connections are added and removed in settings, and a settings change on this host is noticed", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")], addProject: async (h: string, path: string) => ({ host: "local", name: "web", session: "web", path: `${h}:${path}` }) });
+  const hosts: Record<string, string> = {};
+  const r = router(t, {}, hosts);
+  assert.deepEqual(await r.handlers.hosts(), []);
+
+  await assert.rejects(() => r.handlers.hostSet("local", studio.url), /not "local"/);
+  await assert.rejects(() => r.handlers.hostSet("studio", "https://evil.com"), /tailnet name/);
+  assert.deepEqual(((await r.handlers.hostSet("studio", studio.url)) as HostStatus[]).map((h) => h.name), ["studio"]);
+  assert.deepEqual(r.saved.at(-1), { studio: studio.url });
+  await r.up("studio");
+  assert.deepEqual(await r.handlers.addProject("studio", "/src/web", "codex"), { host: "studio", name: "web@studio", session: "web", path: "local:/src/web" });
+  assert.deepEqual(await r.handlers.addProject("local", "/src/web"), { name: "made", session: "made", path: "/src/web" });
+  await assert.rejects(() => r.handlers.addProject("studio", "web"), /absolute path/);
+  await assert.rejects(() => r.handlers.addProject("nowhere", "/src/web"), /no connection named nowhere/);
+
+  // Edited in burst.json by hand, or by `config set`: the host's own setup event says to look again.
+  hosts.mini = studio.url;
+  delete hosts.studio;
+  r.emitLocal({ setup: true });
+  await until(async () => ((await r.handlers.hosts()) as HostStatus[]).map((h) => h.name).join() === "mini", "the edited list");
+  assert.deepEqual(await r.handlers.hostSet("mini", null), []);
+  assert.deepEqual(r.saved.at(-1), {});
+  assert.deepEqual(await r.handlers.portfolio(), []);
+});
+
+test("this host's portfolio not loaded yet stays not loaded", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")] });
+  const r = router(t, { portfolio: async () => PENDING }, { studio: studio.url });
+  await r.up("studio");
+  assert.equal(await r.handlers.portfolio(), PENDING);
+});
+
+test("a problem in burst.json's hosts is listed, not thrown", async (t) => {
+  const r = router(t, {}, { Bad: "https://x.ts.net" } as Record<string, string>);
+  const [problem] = (await r.handlers.hosts()) as HostStatus[];
+  assert.equal(problem!.state, "down");
+  assert.match(problem!.error!, /Bad is not a name/);
+});

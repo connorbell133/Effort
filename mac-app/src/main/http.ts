@@ -106,14 +106,22 @@ export async function staticFile(root: string, path: string): Promise<string | n
  * (out/renderer), so a browser loads a small, compressed app instead of the Vite dev server. Listens on 127.0.0.1
  * only; no auth beyond these checks, which the static files get too: the Host (DNS rebinding), the Origin when sent, and a JSON content type on POST, which a page on another site can
  * only send after a CORS preflight that fails (we send no CORS headers): so it cannot type into blocks (CSRF).
+ *
+ * GET /bridge/info answers `info` (the Effort version) and the methods, for another Effort connecting to this host.
+ * Such a client marks its requests (the x-effort-via header) and is answered from `own`: this host alone, where
+ * `handlers` may also answer for the hosts this one is connected to.
  */
 export function serveBridge(
-  handlers: Handlers,
-  subscribe: (cb: (c: BridgeEvent) => void) => () => void,
+  all: Handlers,
+  subscribeAll: (cb: (c: BridgeEvent) => void) => () => void,
   maxBody = MAX_BODY_BYTES,
   root?: string,
+  host: { info?: Record<string, unknown>; own?: { handlers: Handlers; subscribe: (cb: (c: BridgeEvent) => void) => () => void } } = {},
 ): Server {
   return createServer(async (req, res) => {
+    const forwarded = host.own && req.headers["x-effort-via"] !== undefined;
+    const handlers = forwarded ? host.own!.handlers : all;
+    const subscribe = forwarded ? host.own!.subscribe : subscribeAll;
     const enc = encoding(req.headers["accept-encoding"]);
     const send = async (status: number, data: unknown) => {
       let out: Buffer = Buffer.from(JSON.stringify(data ?? null));
@@ -126,6 +134,7 @@ export function serveBridge(
     if (!allowedOrigin(req.headers.origin, undefined, req.headers.host)) return send(403, { error: "origin not allowed" });
     const path = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && path === "/bridge") return send(200, Object.keys(handlers));
+    if (req.method === "GET" && path === "/bridge/info") return send(200, { ...host.info, methods: Object.keys(handlers) });
     if (req.method === "GET" && path === "/bridge/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": hi\n\n");

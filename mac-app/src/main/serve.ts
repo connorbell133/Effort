@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
-import type { Patch } from "../shared/effort";
+import type { Patch } from "../shared/effort.ts";
 
 /** A Rex event as `rex-effort serve` pushes it: never a client join / leave. */
 export interface RexEvent {

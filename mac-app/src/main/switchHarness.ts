@@ -1,5 +1,5 @@
 import { effortArgs, listedModel, readyTarget, skillFlags } from "./args.ts";
-import type { Block, Found, SettingRow, SwitchTarget } from "../shared/effort";
+import type { Block, Found, SettingRow, SwitchTarget } from "../shared/effort.ts";
 import { agentsFrom, executable, takesProfileModel } from "../shared/harnessSettings.ts";
 import { checkEffort } from "./effortPaths.ts";
 import { harnessFor } from "./harness/index.ts";
