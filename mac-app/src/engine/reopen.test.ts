@@ -79,3 +79,16 @@ test("an agent's first block and its later ones all lead to its current block", 
   assert.equal(successor(st, "block:b"), "block:c");
   assert.equal(successor(st, "block:other"), "block:other");
 });
+
+test("the orchestrator's name picks the effort's current lead over an old orchestrator block", async () => {
+  const { agentBlock } = await import("./reopen.ts");
+  const cfg = { name: "e", orchestrator: "Orchestrator" };
+  const st = {
+    spawned: {}, archived: {}, predecessors: {},
+    transcripts: { "block:old": { session_id: "a" }, "block:lead": { session_id: "b" } },
+    project_lead: { session: "session:s", block: "block:lead" },
+  };
+  assert.equal(agentBlock(cfg, st, "Orchestrator"), "block:lead");
+  assert.equal(agentBlock(cfg, { ...st, project_lead: undefined, archived: { "block:old": {} } }, "Orchestrator"), "block:lead");
+  assert.throws(() => agentBlock(cfg, { ...st, project_lead: undefined }, "Orchestrator"), /2 agents match/);
+});

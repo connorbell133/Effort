@@ -19,7 +19,11 @@ export function agentBlock(cfg: Bag, st: Bag, spec: string): string {
     st.spawned[id]?.name ?? st.archived[id]?.name ??
     (id === st.project_lead?.block || (st.transcripts[id] && !st.spawned[id]) ? cfg.orchestrator : undefined);
   const hits = [...known].filter((id) => id === spec || (spec.length >= 6 && id.endsWith(spec)) || nameOf(id) === spec);
-  const heads = [...new Set(hits.map((id) => blockChain(st, id).at(-1)!))];
+  let heads = [...new Set(hits.map((id) => blockChain(st, id).at(-1)!))];
+  // A name can match an old block someone replaced without a recorded link (a lead before reattach): the live one
+  // wins, then the effort's current lead.
+  if (heads.length > 1) heads = heads.filter((id) => !st.archived[id]);
+  if (heads.length > 1 && heads.includes(st.project_lead?.block)) heads = [st.project_lead.block];
   if (heads.length !== 1)
     throw Error(heads.length ? `${heads.length} agents match ${JSON.stringify(spec)}: ${heads.join(", ")}` : `no agent ${JSON.stringify(spec)} in ${cfg.name}`);
   return heads[0]!;
