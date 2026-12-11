@@ -1,0 +1,656 @@
+// Forks: a checkout made from another one (its parent) at a known commit, and merged back into the parent's branch
+// locally. Also the checkpoint, catch-up and abandon commands. Git only for now: `backendOf` is the seam for jj.
+import { spawnSync } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
+import { expand, fill, loadBurst } from "./burst.ts";
+import { checkoutsOf } from "./checkouts.ts";
+import { loadState, rawBlocks, record, run, sendText, sessionId, updateState, type Bag } from "./core.ts";
+import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+
+const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirectory();
+const short = (sha: string) => (sha || "").slice(0, 9);
+const git = (path: string, ...args: string[]) => run("git", "-C", path, ...args).trim();
+function tryGit(path: string, ...args: string[]) {
+  const p = spawnSync("git", ["-C", path, ...args], { encoding: "utf8", maxBuffer: 64 << 20 });
+  return { status: p.status ?? -1, out: (p.stdout || "").trim(), err: (p.stderr || "").trim() };
+}
+export const slugOf = (name: string) =>
+  name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** Which version control a checkout uses. Only Git is handled here; jj is a later backend. */
+export function backendOf(path: string): "git" | "jj" {
+  return jjOnly(path) ? "jj" : "git";
+}
+function requireGit(path: string) {
+  if (backendOf(path) !== "git")
+    throw Error(path + " is a jj workspace: fork, checkpoint, merge-back, catch-up and abandon handle Git checkouts only for now");
+}
+
+/** The paths `git status --porcelain -z` lists, a rename by its new path. */
+export function statusPaths(out: string): string[] {
+  const parts = out.split("\0"),
+    paths: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const s = parts[i]!;
+    if (!s) continue;
+    paths.push(s.slice(3));
+    if (/^[RC]/.test(s)) i++; // the source path of a rename or copy follows
+  }
+  return paths;
+}
+export const uncommitted = (path: string) =>
+  statusPaths(run("git", "-C", path, "status", "--porcelain", "-z", "--untracked-files=all"));
+
+/** The paths a merge of `theirs` into `ours` would leave in conflict, read without touching any checkout. */
+export function mergeConflicts(repo: string, ours: string, theirs: string): string[] {
+  const p = tryGit(repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs);
+  if (p.status === 0) return [];
+  if (p.status === 1) return p.out.split("\n").slice(1).filter(Boolean);
+  throw Error("git merge-tree: " + (p.err || "exit " + p.status));
+}
+const ancestor = (repo: string, a: string, b: string) => tryGit(repo, "merge-base", "--is-ancestor", a, b).status === 0;
+const changedBetween = (repo: string, a: string, b: string) =>
+  a === b ? [] : git(repo, "diff", "--name-only", a, b).split("\n").filter(Boolean);
+const count = (repo: string, range: string) => Number(git(repo, "rev-list", "--count", range)) || 0;
+const inside = (dir: string, cwd: string) => {
+  if (!cwd) return false;
+  const rel = relative(dir, cwd);
+  return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/"));
+};
+export function listPaths(paths: string[], n = 20) {
+  return paths.length <= n ? paths.join(", ") : paths.slice(0, n).join(", ") + ` and ${paths.length - n} more`;
+}
+
+/**
+ * How a fork from a checkout starts. Clean: from its last commit, now. Uncommitted changes: ask its working writer to
+ * checkpoint and wait; refuse when the writer is idle or gone (or is the caller, who can checkpoint first). The flags
+ * force one behaviour for one fork.
+ */
+export function forkPlan(o: {
+  dirty: number;
+  writer: { state?: string } | null;
+  callerIsWriter?: boolean;
+  fromLastCommit?: boolean;
+  askWriter?: boolean;
+}): "now" | "last-commit" | "ask" | "refuse" {
+  if (!o.dirty) return "now";
+  if (o.fromLastCommit) return "last-commit";
+  if (o.callerIsWriter || !o.writer) return "refuse";
+  if (o.askWriter) return "ask";
+  return o.writer.state === "working" ? "ask" : "refuse";
+}
+
+export interface Context {
+  st: Bag;
+  forks: Bag;
+  blocks: Bag[];
+  rows: Bag[];
+  conf: Bag;
+}
+/** State, the effort's live blocks and every checkout. Outside Rex there are no blocks: nobody writes anywhere. */
+export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Context> {
+  if (!cfg._path) throw Error((cfg.session || "this session") + " is not a configured effort");
+  const st = loadState(cfg),
+    forks = (st.forks ??= {});
+  if (!blocks) {
+    blocks = [];
+    if (cfg.session)
+      try {
+        const { roles } = await import("./model.ts");
+        blocks = roles(cfg, rawBlocks(sessionId(cfg.session), cfg));
+      } catch {
+        /* not in Rex: no live blocks */
+      }
+  }
+  for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
+  const rows = await checkoutsOf(blocks, [], forks);
+  return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
+}
+const callerId = () => process.env.REX_BLOCK || "";
+function callerCheckout(ctx: Context): string | null {
+  const b = ctx.blocks.find((b) => b.id === callerId());
+  return topLevel(b?.cwd || process.cwd());
+}
+/** A checkout named by its path, a fork's name, or a block working in it. */
+export function checkoutSpec(spec: string, ctx: Pick<Context, "blocks" | "forks">): string {
+  const dir = expand(spec);
+  if (isDir(dir)) {
+    const top = topLevel(resolve(dir));
+    if (!top) throw Error(spec + " is not a checkout");
+    return top;
+  }
+  if (ctx.forks[spec]?.path) return ctx.forks[spec].path;
+  const b = ctx.blocks.find((b) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id?.endsWith(spec)));
+  const top = b?.cwd && topLevel(b.cwd);
+  if (top) return top;
+  throw Error("no checkout " + spec + ": give a path, a fork's name or a block working in it");
+}
+const rowOf = (ctx: Context, path: string) => ctx.rows.find((r) => r.path === path) ?? null;
+const blockNamed = (ctx: Context, name: string | null) => (name ? ctx.blocks.find((b) => b.name === name) ?? null : null);
+/** Type one line into each given block but the caller, and log it like `send`. */
+function tell(cfg: Bag, blocks: Bag[], text: string): string[] {
+  const told: string[] = [];
+  for (const b of blocks) {
+    if (!b || b.id === callerId()) continue;
+    try {
+      sendText(b.id, text, b.app);
+      record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text });
+      told.push(b.name);
+    } catch {
+      /* a block that closed meanwhile */
+    }
+  }
+  return told;
+}
+function forkNamed(ctx: Context, name: string): Bag {
+  const f = ctx.forks[name];
+  if (!f) {
+    const known = Object.keys(ctx.forks);
+    throw Error("no fork " + name + (known.length ? "; forks: " + known.join(", ") : ": rex-effort fork makes one"));
+  }
+  return f;
+}
+
+export interface ForkOptions {
+  name: string;
+  from?: string;
+  base?: string;
+  branch?: string;
+  fromLastCommit?: boolean;
+  askWriter?: boolean;
+  pollMs?: number;
+}
+/** Make a fork: a new worktree and branch from a known commit, recorded with its parent, base and base_commit. */
+export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise<Bag> {
+  ctx ??= await context(cfg);
+  const { name } = o,
+    slug = slugOf(name);
+  if (!slug || name.includes("/")) throw Error("a fork needs a name of letters and digits ('/' is the folder separator)");
+  if (ctx.forks[name]) throw Error("there is already a fork named " + name + ": choose another name");
+  if (o.from && o.base) throw Error("give --from or --base, not both");
+  let parent: string | null,
+    src: string | null = null,
+    commit: string,
+    base: string,
+    how: string,
+    leftOut: string[] = [];
+  if (o.base) {
+    src = callerCheckout(ctx) || process.cwd();
+    requireGit(src);
+    commit = git(src, "rev-parse", "--verify", "--end-of-options", o.base + "^{commit}");
+    base = o.base.replace(/^refs\/heads\//, "");
+    // A branch checked out somewhere is that checkout's: merge-back goes there.
+    parent = ctx.rows.find((r) => r.branch && r.branch === base && r.kind !== "jj")?.path ?? null;
+    if (!parent) {
+      const [main] = repoOf(src);
+      parent = main && branch(main) === base ? main : null;
+    }
+    how = "base";
+  } else {
+    parent = o.from ? checkoutSpec(o.from, ctx) : callerCheckout(ctx);
+    if (!parent) throw Error("not in a checkout: give --from CHECKOUT or --base REF");
+    requireGit(parent);
+    base = branch(parent) || git(parent, "rev-parse", "HEAD");
+    const head = git(parent, "rev-parse", "HEAD"),
+      dirty = uncommitted(parent),
+      row = rowOf(ctx, parent),
+      writer = blockNamed(ctx, row?.writer ?? null);
+    const plan = forkPlan({
+      dirty: dirty.length,
+      writer,
+      callerIsWriter: !!writer && writer.id === callerId(),
+      fromLastCommit: o.fromLastCommit,
+      askWriter: o.askWriter,
+    });
+    commit = head;
+    how = plan;
+    if (plan === "last-commit") leftOut = dirty;
+    else if (plan === "refuse") {
+      const who = !writer
+        ? "no block writes there to checkpoint them"
+        : writer.id === callerId()
+          ? "you are its writer"
+          : `its writer ${writer.name} is ${writer.state || "idle"}`;
+      throw Error(
+        `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} and ${who}. Choose: ` +
+          `run rex-effort checkpoint "what this state is" in it first, then fork again; ` +
+          `--from-last-commit to fork from ${short(head)} and leave ${listPaths(dirty, 5)} out` +
+          (writer && writer.id !== callerId() ? `; or --ask-writer to ask ${writer.name} to checkpoint and wait` : ""),
+      );
+    } else if (plan === "ask") {
+      const seconds = Number(ctx.conf.fork_checkpoint_seconds ?? 90),
+        asked = new Date().toISOString();
+      tell(cfg, [writer!], fill(ctx.conf.texts.fork_checkpoint_request, { fork: name, checkout: parent, seconds }));
+      const until = Date.now() + seconds * 1000;
+      let landed = "";
+      while (!landed && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, o.pollMs ?? 2000));
+        const cp = loadState(cfg).checkpoints?.[parent];
+        if (cp && cp.at >= asked) landed = cp.commit;
+        else if (git(parent, "rev-parse", "HEAD") !== head && !uncommitted(parent).length)
+          landed = git(parent, "rev-parse", "HEAD");
+      }
+      if (landed) {
+        commit = landed;
+        how = "checkpoint";
+      } else {
+        commit = git(parent, "rev-parse", "HEAD");
+        leftOut = uncommitted(parent);
+        how = "timeout";
+      }
+    }
+  }
+  const [main] = repoOf(parent || src!);
+  if (!main) throw Error((parent || src) + " is not a git checkout");
+  const path = join(expand(ctx.conf.worktrees || "~/worktrees"), basename(main) + "-" + slug),
+    br = o.branch || slug;
+  if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
+  if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
+    throw Error("branch " + br + " exists: give --branch for another");
+  git(main, "worktree", "add", "-q", "-b", br, path, commit);
+  const real = realpathSync(path);
+  const f: Bag = {
+    name,
+    backend: "git",
+    path: real,
+    main,
+    branch: br,
+    parent,
+    base,
+    base_commit: commit,
+    how,
+    left_out: leftOut,
+    at: new Date().toISOString(),
+    by: callerId() || null,
+  };
+  updateState(cfg, (s) => {
+    (s.forks ??= {})[name] = f;
+  });
+  ctx.forks[name] = f;
+  record(cfg, "fork", { name, path: real, branch: br, parent, base, base_commit: commit, how, left_out: leftOut.length });
+  const row = parent ? rowOf(ctx, parent) : null;
+  if (row?.helpers.length)
+    tell(
+      cfg,
+      row.helpers.map((n: string) => blockNamed(ctx!, n)).filter(Boolean) as Bag[],
+      fill(ctx.conf.texts.fork_helper_note, { fork: name, checkout: parent, commit: short(commit), path: real }),
+    );
+  return f;
+}
+/** Remove a fork nobody worked in yet (a burst that failed to start): only while it is untouched. */
+export function undoFork(cfg: Bag, f: Bag) {
+  try {
+    if (git(f.path, "rev-parse", "HEAD") === f.base_commit && !uncommitted(f.path).length) {
+      git(f.main, "worktree", "remove", f.path);
+      git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, f.base_commit);
+    }
+  } catch {
+    /* Git keeps a worktree or branch that changed meanwhile. */
+  }
+  updateState(cfg, (s) => {
+    if (s.forks?.[f.name]?.at === f.at) delete s.forks[f.name];
+  });
+}
+/** The lines a fork burst's brief gains: where it came from and what was left out. */
+export function forkBrief(conf: Bag, f: Bag): string {
+  const lines = [
+    fill(conf.texts.fork_brief, {
+      name: f.name,
+      path: f.path,
+      parent: f.parent || f.base,
+      base: f.base,
+      commit: short(f.base_commit),
+    }),
+  ];
+  if (f.left_out?.length)
+    lines.push(fill(conf.texts.fork_left_out, { parent: f.parent, commit: short(f.base_commit), files: f.left_out.join(", ") }));
+  return lines.join("\n");
+}
+
+/** `checkpoint`: commit everything in the caller's checkout as a safe point others can fork from. */
+export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise<Bag> {
+  ctx ??= await context(cfg);
+  if (!what.trim()) throw Error('say what this state is: rex-effort checkpoint "what this state is"');
+  const path = callerCheckout(ctx);
+  if (!path) throw Error("not in a checkout");
+  requireGit(path);
+  const row = rowOf(ctx, path),
+    me = ctx.blocks.find((b) => b.id === callerId());
+  if (me && row && row.writer !== me.name)
+    throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
+  const dirty = uncommitted(path);
+  if (dirty.length) {
+    git(path, "add", "-A");
+    git(path, "commit", "-q", "-m", fill(ctx.conf.texts.checkpoint_commit, { what: what.trim() }));
+  }
+  const commit = git(path, "rev-parse", "HEAD");
+  const cp = { commit, what: what.trim(), at: new Date().toISOString(), by: callerId() || null, files: dirty.length };
+  updateState(cfg, (s) => {
+    (s.checkpoints ??= {})[path] = cp;
+  });
+  record(cfg, "checkpoint", { path, ...cp });
+  return { path, backend: "git", ...cp };
+}
+
+export interface MergeBackOptions {
+  resolve?: "parent" | "fork";
+}
+/** `merge-back`: merge a fork's branch into its parent's branch locally. Never a PR. */
+export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}, ctx?: Context): Promise<Bag> {
+  ctx ??= await context(cfg);
+  const f = forkNamed(ctx, name);
+  if (f.abandoned) throw Error(`${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`);
+  const parent: string | null = f.parent;
+  if (!parent || !isDir(parent))
+    throw Error(`${name} has no parent checkout to merge back into (it was forked from ${f.base}); its branch ${f.branch} goes up as a PR instead`);
+  requireGit(parent);
+  const into = branch(parent);
+  if (!into) throw Error(parent + " has no branch checked out: merge-back needs one to merge into");
+  const out: Bag = { name, backend: "git", into, parent, branch: f.branch, conflicts: [], paths: [], removed: false, kept: null, told: [] };
+  const live = isDir(f.path);
+  if (live) {
+    const dirty = uncommitted(f.path);
+    if (dirty.length)
+      throw Error(`${name} has uncommitted changes (${listPaths(dirty, 10)}): its writer runs rex-effort checkpoint first`);
+  }
+  if (tryGit(parent, "rev-parse", "-q", "--verify", "MERGE_HEAD").status === 0)
+    throw Error(parent + " is in the middle of a merge: resolve and commit it first, then run merge-back again");
+  const tip = git(parent, "rev-parse", "--verify", "refs/heads/" + f.branch),
+    head = git(parent, "rev-parse", "HEAD");
+  if (!ancestor(parent, tip, head)) {
+    const mb = git(parent, "merge-base", head, tip),
+      theirs = changedBetween(parent, mb, tip),
+      clash = uncommitted(parent).filter((p) => theirs.includes(p));
+    if (clash.length)
+      throw Error(`${parent} has uncommitted changes to files ${name} changed (${listPaths(clash, 10)}): its writer checkpoints first. Nothing was changed`);
+    out.conflicts = mergeConflicts(parent, head, tip);
+    if (out.conflicts.length && !o.resolve) {
+      out.state = "conflicts";
+      return out;
+    }
+    const msg = fill(ctx.conf.texts.merge_back_commit, { name, branch: f.branch, into });
+    if (out.conflicts.length && o.resolve === "fork") {
+      if (!live) throw Error(f.path + " is gone: resolve in the parent instead (--resolve parent)");
+      tryGit(f.path, "merge", "--no-edit", into);
+      out.state = "resolving in fork";
+      const here = ctx.blocks.filter((b) => inside(f.path, b.cwd) && ["agent", "orchestrator"].includes(b.role));
+      out.told = tell(cfg, here, fill(ctx.conf.texts.merge_back_resolve, { name, into, files: listPaths(out.conflicts) }));
+      record(cfg, "merge-back", { name, state: out.state, conflicts: out.conflicts.length });
+      return out;
+    }
+    const m = tryGit(parent, "merge", "--no-ff", "-m", msg, "refs/heads/" + f.branch);
+    if (m.status !== 0) {
+      updateState(cfg, (s) => {
+        if (s.forks?.[name]) s.forks[name].merging = { at: new Date().toISOString(), from: head };
+      });
+      out.state = "resolving in parent";
+      const writer = blockNamed(ctx, rowOf(ctx, parent)?.writer ?? null);
+      if (writer)
+        out.told = tell(cfg, [writer], fill(ctx.conf.texts.merge_back_resolve_here, { name, into, files: listPaths(out.conflicts) }));
+      record(cfg, "merge-back", { name, state: out.state, conflicts: out.conflicts.length });
+      return out;
+    }
+  }
+  const after = git(parent, "rev-parse", "HEAD"),
+    from = f.merging?.from ?? head;
+  out.paths = changedBetween(parent, from, after);
+  out.commit = after;
+  // Remove the worktree and branch once nothing would be lost: no block there, nothing uncommitted, every commit merged.
+  if (live) {
+    const users = ctx.blocks.filter((b) => inside(f.path, b.cwd) && b.state !== "exited").map((b) => b.name);
+    const now = git(f.path, "rev-parse", "HEAD");
+    if (users.length) out.kept = users.join(", ") + " still works there; sweep removes it later";
+    else if (uncommitted(f.path).length) out.kept = "it has uncommitted changes";
+    else if (!ancestor(parent, now, after)) out.kept = "its branch has commits not merged back";
+    else {
+      git(f.main, "worktree", "remove", f.path);
+      git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, now);
+      out.removed = true;
+    }
+  } else if (tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch).status === 0 && ancestor(parent, tip, after)) {
+    git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
+    out.removed = true;
+  }
+  const merged = { at: new Date().toISOString(), into, commit: after, paths: out.paths.slice(0, 200), files: out.paths.length };
+  updateState(cfg, (s) => {
+    const cur = (s.forks ??= {})[name];
+    if (!cur) return;
+    cur.merged = merged;
+    delete cur.merging;
+    if (out.removed) cur.removed = merged.at;
+  });
+  record(cfg, "merge-back", { name, state: "merged", into, commit: after, files: out.paths.length, removed: out.removed });
+  out.state = "merged";
+  const here = ctx.blocks.filter((b) => b.top === parent && ["agent", "orchestrator"].includes(b.role));
+  out.told = tell(
+    cfg,
+    here,
+    fill(ctx.conf.texts.merged_back, { name, into, commit: short(after), paths: out.paths.length ? listPaths(out.paths) : "none" }),
+  );
+  return out;
+}
+
+/** What a checkout catches up with: its fork parent's branch, else what its burst was made from, else its upstream. */
+export function baseOf(path: string, forks: Bag, spawned: Bag): { ref: string; since: string | null } | null {
+  const f = Object.values<Bag>(forks).find((f) => f.path === path && !f.removed && !f.abandoned);
+  if (f) {
+    const ref = (f.parent && isDir(f.parent) && branch(f.parent)) || f.base;
+    return { ref, since: f.caught_up?.commit ?? f.base_commit };
+  }
+  const sp = Object.values<Bag>(spawned).find((s) => s.dir === path && s.base);
+  let ref: string | null = sp && sp.base !== "HEAD" ? sp.base : null;
+  if (ref && !ref.includes("/") && tryGit(path, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref).status === 0) {
+    tryGit(path, "fetch", "-q", "origin", ref);
+    ref = "origin/" + ref;
+  }
+  if (!ref) {
+    const up = tryGit(path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
+    if (up.status === 0 && up.out) {
+      tryGit(path, "fetch", "-q");
+      ref = up.out;
+    }
+  }
+  if (!ref) {
+    const head = tryGit(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
+    if (head.status === 0 && head.out) {
+      tryGit(path, "fetch", "-q", "origin");
+      ref = head.out;
+    }
+  }
+  return ref ? { ref, since: sp?.base_commit ?? null } : null;
+}
+/** `catch-up`: merge what the checkout's base gained into it. */
+export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConflicts?: boolean } = {}, ctx?: Context): Promise<Bag> {
+  ctx ??= await context(cfg);
+  const path = spec ? checkoutSpec(spec, ctx) : callerCheckout(ctx);
+  if (!path) throw Error("not in a checkout: name one");
+  requireGit(path);
+  const me = ctx.blocks.find((b) => b.id === callerId()),
+    row = rowOf(ctx, path);
+  if (me && row?.helpers.includes(me.name)) throw Error(`you are a helper in ${path}: its writer ${row.writer} catches it up`);
+  const base = baseOf(path, ctx.forks, ctx.st.spawned);
+  if (!base) throw Error(path + " has no known base: it was not made by Effort and has no upstream");
+  const target = git(path, "rev-parse", "--verify", base.ref + "^{commit}"),
+    head = git(path, "rev-parse", "HEAD");
+  const out: Bag = {
+    path,
+    backend: "git",
+    base: base.ref,
+    moved: base.since ? count(path, base.since + ".." + target) : null,
+    behind: count(path, "HEAD.." + target),
+    ahead: count(path, target + "..HEAD"),
+    conflicts: [],
+    paths: [],
+  };
+  if (!out.behind) return { ...out, state: "up to date" };
+  const dirty = uncommitted(path);
+  if (dirty.length) throw Error(`${path} has uncommitted changes (${listPaths(dirty, 10)}): rex-effort checkpoint first`);
+  out.conflicts = mergeConflicts(path, head, target);
+  if (out.conflicts.length && !o.allowConflicts) return { ...out, state: "conflicts" };
+  const m = tryGit(path, "merge", "--no-edit", target);
+  if (m.status !== 0) {
+    record(cfg, "catch-up", { path, base: base.ref, state: "conflicts left to resolve", conflicts: out.conflicts.length });
+    return { ...out, state: "resolving" };
+  }
+  const after = git(path, "rev-parse", "HEAD");
+  out.paths = changedBetween(path, head, after);
+  updateState(cfg, (s) => {
+    const f = Object.values<Bag>(s.forks ?? {}).find((f) => f.path === path && !f.removed);
+    if (f) f.caught_up = { at: new Date().toISOString(), commit: target };
+  });
+  record(cfg, "catch-up", { path, base: base.ref, behind: out.behind, files: out.paths.length });
+  return { ...out, state: "caught up" };
+}
+
+/** `abandon`: remove a fork's worktree and keep its branch (uncommitted work committed to it first). */
+export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {}, ctx?: Context): Promise<Bag> {
+  ctx ??= await context(cfg);
+  let f: Bag | undefined = ctx.forks[name];
+  if (!f) {
+    // A worktree a burst made is abandoned the same way.
+    const sp = Object.values<Bag>(ctx.st.spawned).find((s) => s.name === name && s.dir && s.branch && s.base_commit);
+    if (sp) {
+      const [main] = repoOf(sp.dir);
+      f = { name, path: sp.dir, branch: sp.branch, main, burst: true };
+    }
+  }
+  if (!f) forkNamed(ctx, name);
+  f = f!;
+  if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
+  requireGit(f.path);
+  if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
+  const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
+  if (users.length && !o.force) throw Error(`${users.join(", ")} still works in ${f.path}: retire it first, or --force`);
+  let br = branch(f.path);
+  if (!br) {
+    br = "abandoned/" + slugOf(name);
+    git(f.path, "switch", "-q", "-c", br);
+  }
+  const dirty = uncommitted(f.path);
+  if (dirty.length) {
+    git(f.path, "add", "-A");
+    git(f.path, "commit", "-q", "--no-verify", "-m", fill(ctx.conf.texts.abandon_commit, { name }));
+  }
+  const commit = git(f.path, "rev-parse", "HEAD");
+  git(f.main, "worktree", "remove", ...(o.force ? ["--force"] : []), f.path);
+  const abandoned = { at: new Date().toISOString(), branch: br, commit, saved: dirty.length };
+  updateState(cfg, (s) => {
+    const cur = s.forks?.[name];
+    if (cur) cur.abandoned = abandoned;
+  });
+  record(cfg, "abandon", { name, path: f.path, ...abandoned, forced: !!o.force && !!users.length });
+  return { name, backend: "git", path: f.path, ...abandoned };
+}
+
+/** `sweep` for forks: remove merged-back forks' worktrees and branches left behind once nothing would be lost. */
+export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string>, got: Bag): string[] {
+  const st = loadState(cfg),
+    out: string[] = [],
+    did = dry ? "would " : "";
+  got.forks = [];
+  for (const f of Object.values<Bag>(st.forks ?? {})) {
+    if (!f.merged || f.removed || f.abandoned || skip.has(f.name) || skip.has(f.path)) continue;
+    if (!isDir(f.path)) continue;
+    const users = live.filter((b) => inside(f.path, b.cwd)).map((b) => b.name);
+    let why: string | null = users.length ? users.join(", ") + " still works in it" : null;
+    let tip = "";
+    if (!why) {
+      try {
+        if (uncommitted(f.path).length) why = "it has uncommitted changes";
+        tip = git(f.path, "rev-parse", "HEAD");
+        if (!why && !(f.parent && isDir(f.parent) && ancestor(f.parent, tip, "refs/heads/" + f.merged.into)))
+          why = "its branch has commits not merged back";
+      } catch (e) {
+        why = String((e as Error).message).slice(0, 120);
+      }
+    }
+    if (why) {
+      out.push(`kept fork ${f.name} (${f.path}): ${why}`);
+      continue;
+    }
+    if (!dry) {
+      git(f.main, "worktree", "remove", f.path);
+      git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
+      updateState(cfg, (s) => {
+        if (s.forks?.[f.name]) s.forks[f.name].removed = new Date().toISOString();
+      });
+    }
+    out.push(`${did}remove fork ${f.name}: ${f.path} and branch ${f.branch} (merged back into ${f.merged.into})`);
+    got.forks.push({ name: f.name, path: f.path, branch: f.branch });
+  }
+  return out;
+}
+
+/** What `fork` (and `burst --fork`) prints: where the fork is, what it started from, what it left out. */
+export function forkLines(f: Bag): string[] {
+  return [
+    `forked ${f.name} (${f.backend}): ${f.path} on ${f.branch}, from ${short(f.base_commit)} of ${f.parent || f.base}` +
+      (f.how === "checkpoint" ? " (the checkpoint its writer made)" : ""),
+    ...(f.left_out.length
+      ? [`left out, uncommitted in ${f.parent}${f.how === "timeout" ? " (no checkpoint in time)" : ""}: ${f.left_out.join(", ")}`]
+      : []),
+  ];
+}
+const asJson = (v: unknown) => console.log(JSON.stringify(v));
+export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
+  if (cmd === "fork") {
+    const f = await makeFork(cfg, { name: a.name, from: a.from, base: a.base, branch: a.branch, fromLastCommit: a.from_last_commit, askWriter: a.ask_writer });
+    if (a.json) return asJson(f);
+    for (const line of forkLines(f)) console.log(line);
+    return;
+  }
+  if (cmd === "checkpoint") {
+    const r = await checkpoint(cfg, a.text.join(" "));
+    if (a.json) return asJson(r);
+    return console.log(`checkpoint ${short(r.commit)} in ${r.path}: ${r.what}` + (r.files ? ` (${r.files} files committed)` : " (nothing new to commit)"));
+  }
+  if (cmd === "merge-back") {
+    const r = await mergeBack(cfg, a.name, { resolve: a.resolve });
+    if (a.json) return asJson(r);
+    if (r.state === "conflicts") {
+      process.exitCode = 1;
+      return console.log(
+        [
+          `${a.name} would conflict with ${r.into} in: ${r.conflicts.join(", ")}`,
+          "Nothing was changed. Choose who resolves:",
+          `  rex-effort merge-back ${a.name} --resolve fork     # merge ${r.into} into the fork; its agent resolves, then merge-back again`,
+          `  rex-effort merge-back ${a.name} --resolve parent   # start the merge in ${r.parent}; its writer resolves and commits, then merge-back again`,
+        ].join("\n"),
+      );
+    }
+    if (r.state !== "merged") return console.log(`${a.name}: ${r.state} (${r.conflicts.join(", ")})` + (r.told.length ? "; told " + r.told.join(", ") : ""));
+    return console.log(
+      [
+        `merged ${a.name} (${r.branch}) into ${r.into} in ${r.parent}: ${r.paths.length} files changed`,
+        r.removed ? `removed its worktree and branch` : r.kept ? `kept its worktree: ${r.kept}` : "",
+        r.told.length ? "told " + r.told.join(", ") : "",
+      ].filter(Boolean).join("\n"),
+    );
+  }
+  if (cmd === "catch-up") {
+    const r = await catchUp(cfg, a.checkout, { allowConflicts: a.allow_conflicts });
+    if (a.json) return asJson(r);
+    const moved = r.moved == null ? "" : `${r.base} moved ${r.moved} commit${r.moved === 1 ? "" : "s"} since this checkout was made; `;
+    if (r.state === "conflicts") {
+      process.exitCode = 1;
+      return console.log(`${moved}catching up would conflict in: ${r.conflicts.join(", ")}\nNothing was changed. --allow-conflicts starts the merge for you to resolve and commit.`);
+    }
+    return console.log(
+      r.state === "up to date"
+        ? `${moved}${r.path} is up to date with ${r.base}`
+        : `${moved}${r.state}: ${r.behind} commit${r.behind === 1 ? "" : "s"} of ${r.base} merged into ${r.path}` +
+            (r.paths.length ? ` (${r.paths.length} files)` : "") + (r.state === "resolving" ? `; resolve ${r.conflicts.join(", ")} and commit` : ""),
+    );
+  }
+  if (cmd === "abandon") {
+    const r = await abandon(cfg, a.name, { force: a.force });
+    if (a.json) return asJson(r);
+    return console.log(
+      `removed ${r.path}; branch ${r.branch} keeps the work at ${short(r.commit)}` +
+        (r.saved ? ` (${r.saved} uncommitted files committed to it)` : "") +
+        `. Bring it back: rex-effort fork NAME --base ${r.branch}`,
+    );
+  }
+  throw Error("unknown command " + cmd);
+}

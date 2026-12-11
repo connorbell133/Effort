@@ -203,6 +203,25 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
+- Checkouts change only through rex-effort, so it knows each one's parent and base. **Never run `git worktree add` /
+  `remove`, or switch branches (`git checkout BRANCH`, `git switch`) in a checkout yourself.** A checkout made outside
+  Effort still shows in `checkouts`, marked `not made by Effort`, but has no parent or base to merge back to.
+  - `rex-effort fork NAME [--from CHECKOUT | --base REF]` makes a new worktree and branch from a known commit; `burst
+    --fork[=FROM] "task"` makes the fork and starts the burst in it (finish mode `report`: no PR for a fork). CHECKOUT
+    is a path, a fork's name or a block working there; default yours. A parent with uncommitted changes and a working
+    writer: its writer is asked to checkpoint, and the fork waits `fork_checkpoint_seconds`, then starts from the last
+    commit and lists the files left out (in the output and the fork's brief). An idle or absent writer: refused, with
+    the choice `--from-last-commit` or a checkpoint first (`--ask-writer` asks anyway). Helpers in the parent are told.
+  - `rex-effort checkpoint "what this state is"` commits your checkout as a safe point to fork from. When a message
+    asks you for one, run it at your next safe point (it builds, nothing half-done) and carry on. Writers only.
+  - `rex-effort merge-back NAME` merges a fork's branch into its parent's branch locally (never a PR). Conflicts are
+    listed first and nothing changes; `--resolve fork` (the fork's agent resolves) or `--resolve parent` (the
+    parent's writer resolves) starts the merge, then run merge-back again. The fork's worktree and branch go once
+    nothing would be lost; every agent in the parent is told which paths changed. When you open the PR for a checkout,
+    list its `merged_forks` (`checkouts --json`).
+  - `rex-effort catch-up [CHECKOUT]` merges what its base gained (a fork: its parent's branch) and says how far it moved.
+  - `rex-effort abandon NAME [--force]` removes a fork's or burst's worktree and keeps its branch (uncommitted work
+    committed to it first); refused while a block works there. `fork NEW --base BRANCH` brings the work back.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`.
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.
 - To answer "how does X work in block Y": capture the block and read its brief/report first. Send it a focused question if
@@ -234,6 +253,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
 | `rex-effort blocks` / `capture` / `send` | list / read / type into blocks |
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
+| `rex-effort fork NAME [--from CHECKOUT \| --base REF]` / `burst --fork[=FROM]` | a new worktree and branch from a known commit of a checkout (its parent) |
+| `rex-effort checkpoint "what"` / `catch-up [CHECKOUT]` | commit your checkout as a safe point / merge what its base gained |
+| `rex-effort merge-back NAME [--resolve fork\|parent]` / `abandon NAME` | merge a fork into its parent locally (never a PR) / remove its worktree, keep its branch |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |
@@ -241,7 +263,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
-| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch when nothing is lost, and update the checkouts |
+| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost, and update the checkouts |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |

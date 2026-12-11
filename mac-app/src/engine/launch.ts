@@ -466,6 +466,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     [
       ...(briefText != null ? [briefText.trimEnd()] : []),
       ...(a.task ? [briefText != null ? a.task : "# Task\n\n" + a.task] : []),
+      // A fork's brief says where it came from and what it was started without.
+      ...(a.forkNote ? [a.forkNote] : []),
     ].join("\n\n") + "\n";
   const fallback = cfg.agent_cmd || "claude";
   command(c, p, undefined, fallback);
@@ -597,6 +599,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
       ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(a.forkInfo ?? {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
@@ -811,13 +814,50 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       task = "";
     }
   }
-  const { label, bid, saved } = await spawnBlock(cfg, c, p, {
-    ...a,
-    holds: (a.holds || "").split(",").filter(Boolean),
-    name: blockName,
-    task,
-    ticketText: text,
-  });
+  let forked: Bag | null = null;
+  const forks = a.fork ? await import("./forks.ts") : null;
+  if (forks && !isRecorder) {
+    // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
+    if (a.repo || a.dir) throw Error("give --fork, or --repo / --dir, not both");
+    const names = rawBlocks(sessionId(cfg.session), cfg).map((b) => b.name);
+    blockName ||= updateState(cfg, (s) => nextName(s, names));
+    if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");
+    forked = await forks.makeFork(cfg, {
+      name: blockName,
+      from: a.fork === true ? undefined : a.fork,
+      branch: a.branch,
+      fromLastCommit: a.from_last_commit,
+      askWriter: a.ask_writer,
+    });
+    if (!a.until) p.until = "report";
+    for (const line of forks.forkLines(forked)) console.log(line);
+  }
+  let spawned;
+  try {
+    spawned = await spawnBlock(cfg, c, p, {
+      ...a,
+      ...(forked
+        ? {
+            dir: forked.path,
+            repo: undefined,
+            forkNote: forks!.forkBrief(c, forked),
+            forkInfo: { base: forked.base, base_commit: forked.base_commit, parent_checkout: forked.parent, fork: forked.name },
+          }
+        : {}),
+      holds: (a.holds || "").split(",").filter(Boolean),
+      name: blockName,
+      task,
+      ticketText: text,
+    });
+  } catch (e) {
+    if (forked) forks!.undoFork(cfg, forked);
+    throw e;
+  }
+  const { label, bid, saved } = spawned;
+  if (forked)
+    updateState(cfg, (s) => {
+      if (s.forks?.[forked!.name]) s.forks[forked!.name].block = bid;
+    });
   const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
   console.log(label);
   record(cfg, "burst", {

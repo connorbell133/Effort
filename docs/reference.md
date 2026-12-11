@@ -105,7 +105,7 @@ answering its trust dialog does.
     rex-effort board           # plain text; also inbox (JSON), portfolio, retire [--yes], config
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator, stale state,
                                # efforts whose session is gone
-    rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches, update checkouts
+    rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches (and merged-back forks), update checkouts
     rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree path or burst alone (repeatable; the app's Sweep checklist)
     rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
     rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
@@ -557,6 +557,11 @@ For agents (the orchestrator):
                                                     # only a bare file name or a path a profile's prompt names
     rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT
     rex-effort checkouts [--json]   # every checkout of the effort's repositories and who works in each
+    rex-effort fork NAME [--from CHECKOUT | --base REF]   # a new worktree + branch from a known commit (Checkouts)
+    rex-effort burst "the task" --fork[=FROM]   # fork a checkout and start the burst there
+    rex-effort checkpoint "what this state is"  # commit your checkout as a safe point to fork from
+    rex-effort merge-back NAME [--resolve fork|parent]   # merge a fork into its parent's branch locally, never a PR
+    rex-effort catch-up [CHECKOUT] | abandon NAME [--force]
     rex-effort hold BLOCK ITEM… | release BLOCK [ITEM…] | holds
     rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
     rex-effort note "text"     # dated note in the handoff; note --clear N removes one
@@ -654,8 +659,9 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), and the checkout commands' `fork_checkpoint_request`, `fork_helper_note`, `fork_brief`, `fork_left_out`, `merged_back`, `merge_back_resolve`, `merge_back_resolve_here`, `merge_back_commit`, `checkpoint_commit` and `abandon_commit` (Checkouts) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
+| `fork_checkpoint_seconds` | how long `fork` (and `burst --fork`) waits for a working writer's checkpoint before it forks from the parent's last commit, default `90` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
 | `bridgeNames` | names besides localhost and `*.ts.net` this host's bridge answers at (`["effort.example.com", "*.pods.example.com"]`), only while it has a bridge password ([Remote hosts](#remote-hosts)). Global only. Starter: none |
@@ -1021,6 +1027,41 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
+
+A worktree made outside Effort is marked `not made by Effort` (`by_effort: false`). Agents never run `git worktree`
+or switch branches themselves; they use the commands below. They handle Git checkouts; a jj workspace is refused for
+now. `--json` on each prints its result, with `backend: "git"`.
+
+- `fork NAME [--from CHECKOUT | --base REF] [--branch B]` makes `<worktrees>/<repo>-NAME` on a new branch and records
+  the fork in state (`forks`): its `parent` checkout, `base` (the parent's branch, or REF) and `base_commit`. CHECKOUT
+  is a path, a fork's name or a block working there; default the caller's. With `--base`, the parent is the checkout
+  where REF is checked out, if any. A fork always starts from a commit: a clean parent's last commit, now. A parent
+  with uncommitted changes and a working writer: the writer is sent `texts.fork_checkpoint_request` and the fork waits
+  up to `fork_checkpoint_seconds` for its `checkpoint`; without one it starts from the last commit and lists the files
+  left out, in the output and in a fork burst's brief (`texts.fork_left_out`). An idle or absent writer (or the caller
+  being the writer) is refused with the choice: `--from-last-commit`, or a checkpoint first. `--ask-writer` asks and
+  waits even when the writer is idle. Each helper in the parent gets `texts.fork_helper_note` once the fork exists.
+- `burst --fork[=FROM] "task"` is `fork` named after the block, then the burst in it: its brief gets
+  `texts.fork_brief`, its finish mode is `report` unless `--until` says otherwise (a fork merges back, no PR), and its
+  state records `fork`, `base`, `base_commit` and `parent_checkout`. A burst that fails to start removes its untouched fork.
+- `checkpoint "what this state is"` commits everything in the caller's checkout (`texts.checkpoint_commit`) and
+  records it in state (`checkpoints`). A helper is refused.
+- `merge-back NAME` merges the fork's branch into its parent's branch in the parent checkout (`--no-ff`,
+  `texts.merge_back_commit`). It never touches a PR. It refuses a fork with uncommitted changes and a parent with
+  uncommitted changes to files the fork changed. Conflicts (`git merge-tree`) are listed and nothing changes (exit 1);
+  `--resolve fork` merges the parent's branch into the fork and tells its agent (`texts.merge_back_resolve`),
+  `--resolve parent` starts the merge in the parent and tells its writer (`texts.merge_back_resolve_here`); either way
+  run merge-back again after the commit. Once merged, the fork's worktree and branch are removed when no block works
+  there, nothing is uncommitted and every commit is merged; otherwise `sweep` removes them later. Every agent in the
+  parent is sent `texts.merged_back` with the paths that changed. The parent's checkout row lists `merged_forks`, for
+  the PR of that checkout.
+- `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: a fork's parent branch; else the
+  base its burst recorded (`origin/BASE` when there is one, fetched); else its upstream or `origin/HEAD`. It says how
+  far the base moved since the checkout was made and how many commits it took in. Uncommitted changes are refused
+  (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused.
+- `abandon NAME [--force]` removes a fork's (or a burst's) worktree and keeps its branch: uncommitted work is
+  committed to it first (`texts.abandon_commit`). Refused while a block works there, unless `--force`.
+  `fork NEW --base BRANCH` brings the work back.
 
 ## Agent conventions
 

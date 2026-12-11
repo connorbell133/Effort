@@ -36,7 +36,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 ## What you get
 
-- Delegate with reusable profiles and give code changes separate Git worktrees.
+- Delegate with reusable profiles and give code changes separate Git worktrees. Fork a checkout from a known commit, merge the fork back into its parent locally, catch a checkout up with its base, or abandon one and keep its branch (`rex-effort fork`, `merge-back`, `catch-up`, `abandon`; [Checkouts](docs/reference.md#checkouts)).
 - Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in the project dashboard to compare a local workspace’s last recorded `@` with its parents.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks.
 - Follow a running effort from an authorized browser on your private network.

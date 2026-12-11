@@ -59,6 +59,8 @@ export interface CheckoutInput {
   prs: Bag[]; // branch, repo, n, state, url
   repos: Map<string, string | null>; // main checkout → owner/name
   exists?: (path: string) => boolean;
+  /** Forks by name, as `rex-effort fork` recorded them in state. */
+  forks?: Bag;
 }
 
 const WORKERS = new Set(["orchestrator", "agent"]);
@@ -68,7 +70,13 @@ export function assemble(input: CheckoutInput): Bag[] {
   const out: Bag[] = [];
   const seen = new Set<string>();
   const made = new Map<string, Bag>(); // checkout path → the burst record that made it
-  for (const b of input.blocks) if (b.spawn?.dir && b.spawn?.branch) made.set(b.spawn.dir, { ...b.spawn, id: b.id });
+  // The burst that made the worktree (it recorded base_commit), not a later burst --dir --shared into it.
+  for (const b of input.blocks)
+    if (b.spawn?.dir && b.spawn?.branch && (b.spawn.base_commit || !made.has(b.spawn.dir)))
+      made.set(b.spawn.dir, { ...b.spawn, id: b.id });
+  const forks = Object.values<Bag>(input.forks ?? {});
+  const forkAt = new Map<string, Bag>(); // checkout path → the fork living there
+  for (const f of forks) if (f.path && !f.removed && !f.abandoned) forkAt.set(f.path, f);
   const row = (path: string, main: string, kind: string, t: TreeEntry | null): Bag => {
     seen.add(path);
     const here = input.blocks.filter((b) => b.top === path && WORKERS.has(b.role));
@@ -80,7 +88,9 @@ export function assemble(input: CheckoutInput): Bag[] {
     const repo = input.repos.get(main) ?? null;
     const prs = br ? input.prs.filter((p) => p.branch === br && (!repo || p.repo === repo)) : [];
     const pr = prs.find((p) => String(p.state).toUpperCase() === "OPEN") ?? prs[0] ?? null;
-    const rec = made.get(path);
+    const fork = forkAt.get(path);
+    const rec = made.get(path) ?? (fork && { base: fork.base, base_commit: fork.base_commit, parent_checkout: fork.parent, name: fork.name });
+    const merged = forks.filter((f) => f.merged && f.parent === path);
     const missing = !(input.exists ?? isDir)(path);
     return {
       path,
@@ -92,13 +102,16 @@ export function assemble(input: CheckoutInput): Bag[] {
       base_commit: rec?.base_commit ?? null,
       parent: rec?.parent_checkout ?? null,
       made_by: rec?.name ?? null,
+      by_effort: !!rec, // false: a checkout made outside Effort (or the main checkout)
+      fork: fork?.name ?? null,
+      merged_forks: merged.map((f) => ({ name: f.name, branch: f.branch, into: f.merged.into, commit: f.merged.commit, at: f.merged.at, files: f.merged.files ?? 0 })),
       writer: writer?.name ?? null,
       helpers: helpers.map((b) => b.name),
       writers: writers.length, // more than one: helpers include a block that may write
       blocks: here.map((b) => b.id),
       changes: input.changes.has(path) ? input.changes.get(path)! : null,
       pr: pr ? { repo: pr.repo, n: pr.n, state: String(pr.state).toLowerCase(), url: pr.url } : null,
-      orphan: kind === "worktree" && !here.length && !pr,
+      orphan: kind === "worktree" && !here.length && !pr && !fork, // a fork waits for merge-back, not a PR
       missing,
     };
   };
@@ -113,7 +126,7 @@ export function assemble(input: CheckoutInput): Bag[] {
 }
 
 /** Every checkout of the repositories the given blocks work in. */
-export async function checkoutsOf(blocks: Bag[], prs: Bag[]): Promise<Bag[]> {
+export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}): Promise<Bag[]> {
   const mains = new Map<string, string | null>();
   for (const b of blocks) {
     if (!b.cwd) continue;
@@ -123,6 +136,9 @@ export async function checkoutsOf(blocks: Bag[], prs: Bag[]): Promise<Bag[]> {
     b.jj = !!b.top && jjOnly(b.top);
     if (main) mains.set(main, repo);
   }
+  // A fork nobody works in yet still shows, and so does the parent a fork merged back into.
+  for (const f of Object.values<Bag>(forks))
+    if (f.main && !mains.has(f.main) && isDir(f.main)) mains.set(f.main, repoOf(f.main)[1]);
   const trees = new Map<string, TreeEntry[]>();
   await Promise.all(
     [...mains.keys()].map(async (main) => {
@@ -146,7 +162,7 @@ export async function checkoutsOf(blocks: Bag[], prs: Bag[]): Promise<Bag[]> {
       }
     }),
   );
-  return assemble({ trees, changes, blocks, prs, repos: mains });
+  return assemble({ trees, changes, blocks, prs, repos: mains, forks });
 }
 
 /** A block's checkout and its part in it, for the block chips. */
@@ -165,6 +181,9 @@ export function checkoutLines(checkouts: Bag[], home = process.env.HOME || ""): 
       c.missing ? "MISSING" : c.changes == null ? "?" : c.changes ? c.changes + " changed" : "clean",
       c.pr && `#${c.pr.n} ${c.pr.state}`,
       c.orphan && "orphan",
+      c.kind !== "main" && !c.by_effort && "not made by Effort",
+      c.fork && "fork " + c.fork,
+      c.merged_forks?.length && c.merged_forks.length + " merged back",
       c.writers > 1 && "TWO WRITERS",
     ].filter(Boolean).join(", ");
     return [

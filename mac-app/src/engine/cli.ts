@@ -89,6 +89,8 @@ async function execute(cmd: string, raw: string[], effort: string) {
   }
   if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
+  if (["fork", "checkpoint", "merge-back", "catch-up", "abandon"].includes(cmd))
+    return (await import("./forks.ts")).forkCommand(cmd, a, cfg);
   if (cmd === "tui") return (await import("./boardTui.ts")).tuiCommand(cfg);
   if (cmd === "reopen") {
     const r = await (await import("./reopen.ts")).reopen(cfg, a.agent);
