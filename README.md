@@ -147,7 +147,7 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
-Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. The human owns the merge.
+Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. The human owns the merge. The orchestrator records its verdict on each result with `rex-effort accept` or `reject` (a rejection goes back to the worker with what is missing), and `burst --after BLOCK` queues work that starts in that block's checkout once it is accepted. [Accept, reject and queued bursts](docs/reference.md#accept-reject-and-queued-bursts)
 
 | Settings scope | Where it lives |
 | --- | --- |

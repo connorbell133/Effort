@@ -173,7 +173,15 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   in notes. Brief workers with scope, dependencies, acceptance evidence and the requested finish mode. Wait for dependencies
   before starting work that relies on their results.
 - Inspect reports, diffs and verification evidence before accepting results. Delegate substantive reviews and any fixes,
-  including integration fixes, to bursts; a DONE notice alone is not acceptance. Never merge a PR.
+  including integration fixes, to bursts; a DONE notice alone is not acceptance. Record your judgement: `rex-effort accept
+  BLOCK ["what you checked"]`, or `rex-effort reject BLOCK "what is missing"`, which sends the block what is missing.
+  The command only records the verdict; deciding is yours. Never merge a PR.
+- Work that must build on another block's result: `rex-effort burst "task" --after BLOCK` queues it. It starts once you
+  `accept` BLOCK, in BLOCK's checkout and on its branch (BLOCK hands that checkout over and becomes a helper there).
+  Several bursts after one block start one after another, each once the previous is accepted. `rex-effort queue` lists
+  the queue; `queue move NAME N`, `queue cancel NAME`, `queue start NAME` (now). Changed your mind about a burst that has
+  not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the
+  same brief. The engine starts queued bursts; with no engine, `accept` starts them itself.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
   an isolated checkout, or report the blocker and decision needed. Do not silently take over the worker's task.
 - New efforts, harness switches and regenerated handoffs carry this role from `burst.texts.orchestrator`; it is guidance,
@@ -234,6 +242,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
 | `rex-effort blocks` / `capture` / `send` | list / read / type into blocks |
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
+| `rex-effort accept BLOCK [note]` / `reject BLOCK "what is missing"` | record the orchestrator's verdict on a block's work (`blocks` shows `ACC` / `REJ`); a rejection is sent to the block; accepting starts what was queued after it |
+| `rex-effort burst "task" --after BLOCK` / `queue [cancel\|move\|start\|defer]` | queue a burst to start in BLOCK's checkout once BLOCK is accepted / list, reorder, cancel or start queued bursts, or defer a burst that has not started |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |
@@ -246,7 +256,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
 
-`burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done` and `ask` record each action in the effort's action log
+`burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done`, `ask`, `accept`, `reject` and `queue` record each action in the effort's action log
 (`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it.
 In chat, **From** opens the recorded sender and **To** opens the recipient. Each link names the conversation and effort. Older incoming sends without a recorded sender show **Sender unknown**.
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.

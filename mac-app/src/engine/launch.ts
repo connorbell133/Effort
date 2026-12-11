@@ -427,7 +427,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
-function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
+function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[], follows?: Bag) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
@@ -437,6 +437,7 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
     fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
   ];
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
+  if (follows) out.push(fill(texts.follows, follows));
   if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
   return out.join("\n") + "\n";
@@ -494,8 +495,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
     const top = topLevel(path);
+    // A queued burst takes over the checkout of the accepted block it was queued after; a block that handed its
+    // checkout over no longer writes there.
     sharing = blocks
-      .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top)
+      .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top && !a.takeover?.includes(b.id) && !st.spawned[b.id]?.handed_to)
       .map((b) => b.name);
     if (sharing.length && !p.shared)
       throw Error(
@@ -543,6 +546,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
           report,
           sharing,
           blocks.filter((b) => held(b)),
+          a.follows,
         ),
     );
     const h = harness(c, p, fallback),
@@ -597,6 +601,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
       ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(a.follows ? { after: a.follows.after } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
@@ -811,6 +816,18 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       task = "";
     }
   }
+  if (a.after && !isRecorder) {
+    const { queueBurst, autoQueue } = await import("./queue.ts");
+    const entry = queueBurst(cfg, a, text !== undefined ? blockName : null);
+    record(cfg, "queue", { name: entry.name, after: entry.after, text: "after " + entry.after_name });
+    const started = autoQueue(cfg);
+    console.log(
+      started.includes(entry.name)
+        ? "starting " + entry.name + ": " + entry.after_name + " is already accepted"
+        : "queued " + entry.name + " after " + entry.after_name + ": it starts in its checkout once rex-effort accept " + entry.after_name,
+    );
+    return;
+  }
   const { label, bid, saved } = await spawnBlock(cfg, c, p, {
     ...a,
     holds: (a.holds || "").split(",").filter(Boolean),
@@ -831,6 +848,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     report,
     task: saved.task,
   });
+  return { bid, saved };
 }
 if (import.meta.main && process.argv[2] === "ticket-brief") {
   console.log(JSON.stringify(await brief(process.argv[3]!, process.argv[4], process.argv[5])));

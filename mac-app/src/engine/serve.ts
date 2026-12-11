@@ -50,7 +50,7 @@ import {
   summary,
 } from "./model.ts";
 import { fetchPrs } from "./gitinfo.ts";
-import { autoAct, autoNotify, detachMemo, holdEngine } from "./acting.ts";
+import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.ts";
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
 const state = (up: boolean) => ({ link: up ? "up" : "down", engine: "typescript" });
@@ -405,8 +405,10 @@ class Live {
     if (this.retired) return;
     if (fromLog) d.at = prevAt;
     if (acts) {
-      if (fromLog) autoNotify(cfg, d);
-      else autoAct(cfg, d, this.detach, full);
+      if (fromLog) {
+        autoNotify(cfg, d);
+        startDue(cfg);
+      } else autoAct(cfg, d, this.detach, full);
     }
     if (d.blocks.some((b: Bag) => b.role === "agent" && b.done && b.done !== prev.get(b.id))) {
       this.poked = true;

@@ -17,6 +17,7 @@ import { checkoutLines } from "./checkouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
+import { verdictMark } from "./verdicts.ts";
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
   mkdirSync(cfg.archive, { recursive: true });
@@ -100,6 +101,7 @@ function archive(cfg: Bag, b: Bag, screen: string | null) {
     st.archived[b.id] = archiveEntry(b, st, screen);
   });
 }
+export { retire as retireBlock };
 function retire(cfg: Bag, b: Bag, sid: string): string | null {
   const screen = saveScreen(cfg, b);
   let window: string | null = null;
@@ -412,7 +414,7 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
       inbox(d).map((row) => ({
         id: row.kind === "merge" ? row.id : row.block,
         title: row.title,
-        subtitle: row.kind === "merge" ? row.text : row.text.slice(0, 160),
+        subtitle: row.kind === "merge" ? row.text : (row.verdict ? `${row.text} (${row.verdict.verdict} before: ${row.verdict.text || "-"})` : row.text).slice(0, 160),
       })),
     );
   if (cmd === "checkouts") {
@@ -425,7 +427,8 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
       done = new Set(d.done.map((b: Bag) => b.id));
     for (const b of d.blocks.filter((b: Bag) => b.role !== "cockpit")) {
       const p = b.prs[0],
-        mark = asks.has(b.id) ? "ASK" : done.has(b.id) ? "DONE" : b.unfinished ? "LEFT" : "-";
+        judged = verdictMark(b),
+        mark = asks.has(b.id) ? "ASK" : done.has(b.id) && !judged ? "DONE" : judged || (b.unfinished ? "LEFT" : "-");
       const what = b.tickets.join(",") || b.task || "-",
         extra = [held(b), b.shared.length ? "shared" : ""].filter(Boolean).join(" ") || "-";
       const pr = p ? p.repo.split("/")[1] + "#" + p.n : "-";
@@ -438,7 +441,7 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
           what.slice(0, 28).padEnd(28),
           pr.padEnd(14),
           extra.slice(0, 30).padEnd(30),
-          (mark === "DONE" ? b.done : mark === "LEFT" ? b.unfinished : b.now).slice(0, 90),
+          (mark === "DONE" ? b.done : mark === "LEFT" ? b.unfinished : judged ? b.verdict.text || b.done || b.now : b.now).slice(0, 90),
         ].join(" "),
       );
     }

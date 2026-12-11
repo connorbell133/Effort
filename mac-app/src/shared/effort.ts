@@ -74,6 +74,29 @@ export interface ReopenResult {
   reopened: boolean;
 }
 
+/** `rex-effort accept BLOCK` / `reject BLOCK "what is missing"`: the orchestrator's judgement, recorded. */
+export interface Verdict {
+  verdict: "accepted" | "rejected";
+  text: string; // accept: an optional note; reject: what is missing
+  at: string; // ISO time recorded
+  done: string | null; // the DONE it judged (its signal time), when there was one
+  by: string | null; // block id of whoever recorded it
+}
+
+/** `rex-effort queue --json`, the effort home's `queue`: a burst queued with `burst --after BLOCK`, in queue order. */
+export interface QueuedBurst {
+  position: number; // 1 first
+  name: string; // the block name it starts as
+  after: string; // block id it waits for, or the name of a queued burst it follows
+  after_name: string;
+  status: "queued" | "starting" | "failed";
+  error: string | null;
+  task: string;
+  profile: string | null;
+  checkout: string | null; // where it will start: the checkout of the block it waits for
+  at: string;
+}
+
 export interface Block {
   id: string; // Rex block id
   predecessor?: string; // the direct-command block this agent replaced
@@ -112,6 +135,8 @@ export interface Block {
    * from an older CLI. A helper may edit but must not commit, switch branch, stash or reset. */
   checkout?: string | null;
   checkout_role?: "writer" | "helper" | null;
+  /** The orchestrator's last verdict on its work (`rex-effort accept` / `reject`); absent from an older CLI. */
+  verdict?: Verdict | null;
   harness: string | null; // the agent harness it runs: its burst's harness kind, else Rex's status: "claude", "codex", "opencode", …; null for a shell
   since: string | null; // ISO time of the block's last activity (Rex's updated_at)
 }
@@ -138,6 +163,7 @@ export interface Checkout {
   pr: { repo: string; n: number; state: string; url: string } | null; // its branch's open PR, else its latest
   orphan: boolean; // a worktree with no block and no PR
   missing: boolean; // the folder is gone
+  queued?: string[]; // names of the bursts queued to start here (`burst --after`); absent from an older CLI
 }
 
 export interface InboxItem {
@@ -148,6 +174,8 @@ export interface InboxItem {
   block: string | null; // block id
   title: string;
   text: string;
+  /** done: the block's earlier verdict, when it says DONE again after one (what was missing then). */
+  verdict?: Verdict;
 }
 
 export interface Ticket {
@@ -177,6 +205,8 @@ export interface EffortHome {
   prs: PR[];
   /** Every checkout of the repositories the effort works in (`rex-effort checkouts --json`); absent from an older CLI. */
   checkouts?: Checkout[];
+  /** Bursts queued with `burst --after`, in order; absent from an older CLI. */
+  queue?: QueuedBurst[];
   tickets: Ticket[];
   workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected

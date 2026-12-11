@@ -109,6 +109,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
     return console.log(moved.join("\n") || "nothing to detach");
   }
+  if (cmd === "accept" || cmd === "reject")
+    return console.log((await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
+  if (cmd === "queue") return console.log(await (await import("./queue.ts")).queueCommand(cfg, a));
   if (["hold", "release", "holds", "capture", "place", "send"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);

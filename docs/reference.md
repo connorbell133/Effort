@@ -106,6 +106,11 @@ answering its trust dialog does.
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator, stale state,
                                # efforts whose session is gone
     rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches, update checkouts
+    rex-effort accept BLOCK [NOTE]            # the orchestrator's verdict, recorded: its DONE leaves the inbox, queued bursts start
+    rex-effort reject BLOCK "what is missing" # recorded, and texts.rejected is typed into the block
+    rex-effort burst "task" --after BLOCK     # queue it: it starts in BLOCK's checkout, on its branch, once BLOCK is accepted
+    rex-effort queue [--json]                 # the queued bursts, in order; queue move NAME N | cancel NAME | start NAME
+    rex-effort queue defer BLOCK --after OTHER  # a burst that has not started (no commits, no changes): close it, queue its brief
     rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree path or burst alone (repeatable; the app's Sweep checklist)
     rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
     rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
@@ -654,7 +659,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `follows` (a queued burst's brief: `{after}`, `{checkout}`, `{branch}`, `{report}`), `rejected` (what `rex-effort reject` types into the block: `{name}`, `{missing}`), and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
@@ -1021,6 +1026,24 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
+A checkout's `queued` names the bursts queued to start there (`burst --after`).
+
+## Accept, reject and queued bursts
+
+The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
+`accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
+inbox. `rex-effort reject BLOCK "what is missing"` records `rejected`, types `texts.rejected` into the block, answers its
+DONE and resets its nudge count. `blocks` shows `ACC` / `REJ` until the block says DONE again; the handoff lists each
+verdict; `board --json` gives each block's `verdict` (`Verdict`); a DONE after a verdict carries it in its inbox row.
+
+`burst --after BLOCK` queues a burst in state (`queue`) instead of starting it. Its name is fixed then, so another burst
+can queue after it. Once BLOCK is accepted the engine (serve, or a Board while no serve runs, as with nudges) starts
+it in BLOCK's checkout, on its branch, with `texts.follows` in its brief; BLOCK hands the checkout over (`handed_to`)
+and is a helper there from then on. Bursts queued after one block wait in line: the next starts once the previous is
+accepted. A start that fails stays in the queue as `failed` with its error, and holds its line until `queue start` or
+`queue cancel`. `accept` starts due bursts itself when nothing acts for the effort. `--after` does not go with
+`--repo`, `--dir`, `--branch`, `--base` or `--shared`. `queue --json` gives `QueuedBurst[]`, also the effort home's
+`queue`.
 
 ## Agent conventions
 

@@ -1,0 +1,132 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Bag } from "./core.ts";
+
+const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
+process.env.REX_EFFORT_HOME = join(scratch, "config");
+process.env.REX_EFFORT_STATE = join(scratch, "state");
+const { defaults, loadState, root, updateState } = await import("./core.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, dueQueued, moveQueued, queueLines, queueRows } = await import("./queue.ts");
+const { assemble } = await import("./checkouts.ts");
+test.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const entry = (name: string, after: string, over: Bag = {}): Bag => ({
+  name,
+  after,
+  after_name: after,
+  args: { prompt: "do " + name },
+  at: "2026-01-01T00:00:00Z",
+  by: null,
+  status: "queued",
+  ...over,
+});
+const state = (): Bag => ({
+  spawned: { "block:a": { name: "A", dir: "/w/repo-a", branch: "a", at: "1" } },
+  archived: {},
+  predecessors: {},
+  verdicts: {},
+  queue: [entry("B", "block:a"), entry("C", "block:a"), entry("D", "B")],
+});
+
+test("a queued burst is due once the block it waits for is accepted, first in line only", () => {
+  const st = state();
+  assert.deepEqual(dueQueued(st), []);
+  st.verdicts["block:a"] = { verdict: "rejected" };
+  assert.deepEqual(dueQueued(st), []);
+  st.verdicts["block:a"] = { verdict: "accepted" };
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+  // While B starts, C keeps waiting behind it.
+  st.queue[0].status = "starting";
+  assert.deepEqual(dueQueued(st), []);
+});
+
+test("a queued name resolves to the block it became; a block id follows switches", () => {
+  const st = state();
+  assert.equal(afterId(st, "B"), null);
+  st.spawned["block:b"] = { name: "B", at: "2" };
+  assert.equal(afterId(st, "B"), "block:b");
+  st.predecessors["block:a2"] = "block:a";
+  st.spawned["block:a2"] = st.spawned["block:a"];
+  assert.equal(afterId(st, "block:a"), "block:a2");
+});
+
+test("cancel hands a burst's followers to what it waited for; move reorders the line", () => {
+  const st = state();
+  assert.equal(cancelQueued(st, "b").name, "B");
+  assert.deepEqual(st.queue.map((e: Bag) => [e.name, e.after]), [["C", "block:a"], ["D", "block:a"]]);
+  assert.throws(() => cancelQueued(st, "nope"), /no queued burst named nope/);
+  moveQueued(st, "D", 1);
+  assert.deepEqual(st.queue.map((e: Bag) => e.name), ["D", "C"]);
+  moveQueued(st, "D", 9);
+  assert.deepEqual(st.queue.map((e: Bag) => e.name), ["C", "D"]);
+  assert.throws(() => moveQueued(st, "C", 0), /position/);
+  st.verdicts["block:a"] = { verdict: "accepted" };
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["C"]);
+});
+
+test("each queued burst shows on the checkout it will start in, through the bursts it follows", () => {
+  const st = state();
+  const rows = queueRows(st, [{ id: "block:a", top: "/w/repo-a", checkout: "/w/repo-a" }]);
+  assert.deepEqual(rows.map((r) => [r.position, r.name, r.checkout]), [[1, "B", "/w/repo-a"], [2, "C", "/w/repo-a"], [3, "D", "/w/repo-a"]]);
+  const offline = queueRows(st, []);
+  assert.equal(offline[0]!.checkout, "/w/repo-a");
+  const checkouts: Bag[] = [{ path: "/w/repo-a" }, { path: "/w/other" }];
+  attachQueued(checkouts, rows);
+  assert.deepEqual(checkouts.map((c) => c.queued), [["B", "C", "D"], []]);
+  assert.match(queueLines(rows)[0]!, /B\s+queued\s+after block:a/);
+});
+
+test("a block that handed its checkout to a queued burst is no longer its writer", () => {
+  const blocks = [
+    { id: "a", name: "A", role: "agent", top: "/w/x", spawn: { dir: "/w/x", branch: "x", handed_to: "B" } },
+    { id: "b", name: "B", role: "agent", top: "/w/x", spawn: { dir: "/w/x" } },
+  ];
+  const [row] = assemble({
+    trees: new Map([["/w/x", [{ path: "/w/x", head: "1", branch: "x" }]]]),
+    changes: new Map(),
+    blocks,
+    prs: [],
+    repos: new Map(),
+    exists: () => true,
+  });
+  assert.equal(row!.writer, "B");
+  assert.equal(row!.writers, 1);
+  assert.deepEqual(row!.helpers, ["A"]);
+});
+
+test("the engine marks a due burst starting once, and a failed start is kept with its error", () => {
+  const cfg: Bag = { ...defaults, name: "q", session: "q", _path: join(scratch, "q.json"), state: join(scratch, "q/state.json") };
+  updateState(cfg, (st) => Object.assign(st, state(), { verdicts: { "block:a": { verdict: "accepted" } } }));
+  const started: string[] = [];
+  assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), ["B"]);
+  assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), []);
+  assert.deepEqual(started, ["B"]);
+  assert.equal(loadState(cfg).queue[0].status, "starting");
+  updateState(cfg, (st) => (st.queue[0].status = "queued"));
+  autoQueue(cfg, () => {
+    throw Error("no Rex");
+  });
+  const failed = loadState(cfg).queue[0];
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /no Rex/);
+});
+
+test("queue cancel and move work from the CLI without Rex", () => {
+  const dir = join(scratch, "cli");
+  mkdirSync(join(dir, "efforts"), { recursive: true });
+  symlinkSync(process.execPath, join(dir, "node"));
+  const state = join(dir, "e", "state.json");
+  mkdirSync(join(dir, "e"));
+  writeFileSync(join(dir, "efforts", "e.json"), JSON.stringify({ session: "e", state }));
+  writeFileSync(state, JSON.stringify({ queue: [entry("B", "block:a"), entry("C", "block:a")] }));
+  const env = { PATH: dir, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
+  const cli = (...args: string[]) => execFileSync(join(root, "bin/rex-effort"), ["-e", "e", ...args], { env, encoding: "utf8" }).trim();
+  assert.match(cli("queue", "move", "C", "1"), /^1 C /);
+  assert.equal(cli("queue", "cancel", "B"), "cancelled B");
+  assert.deepEqual(JSON.parse(cli("queue", "--json")).map((r: Bag) => r.name), ["C"]);
+  assert.match(readFileSync(join(dir, "e", "actions.jsonl"), "utf8"), /queue_cancel/);
+});
