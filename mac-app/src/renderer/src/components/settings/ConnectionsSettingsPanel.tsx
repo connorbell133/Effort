@@ -2,14 +2,12 @@
 // own engine and bridge; this page only says where they are and how they answer.
 // The rows, menu, dialog and empty state follow t3code's ConnectionsSettings, SavedEnvironmentRows and AddEnvironmentDialog.
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { ChevronsLeftRightEllipsisIcon, EllipsisIcon, FolderPlusIcon, ListChecksIcon, PencilIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, EllipsisIcon, ListChecksIcon, PencilIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import type { HostStatus } from "../../../../shared/hostIds";
 import { validHostName } from "../../../../shared/hostIds";
 import { useHosts } from "../../hooks/useHosts";
 import { api, refreshEfforts, useLiveState } from "../../lib/api";
 import { cn } from "../../lib/utils";
-import { projectLeadRoute } from "../Sidebar.logic";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -104,10 +102,7 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
 }
 
 function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: HostStatus[]) => void; onEdit: (host: HostStatus) => void }) {
-  const navigate = useNavigate();
-  const [adding, setAdding] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
-  const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const { label, color } = STATE[host.state];
@@ -115,19 +110,6 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
   // The host's own setup checks (Rex, GitHub, harnesses), read there; a command is copied, to run in its terminal.
   const setup = useLiveState(showSetup && reachable ? `setup@${host.name}` : null, () => api.setupStatus(false, host.name), { onFocus: true });
   const efforts = host.efforts === 1 ? "1 effort or session" : `${host.efforts} efforts and sessions`;
-  const addProject = async () => {
-    setBusy(true);
-    setNote("");
-    try {
-      const made = await api.addProject!(host.name, path.trim().replace(/(.)\/+$/, "$1"));
-      void refreshEfforts();
-      await navigate({ to: "/$host/$effort/$block", params: await projectLeadRoute(made, host.name, api.board) });
-    } catch (e) {
-      setNote(message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
   const remove = async () => {
     setBusy(true);
     setNote("");
@@ -157,13 +139,6 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
         {host.error ? <p className="whitespace-pre-wrap break-words pt-0.5 text-xs text-muted-foreground">{host.error}</p> : null}
       </>}
       detail={<>
-        {adding && (
-          <form className="flex flex-wrap items-center gap-2 pt-2" onSubmit={(e) => { e.preventDefault(); void addProject(); }}>
-            <label htmlFor={`host-project-${host.name}`} className="sr-only">Project folder on {host.name}</label>
-            <Input id={`host-project-${host.name}`} value={path} onChange={(e) => setPath(e.target.value)} disabled={busy} placeholder={`/absolute/path/on/${host.name}`} autoComplete="off" spellCheck={false} className="min-w-48 flex-1 font-mono" />
-            <Button type="submit" variant="outline" disabled={busy || !path.trim().startsWith("/")}>{busy ? "Opening…" : "Open Team lead"}</Button>
-          </form>
-        )}
         {showSetup && reachable && (
           <div className="mt-2 border-t border-border/50 pt-1">
             {!setup.value && !setup.error && <p role="status" className="py-1 text-xs text-muted-foreground">Checking setup on {host.name}…</p>}
@@ -179,10 +154,6 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
-          <MenuItem disabled={!reachable} onClick={() => { setAdding(!adding); setNote(""); }}>
-            <FolderPlusIcon />
-            {adding ? "Hide add project" : "Add project…"}
-          </MenuItem>
           <MenuItem disabled={!reachable} onClick={() => setShowSetup(!showSetup)}>
             <ListChecksIcon />
             {showSetup ? "Hide setup" : "Setup"}

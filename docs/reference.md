@@ -740,7 +740,8 @@ parallelogram for real efforts, lightning for bursts and a terminal for plain se
 Burst rows also show their registered harness as a small muted mark before status, replacing secondary profile text
 when known. The row tooltip and accessible name identify it; the chat's model picker keeps full harness/model detail.
 
-**Add project…** opens a local checkout with `rex-effort project-lead --repo /absolute/checkout --json`. To open
+**Add project…** opens a local checkout with `rex-effort project-lead --repo /absolute/checkout --json`; **Add project on HOST…** in the same
+project dropdown does it on a connected host, from the checkout's path there. To open
 the current lead from a saved effort, use `rex-effort -e EFFORT project-lead --host local --json`. Both commands
 serialize creation and reuse the registered Rex block, including when several callers open the project together.
 If its session or block has disappeared, or the effort was archived, Effort creates a replacement with its own

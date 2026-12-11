@@ -51,6 +51,8 @@ import {
   type AgentSort,
 } from "./Sidebar.logic";
 import { UpkeepDialog, type Upkeep } from "./dashboard/DashboardActions";
+import { useHosts } from "../hooks/useHosts";
+import { AddHostProjectDialog } from "./sidebar/AddHostProjectDialog";
 import { CloseBlocksDialog, type CloseRequest } from "./sidebar/CloseBlocksDialog";
 import type { RowAction } from "./sidebar/SidebarRowMenu";
 import { Button } from "./ui/button";
@@ -73,6 +75,7 @@ const HOSTS_COLLAPSED_KEY = "rex-effort:sidebar:hosts-collapsed";
 /** The Archived efforts shelf's key in HOSTS_COLLAPSED_KEY (a host is never named so). */
 const ARCHIVED_SHELF = "*archived";
 const ADD_PROJECT = "*add-project";
+const ADD_ON_HOST = "*add-project@";
 const GROUPS_COLLAPSED_KEY = "rex-effort:sidebar:groups-collapsed";
 // Older saved folds shared a preference between Completed and Other.
 const BURST_REST_EXPANDED_KEY = "rex-effort:sidebar:burst-rest-expanded";
@@ -527,6 +530,10 @@ export default function Sidebar() {
   const openLead = (project: SidebarProject, reason = "item-press") => {
     if (reason === "item-press") void openProject({ kind: "project", project });
   };
+  const connections = useHosts();
+  const [addOnHost, setAddOnHost] = useState<string | null>(null);
+  // A project can be added on any host that answers; where it lives is the project's own, not the connection's.
+  const addHosts = api.addProject ? (connections.value ?? []).filter((h) => h.name && (h.state === "up" || h.state === "outdated")) : [];
   const addProject = async () => {
     if (await openProject({ kind: "add" })) setSearchQuery("");
   };
@@ -636,12 +643,17 @@ export default function Sidebar() {
   return (
     <>
       <SidebarChromeHeader isElectron={isElectron} />
+      <AddHostProjectDialog host={addOnHost} onClose={() => setAddOnHost(null)} />
       <SidebarContent
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1] gap-1">
             <Select value={selectedScope} onValueChange={(key, details) => {
               if (!key) return;
+              if (key.startsWith(ADD_ON_HOST)) {
+                if (details.reason === "item-press") setAddOnHost(key.slice(ADD_ON_HOST.length));
+                return;
+              }
               if (key === ADD_PROJECT) {
                 if (details.reason === "item-press") void addProject();
                 return;
@@ -663,11 +675,14 @@ export default function Sidebar() {
                 </SelectItem>)}
                 {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
                 {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
-                {window.desktopBridge?.addProject ? <>
+                {window.desktopBridge?.addProject || addHosts.length > 0 ? <>
                   {projects.length > 0 || ungrouped.length > 0 || archivedEfforts.length > 0 ? <SelectSeparator /> : null}
-                  <SelectItem value={ADD_PROJECT} disabled={openingLead !== null}>
+                  {window.desktopBridge?.addProject ? <SelectItem value={ADD_PROJECT} disabled={openingLead !== null}>
                     <span className="flex items-center gap-2"><PlusIcon aria-hidden />Add project…</span>
-                  </SelectItem>
+                  </SelectItem> : null}
+                  {addHosts.map((h) => <SelectItem key={h.name} value={ADD_ON_HOST + h.name}>
+                    <span className="flex min-w-0 items-center gap-2"><PlusIcon aria-hidden /><span className="truncate">Add project on {h.name}…</span></span>
+                  </SelectItem>)}
                 </> : null}
               </SelectPopup>
             </Select>
