@@ -14,7 +14,6 @@ declare global {
       inspectFolder?(ticket: string): Promise<import("../../shared/projectOpen").ProjectSelection>;
       folderProvider?(ticket: string): Promise<{ agent: string; existing: boolean }>;
       openFolder?(ticket: string, key: string, agent?: "claude" | "codex"): Promise<NewEffort>;
-      addProject?(retry?: boolean, agent?: "claude" | "codex"): Promise<NewEffort | null>;
       /** The dock badge: Needs you across efforts; 0 clears it. */
       setBadgeCount(count: number): Promise<void>;
       /** A native notification; null once shown, else why not (macOS has not allowed the app). */

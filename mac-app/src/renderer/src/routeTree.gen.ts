@@ -18,6 +18,7 @@ import { Route as ChatSettingsIndexRouteImport } from './routes/_chat.settings.i
 import { Route as ChatSettingsAgentsRouteImport } from './routes/_chat.settings.agents'
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
 import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.settings.archived'
+import { Route as ChatSettingsConnectionsRouteImport } from './routes/_chat.settings.connections'
 import { Route as ChatSettingsEffortRouteImport } from './routes/_chat.settings.effort'
 import { Route as ChatSettingsNotificationsRouteImport } from './routes/_chat.settings.notifications'
 import { Route as ChatSettingsSetupRouteImport } from './routes/_chat.settings.setup'
@@ -69,6 +70,11 @@ const ChatSettingsArchivedRoute = ChatSettingsArchivedRouteImport.update({
   path: '/archived',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsConnectionsRoute = ChatSettingsConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatSettingsEffortRoute = ChatSettingsEffortRouteImport.update({
   id: '/effort',
   path: '/effort',
@@ -109,6 +115,7 @@ export interface FileRoutesByFullPath {
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
+  '/settings/connections': typeof ChatSettingsConnectionsRoute
   '/settings/effort': typeof ChatSettingsEffortRoute
   '/settings/notifications': typeof ChatSettingsNotificationsRoute
   '/settings/setup': typeof ChatSettingsSetupRoute
@@ -124,6 +131,7 @@ export interface FileRoutesByTo {
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
+  '/settings/connections': typeof ChatSettingsConnectionsRoute
   '/settings/effort': typeof ChatSettingsEffortRoute
   '/settings/notifications': typeof ChatSettingsNotificationsRoute
   '/settings/setup': typeof ChatSettingsSetupRoute
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/_chat/settings/agents': typeof ChatSettingsAgentsRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/_chat/settings/archived': typeof ChatSettingsArchivedRoute
+  '/_chat/settings/connections': typeof ChatSettingsConnectionsRoute
   '/_chat/settings/effort': typeof ChatSettingsEffortRoute
   '/_chat/settings/notifications': typeof ChatSettingsNotificationsRoute
   '/_chat/settings/setup': typeof ChatSettingsSetupRoute
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/archived'
+    | '/settings/connections'
     | '/settings/effort'
     | '/settings/notifications'
     | '/settings/setup'
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/archived'
+    | '/settings/connections'
     | '/settings/effort'
     | '/settings/notifications'
     | '/settings/setup'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/agents'
     | '/_chat/settings/appearance'
     | '/_chat/settings/archived'
+    | '/_chat/settings/connections'
     | '/_chat/settings/effort'
     | '/_chat/settings/notifications'
     | '/_chat/settings/setup'
@@ -270,6 +282,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsArchivedRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/connections': {
+      id: '/_chat/settings/connections'
+      path: '/connections'
+      fullPath: '/settings/connections'
+      preLoaderRoute: typeof ChatSettingsConnectionsRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/effort': {
       id: '/_chat/settings/effort'
       path: '/effort'
@@ -319,6 +338,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsAgentsRoute: typeof ChatSettingsAgentsRoute
   ChatSettingsAppearanceRoute: typeof ChatSettingsAppearanceRoute
   ChatSettingsArchivedRoute: typeof ChatSettingsArchivedRoute
+  ChatSettingsConnectionsRoute: typeof ChatSettingsConnectionsRoute
   ChatSettingsEffortRoute: typeof ChatSettingsEffortRoute
   ChatSettingsNotificationsRoute: typeof ChatSettingsNotificationsRoute
   ChatSettingsSetupRoute: typeof ChatSettingsSetupRoute
@@ -330,6 +350,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsAgentsRoute: ChatSettingsAgentsRoute,
   ChatSettingsAppearanceRoute: ChatSettingsAppearanceRoute,
   ChatSettingsArchivedRoute: ChatSettingsArchivedRoute,
+  ChatSettingsConnectionsRoute: ChatSettingsConnectionsRoute,
   ChatSettingsEffortRoute: ChatSettingsEffortRoute,
   ChatSettingsNotificationsRoute: ChatSettingsNotificationsRoute,
   ChatSettingsSetupRoute: ChatSettingsSetupRoute,

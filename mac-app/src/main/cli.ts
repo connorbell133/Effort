@@ -4,6 +4,7 @@ import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { appPath } from "./appPath.ts";
 
 const effortEntry = (appPath: string) => join(appPath, "../bin/rex-effort");
 const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
@@ -34,8 +35,7 @@ export async function cli(cmd: string, ...args: string[]): Promise<string> {
   await loginPath();
   try {
     if (cmd === "rex-effort") {
-      const { app } = await import("electron");
-      return (await run(process.execPath, [effortEntry(app.getAppPath()), ...args], {
+      return (await run(process.execPath, [effortEntry(appPath()), ...args], {
         env: nodeEnv(), maxBuffer: 64 << 20,
       })).stdout;
     }

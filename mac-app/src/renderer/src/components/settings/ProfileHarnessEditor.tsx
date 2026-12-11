@@ -3,7 +3,7 @@ import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import type { Profile, SettingRow } from "../../../../shared/effort";
 import { takesProfileModel } from "../../../../shared/harnessSettings";
-import { api, useLiveState } from "~/lib/api";
+import { api, remoteHost, useLiveState } from "~/lib/api";
 import { ModelList } from "../chat/ModelList";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -55,7 +55,8 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
   const kind = selected?.fields.kind?.value;
   const takesModel = takesProfileModel(selected);
   const catalogKind = takesModel && isKind(kind) && kind !== "opencode" ? kind : null;
-  const catalog = useLiveState(catalogKind, () => api.profileModels!(catalogKind!), { onFocus: true });
+  const host = remoteHost(effort);
+  const catalog = useLiveState(catalogKind && `${host ?? ""}#${catalogKind}`, () => api.profileModels!(catalogKind!, host), { onFocus: true });
   const models = catalog.value ?? [];
   const listed = models.find(m => m.id === nextModel);
   const global = scope === "global";

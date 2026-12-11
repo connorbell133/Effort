@@ -43,7 +43,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   inspectFolder: (ticket: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "inspect"),
   folderProvider: (ticket: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "provider"),
   openFolder: (ticket: string, key: string, agent?: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "open", key, agent),
-  addProject: (retry?: boolean, agent?: string) => ipcRenderer.invoke("desktop:addProject", retry === true, agent),
   openRexApp: () => ipcRenderer.invoke("desktop:openRexApp"),
   terminal: Object.fromEntries(["open", "refresh", "read", "input", "size", "resize", "close"].map(method => [
     method, (...args: unknown[]) => ipcRenderer.invoke(`desktop:terminal:${method}`, ...args),

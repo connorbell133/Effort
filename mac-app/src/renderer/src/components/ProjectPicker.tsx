@@ -90,8 +90,8 @@ export function ProjectPicker() {
           {opening ? <p role="status" className="text-xs text-muted-foreground">Opening team lead…</p> : null}
           {efforts && !loadError && !projects.length && !ungrouped.length ? (
             <p role="status" className="text-sm text-muted-foreground">
-              {query.trim() ? "No projects or sessions match your search." : window.desktopBridge?.addProject
-                ? window.desktopBridge?.chooseProjectFolder ? "No projects yet." : "No projects yet. Choose Add project… from the sidebar project dropdown."
+              {query.trim() ? "No projects or sessions match your search." : window.desktopBridge?.chooseProjectFolder ? "No projects yet."
+                : api.addProject && api.folders ? "No projects yet. Choose Add project… from the sidebar project dropdown."
                 : "No projects yet. Start a new effort in your project checkout."}
             </p>
           ) : null}

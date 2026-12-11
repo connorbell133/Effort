@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { SlashCommand } from "../shared/effort";
+import type { SlashCommand } from "../shared/effort.ts";
 import { CLAUDE_BUILTINS, CODEX_BUILTINS } from "./harnessCommands.ts";
 
 // The slash commands a block's harness takes: its built-ins, then the skills and commands it loads from disk.

@@ -9,7 +9,8 @@ import { projectLeadRoute, type SidebarProject } from "./Sidebar.logic";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 
-type Request = ({ kind: "add"; empty?: boolean; ticket?: string } | { kind: "project"; project: SidebarProject } |
+// add: a host and path from the folder browser (any host), or this Mac's native chooser (ticket, empty).
+type Request = ({ kind: "add"; empty?: boolean; ticket?: string; host?: string; path?: string } | { kind: "project"; project: SidebarProject } |
   { kind: "lead"; effort: string; host: string; historyBlock?: string }) & { agent?: RecoveryAgent };
 type Pending = { scope?: string; request: Request; failure: LeadFailure };
 export type Selection = ProjectSelection & { terminalOnly?: boolean; previous?: LeadRoute; member?: string; trace: OpenTrace; agent?: RecoveryAgent };
@@ -63,7 +64,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
     let confirming = false;
     const desktop = window.desktopBridge;
     try {
-      if (request.kind === "add" && desktop?.chooseProjectFolder && desktop.inspectFolder) {
+      if (request.kind === "add" && !request.path && desktop?.chooseProjectFolder && desktop.inspectFolder) {
         const ticket = request.ticket ?? (await desktop.chooseProjectFolder(!!request.empty))?.ticket;
         if (!ticket || !intents.current(intent)) return false;
         trace.mark("selected");
@@ -89,9 +90,9 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
         let route;
         if (request.kind === "project") route = await openPickerProject(request.project, api, "item-press", request.agent);
         else {
-          const made = request.kind === "add" ? await desktop!.addProject!(retry, request.agent) :
+          const made = request.kind === "add" ? await api.addProject!(request.host ?? "local", request.path!, request.agent) :
             await api.openProjectLead!(request.effort, request.host, request.agent);
-          if (made) route = await projectLeadRoute(made, request.kind === "lead" ? request.host : "local", api.board);
+          if (made) route = await projectLeadRoute(made, request.host ?? "local", api.board);
         }
         if (!route || !intents.current(intent)) return false;
         void refreshEfforts();
@@ -166,6 +167,12 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   </Context.Provider>;
 }
 
+/** The other host a request is for; undefined on this machine, where Rex and Terminal can be opened. */
+const requestHost = (request: Request) => {
+  const host = request.kind === "project" ? request.project.host : request.host;
+  return host === "local" ? undefined : host;
+};
+
 function description(failure: LeadFailure) {
   return failure.code === "harness_missing" && failure.installAgent
     ? `The configured agent (${failure.installAgent}) is unavailable. Set it up, then retry, or choose another installed agent.`
@@ -184,7 +191,7 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
     if (!offerAlternatives || !api.which) return;
     let current = true;
     const agents: RecoveryAgent[] = ["codex", "claude"];
-    void api.which(agents).then(found => {
+    void api.which(agents, requestHost(pending.request)).then(found => {
       if (current) setAvailable(agents.filter(agent => agent !== pending.failure.agent && !!found[agent]?.path && found[agent]?.version != null));
     }).catch(() => {});
     return () => { current = false; };
@@ -195,12 +202,13 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   const settings = code !== "lead_starting" && !inspect;
   const agent = pending.failure.agent;
   const installer = pending.failure.installAgent;
-  const terminal = installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
+  const here = !requestHost(pending.request); // Rex and Terminal open on this machine: no help for another host
+  const terminal = !here ? null : installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
     code === "harness_sign_in" && (agent === "codex" || agent === "claude") ?
     { id: agent + "-login", label: agent === "codex" ? "Sign in to Codex" : "Sign in to Claude" } :
     code === "codex_daemon" && agent === "codex" ? { id: "codex-daemon", label: "Start Codex daemon" } : null;
   return <>
-    {inspect && window.desktopBridge?.openRexApp &&
+    {inspect && here && window.desktopBridge?.openRexApp &&
       <Button variant="outline" onClick={() => { void window.desktopBridge!.openRexApp!().catch(() => setNotice("Open Rex from Applications and select the session named above.")); }}>Open Rex</Button>}
     {terminal && window.desktopBridge && <Button variant="outline" onClick={() => {
       void api.openSetupTerminal(terminal.id).then(() => setNotice("Press Enter in Terminal to run the command, then retry here."),

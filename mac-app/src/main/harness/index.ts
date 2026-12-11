@@ -1,6 +1,6 @@
 // The harnesses the app knows, by kind (Block.harness): per kind, how its chat, slash commands and models are read.
 // Each kind is its own file; a function a kind does not have yet is null, and the bridge then answers as for a shell.
-import type { BlockLive, BlockModels, BlockSession, HarnessKind, SlashCommand } from "../../shared/effort";
+import type { BlockLive, BlockModels, BlockSession, HarnessKind, SlashCommand } from "../../shared/effort.ts";
 import type { TranscriptParser } from "../transcript.ts";
 import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";

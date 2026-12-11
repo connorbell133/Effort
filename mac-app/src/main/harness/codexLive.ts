@@ -4,7 +4,7 @@
 // Only ever a thread recorded for a block of one of the human's efforts (its session record's session_id): the caller
 // passes the record, never a thread id from outside. Anything the daemon does not answer as expected: null, and the
 // caller falls back to the file and typing.
-import type { Approval, BlockLive, BlockModels, Channel, HarnessModel } from "../../shared/effort";
+import type { Approval, BlockLive, BlockModels, Channel, HarnessModel } from "../../shared/effort.ts";
 import { type Conn, type Message, connect, daemonSocket, RequestRejected } from "./appserver.ts";
 
 const APPROVALS = { "item/commandExecution/requestApproval": "command", "item/fileChange/requestApproval": "file" } as const;

@@ -1,6 +1,6 @@
 import type { BridgeEvent } from "../shared/effort.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -248,4 +248,109 @@ test("without a root, only the bridge answers", async (t) => {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
   assert.equal((await call((server.address() as AddressInfo).port, "GET", "/")).status, 404);
+});
+
+test("says its version and methods to another Effort, and answers a request from one for this host alone", async (t) => {
+  const events: string[] = [];
+  const server = serveBridge(
+    { portfolio: async () => ["mine", "another host's"], hosts: async () => ["studio"] },
+    (cb) => (events.push("all"), cb({}), () => {}),
+    undefined,
+    undefined,
+    { info: { version: "1.2.3" }, own: { handlers: { portfolio: async () => ["mine"] }, subscribe: (cb) => (events.push("own"), cb({}), () => {}) } },
+  );
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => (server.closeAllConnections(), server.close()));
+  const port = (server.address() as AddressInfo).port;
+  const via = { "x-effort-via": "1" };
+
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge/info")).body), { version: "1.2.3", auth: false, methods: ["portfolio", "hosts"] });
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge/info", { headers: via })).body), { version: "1.2.3", auth: false, methods: ["portfolio"] });
+  assert.equal((await call(port, "GET", "/bridge/info", { host: "evil.com" })).status, 403); // the same checks as every path
+
+  assert.deepEqual(JSON.parse((await call(port, "POST", "/bridge/portfolio", { body: "[]" })).body), ["mine", "another host's"]);
+  assert.deepEqual(JSON.parse((await call(port, "POST", "/bridge/portfolio", { body: "[]", headers: via })).body), ["mine"]);
+  assert.equal((await call(port, "POST", "/bridge/hosts", { body: "[]", headers: via })).status, 404); // not one of its own
+
+  for (const headers of [{}, via]) {
+    const res = await fetch(`http://127.0.0.1:${port}/bridge/events`, { headers });
+    await res.body!.getReader().read();
+    await res.body!.cancel().catch(() => {});
+  }
+  assert.deepEqual(events, ["all", "own"]);
+});
+
+test("with a password, the bridge answers a request that carries it or a signed-in browser, and nobody else", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "bridge-auth-"));
+  writeFileSync(join(root, "index.html"), "<html><head></head><body>app</body></html>");
+  mkdirSync(join(root, "assets"));
+  writeFileSync(join(root, "assets", "app.js"), "app()");
+  let auth: { password: string | null; names: string[] } = { password: "s3cret", names: ["effort.example.com", "*.pods.example.com"] };
+  const server = serveBridge({ portfolio: async () => ["mine"] }, (cb) => (cb({}), () => {}), undefined, root, { info: { version: "1.2.3" }, auth: () => auth, pingMs: 20 });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => (server.closeAllConnections(), server.close(), rmSync(root, { recursive: true, force: true })));
+  const port = (server.address() as AddressInfo).port;
+  const bearer = { authorization: "Bearer s3cret" };
+
+  // Nothing of the bridge without the password; info says one is asked for and lists no methods.
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge/info")).body), { version: "1.2.3", auth: true, methods: [] });
+  for (const [method, path] of [["GET", "/bridge"], ["GET", "/bridge/events"], ["POST", "/bridge/portfolio"]] as const) {
+    const res = await call(port, method, path, { body: method === "POST" ? "[]" : undefined });
+    assert.equal(res.status, 401, path);
+    assert.equal(JSON.parse(res.body).auth, true);
+  }
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]", headers: { authorization: "Bearer wrong" } })).status, 401);
+  // Another Effort carries it on every request.
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge/info", { headers: bearer })).body).methods, ["portfolio"]);
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]", headers: bearer })).body, '["mine"]');
+
+  // A browser gets the sign-in page in place of the app, the assets as they are, and a cookie for the right password.
+  const page = await call(port, "GET", "/local/Demo");
+  assert.match(page.body, /Sign in to Effort/);
+  assert.doesNotMatch(page.body, /app<\/body>/);
+  assert.equal((await call(port, "GET", "/assets/app.js")).body, "app()");
+  assert.equal((await call(port, "POST", "/bridge/login", { body: '["wrong"]' })).status, 401);
+  assert.equal((await call(port, "POST", "/bridge/login", { body: '["s3cret"]', headers: { "content-type": "text/plain" } })).status, 415); // a form on another site
+  const login = await callRaw(port, "POST", "/bridge/login", { body: '["s3cret"]', host: "studio.x.ts.net", headers: { origin: "https://studio.x.ts.net" } });
+  assert.equal(login.status, 200);
+  const set = String(login.headers["set-cookie"]);
+  assert.match(set, /^effort_session=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+  assert.doesNotMatch(set, /s3cret/);
+  const cookie = { cookie: `theme=dark; ${set.split(";")[0]}` };
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]", headers: cookie })).body, '["mine"]');
+  assert.match((await call(port, "GET", "/local/Demo", { headers: cookie })).body, /app<\/body>/);
+  assert.match(String((await callRaw(port, "POST", "/bridge/logout", { body: "[]" })).headers["set-cookie"]), /^effort_session=; .*Max-Age=0/);
+
+  // Its other names are answered with the password, and their own pages may call it.
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]", host: "effort.example.com", headers: { ...bearer, origin: "https://effort.example.com" } })).status, 200);
+  assert.equal((await call(port, "GET", "/bridge/info", { host: "a1.pods.example.com:8443" })).status, 200);
+  assert.equal((await call(port, "GET", "/bridge/info", { host: "pods.example.com" })).status, 403);
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]", host: "effort.example.com", headers: { ...bearer, origin: "https://evil.com" } })).status, 403);
+
+  // A new password signs the browser out; ten wrong ones in a row lock sign-in for a while.
+  auth = { ...auth, password: "another" };
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]", headers: cookie })).status, 401);
+  for (let i = 0; i < 10; i++) assert.equal((await call(port, "POST", "/bridge/login", { body: '["wrong"]' })).status, 401);
+  assert.equal((await call(port, "POST", "/bridge/login", { body: '["another"]' })).status, 429);
+
+  // An open event stream ends when the password changes: its client signs in again.
+  auth = { ...auth, password: "s3cret" };
+  const ended = new Promise<void>((resolve, reject) => {
+    const req = request({ port, method: "GET", path: "/bridge/events", headers: { host: "localhost", ...bearer } }, (res) => {
+      res.resume();
+      res.on("end", resolve);
+      auth = { ...auth, password: "changed" };
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  await ended;
+
+  // No password: open as before on localhost and the tailnet, and the other names are not answered at all.
+  auth = { ...auth, password: null };
+  assert.equal((await call(port, "POST", "/bridge/portfolio", { body: "[]" })).status, 200);
+  assert.match((await call(port, "GET", "/local/Demo")).body, /app<\/body>/);
+  const refused = await call(port, "GET", "/bridge/info", { host: "effort.example.com" });
+  assert.equal(refused.status, 403);
+  assert.match(refused.body, /serve --password show/);
 });

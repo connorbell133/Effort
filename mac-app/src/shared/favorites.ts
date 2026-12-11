@@ -1,6 +1,6 @@
 // Model favourites: a global setting (burst.json `model_favorites`), so the Mac and the phone show the same ones. Each is
 // "kind/model id", a harness kind and one of the ids its picker lists.
-import type { SettingRow } from "./effort";
+import type { SettingRow } from "./effort.ts";
 
 const KIND = /^[a-z][a-z0-9-]{0,31}$/;
 const MODEL = /^[\w][\w.:/[\]-]{0,199}$/; // as switchArgs takes a model id

@@ -20,7 +20,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import type { Found, Profile, SettingRow } from "../../../../shared/effort";
 import * as fixtures from "../../../../shared/fixtures";
-import { api, useEfforts, useLive } from "~/lib/api";
+import { api, remoteHost, useEfforts, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { BurstDialog, NOT_IN_BRIDGE } from "../dashboard/DashboardActions";
 import { useProfiles } from "~/hooks/useProfiles";
@@ -91,9 +91,10 @@ function useSettingRowsAfter(effort: string, stamp: number) {
 }
 
 /** Each harness command's path on PATH and its `--version`; undefined until known or when the bridge cannot look. */
-function useWhich(commands: string[]) {
-  const key = commands.length && api.which ? commands.join(" ") : null;
-  return useLive(key, () => api.which!(commands), { onFocus: true }) ?? undefined;
+function useWhich(commands: string[], effort: string) {
+  const host = remoteHost(effort); // the effort's own host has its harnesses, not this machine
+  const key = commands.length && api.which ? `${host ?? ""}#${commands.join(" ")}` : null;
+  return useLive(key, () => api.which!(commands, host), { onFocus: true }) ?? undefined;
 }
 
 type Write = (key: string, value: unknown, what: string) => Promise<boolean>;
@@ -780,7 +781,7 @@ function AgentsSettings({ effort }: { effort: string }) {
   const rows = useSettingRowsAfter(effort, stamp);
   const profiles = useProfiles(effort, stamp);
   const agents = rows ? agentsFrom(rows) : [];
-  const which = useWhich([...new Set(agents.flatMap((a) => executable(a.fields.cmd?.value) ?? []))]);
+  const which = useWhich([...new Set(agents.flatMap((a) => executable(a.fields.cmd?.value) ?? []))], effort);
   const [agentPick, setAgentPick] = useState<string | null>(null);
   const [profilePick, setProfilePick] = useState<string | null>(null);
   const [adding, setAdding] = useState<Adding>(null);

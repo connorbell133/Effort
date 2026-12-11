@@ -1,9 +1,9 @@
 // Ported from t3code apps/web/src/components/settings/SettingsSidebarNav.tsx: settings search (and its "/" and
 // Mod+F shortcuts), section prefetch, keyboard section navigation and the account footer are dropped. The
 // sections are rex-effort's: Appearance, Notifications and Voice (this device), Agents (burst.json agents and profiles), Effort
-// (`rex-effort settings`) and Archived (the blocks efforts closed).
+// (`rex-effort settings`), Connections (other hosts) and Archived (the blocks efforts closed).
 import type { ComponentType } from "react";
-import { ArchiveIcon, BellIcon, BotIcon, MicIcon, PaletteIcon, ZapIcon } from "lucide-react";
+import { ArchiveIcon, BellIcon, BotIcon, MicIcon, NetworkIcon, PaletteIcon, ZapIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { msg, useGT, useMessages } from "~/lib/i18n";
@@ -18,6 +18,7 @@ import {
 
 export type SettingsPath =
   | "/settings/setup"
+  | "/settings/connections"
   | "/settings/appearance"
   | "/settings/notifications"
   | "/settings/voice"
@@ -27,6 +28,7 @@ export type SettingsPath =
 
 export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/setup": msg("Setup"),
+  "/settings/connections": msg("Connections"),
   "/settings/appearance": msg("Appearance"),
   "/settings/notifications": msg("Notifications"),
   "/settings/voice": msg("Voice"),
@@ -38,6 +40,7 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
 const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, ComponentType<{ className?: string }>>> =
   {
     "/settings/setup": ZapIcon,
+    "/settings/connections": NetworkIcon,
     "/settings/appearance": PaletteIcon,
     "/settings/notifications": BellIcon,
     "/settings/voice": MicIcon,
@@ -48,7 +51,7 @@ const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, ComponentType<{ clas
 
 const SETTINGS_NAV_GROUPS: ReadonlyArray<{ heading: string; paths: readonly SettingsPath[] }> = [
   { heading: msg("This device"), paths: ["/settings/appearance", "/settings/notifications", "/settings/voice"] },
-  { heading: msg("Effort"), paths: ["/settings/setup", "/settings/agents", "/settings/effort", "/settings/archived"] },
+  { heading: msg("Effort"), paths: ["/settings/setup", "/settings/connections", "/settings/agents", "/settings/effort", "/settings/archived"] },
 ];
 
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {

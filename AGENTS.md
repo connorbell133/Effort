@@ -9,7 +9,8 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 - `mac-app/src/engine/` — Node 24 TypeScript runtime. `cli.ts` dispatches commands, `core.ts` handles Rex calls, config and locked state, and `model.ts` projects the board, portfolio and inbox.
 - `serve.ts` and `rex_effort/link.lua` — the shared event link, model, GitHub poller and background engine. The app uses `serve --connect`. `boardTui.ts` is the interactive terminal Board.
 - `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` — new efforts, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff.
-- `mac-app/src/shared/effort.ts` — the JSON contract for the app and CLI. `rex_effort/*.py` is the legacy parity reference.
+- `mac-app/src/main/` — the bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts` and `headless.ts` (`serve --http`), `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts` (the desktop app).
+- `mac-app/src/shared/effort.ts` — the JSON contract for the app and CLI. `hostIds.ts` names another host's efforts and blocks (`main@studio`). `rex_effort/*.py` is the legacy parity reference.
 - `starter/` — `burst.json` (built-in burst defaults) and `prompts/*.md`.
 - `skills/rex-effort/SKILL.md` — the skill agents in an effort load.
 - `skills/effort-*` — the orchestrator's slash commands (burst, status, sweep, unstick, handoff, doctor, close). How one
