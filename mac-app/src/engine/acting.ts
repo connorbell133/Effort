@@ -15,7 +15,7 @@ export async function holdEngine(cfg: Bag, who: "serve" | "board", existing: (()
   try {
     if (existing) return existing;
     const path = join(dirname(cfg.state), "engine.lock");
-    const release = await acquireLock(path, true);
+    const release = await acquireLock(path, true, { note: false });
     if (release) {
       try {
         writeFileSync(path, who + " " + process.pid + "\n");

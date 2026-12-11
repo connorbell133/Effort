@@ -4,9 +4,14 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
+  copyFileSync,
   createReadStream,
   closeSync,
   existsSync,
+  fstatSync,
+  fsyncSync,
+  ftruncateSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -16,6 +21,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +67,7 @@ export const defaults: Bag = {
   pr_poll_seconds: 45,
   board_window: false,
   dictation_vocabulary: [],
+  lock_wait: 900,
 };
 
 export function run(cmd: string, ...args: string[]): string {
@@ -108,17 +115,93 @@ export function scope(cfg: Bag) {
   return null;
 }
 const absent = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
-export function readJson(path: string): Bag {
-  return JSON.parse(readFileSync(path, "utf8"));
+const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
+/** A persisted file that cannot be used as it is. The message names the file and any last good copy. */
+export class DamagedFile extends Error {
+  path: string;
+  why: string;
+  constructor(path: string, why: string) {
+    why = why.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 160);
+    super(`${path}: ${why}` + (existsSync(path + ".bak") ? `; the last good copy is ${path}.bak` : ""));
+    this.path = path;
+    this.why = why;
+  }
 }
+export function readJson(path: string): any {
+  const text = readFileSync(path, "utf8");
+  try {
+    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (e) {
+    throw new DamagedFile(path, text.trim() ? "not valid JSON (" + (e as Error).message + ")" : "the file is empty");
+  }
+}
+/** A config or state file: always a JSON object. */
+export function readObject(path: string): Bag {
+  const data = readJson(path);
+  if (!object(data)) throw new DamagedFile(path, "expected a JSON object");
+  return data;
+}
+function syncDir(dir: string) {
+  try {
+    const fd = openSync(dir, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* Not every filesystem syncs a directory. The file itself is already synced. */
+  }
+}
+/** The file as it stands becomes PATH.bak, if it is usable: a damaged file never replaces a good backup. */
+function keepBackup(path: string) {
+  try {
+    readObject(path);
+  } catch {
+    return;
+  }
+  const tmp = join(dirname(path), "." + basename(path) + ".bak." + randomUUID());
+  try {
+    try {
+      linkSync(path, tmp);
+    } catch {
+      copyFileSync(path, tmp);
+    }
+    renameSync(tmp, path + ".bak");
+  } catch {
+    /* A backup is best effort: the write it precedes still happens. */
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+/** Replaces PATH in one step with data that is already on disk, so a crash or power loss leaves the old or the new file. */
 export function writeJson(path: string, data: unknown) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), "." + basename(path) + "." + randomUUID());
   try {
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      writeSync(fd, JSON.stringify(data, null, 2) + "\n");
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    keepBackup(path);
     renameSync(tmp, path);
+    syncDir(dirname(path));
   } finally {
     rmSync(tmp, { force: true });
+  }
+  // A writer killed before its rename leaves its temporary file. No write takes a minute.
+  const prefix = "." + basename(path) + ".";
+  try {
+    for (const name of readdirSync(dirname(path))) {
+      const old = join(dirname(path), name);
+      if (name.startsWith(prefix) && Date.now() - (statSync(old, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 60_000)
+        rmSync(old, { force: true });
+    }
+  } catch {
+    /* tidying is best effort */
   }
 }
 export function configFiles(): string[] {
@@ -141,9 +224,15 @@ export function loadConfig(spec = ""): Bag {
   let label = spec;
   if (!path) {
     if (!spec || /^(session|block):/.test(spec)) label = sessionLabel(sessionId(spec));
-    path = configFiles().find((f) => readJson(f).session === label);
+    path = configFiles().find((f) => {
+      try {
+        return readObject(f).session === label;
+      } catch {
+        return false; // doctor reports another effort's unreadable config
+      }
+    });
   }
-  const raw = path ? readJson(path) : {};
+  const raw = path ? readObject(path) : {};
   if ("orchestrators" in raw) {
     raw.orchestrator ??= raw.orchestrators?.[0] ?? null;
     delete raw.orchestrators;
@@ -163,6 +252,16 @@ export function loadConfig(spec = ""): Bag {
   cfg.archive ??= join(stateDir, cfg.name, "archive");
   return cfg;
 }
+/** Every effort config that can be read. Not for a caller that decides who owns something: a skipped file may own it. */
+export function loadConfigs(): Bag[] {
+  return configFiles().sort().flatMap((file) => {
+    try {
+      return [loadConfig(file)];
+    } catch {
+      return [];
+    }
+  });
+}
 export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-"), fields: Bag = {}) {
   const dir = join(effortHome, "efforts");
   mkdirSync(dir, { recursive: true });
@@ -175,34 +274,101 @@ export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+
   return path;
 }
 
+export class LockTimeout extends Error {}
+const stamp = () => `pid ${process.pid} ${new Date().toISOString()} ${process.argv.slice(2, 6).join(" ").slice(0, 120)}\n`;
+/** Who holds a lock, from the note its holder left in the file. Only meaningful while the lock is busy. */
+export function lockOwner(path: string): string {
+  let pid = 0, at = "", what = "";
+  try {
+    const m = readFileSync(path, "utf8").match(/^(?:pid|serve|board) (\d+)(?: (\S+))?(?: (.*))?/);
+    if (m) [pid, at, what] = [Number(m[1]), m[2] ?? "", (m[3] ?? "").trim()];
+  } catch {
+    /* no note */
+  }
+  let alive = false;
+  try {
+    alive = pid > 0 && (process.kill(pid, 0), true);
+  } catch (e) {
+    alive = (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+  if (!alive) return "a process that left no note";
+  const age = Math.round((Date.now() - Date.parse(at)) / 1000);
+  return `pid ${pid}` + (what ? ` (rex-effort ${what})` : "") + (age >= 0 ? `, for ${age}s` : "");
+}
 // flock belongs to the open file description. Perl acquires it on an inherited descriptor;
 // Node holds the same kernel lock until close or process exit, including alongside legacy writers.
-function lock(path: string, flags: number, create = true): (() => void) | null {
+// WAIT bounds a blocking request in seconds. NOTE leaves the holder's pid in the file for whoever waits.
+function lock(path: string, flags: number, create = true, wait = 0, note = create): (() => void) | null {
   if (create) mkdirSync(dirname(path), { recursive: true });
-  const fd = openSync(path, create ? "a+" : "r", 0o600);
-  const program = 'open(my $f,"<&=3") or die $!; flock($f,$ARGV[0]) or exit(($!{EWOULDBLOCK} || $!{EAGAIN}) ? 42 : 1);';
-  const result = spawnSync("/usr/bin/perl", ["-e", program, String(flags)], {
-    stdio: ["ignore", "ignore", "pipe", fd],
-  });
-  if (result.status === 0) return () => closeSync(fd);
-  closeSync(fd);
-  if (result.status === 42) return null;
-  throw result.error || new Error("cannot lock " + path);
+  const program =
+    '$SIG{ALRM}=sub{exit 43}; open(my $f,"<&=3") or die $!; alarm($ARGV[1]); flock($f,$ARGV[0]) or exit(($!{EWOULDBLOCK} || $!{EAGAIN}) ? 42 : 1);';
+  for (let again = 0; ; again++) {
+    let fd: number;
+    try {
+      fd = openSync(path, create ? "a+" : "r", 0o600);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EISDIR") throw new Error(`cannot lock ${path}: it is a directory; remove it`);
+      throw e;
+    }
+    const result = spawnSync("/usr/bin/perl", ["-e", program, String(flags), String(wait)], {
+      stdio: ["ignore", "ignore", "pipe", fd],
+    });
+    if (result.status === 0) {
+      // A lock file removed and made again while we waited is a different lock: ours would exclude nobody.
+      if (fstatSync(fd).ino !== statSync(path, { throwIfNoEntry: false })?.ino && again < 5) {
+        closeSync(fd);
+        continue;
+      }
+      if (note) {
+        try {
+          ftruncateSync(fd, 0);
+          writeSync(fd, stamp());
+        } catch {
+          /* the note is for people; the lock is held without it */
+        }
+      }
+      return () => closeSync(fd);
+    }
+    closeSync(fd);
+    if (result.status === 42) return null;
+    if (result.status === 43)
+      throw new LockTimeout(`${path} is still held after ${wait}s by ${lockOwner(path)}. If that process is stuck, stop it: the lock frees itself when its holder exits.`);
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") throw new Error("cannot lock " + path + ": /usr/bin/perl is missing");
+    throw result.error || new Error("cannot lock " + path + ": " + String(result.stderr || "").trim());
+  }
 }
-export function withLock<T>(path: string, fn: () => T): T {
-  const release = lock(path, 2)!;
+/** Runs FN holding PATH. These are short critical sections, so a holder that outlasts WAIT seconds is stuck: say who. */
+export function withLock<T>(path: string, fn: () => T, wait = 60): T {
+  const release = lock(path, 2, true, wait)!;
   try {
     return fn();
   } finally {
     release();
   }
 }
-export async function acquireLock(path: string, nonblocking = false): Promise<(() => void) | null> {
-  if (nonblocking) return lock(path, 6);
-  for (;;) {
-    const release = lock(path, 6);
+export interface LockOptions {
+  /** Seconds to wait for a busy lock before giving up. Default: for ever. */
+  wait?: number;
+  /** Told once, after a few seconds of waiting, who holds the lock. */
+  waiting?: (owner: string) => void;
+  /** False for a lock file whose content means something else (engine.lock). */
+  note?: boolean;
+}
+export async function acquireLock(path: string, nonblocking = false, options: LockOptions = {}): Promise<(() => void) | null> {
+  const note = options.note ?? true;
+  if (nonblocking) return lock(path, 6, true, 0, note);
+  const began = Date.now();
+  for (let told = false; ; ) {
+    const release = lock(path, 6, true, 0, note);
     if (release) return release;
-    await new Promise((r) => setTimeout(r, 50));
+    const waited = (Date.now() - began) / 1000;
+    if (options.wait != null && waited >= options.wait)
+      throw new LockTimeout(`${path} is still held after ${Math.round(waited)}s by ${lockOwner(path)}. If that process is stuck, stop it: the lock frees itself when its holder exits.`);
+    if (!told && waited >= 5) {
+      told = true;
+      options.waiting?.(lockOwner(path));
+    }
+    await new Promise((r) => setTimeout(r, waited < 5 ? 50 : 250));
   }
 }
 export function engineOf(cfg: Bag): string | null {
@@ -219,40 +385,99 @@ export function engineOf(cfg: Bag): string | null {
     throw e;
   }
 }
-export function loadState(cfg: Bag): Bag {
-  let st: Bag;
-  try {
-    st = readJson(cfg.state);
-  } catch (e) {
-    if (!absent(e)) throw e;
-    st = {};
+const stateMaps = [
+  "requested",
+  "compare",
+  "answered",
+  "done_seen",
+  "pushed",
+  "waited",
+  "spawned",
+  "holds",
+  "nudged",
+  "transcripts",
+  "archived",
+  "predecessors",
+];
+/** Gives every known key its type. Returns the keys that held something else: a string or list there loses writes silently. */
+function shape(st: Bag): string[] {
+  const wrong: string[] = [];
+  for (const k of stateMaps) {
+    if (st[k] != null && !object(st[k])) wrong.push(k);
+    if (!object(st[k])) st[k] = {};
   }
-  if (!st || typeof st !== "object" || Array.isArray(st)) throw new Error(`invalid state in ${cfg.state}`);
-  for (const k of [
-    "requested",
-    "compare",
-    "answered",
-    "done_seen",
-    "pushed",
-    "waited",
-    "spawned",
-    "holds",
-    "nudged",
-    "transcripts",
-    "archived",
-    "predecessors",
-  ])
-    st[k] ??= {};
-  st.notes ??= [];
-  return st;
+  if (st.notes != null && !Array.isArray(st.notes)) wrong.push("notes");
+  if (!Array.isArray(st.notes)) st.notes = [];
+  return wrong;
+}
+export interface StateRead {
+  st: Bag;
+  /** What was wrong with state.json, or null. */
+  damage: string | null;
+  source: "file" | "backup" | "empty";
+}
+/**
+ * An effort's state, whatever happened to state.json. A file that cannot be used is read from its last good copy
+ * (state.json.bak, one write behind), or as a new effort's state when there is none. Reading changes nothing on disk:
+ * the next updateState keeps the damaged file aside and writes the recovered state.
+ */
+export function readState(cfg: Bag): StateRead {
+  let st: Bag,
+    damage: string | null = null,
+    source: StateRead["source"] = "file";
+  try {
+    st = readObject(cfg.state);
+  } catch (e) {
+    if (!absent(e) && !(e instanceof DamagedFile)) throw e;
+    st = {};
+    if (e instanceof DamagedFile) {
+      damage = e.why;
+      source = "empty";
+      try {
+        st = readObject(cfg.state + ".bak");
+        source = "backup";
+      } catch {
+        /* no usable backup */
+      }
+    }
+  }
+  const wrong = shape(st);
+  if (wrong.length && !damage) damage = "not the expected type: " + wrong.join(", ");
+  return { st, damage, source };
+}
+export const loadState = (cfg: Bag): Bag => readState(cfg).st;
+/** Damaged state files this effort has recovered from, oldest first. */
+export function keptStates(cfg: Bag): string[] {
+  const dir = dirname(cfg.state),
+    prefix = basename(cfg.state) + ".damaged-";
+  try {
+    return readdirSync(dir).filter((f) => f.startsWith(prefix)).sort().map((f) => join(dir, f));
+  } catch {
+    return [];
+  }
 }
 export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
   return withLock(cfg.state + ".lock", () => {
-    const st = loadState(cfg);
-    const before = JSON.stringify(st);
+    const { st, damage, source } = readState(cfg);
+    let kept = "";
+    if (damage) {
+      // A copy, not a rename: until the recovered state is written, the damaged file is still the only one.
+      kept = cfg.state + ".damaged-" + new Date().toISOString().replace(/[:.]/g, "-");
+      copyFileSync(cfg.state, kept);
+      for (const old of keptStates(cfg).slice(0, -5)) rmSync(old, { force: true });
+    }
+    const before = damage ? "" : JSON.stringify(st);
     const result = fn(st);
     if (result instanceof Promise) throw new Error("state updates must be synchronous");
     if (JSON.stringify(st) !== before) writeJson(cfg.state, st);
+    if (damage) {
+      console.error(`rex-effort: ${cfg.state} was damaged (${damage}); recovered from ${source === "backup" ? "its last good copy" : source === "file" ? "the rest of the file" : "nothing: the state starts empty"}. The damaged file is kept at ${kept}`);
+      try {
+        record(cfg, "state_recovered", { damage, source, kept });
+      } catch {
+        /* the recovery stands without its log line */
+      }
+    }
     return result;
   });
 }

@@ -5,9 +5,9 @@ import { dirname, isAbsolute, join } from "node:path";
 import {
   configFiles,
   effortHome,
-  loadConfig,
+  loadConfigs,
   rawBlocks,
-  readJson,
+  readObject,
   sessionId,
   withLock,
   writeJson,
@@ -53,7 +53,7 @@ export function projectFiles(): string[] {
 function stored(): Bag[] {
   const cache = resolution.getStore();
   if (cache?.records) return cache.records;
-  const records = projectFiles().map(f => readJson(f));
+  const records = projectFiles().map(f => readObject(f));
   if (cache) cache.records = records;
   return records;
 }
@@ -119,7 +119,7 @@ export function jjDiffProject(cfg: Bag, blocks: Bag[], cwd: string) {
     const owner = projectIdentity(cfg, blocks);
     if (owner?.host !== "local" || projectIdentity({ project: { host: "local", root: cwd } })?.key !== owner.key) return null;
     const path = pathOf(owner.key);
-    return { projectKey: owner.key, enabled: existsSync(path) && readJson(path).jj_enabled === true };
+    return { projectKey: owner.key, enabled: existsSync(path) && readObject(path).jj_enabled === true };
   });
 }
 
@@ -159,7 +159,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   const cache = resolution.getStore();
   const cacheKey = identity.key + ":" + includeLegacyFields;
   if (cache?.configs.has(cacheKey)) return structuredClone(cache.configs.get(cacheKey)!);
-  const saved = existsSync(pathOf(identity.key)) ? readJson(pathOf(identity.key)) : {};
+  const saved = existsSync(pathOf(identity.key)) ? readObject(pathOf(identity.key)) : {};
   if (Object.keys(saved).length) validate(saved);
   const result: ProjectConfig = {
     ...identity,
@@ -171,7 +171,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
     conflicts: [],
   };
   const candidates = new Map<string, Bag[]>();
-  const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
+  const members = [...(cache?.members ?? loadConfigs())];
   if (cache) cache.members = [...members];
   if (!members.some(member => member._path === cfg._path)) members.push(cfg);
   const overrides = flat(saved.burst ?? {}, "burst");
@@ -267,7 +267,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     invalidateResolution();
     const current = projectConfig(cfg);
     const path = pathOf(current.key);
-    const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
+    const data: Bag = existsSync(path) ? readObject(path) : { ...current, burst: {} };
     delete data.conflicts;
     for (const [key, raw] of Object.entries(changes)) {
       if (!["name", "folders", "linear_projects", "jj_enabled"].includes(key) && !projectOwnedKey(key)) {

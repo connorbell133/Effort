@@ -1001,6 +1001,24 @@ To reproduce native storage verification with isolated synthetic credentials, ru
 | `done_marker` | the printed line read off a screen as the fallback for `rex-effort done` (Signals), default `DONE:` |
 | `notify_orchestrator` | default `true`: each new signal of an agent (Signals) is typed into the orchestrator once by the engine (serve, or a Board), as `texts.notice_done` / `notice_ask` (default `DONE {name}: {what}` / `ASK {name}: {what}`; `board --json` gives both as `notices`, so the app's chat shows that line as the signal's card). The engine waits while someone has typed, unsent text in that prompt, and the same goes for nudges |
 | `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty |
+| `lock_wait` | default `900`: the seconds a burst waits for another burst of this effort that is still starting, before it fails and names the process in its way (after 5 seconds it says who it waits for); `0` waits for ever |
+
+### Damaged files and stuck locks
+
+Every state and config file is written in full beside the old one, synced, and moved into place, and the file it
+replaces is kept as `<file>.bak`. So a crash or a power cut leaves the old or the new file.
+
+- **`state.json`** that cannot be read (cut short, empty, not an object, a key of the wrong type) does not stop the
+  effort. It is read from `state.json.bak`, one write behind, or as an empty state when there is no backup. The next
+  change copies the damaged file to `state.json.damaged-<time>` (the last five are kept), rewrites the state and logs
+  `state_recovered`. `doctor` says so for a day.
+- **A config** (`efforts/<name>.json`, `burst.json`, `projects/*.json`) is yours, so it is never replaced: the error
+  names the file, what is wrong, and `<file>.bak` when a last good copy exists. Another effort's unreadable config does
+  not stop this effort: `doctor` lists it. Opening a project's team lead and `new` still stop, because the unreadable
+  effort may be the one that owns the name.
+- **Locks** are kernel locks: they end with the process that holds them, so nothing is ever stale after a crash, and
+  there is no lock file to delete. A holder that is alive but stuck is named instead of waited on for ever: state
+  and config writers give up after 60 seconds, a burst after `lock_wait`, each with the holder's pid and command.
 
 Linear status appears when `LINEAR_API_KEY` is set: `open` runs every Board under `dev-env --` when
 `~/.rex-effort/.env.onepass` exists (one reference pair for all efforts).

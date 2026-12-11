@@ -22,7 +22,7 @@ import {
   loadState,
   putTranscript,
   rawBlocks,
-  readJson,
+  readObject,
   record,
   rex,
   root,
@@ -120,7 +120,7 @@ function persistLead(receipt: Bag) {
 
 async function reconcileCreation(path: string, project: string, live: Bag[]) {
   if (!existsSync(path)) return;
-  const pending = readJson(path);
+  const pending = readObject(path);
   if (pending.project?.key !== project) throw new ProjectLeadError("lead_identity", "The saved project launch needs inspection in Rex.");
   if (pending.session && pending.block) persistLead(pending);
   else if (live.some(s => s.label === pending.label))
@@ -135,7 +135,7 @@ async function newEffort(name: string, a: Bag) {
     throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
   if (sessions().some((s) => s.label === name)) throw Error("a Rex session named " + name + " exists");
   const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-  if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
+  if (configFiles().some((f) => basename(f, ".json") === slug || readObject(f).session === name))
     throw Error("an effort named " + name + " exists");
   if (!directory(repo)) throw Error(repo + " is not a directory");
   const path = realpathSync(repo),
@@ -272,7 +272,7 @@ function followLeadLabel(candidate: Bag, session: Bag, live: Bag[], configs: Bag
       configs.some(c => c._path !== candidate._path && c.session === label))
     throw new ProjectLeadError("lead_identity", "The renamed team lead needs a unique Rex session label. Rename its session and retry.", { session: session.session_id });
   withLock(candidate._path + ".lock", () => {
-    const raw = readJson(candidate._path);
+    const raw = readObject(candidate._path);
     if (raw.session !== candidate.session || raw.project_lead !== candidate.project_lead)
       throw new ProjectLeadError("lead_identity", "The team lead configuration changed. Reopen the project to check its current session.", { session: session.session_id });
     writeJson(candidate._path, { ...raw, session: label });
@@ -445,7 +445,10 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
 export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
-  const release = await acquireLock(cfg.state + ".burst.lock");
+  const release = await acquireLock(cfg.state + ".burst.lock", false, {
+    wait: Number(cfg.lock_wait) > 0 ? Number(cfg.lock_wait) : undefined,
+    waiting: (owner) => console.error("rex-effort: waiting for another burst in this effort to finish starting: " + owner),
+  });
   try {
     return await startBlock(cfg, c, p, a);
   } finally {

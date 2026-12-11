@@ -46,13 +46,6 @@ test("the engine owner and state writers use the legacy kernel locks and preserv
     assert.equal(loadState(cfg).transcripts["block:a"].previous[0].transcript_path, "/old");
     record(cfg, "done", { by: "block:a", block: "block:a", text: "done" });
     assert.equal(actions(cfg)[0].text, "done");
-    writeFileSync(cfg.state, "partial");
-    assert.throws(() =>
-      updateState(cfg, (st) => {
-        st.notes = [];
-      }),
-    );
-    assert.equal(readFileSync(cfg.state, "utf8"), "partial");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

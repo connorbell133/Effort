@@ -1,7 +1,7 @@
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig } from "../engine/core.ts";
+import { loadConfig, loadState } from "../engine/core.ts";
 import { jjDiffProject } from "../engine/projectConfig.ts";
 import { loadBurst } from "../engine/burst.ts";
 import { effortHome } from "./effortPaths.ts";
@@ -137,7 +137,7 @@ async function harnessIn(blockId: string, board?: unknown) {
 async function leadBinding(effort: string, block: string, project: string): Promise<LeadBinding | null> {
   const cfg = loadConfig(checkEffort(effort));
   if (!cfg._path || typeof project !== "string") return null;
-  const state = JSON.parse(await readFile(cfg.state, "utf8"));
+  const state = loadState(cfg);
   const saved = recordedLead(effort, block, project, cfg, state);
   if (!saved) return null;
   const { binding, path } = saved;
@@ -342,7 +342,7 @@ export const handlers = {
     foreground: foregroundOf,
     projectLead: async (effort) => {
       const config = loadConfig(checkEffort(effort));
-      return config._path ? { config, state: JSON.parse(await readFile(config.state, "utf8")) } : null;
+      return config._path ? { config, state: loadState(config) } : null;
     },
     leadBinding,
     recordedLog: (block) => recordedLog(STATE_DIR, block),

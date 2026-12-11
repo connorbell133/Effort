@@ -7,9 +7,10 @@ import {
   configFiles,
   findBlock,
   loadConfig,
+  loadConfigs,
   loadState,
   rawBlocks,
-  readJson,
+  readObject,
   record,
   rex,
   sendText,
@@ -42,8 +43,7 @@ export function config(cfg: Bag, a: Bag) {
   const keys = key.split(".");
   if (keys.some((k) => !k || ["__proto__", "constructor", "prototype"].includes(k))) throw Error("invalid config key");
   return withLock(path + ".lock", () => {
-    const data = a.glob && !existsSync(path) ? {} : readJson(path);
-    if (!object(data)) throw Error(path + ": expected an object");
+    const data = a.glob && !existsSync(path) ? {} : readObject(path);
     let node = data;
     const chain = [node];
     for (const k of keys.slice(0, -1)) {
@@ -157,8 +157,7 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
       } else if (!process.env.REX_BLOCK && !process.env.REX_EFFORT_BY && process.env.CODEX_THREAD_ID) {
         // Daemon-backed Codex tools can run outside Rex. Only current, unique thread
         // registrations identify their caller. Never search conversations or match a cwd.
-        const matches = configFiles().flatMap(path => {
-          const candidate = loadConfig(path);
+        const matches = loadConfigs().flatMap(candidate => {
           return Object.entries(loadState(candidate).transcripts as Record<string, Bag>)
             .filter(([, t]) => t.kind === "codex" && t.session_id === process.env.CODEX_THREAD_ID)
             .map(([block]) => ({ cfg: candidate, block }));

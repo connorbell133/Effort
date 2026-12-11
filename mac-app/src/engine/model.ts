@@ -12,7 +12,9 @@ import {
   defaults,
   engineOf,
   loadConfig,
+  keptStates,
   loadState,
+  readState,
   rawBlocks,
   record,
   recordRollouts,
@@ -481,6 +483,12 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     out.push(
       `${gone.length} burst${gone.length === 1 ? "" : "s"} in state with no block (${gone.map((k) => st.spawned[k].name).join(", ")}): rex-effort sweep --yes`,
     );
+  const { damage, source } = readState(cfg);
+  if (damage)
+    out.unshift(`state file ${cfg.state} is damaged (${damage}): running on ${source === "backup" ? "its last good copy" : source === "file" ? "the rest of it" : "an empty state"} until the next change rewrites it`);
+  const kept = keptStates(cfg).at(-1);
+  if (kept && Date.now() - statSync(kept).mtimeMs < 86_400_000)
+    out.unshift(`state was recovered from a damaged file in the last day; the damaged copy is ${kept}`);
   const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k]);
   if (lost) out.push(`holds for a block that is gone (${lost.slice(-8)}): rex-effort sweep --yes`);
   for (const path of others ? configFiles() : []) {
@@ -488,8 +496,9 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     let other: Bag;
     try {
       other = loadConfig(path);
-    } catch {
-      other = { name: basename(path), session: "?unreadable" };
+    } catch (e) {
+      out.push("effort config unreadable, its effort is ignored until it is fixed: " + (e as Error).message);
+      continue;
     }
     if (!labels.has(other.session) && (!other.state || !loadState(other).closed))
       out.push(
