@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,12 +9,14 @@ import {
   bindable,
   bootstrapCheckout,
   bootstrapLine,
+  bootstrapNewWorktree,
   candidates,
   claim,
   conflicts,
   exactBlock,
   HeldError,
   holdTarget,
+  releaseTarget,
   safePattern,
 } from "./checkoutRuntime.ts";
 
@@ -32,6 +34,18 @@ test("hold names its block only by an exact name or id; otherwise the caller hol
   assert.deepEqual(holdTarget(blocks, ["web"], "me"), { spec: "me", items: ["web"] }, "one word is an item");
   assert.deepEqual(holdTarget(blocks, ["web", "db:x"], "me", "api"), { spec: "api", items: ["web", "db:x"] });
   assert.throws(() => holdTarget(blocks, ["db:x"], undefined), /REX_BLOCK/);
+});
+
+test("a first word that is only part of a block's name is refused, never held or released by the caller", () => {
+  const named = [...blocks, { id: "block-cccccccc", name: "sample-task", ports: [] }];
+  assert.throws(() => holdTarget(named, ["sample", "db:x"], "me"), /part of block sample-task's name.*--for/);
+  assert.deepEqual(holdTarget(named, ["sample"], "me"), { spec: "me", items: ["sample"] }, "one word is an item");
+  assert.deepEqual(holdTarget(named, ["sample", "db:x"], "me", "sample-task"), { spec: "sample-task", items: ["sample", "db:x"] });
+  assert.deepEqual(releaseTarget(named, ["sample-task"], "me"), { spec: "sample-task", items: [] });
+  assert.deepEqual(releaseTarget(named, ["web", "db:x"], "me"), { spec: "web", items: ["db:x"] });
+  assert.deepEqual(releaseTarget(named, ["db:x"], "me"), { spec: "me", items: ["db:x"] });
+  assert.throws(() => releaseTarget(named, ["sample"], "me"), /part of block sample-task's name/);
+  assert.throws(() => releaseTarget(named, [], undefined), /REX_BLOCK/);
 });
 
 test("holds are exclusive among live blocks, all or none, and a port someone listens on counts as held", () => {
@@ -91,6 +105,7 @@ test("bootstrap copies the missing ignored files, keeps existing ones, runs setu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  assert.equal(bootstrapCheckout("/nowhere", "/nowhere", { copy: "*.env", setup: 3 } as never), null, "a hand-edited bad setting is nothing");
   assert.equal(safePattern(".env"), true);
   for (const bad of ["/etc/passwd", "../x", "a/../../x", "", 3]) assert.equal(safePattern(bad), false, String(bad));
 });
@@ -125,5 +140,39 @@ test("a leased port is held by its block, never leased twice, and other efforts'
     });
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a bootstrap that fails removes the worktree and branch it was given, and a passing one reports its status", { skip: process.getuid?.() === 0 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-bootstrap-worktree-"));
+  const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" });
+  try {
+    const main = join(dir, "main");
+    git("init", "-q", main);
+    writeFileSync(join(main, ".gitignore"), ".env\nsecret\n");
+    git("-C", main, "add", ".gitignore");
+    git("-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+    const base = git("-C", main, "rev-parse", "HEAD").trim();
+    writeFileSync(join(main, ".env"), "A=1\n");
+    writeFileSync(join(main, "secret"), "unreadable\n");
+    chmodSync(join(main, "secret"), 0);
+
+    const ok = join(dir, "ok");
+    git("-C", main, "worktree", "add", "-q", "-b", "ok", ok, base);
+    const good = bootstrapNewWorktree(main, main, ok, "ok", base, { copy: [".env"] });
+    assert.deepEqual(good.boot?.copied, [".env"]);
+    assert.equal(good.pristine, "!! .env\n");
+
+    const bad = join(dir, "bad");
+    git("-C", main, "worktree", "add", "-q", "-b", "bad", bad, base);
+    assert.throws(() => bootstrapNewWorktree(main, main, bad, "bad", base, { copy: [".env", "secret"] }), /checkout bootstrap failed/);
+    assert.equal(existsSync(bad), false, "the failed worktree is removed");
+    assert.equal(git("-C", main, "branch", "--list", "bad"), "", "and its branch");
+    assert.match(git("-C", main, "branch", "--list", "ok"), /ok/, "another worktree's branch is kept");
+  } finally {
+    try {
+      chmodSync(join(dir, "main", "secret"), 0o600);
+    } catch {}
+    rmSync(dir, { recursive: true, force: true });
   }
 });

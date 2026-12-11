@@ -12,6 +12,7 @@ import {
   rawBlocks,
   record,
   rex,
+  run,
   sessionId,
   successor,
   updateState,
@@ -34,13 +35,33 @@ export function exactBlock(blocks: Bag[], spec: string): Bag | null {
   return hits.length === 1 ? hits[0]! : null;
 }
 
-/** `hold [BLOCK] ITEM...`: the first word is the block when it names one and items follow; else the caller holds. */
-export function holdTarget(blocks: Bag[], words: string[], self: string | undefined, forBlock?: string) {
+/**
+ * A word that is part of exactly one block's name but not all of it. `hold sample db:x` once found block sample-task;
+ * now the caller would silently hold "sample", so it is refused instead.
+ */
+function partOfName(blocks: Bag[], word: string): Bag | null {
+  const w = word.toLowerCase();
+  const hits = blocks.filter((b) => b.name?.toLowerCase().includes(w));
+  return hits.length === 1 && !exactBlock(blocks, word) ? hits[0]! : null;
+}
+function target(cmd: string, blocks: Bag[], words: string[], self: string | undefined, forBlock: string | undefined, min: number) {
   if (forBlock) return { spec: forBlock, items: words };
-  if (words.length > 1 && exactBlock(blocks, words[0]!)) return { spec: words[0]!, items: words.slice(1) };
-  if (!self) throw Error("name the block (rex-effort hold BLOCK ITEM...), or run it in an agent's block ($REX_BLOCK)");
+  if (words.length >= min && exactBlock(blocks, words[0]!)) return { spec: words[0]!, items: words.slice(1) };
+  const near = words.length >= min ? partOfName(blocks, words[0]!) : null;
+  if (near)
+    throw Error(
+      JSON.stringify(words[0]) + " is part of block " + near.name + "'s name: name the block exactly (rex-effort " + cmd +
+        " " + near.name + " ...), or use --for BLOCK",
+    );
+  if (!self) throw Error("name the block (rex-effort " + cmd + " BLOCK ITEM...), or run it in an agent's block ($REX_BLOCK)");
   return { spec: self, items: words };
 }
+/** `hold [BLOCK] ITEM...`: the first word is the block when it names one and items follow; else the caller holds. */
+export const holdTarget = (blocks: Bag[], words: string[], self: string | undefined, forBlock?: string) =>
+  target("hold", blocks, words, self, forBlock, 2);
+/** `release [BLOCK] [ITEM...]`: the first word is the block when it names one; else the caller's holds. */
+export const releaseTarget = (blocks: Bag[], words: string[], self: string | undefined, forBlock?: string) =>
+  target("release", blocks, words, self, forBlock, 1);
 
 /** Who else, among the live blocks, holds an item or (for port:N) listens on that port. */
 export function holderOf(blocks: Bag[], holds: Bag, self: string, item: string): Bag | null {
@@ -240,10 +261,13 @@ export function safePattern(p: unknown): p is string {
  * that makes a checkout (burst --repo, fork) calls this one function.
  */
 export function bootstrapCheckout(source: string, dest: string, settings: Bootstrap | null | undefined, timeout = 600_000): BootstrapResult | null {
-  if (!settings || (!settings.copy?.length && !settings.setup)) return null;
+  // Project settings are a file a person can edit by hand: anything but a list of patterns and a command is nothing.
+  const patterns = Array.isArray(settings?.copy) ? settings.copy.filter(safePattern) : [];
+  const setup = typeof settings?.setup === "string" && settings.setup.trim() ? settings.setup : "";
+  if (!patterns.length && !setup) return null;
   const copied: string[] = [];
   const skip = (p: string) => ["node_modules", ".git", ".jj"].includes(basename(p));
-  for (const pattern of (settings.copy || []).filter(safePattern)) {
+  for (const pattern of patterns) {
     for (const rel of globSync(pattern, { cwd: source, exclude: skip }).sort()) {
       if (!safePattern(rel) || existsSync(join(dest, rel))) continue;
       mkdirSync(dirname(join(dest, rel)), { recursive: true });
@@ -254,14 +278,34 @@ export function bootstrapCheckout(source: string, dest: string, settings: Bootst
   let passed: boolean | null = null,
     code: number | null = null,
     tail = "";
-  if (settings.setup) {
-    const p = spawnSync("sh", ["-c", settings.setup], { cwd: dest, encoding: "utf8", timeout, maxBuffer: 64 << 20 });
+  if (setup) {
+    const p = spawnSync("sh", ["-c", setup], { cwd: dest, encoding: "utf8", timeout, maxBuffer: 64 << 20 });
     code = p.status;
     passed = !p.error && p.status === 0;
     const out = ((p.stdout || "") + (p.stderr || "")).trimEnd() + (p.error ? "\n" + String(p.error.message) : "");
     tail = out.split("\n").slice(-15).join("\n");
   }
-  return { source, copied, setup: settings.setup || null, passed, code, tail };
+  return { source, copied, setup: setup || null, passed, code, tail };
+}
+
+/**
+ * Bootstrap a worktree `git worktree add` has just made on `branch` at `baseCommit`. When the bootstrap itself
+ * fails (a file it can't copy), nothing else has touched the worktree yet: it and its branch are removed, so a
+ * failed burst leaves no orphan. `pristine` is the worktree's status after the bootstrap, for later cleanup.
+ */
+export function bootstrapNewWorktree(main: string, source: string, path: string, branch: string, baseCommit: string, settings: Bootstrap | null | undefined) {
+  try {
+    const boot = bootstrapCheckout(source, path, settings);
+    return { boot, pristine: boot ? run("git", "-C", path, "status", "--porcelain", "--ignored") : "" };
+  } catch (e) {
+    try {
+      run("git", "-C", main, "worktree", "remove", "--force", path);
+      run("git", "-C", main, "update-ref", "-d", "refs/heads/" + branch, baseCommit);
+    } catch {
+      /* Git keeps what it could not remove. */
+    }
+    throw Error("checkout bootstrap failed: " + (e instanceof Error ? e.message : String(e)));
+  }
 }
 
 /** One line for a person: what the bootstrap copied and whether setup passed. */

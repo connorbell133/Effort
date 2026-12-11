@@ -4,7 +4,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
-import { bootstrapCheckout, bootstrapLine, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -535,11 +535,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
     // The project's bootstrap: ignored files copied from the checkout it was made from, then its setup command.
-    boot = bootstrapCheckout(topLevel(src) || main, path, bootstrapSettings(main));
-    if (boot) {
-      console.error(bootstrapLine(boot));
-      pristine = run("git", "-C", path, "status", "--porcelain", "--ignored");
-    }
+    ({ boot, pristine } = bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
+    if (boot) console.error(bootstrapLine(boot));
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),

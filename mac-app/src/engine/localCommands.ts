@@ -1,6 +1,6 @@
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
-import { exactBlock, hold, holdTarget, leasePort, startService } from "./checkoutRuntime.ts";
+import { hold, holdTarget, leasePort, releaseTarget, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
 import {
   api,
@@ -150,14 +150,7 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
   }
   if (cmd === "hold" || cmd === "release") {
     const words: string[] = a.items;
-    const target =
-      cmd === "hold"
-        ? holdTarget(bl, words, process.env.REX_BLOCK, a.for_block)
-        : a.for_block
-          ? { spec: a.for_block, items: words }
-          : words.length && exactBlock(bl, words[0]!)
-            ? { spec: words[0]!, items: words.slice(1) }
-            : { spec: self(), items: words };
+    const target = (cmd === "hold" ? holdTarget : releaseTarget)(bl, words, process.env.REX_BLOCK, a.for_block);
     const b = findBlock(bl, successor(st, target.spec));
     const holds =
       cmd === "hold"
