@@ -125,7 +125,7 @@ export class DamagedFile extends Error {
   constructor(path: string, why: string) {
     why = why.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 160);
     const good = [lastGood(path), path + ".bak"].find((f) => existsSync(f));
-    super(`${path}: ${why}` + (good ? `; the last good copy is ${good}` : ""));
+    super(`${path}: ${why}` + (good ? `; the last good copy is ${good}` + (good.endsWith(".bak") ? "" : " (rex-effort config repair puts it back)") : ""));
     this.path = path;
     this.why = why;
   }
@@ -196,7 +196,51 @@ export function readConfig(path: string, check?: (data: Bag) => void, empty?: Ba
 export function requireLive(...paths: string[]) {
   for (const [path, why] of stale)
     if (paths.some((p) => path === p || path.startsWith(p + "/")))
-      throw new DamagedFile(path, why + ". Nothing is started or changed from a damaged config: fix the file" );
+      throw new DamagedFile(path, why + ". Nothing is started or changed from a damaged config: fix the file, or put its last good copy back with rex-effort config repair");
+}
+/**
+ * Puts a damaged config file back: its last good copy, or FRESH when there is none. The damaged file is kept in the
+ * state folder. Returns what was done, or null for a file that is fine.
+ */
+export function repairConfig(path: string, check?: (data: Bag) => void, fresh?: Bag): string | null {
+  if (!existsSync(path)) return null;
+  return withLock(path + ".lock", () => {
+    let why: string;
+    try {
+      const data = readObject(path);
+      check?.(data);
+      stale.delete(path);
+      return null;
+    } catch (e) {
+      if (!(e instanceof DamagedFile)) throw e;
+      why = e.why;
+    }
+    const good = lastGood(path);
+    let from = "";
+    try {
+      const data = readObject(good);
+      check?.(data);
+      from = "its last good copy, read " + statSync(good).mtime.toISOString();
+    } catch {
+      if (!fresh)
+        throw new Error(`${path}: ${why}. There is no last good copy to put back: it was damaged before rex-effort ever read it. Write it again by hand, or remove it.`);
+    }
+    const kept = good + ".damaged-" + new Date().toISOString().replace(/[:.]/g, "-");
+    mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });
+    copyFileSync(path, kept);
+    if (from) {
+      // The copy's own bytes: the comments-free JSON a person wrote, in their order and spacing.
+      const tmp = join(dirname(path), "." + basename(path) + "." + randomUUID());
+      try {
+        copyFileSync(good, tmp);
+        renameSync(tmp, path);
+      } finally {
+        rmSync(tmp, { force: true });
+      }
+    } else writeJson(path, fresh);
+    stale.delete(path);
+    return `${path}: was damaged (${why}); ${from ? "put back from " + from : "no last good copy, so it starts again empty"}. The damaged file is kept at ${kept}`;
+  });
 }
 /** What a burst, switch or reopen in this effort reads: its own config, burst.json and the project files. */
 export const requireLiveFor = (cfg: Bag) =>

@@ -2,6 +2,7 @@ import { projectConfig, projectConfigUpdate, withProjectResolution } from "./pro
 import { readFileSync } from "node:fs";
 import { help, parse, schema } from "./args.ts";
 import {
+  DamagedFile,
   api,
   defaults,
   initConfig,
@@ -71,7 +72,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
         ((err as NodeJS.ErrnoException).code === "ENOENT" &&
           (err as NodeJS.ErrnoException).syscall?.startsWith("spawnSync rex")) ||
         (err instanceof Error && /^(rex:|not in a Rex session)/.test(err.message));
-      if (!unavailable || effort || !(["profiles", "settings", "burst"].includes(cmd) || (cmd === "config" && a.glob)))
+      // Its own config, damaged with no last good copy: repair still has to reach it, to say so and mend the others.
+      if (cmd === "config" && a.op === "repair" && err instanceof DamagedFile) cfg = { ...global, _path: err.path };
+      else if (!unavailable || effort || !(["profiles", "settings", "burst"].includes(cmd) || (cmd === "config" && a.glob)))
         throw err;
     }
   }

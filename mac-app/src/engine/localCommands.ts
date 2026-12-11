@@ -1,4 +1,5 @@
-import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
+import { projectConfigUpdate, projectFiles, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
+import { checkUser } from "./burst.ts";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -11,6 +12,7 @@ import {
   loadState,
   rawBlocks,
   readObject,
+  repairConfig,
   record,
   rex,
   sendText,
@@ -24,7 +26,18 @@ import {
 } from "./core.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
+/** Every damaged config this effort reads, put back: its own, burst.json and the project files. */
+export function repair(own?: string): string {
+  const user = join(effortHome, "burst.json");
+  const done = [
+    ...(own ? [repairConfig(own)] : []),
+    repairConfig(user, checkUser(user), {}),
+    ...projectFiles().map((f) => repairConfig(f)),
+  ].filter((line): line is string => !!line);
+  return done.join("\n") || "no damaged config";
+}
 export function config(cfg: Bag, a: Bag) {
+  if (a.op === "repair") return repair(cfg._path);
   if (!a.op) return JSON.stringify(cfg, null, 2);
   if (!a.key || (a.value === undefined && a.op !== "unset"))
     throw Error("usage: rex-effort config set KEY VALUE | patch KEY OBJECT | unset KEY");

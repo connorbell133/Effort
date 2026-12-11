@@ -1018,7 +1018,10 @@ power cut leaves the old or the new file. The state file it replaces is kept as 
   only reads (the Board, serve, the app, `portfolio`, nudges) runs on that copy, or on the built-in defaults for a
   `burst.json` that has none, and `doctor` names the file and what is wrong with it. What acts on a config does not
   run on a copy: `burst`, `switch`, `reopen`, opening a project's team lead and `config set` stop with the file's
-  path until it is fixed. Another effort's damaged config never stops this effort. A config damaged before it was
+  path until it is fixed. `rex-effort config repair` fixes it for you: each damaged config this effort reads (its
+  own, `burst.json`, the project files) is put back from its last good copy, byte for byte, and the damaged file is
+  kept in `.last-good/` as `<file>.damaged-<time>`; a `burst.json` with no copy starts again as `{}`. Another
+  effort's damaged config never stops this effort. A config damaged before it was
   ever read has no copy: its own effort stops with the path, and other efforts list it in `doctor`.
 - **`state_store: "sqlite"`** (experimental) keeps the state in `state.db` beside `state.json`: one row per entry
   (a burst, a hold, a transcript), and each change is one transaction that writes only the rows it changed, so a

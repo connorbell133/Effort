@@ -40,12 +40,13 @@ export function merge(a: Bag, b: Bag): Bag {
 }
 
 /** The user's burst.json. Damaged, it reads as its last good copy, or as no changes to the built-in defaults. */
+export const checkUser = (path: string) => (user: Bag) => {
+  // A section of the built-in defaults replaced by null, a list or a string leaves nothing to run a burst from.
+  for (const k of Object.keys(starter))
+    if (object(starter[k]) && own(user, k) && !object(user[k])) throw new DamagedFile(path, `"${k}" must be an object`);
+};
 export function readUser(path = join(effortHome, "burst.json")): Bag {
-  return readConfig(path, (user) => {
-    // A section of the built-in defaults replaced by null, a list or a string leaves nothing to run a burst from.
-    for (const k of Object.keys(starter))
-      if (object(starter[k]) && own(user, k) && !object(user[k])) throw new DamagedFile(path, `"${k}" must be an object`);
-  }, {});
+  return readConfig(path, checkUser(path), {});
 }
 export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag {
   const home = dirname(path);

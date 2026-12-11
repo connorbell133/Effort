@@ -9,7 +9,8 @@ process.env.REX_EFFORT_STATE = join(dir, "state");
 delete process.env.REX_EFFORT_STATE_STORE; // these are the JSON store's own recoveries
 const core = await import("./core.ts"),
   { loadBurst, readUser } = await import("./burst.ts"),
-  { doctor } = await import("./model.ts");
+  { doctor } = await import("./model.ts"),
+  { config, repair } = await import("./localCommands.ts");
 const { acquireLock, actions, keptStates, loadConfig, loadConfigs, loadState, lockOwner, readState, requireLive, requireLiveFor, staleConfigs, updateState, withLock, writeJson } = core;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -204,4 +205,42 @@ test("a lock file removed while held becomes a new lock that excludes later call
   second();
   mkdirSync(join(dir, "state", "dir.lock"));
   assert.throws(() => withLock(join(dir, "state", "dir.lock"), () => 0), /it is a directory/);
+});
+
+test("config repair puts back the last good copy of each damaged config and keeps the damaged file", () => {
+  const user = join(dir, "home", "burst.json"),
+    path = join(efforts, "mend.json"),
+    written = '{\n    "session": "MEND",   "interval": 11\n}\n';
+  writeFileSync(path, written);
+  writeFileSync(user, '{"worktrees":"~/mine"}');
+  const cfg = loadConfig("mend");
+  loadBurst({});
+  assert.equal(repair(path), "no damaged config");
+
+  writeFileSync(path, '{"session": "MEN');
+  writeFileSync(user, '{"profiles": null}');
+  assert.throws(() => config(loadConfig("mend"), { op: "set", key: "interval", value: "30" }), core.DamagedFile);
+  loadBurst({});
+  assert.deepEqual(staleConfigs().map(([f]) => f).sort(), [user, path].sort());
+  const said = config(cfg, { op: "repair" }).split("\n");
+  assert.equal(said.length, 2, said.join(" // "));
+  assert.match(said[0]!, /mend\.json: was damaged \(not valid JSON.*put back from its last good copy.*kept at /);
+  // The person's own file, byte for byte, and the damaged one to look at.
+  assert.equal(readFileSync(path, "utf8"), written);
+  assert.equal(readFileSync(said[0]!.split("kept at ")[1]!, "utf8"), '{"session": "MEN');
+  assert.equal(loadBurst({}).worktrees, "~/mine");
+  assert.deepEqual(staleConfigs(), []);
+  requireLiveFor(loadConfig("mend"));
+  assert.match(config(loadConfig("mend"), { op: "set", key: "interval", value: "30" }), /interval = 30/);
+
+  // Nothing to put back: burst.json starts again empty, an effort config is left for its owner.
+  rmSync(core.lastGood(user));
+  writeFileSync(user, "[]");
+  assert.match(repair(), /burst\.json: was damaged .*no last good copy, so it starts again empty/);
+  assert.equal(readFileSync(user, "utf8"), "{}\n");
+  const fresh = join(efforts, "never.json");
+  writeFileSync(fresh, "{");
+  assert.throws(() => repair(fresh), /never\.json: .*no last good copy to put back/);
+  assert.equal(readFileSync(fresh, "utf8"), "{");
+  rmSync(fresh);
 });
