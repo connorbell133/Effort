@@ -157,7 +157,7 @@ card belongs in that chat), or in the new effort's own log when run from outside
 | `sweep` | `sweep --yes` | `retired` [{`block`, `name`}], `removed` [{`path`, `branch`, `pr`}], `kept` [{`path`, `reason`}], `forgotten` [{`block`, `name`}] |
 | `archive` | `archive` / `close --yes` | `session`, `closed` [{`block`, `name`}] |
 | `note` | `note TEXT`, `note --clear N` | `text`, or `cleared` (N) |
-| `new` | `new NAME` | `session`, `path` (its config), `repo` |
+| `new` | `new NAME` | `session`, `path` (its config), `repo` (the project's checkout), `checkout` (its own worktree, when it has one) |
 | `done` / `ask` | `done [TEXT]` / `ask QUESTION`, run by an agent in its block; the engine, for a printed marker (below) | `block`, `name`, `text` (report path or one line; the question), `via` (`"screen"`: read off its screen) |
 
 ### Signals: DONE and NEEDS YOU
@@ -568,9 +568,9 @@ For agents (the orchestrator):
   override it for one run; `--skill` (repeatable) adds a skill to the profile's and `--without-skill NAME` (repeatable)
   leaves one out, for this run only: neither edits the profile. `--agent` takes a harness name or a raw command.
   `--check` starts nothing and prints, as JSON, the harness, model and skills the burst would run with, judged for
-  that harness, plus the other skills it could add (the Mac app's burst dialog shows this).
+  that harness, plus the other skills it could add, and its `layout` under the [Checkout policy](#checkout-policy) (the Mac app's burst dialog shows this).
 - **Where, a place**: `--repo PATH` makes the worktree `<worktrees>/<repo>-<name>` (`worktrees` in `burst.json`) on a new branch
-  (`--branch`, `--base`); `--dir PATH` starts in any existing directory as it is. With neither, the current
+  (`--branch`, `--base`, default the latest remote default branch, fetched first; `HEAD` under the manual policy); `--dir PATH` starts in any existing directory as it is. With neither, the current
   directory is used the way the profile's `place` says (`worktree` or `dir`), or the profile's own `dir`. `--dir` refuses a checkout another
   agent or orchestrator already works in (one writer per checkout) unless the profile or `--shared` allows it.
 - **What, a task**: the prompt and/or `--brief FILE`, or a ticket id alone (the brief is then the ticket's markdown brief
@@ -654,8 +654,9 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), and the Checkout policy's `checkout_policy`, `checkout_policy_rules`, `checkout_main`, `checkout_cap`, `checkout_refused`, `checkout_reasons`, `checkout_layout` and `effort_checkout` |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
+| `checkout_policy` | where bursts and a new effort's orchestrator work: `mode` (`automatic`, `ask`, `manual`), `max_checkouts`, `protected`, `pinned`. Starter: automatic, no cap, the main checkout protected, nothing pinned. See [Checkout policy](#checkout-policy) |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
 | `bridgeNames` | names besides localhost and `*.ts.net` this host's bridge answers at (`["effort.example.com", "*.pods.example.com"]`), only while it has a bridge password ([Remote hosts](#remote-hosts)). Global only. Starter: none |
@@ -804,6 +805,7 @@ worktrees; an offline legacy effort without saved ownership remains unknown.
 | `folders` | `[{"path":"/original/root"}]`; one or more absolute context folders on the project host. Each supports optional `repo: "owner/repo"` and `prefixes: ["TEAM", "TEAM-123"]`. |
 | `burst.profiles` | `{}`; reusable burst profile overrides, with the existing profile fields. Orchestrator and project-lead profiles are unsupported. |
 | `burst.default` | Inherits the global/built-in burst default. |
+| `burst.checkout_policy` | The project's [Checkout policy](#checkout-policy) (`mode`, `max_checkouts`, `protected`, `pinned`); set on the project, never taken from a member effort; an effort's own value wins. |
 | `linear_projects` | `[]`; relevant Linear project mappings, each `{ "id": "project-id", "name": "optional label" }`. No credentials. |
 | `texts.project_context` (global/effort burst wording) | Formats shared project context with `{context}` in launches, burst briefs and handoffs. |
 
@@ -1021,6 +1023,35 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
+A new effort's own worktree (below) is listed with its base and parent too, made by its orchestrator.
+
+### Checkout policy
+
+Where bursts work, set in burst.json `checkout_policy` (global, per project with `project-config --update
+'{"burst.checkout_policy.mode":"ask"}'`, or per effort with `config set burst.checkout_policy.mode ask`; an effort's
+own value wins over its project's), and in Settings → Agents → Checkout policy:
+
+| key | meaning |
+| --- | --- |
+| `mode` | `automatic` (default): a burst that changes code (profile `place` `worktree`) gets a new worktree and branch from the latest remote default branch: `git fetch origin` first, then `origin/HEAD` (else `origin/main`, `origin/master`; `HEAD` with no origin). Read-only profiles (`place` `dir`, `shared`) join a checkout as helpers. `ask`: a burst that names no checkout (`--repo`, `--dir`, or a profile `dir`) is refused with its proposed layout, for the orchestrator to show the human; `--approved` runs it (the app's burst dialog passes it: the human started it). `manual`: a burst that names no checkout is refused; a new worktree's default base is `HEAD`, as before |
+| `max_checkouts` | default `0` (no cap): at most this many worktrees made by this effort's bursts in use by live blocks; a burst that would make another is refused |
+| `protected` | default `["main"]`: checkouts no burst may write in (`--dir` without `--shared`). `main` is each repository's main checkout; other entries are paths |
+| `pinned` | default `[]`: checkout paths a writing burst that names no checkout reuses, when no block works there, before a new worktree is made |
+
+A refused burst fails with `texts.checkout_refused` (the mode and the reason from `texts.checkout_reasons`: `protected`,
+`manual`, `ask`, `cap`, each saying what is allowed). A burst's state record carries `base` (the ref), `base_commit`,
+`parent_checkout`, and `approved` or `pinned` when they applied. `burst --check` prints `layout`: `policy`, `checkout`
+(a new worktree's path before it exists), `new`, `role` (`writer` or `helper`), `branch`, `base`, `base_commit`, `others`
+(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`); it does not fetch.
+
+**A new effort in its own checkout.** Under the automatic policy (or with `--base REF` under any), `rex-effort new NAME
+--repo CHECKOUT` makes a worktree `<worktrees>/<repo>-<name>` on a new branch named after the effort, from the latest
+remote default branch or `--base`, and starts the orchestrator there; CHECKOUT is left as it is. `--in-place` starts it
+in CHECKOUT itself, as before; so does a folder that is not a Git checkout, a jj workspace, a repository with no commit,
+and a Team Lead. The effort config records it as `own_checkout` (`path`, `branch`, `base`, `base_commit`,
+`parent_checkout`, `main`), and the effort belongs to the same project as CHECKOUT (a worktree resolves to its main
+repository). The orchestrator's first message adds `texts.checkout_policy` (the rule from `texts.checkout_policy_rules`,
+`checkout_main`, `checkout_cap`) and `texts.effort_checkout`.
 
 ## Agent conventions
 

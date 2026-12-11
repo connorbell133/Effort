@@ -5,9 +5,9 @@ import { burstArgs, burstCheckArgs, effortArg, skillFlags, newEffortArgs, noteAr
 
 test("a burst request maps to flags, unset ones left out, the task after --", () => {
   assert.throws(() => burstArgs("../other", { task: "hello" }));
-  assert.deepEqual(burstArgs("Mac app", { task: "-x looks like a flag" }), ["-e", "Mac app", "burst", "--from-orchestrator", "--", "-x looks like a flag"]);
+  assert.deepEqual(burstArgs("Mac app", { task: "-x looks like a flag" }), ["-e", "Mac app", "burst", "--from-orchestrator", "--approved", "--", "-x looks like a flag"]);
   assert.deepEqual(burstArgs("e", { task: "t", profile: "researcher", dir: "/tmp/d", name: "n", parent: "block:1", base: "", repo: undefined }), [
-    "-e", "e", "burst", "--from-orchestrator", "--profile", "researcher", "--dir", "/tmp/d", "--name", "n", "--parent", "block:1", "--", "t",
+    "-e", "e", "burst", "--from-orchestrator", "--approved", "--profile", "researcher", "--dir", "/tmp/d", "--name", "n", "--parent", "block:1", "--", "t",
   ]);
 });
 
@@ -59,10 +59,10 @@ test("upkeep acts only on an explicit request to apply the changes", () => {
 
 test("run-only skills cross as --flag=VALUE, and a check starts nothing", () => {
   assert.deepEqual(burstArgs("e", { task: "t", skills: ["/s/proof", "-x"], without: ["lint"] }), [
-    "-e", "e", "burst", "--from-orchestrator", "--skill=/s/proof", "--skill=-x", "--without-skill=lint", "--", "t",
+    "-e", "e", "burst", "--from-orchestrator", "--approved", "--skill=/s/proof", "--skill=-x", "--without-skill=lint", "--", "t",
   ]);
   assert.deepEqual(burstCheckArgs("e", { profile: "ui", dir: "/d", without: ["lint"] }), [
-    "-e", "e", "burst", "--from-orchestrator", "--profile", "ui", "--dir", "/d", "--without-skill=lint", "--check",
+    "-e", "e", "burst", "--from-orchestrator", "--approved", "--profile", "ui", "--dir", "/d", "--without-skill=lint", "--check",
   ]);
   for (const bad of ["proof", [""], [1], ["a\0b"]]) assert.throws(() => skillFlags("--skill", bad));
   assert.deepEqual(skillFlags("--skill", undefined), []);

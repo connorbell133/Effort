@@ -1,0 +1,299 @@
+// Checkout policy: where a burst (and a new effort's orchestrator) may work. Set in burst.json `checkout_policy`
+// (global, per effort, per project); every word said to an agent about it is in burst.json `texts`.
+import { spawnSync } from "node:child_process";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+import type { Bag } from "./core.ts";
+import { fill } from "./burst.ts";
+import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+
+export const MODES = ["automatic", "ask", "manual"] as const;
+export type Mode = (typeof MODES)[number];
+export interface Policy {
+  mode: Mode;
+  max_checkouts: number; // 0: no cap
+  protected: string[]; // "main" (each repository's main checkout) or checkout paths
+  pinned: string[]; // checkout paths a writing burst reuses before a new worktree is made
+}
+
+const expandHome = (p: string, home: string) => (p === "~" ? home : p.startsWith("~/") ? join(home, p.slice(2)) : p);
+const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
+const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirectory();
+
+/** The policy in effect, with anything unset or malformed read as the built-in default. */
+export function policyOf(c: Bag, home = process.env.HOME || ""): Policy {
+  const raw: Bag = c.checkout_policy && typeof c.checkout_policy === "object" ? c.checkout_policy : {};
+  const mode = MODES.includes(raw.mode) ? raw.mode : "automatic";
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : []);
+  const max = Number(raw.max_checkouts);
+  return {
+    mode,
+    max_checkouts: Number.isInteger(max) && max > 0 ? max : 0,
+    protected: Array.isArray(raw.protected) ? list(raw.protected).map((p) => (p === "main" ? p : expandHome(p, home))) : ["main"],
+    pinned: list(raw.pinned).map((p) => expandHome(p, home)),
+  };
+}
+
+/** Did the caller say where the burst works? A profile with its own folder counts: that was chosen in config. */
+export function explicitChoice(p: Bag, a: Bag): boolean {
+  return !!(a.repo || a.dir || a.in || a.fork || a.as || p.dir);
+}
+
+/** Is this checkout one no burst may write in? */
+export function protectedCheckout(policy: Policy, top: string, isMain: boolean): boolean {
+  return (isMain && policy.protected.includes("main")) || policy.protected.some((p) => p !== "main" && real(p) === top);
+}
+
+export type Refusal = "protected" | "manual" | "ask" | "cap";
+/** Pure: why the policy refuses a burst, or null. Order: what is never allowed first, then what needs a choice. */
+export function verdict(v: {
+  policy: Policy;
+  explicit: boolean;
+  approved: boolean;
+  writes: boolean; // a writer in an existing checkout (not a helper)
+  protectedTarget: boolean;
+  newCheckout: boolean;
+  inUse: number; // checkouts made by this effort's bursts that a live block works in
+}): Refusal | null {
+  if (v.writes && v.protectedTarget) return "protected";
+  if (v.policy.mode === "manual" && !v.explicit) return "manual";
+  if (v.policy.mode === "ask" && !v.explicit && !v.approved) return "ask";
+  if (v.newCheckout && v.policy.max_checkouts && v.inUse >= v.policy.max_checkouts) return "cap";
+  return null;
+}
+
+/** The ref a new checkout starts from by default: the remote default branch (origin/main), or HEAD with no origin. */
+export function remoteDefault(main: string, fetch: boolean): { ref: string; warning: string } {
+  const git = (...args: string[]) =>
+    spawnSync("git", ["-C", main, ...args], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+  if (!git("remote").stdout?.split("\n").includes("origin")) return { ref: "HEAD", warning: "" };
+  let warning = "";
+  if (fetch) {
+    const f = git("fetch", "-q", "origin");
+    if (f.status !== 0)
+      warning = "could not fetch origin (" + (f.stderr || f.error?.message || "timed out").trim().split("\n")[0] + "): using the last fetched";
+  }
+  const head = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout?.trim();
+  if (head) return { ref: head, warning };
+  for (const b of ["main", "master"])
+    if (git("show-ref", "-q", "--verify", "refs/remotes/origin/" + b).status === 0) return { ref: "origin/" + b, warning };
+  return { ref: "HEAD", warning: warning || "origin has no default branch fetched: starting from HEAD" };
+}
+
+/** Where a burst works, as `burst --check` reports it and as the policy judges it. */
+export interface Layout {
+  policy: Mode;
+  checkout: string; // the checkout the block works in (a new worktree's path before it exists)
+  new: boolean; // a new worktree is made for it
+  role: "writer" | "helper";
+  branch: string | null;
+  base: string | null; // the ref it starts from (a new worktree), or null
+  base_commit: string | null; // that ref's commit, or the existing checkout's HEAD
+  others: string[]; // blocks already working in that checkout
+  pinned: boolean; // a pinned checkout reused
+  approved: boolean;
+  refused: string | null; // the reason, in the policy's own words, or null
+}
+
+/**
+ * Decide where a burst works under the checkout policy. `src` and `useDir` are where the flags and profile point;
+ * `blocks` are the session's blocks with roles; `spawned` the state's burst records.
+ */
+export function planCheckout(o: {
+  c: Bag;
+  p: Bag;
+  a: Bag;
+  src: string;
+  useDir: boolean;
+  blocks: Bag[];
+  spawned: Bag;
+  name: string;
+  worktrees: string;
+  fetch: boolean;
+  warn?: (s: string) => void;
+}): Layout & { useDir: boolean; src: string } {
+  const { c, p, a, blocks, spawned, name } = o;
+  const policy = policyOf(c),
+    explicit = explicitChoice(p, a),
+    approved = !!a.approved;
+  let { src, useDir } = o;
+  const live = blocks.filter((b) => ["agent", "orchestrator"].includes(b.role));
+  const tops = new Map(live.map((b) => [b, b.top ?? topLevel(b.cwd)]));
+  const there = (top: string | null) => (top ? live.filter((b) => tops.get(b) === top).map((b) => b.name) : []);
+  const writes = !p.shared;
+  let pinned = false;
+  // A writer with no checkout named reuses a free pinned checkout of the same repository before a new one is made.
+  if (!useDir && writes && !explicit && policy.pinned.length) {
+    const main = repoOf(src)[0];
+    const free = policy.pinned.find((d) => {
+      const top = isDir(d) ? topLevel(real(d)) : null;
+      return top && repoOf(top)[0] === main && !there(top).length && !protectedCheckout(policy, top, repoOf(top)[0] === top);
+    });
+    if (free) [src, useDir, pinned] = [real(free), true, true];
+  }
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  let checkout: string, branch: string | null, base: string | null = null, commit: string | null = null;
+  let isMain = false;
+  if (useDir) {
+    const top = isDir(src) ? topLevel(real(src)) : null;
+    checkout = top || (isDir(src) ? real(src) : src);
+    isMain = !!top && !jjOnly(top) && repoOf(top)[0] === top;
+    const rev = top && !jjOnly(top) ? spawnSync("git", ["-C", top, "rev-parse", "-q", "--verify", "HEAD"], { encoding: "utf8" }) : null;
+    commit = rev?.status === 0 ? rev.stdout.trim() : null;
+    branch = top && !jjOnly(top) ? spawnSync("git", ["-C", top, "branch", "--show-current"], { encoding: "utf8" }).stdout?.trim() || null : null;
+  } else {
+    const main = repoOf(src)[0] || src;
+    checkout = join(o.worktrees, basename(main) + "-" + slug);
+    branch = a.branch || slug;
+    // An explicit --base wins; otherwise the latest remote default branch, except under manual (HEAD, as before).
+    if (a.base) base = a.base;
+    else if (policy.mode === "manual") base = "HEAD";
+    else {
+      const d = remoteDefault(main, o.fetch);
+      if (d.warning) o.warn?.(d.warning);
+      base = d.ref;
+    }
+    const at = a.from_orchestrator && !a.repo ? src : main;
+    const rev = spawnSync("git", ["-C", at, "rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}"], { encoding: "utf8" });
+    commit = rev.status === 0 ? rev.stdout.trim() : null;
+  }
+  const others = useDir ? there(checkout) : [];
+  const inUse = new Set(
+    // Every block a burst started counts, whatever role its process reads as.
+    blocks.filter((b) => spawned[b.id]?.base_commit && spawned[b.id]?.dir).map((b) => spawned[b.id].dir),
+  ).size;
+  const layout: Layout = {
+    policy: policy.mode,
+    checkout,
+    new: !useDir,
+    role: useDir && !writes ? "helper" : "writer",
+    branch,
+    base,
+    base_commit: commit,
+    others,
+    pinned,
+    approved,
+    refused: null,
+  };
+  const why = verdict({
+    policy,
+    explicit,
+    approved,
+    writes: useDir && writes,
+    protectedTarget: useDir && protectedCheckout(policy, checkout, isMain),
+    newCheckout: !useDir,
+    inUse,
+  });
+  if (why) layout.refused = refusal(c, policy, why, layout, name, inUse);
+  return { ...layout, useDir, src };
+}
+
+/** The layout in plain words, from texts.checkout_layout. */
+export function layoutText(c: Bag, l: Layout, name: string): string {
+  const t = c.texts.checkout_layout;
+  return fill(l.new ? t.new : t.join, {
+    name,
+    checkout: l.checkout,
+    branch: l.branch ?? "(none)",
+    base: l.base ?? "HEAD",
+    commit: l.base_commit ? l.base_commit.slice(0, 10) : "unknown",
+    role: l.role,
+    others: l.others.length ? fill(t.others, { blocks: l.others.join(", ") }) : "",
+  });
+}
+
+export function refusal(c: Bag, policy: Policy, why: Refusal, l: Layout, name: string, inUse: number): string {
+  const reason = fill(c.texts.checkout_reasons[why], {
+    layout: layoutText(c, l, name),
+    checkout: l.checkout,
+    n: inUse,
+    max: policy.max_checkouts,
+  });
+  return fill(c.texts.checkout_refused, { mode: policy.mode, reason });
+}
+
+/** What the orchestrator is told about the policy when it starts. */
+export function policyText(c: Bag): string {
+  const policy = policyOf(c),
+    t = c.texts;
+  return fill(t.checkout_policy, {
+    mode: policy.mode,
+    rule: t.checkout_policy_rules[policy.mode],
+    protected: policy.protected.map((p) => (p === "main" ? t.checkout_main : p)).join(", ") || "none",
+    cap: policy.max_checkouts ? fill(t.checkout_cap, { max: policy.max_checkouts }) : "",
+  });
+}
+
+/** A new effort's own checkout, as recorded in its config (`own_checkout`). */
+export interface OwnCheckout {
+  path: string;
+  branch: string;
+  base: string;
+  base_commit: string;
+  parent_checkout: string; // the project checkout it was made from
+  main: string;
+}
+
+/**
+ * Make a new effort's own worktree when the policy is automatic (or --base is given), unless --in-place. Null when the
+ * orchestrator starts in the project's checkout itself: in place, not a Git checkout, a jj workspace, or no commit yet.
+ */
+export function makeEffortCheckout(
+  c: Bag,
+  checkout: string,
+  name: string,
+  a: Bag,
+  worktrees: string,
+  warn: (s: string) => void = () => {},
+): OwnCheckout | null {
+  if (a.in_place && a.base) throw Error("give --base or --in-place, not both");
+  if (a.in_place || (policyOf(c).mode !== "automatic" && !a.base)) return null;
+  const main = repoOf(checkout)[0];
+  if (!main || jjOnly(checkout)) {
+    if (a.base) throw Error(checkout + " is not a Git checkout: --base needs one");
+    return null;
+  }
+  const git = (...args: string[]) => spawnSync("git", ["-C", main, ...args], { encoding: "utf8" });
+  if (git("rev-parse", "-q", "--verify", "HEAD").status !== 0 && !a.base) return null; // no commit to start from
+  let base = a.base as string | undefined;
+  if (!base) {
+    const d = remoteDefault(main, true);
+    if (d.warning) warn(d.warning);
+    base = d.ref;
+  }
+  const rev = git("rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}");
+  if (rev.status !== 0) throw Error("--base " + base + ": no such commit in " + main);
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const path = join(worktrees, basename(main) + "-" + slug);
+  if (existsSync(path)) throw Error(path + " exists: name the effort differently, or start it in place with --in-place");
+  if (git("show-ref", "-q", "--verify", "refs/heads/" + slug).status === 0)
+    throw Error("a branch " + slug + " exists in " + main + ": name the effort differently, or start it in place with --in-place");
+  const commit = rev.stdout.trim();
+  const made = git("worktree", "add", "-q", "-b", slug, path, commit);
+  if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
+  return { path: realpathSync(path), branch: slug, base, base_commit: commit, parent_checkout: checkout, main };
+}
+
+/** Undo makeEffortCheckout when the effort could not start, only while nothing was done in it. */
+export function removeEffortCheckout(own: OwnCheckout) {
+  const at = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  if (at(own.path, "rev-parse", "HEAD").stdout?.trim() !== own.base_commit) return;
+  if (at(own.path, "status", "--porcelain", "--ignored").stdout?.trim()) return;
+  at(own.main, "worktree", "remove", own.path);
+  at(own.main, "update-ref", "-d", "refs/heads/" + own.branch, own.base_commit);
+}
+
+/** What the orchestrator is told about its own checkout. */
+export function ownCheckoutText(c: Bag, own: OwnCheckout): string {
+  return fill(c.texts.effort_checkout, {
+    checkout: own.path,
+    branch: own.branch,
+    base: own.base,
+    commit: own.base_commit.slice(0, 10),
+    main: own.main,
+  });
+}

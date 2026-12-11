@@ -65,6 +65,7 @@ import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
+import { makeEffortCheckout, ownCheckoutText, planCheckout, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -138,12 +139,25 @@ async function newEffort(name: string, a: Bag) {
   if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
     throw Error("an effort named " + name + " exists");
   if (!directory(repo)) throw Error(repo + " is not a directory");
-  const path = realpathSync(repo),
-    project = a.project || projectIdentity({ checkout: path }),
-    c = loadBurst({ project }),
-    context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
+  const checkout = realpathSync(repo),
+    project = a.project || projectIdentity({ checkout }),
+    c = loadBurst({ project });
+  // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
+  const own = a.projectLead ? null : makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s));
+  const path = own?.path ?? checkout;
+  try {
+    return await startEffort(name, slug, a, c, project, path, own);
+  } catch (e) {
+    // Only while no session was made in it.
+    if (own && !sessions().some((s) => s.label === name)) removeEffortCheckout(own);
+    throw e;
+  }
+}
+async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: Bag | null, path: string, own: OwnCheckout | null) {
+  const context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
     first = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
-      "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator) + (context ? "\n\n" + context : ""),
+      "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator + "\n\n" + policyText(c)) +
+      (own ? "\n\n" + ownCheckoutText(c, own) : "") + (context ? "\n\n" + context : ""),
     p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
   const leadKind = a.projectLead && kind(c, p);
   if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
@@ -189,7 +203,7 @@ async function newEffort(name: string, a: Bag) {
     rmSync(a.journal, { force: true });
   } else {
     const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
-      ...(a.agent && { agent_cmd: a.agent }) });
+      ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }) });
     made = loadConfig(path);
     if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
   }
@@ -206,7 +220,7 @@ async function newEffort(name: string, a: Bag) {
     } catch {
       /* outside an effort */
     }
-  record(here, "new", { effort: made.name, session: name, path: config, repo: path });
+  record(here, "new", { effort: made.name, session: name, path: config, repo: own?.parent_checkout ?? path, ...(own && { checkout: path }) });
   const result = { name: basename(config, ".json"), session: name, path: config, host: "local", ...(a.projectLead ? { orchestrator } : {}) };
   if (a.json) json(result);
   else if (!a.quiet) console.log(config);
@@ -457,7 +471,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   let snapshot: Bag[] | undefined, session: string | undefined;
   const sidOf = () => session ??= sessionId(cfg.session);
   const readBlocks = () => snapshot ??= roles(cfg, rawBlocks(sidOf(), cfg));
-  const { source: src, useDir } = burstLocation(p, a, readBlocks);
+  let { source: src, useDir } = burstLocation(p, a, readBlocks);
   if (!src) throw Error("Choose a Repo or Directory for this burst.");
   if (!a.dir && !a.repo && p.dir) mkdirSync(src, { recursive: true });
   const briefText = a.brief ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
@@ -475,6 +489,13 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     st = loadState(cfg),
     blocks = readBlocks(),
     names = blocks.map((b) => b.name);
+  // Where it works, judged by the Checkout policy before anything is made or named.
+  const layout = planCheckout({
+    c, p, a, src, useDir, blocks, spawned: st.spawned, name: name || nextName(structuredClone(st), names),
+    worktrees: expand(c.worktrees), fetch: true, warn: (s) => console.error("warning: " + s),
+  });
+  if (layout.refused) throw Error(layout.refused);
+  ({ src, useDir } = layout);
   name = name || updateState(cfg, (s) => nextName(s, names));
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
   if (names.includes(name)) throw Error("a block named " + name + " already exists");
@@ -520,7 +541,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       "rev-parse",
       "--verify",
       "--end-of-options",
-      (a.base || "HEAD") + "^{commit}",
+      (layout.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
   }
@@ -596,7 +617,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(baseCommit ? { base: layout.base || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(layout.pinned ? { pinned: true } : {}),
+      ...(a.approved ? { approved: true } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
@@ -777,10 +800,29 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     a.without_skill || [],
   );
   if (a.check) {
-    const fallback = cfg.agent_cmd || "claude",
-      where = burstLocation(p, a, () => roles(cfg, rawBlocks(sessionId(cfg.session), cfg))).source,
+    const fallback = cfg.agent_cmd || "claude";
+    let live: Bag[] | undefined;
+    const blocksNow = () => (live ??= roles(cfg, rawBlocks(sessionId(cfg.session), cfg)));
+    const located = burstLocation(p, a, blocksNow),
+      where = located.source,
       list = selectSkills(c, p, where, fallback);
+    let layout: Bag | null = null;
+    // As the burst itself would: with no place named, the directory it is run from.
+    const at = where ?? (a.from_orchestrator ? null : process.cwd());
+    if (at && cfg._path)
+      try {
+        const st = loadState(cfg),
+          blocks = blocksNow();
+        const { useDir: _u, src: _s, ...plan } = planCheckout({
+          c, p, a, src: at, useDir: located.useDir, blocks, spawned: st.spawned,
+          name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)), worktrees: expand(c.worktrees), fetch: false,
+        });
+        layout = plan;
+      } catch (e) {
+        layout = { refused: null, error: (e as Error).message };
+      }
     return json({
+      layout,
       agent: p.agent || fallback,
       kind: kind(c, p, fallback),
       ...modelChoice(c, p, a.model, fallback),

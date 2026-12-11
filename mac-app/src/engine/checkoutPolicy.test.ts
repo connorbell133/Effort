@@ -1,0 +1,203 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadBurst, problems, starter } from "./burst.ts";
+import {
+  explicitChoice,
+  layoutText,
+  makeEffortCheckout,
+  planCheckout,
+  policyOf,
+  policyText,
+  protectedCheckout,
+  remoteDefault,
+  removeEffortCheckout,
+  verdict,
+  type Layout,
+} from "./checkoutPolicy.ts";
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", ...args], {
+    encoding: "utf8",
+    stdio: "pipe",
+  }).trim();
+
+/** A repository with an origin whose main is one commit ahead of the local checkout's HEAD. */
+function fixture() {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "policy-"))),
+    origin = join(tmp, "origin.git"),
+    repo = join(tmp, "app"),
+    other = join(tmp, "other");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  execFileSync("git", ["clone", "-q", origin, repo], { stdio: "pipe" });
+  git(repo, "commit", "--allow-empty", "-qm", "one");
+  git(repo, "push", "-q", "origin", "HEAD:main");
+  const local = git(repo, "rev-parse", "HEAD");
+  execFileSync("git", ["clone", "-q", origin, other], { stdio: "pipe" });
+  git(other, "commit", "--allow-empty", "-qm", "two");
+  git(other, "push", "-q", "origin", "HEAD:main");
+  const ahead = git(other, "rev-parse", "HEAD");
+  return { tmp, repo, local, ahead, worktrees: join(tmp, "worktrees") };
+}
+
+const c = (policy: object = {}) => ({ ...structuredClone(starter), checkout_policy: { ...starter.checkout_policy, ...policy } });
+
+test("policy defaults: automatic, main protected, no cap, nothing pinned; malformed values read as defaults", () => {
+  assert.deepEqual(policyOf(starter), { mode: "automatic", max_checkouts: 0, protected: ["main"], pinned: [] });
+  assert.deepEqual(policyOf({ checkout_policy: { mode: "bogus", max_checkouts: -2, pinned: ["~/p", 3] } }, "/h"), {
+    mode: "automatic",
+    max_checkouts: 0,
+    protected: ["main"],
+    pinned: ["/h/p"],
+  });
+  assert.deepEqual(policyOf({ checkout_policy: { protected: [] } }).protected, []);
+  assert.equal(problems({ ...c({ mode: "sometimes" }), _home: "/unused" })["checkout_policy.mode"], "no mode 'sometimes'; modes: automatic, ask, manual");
+});
+
+test("an effort's own Checkout policy wins over the global one", () => {
+  const home = mkdtempSync(join(tmpdir(), "policy-home-")),
+    path = join(home, "burst.json");
+  writeFileSync(path, JSON.stringify({ checkout_policy: { mode: "manual", max_checkouts: 2 } }));
+  const conf = loadBurst({ burst: { checkout_policy: { mode: "ask" } } }, path);
+  assert.deepEqual(policyOf(conf), { mode: "ask", max_checkouts: 2, protected: ["main"], pinned: [] });
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("an explicit checkout choice is a named repo, directory, fork, checkout or role, or a profile's own folder", () => {
+  assert.equal(explicitChoice({}, {}), false);
+  for (const a of [{ repo: "/r" }, { dir: "/d" }, { in: "X" }, { fork: "Y" }, { as: "helper" }]) assert.equal(explicitChoice({}, a), true);
+  assert.equal(explicitChoice({ dir: "~/.rex-effort/proofs" }, {}), true);
+  assert.equal(explicitChoice({ place: "dir" }, {}), false);
+});
+
+test("verdict: protected first, then manual and ask without a choice, then the cap on new checkouts", () => {
+  const base = { explicit: false, approved: false, writes: false, protectedTarget: false, newCheckout: true, inUse: 0 };
+  const auto = policyOf(starter);
+  assert.equal(verdict({ ...base, policy: auto }), null);
+  assert.equal(verdict({ ...base, policy: auto, writes: true, protectedTarget: true, explicit: true }), "protected");
+  assert.equal(verdict({ ...base, policy: auto, protectedTarget: true }), null, "a helper may read a protected checkout");
+  assert.equal(verdict({ ...base, policy: { ...auto, mode: "manual" } }), "manual");
+  assert.equal(verdict({ ...base, policy: { ...auto, mode: "manual" }, explicit: true }), null);
+  assert.equal(verdict({ ...base, policy: { ...auto, mode: "ask" } }), "ask");
+  assert.equal(verdict({ ...base, policy: { ...auto, mode: "ask" }, approved: true }), null);
+  assert.equal(verdict({ ...base, policy: { ...auto, max_checkouts: 2 }, inUse: 2 }), "cap");
+  assert.equal(verdict({ ...base, policy: { ...auto, max_checkouts: 2 }, inUse: 2, newCheckout: false }), null);
+  assert.equal(protectedCheckout(auto, "/r", true), true);
+  assert.equal(protectedCheckout(auto, "/r-wt", false), false);
+  assert.equal(protectedCheckout({ ...auto, protected: ["/r-wt"] }, "/r-wt", false), true);
+});
+
+test("the orchestrator is told the policy, its rule, what is protected and the cap, all from texts", () => {
+  const text = policyText(c({ mode: "ask", max_checkouts: 3 }));
+  assert.match(text, /^Checkout policy: ask\. Before a burst that names no checkout, propose its layout/);
+  assert.match(text, /Protected checkouts, where no burst may write: each repository's main checkout\./);
+  assert.match(text, /At most 3 checkouts/);
+  assert.doesNotMatch(policyText(starter), /At most/);
+  const layout: Layout = { policy: "automatic", checkout: "/w/app-x", new: true, role: "writer", branch: "x", base: "origin/main", base_commit: "0123456789abcdef", others: [], pinned: false, approved: false, refused: null };
+  assert.equal(layoutText(starter, layout, "X"), "X writes in a new worktree /w/app-x on a new branch x, from origin/main (0123456789)");
+  assert.equal(layoutText(starter, { ...layout, new: false, role: "helper", others: ["A", "B"] }, "X"), "X works in /w/app-x as a helper, alongside A, B");
+});
+
+test("the default base is the latest remote default branch, fetched first; HEAD with no origin", () => {
+  const f = fixture();
+  try {
+    assert.deepEqual(remoteDefault(f.repo, false), { ref: "origin/main", warning: "" });
+    assert.equal(git(f.repo, "rev-parse", "origin/main"), f.local, "not fetched yet");
+    remoteDefault(f.repo, true);
+    assert.equal(git(f.repo, "rev-parse", "origin/main"), f.ahead);
+    git(f.repo, "remote", "remove", "origin");
+    assert.deepEqual(remoteDefault(f.repo, true), { ref: "HEAD", warning: "" });
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("planCheckout: a writer gets a new worktree from origin's latest; ask, manual, cap and protected refuse with the reason", () => {
+  const f = fixture();
+  const plan = (conf: object, o: object = {}) =>
+    planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "BURST-1", worktrees: f.worktrees, fetch: true, ...o });
+  try {
+    const auto = plan(starter);
+    assert.equal(auto.refused, null);
+    assert.equal(auto.new, true);
+    assert.equal(auto.role, "writer");
+    assert.equal(auto.checkout, join(f.worktrees, "app-burst-1"));
+    assert.equal(auto.base, "origin/main");
+    assert.equal(auto.base_commit, f.ahead, "fetched before choosing the base");
+    assert.equal(plan(c({ mode: "manual" })).base, "HEAD");
+    assert.equal(plan(starter, { a: { base: "HEAD" } }).base_commit, f.local);
+
+    assert.match(plan(c({ mode: "ask" })).refused!, /^Checkout policy ask refuses this burst: it needs the human's approval\. Proposed layout: BURST-1 writes in a new worktree .*app-burst-1 on a new branch burst-1, from origin\/main/);
+    assert.equal(plan(c({ mode: "ask" }), { a: { approved: true } }).refused, null);
+    assert.equal(plan(c({ mode: "ask" }), { a: { repo: f.repo } }).refused, null);
+    assert.match(plan(c({ mode: "manual" })).refused!, /^Checkout policy manual refuses this burst: it names no checkout/);
+
+    const busy = { blocks: [{ id: "b1", name: "A", role: "agent", cwd: "/w/a", top: "/w/a" }], spawned: { b1: { dir: "/w/a", base_commit: "x" } } };
+    assert.match(plan(c({ max_checkouts: 1 }), busy).refused!, /1 checkouts made by bursts are in use, the most this policy allows \(1\)/);
+    assert.equal(plan(c({ max_checkouts: 2 }), busy).refused, null);
+
+    const intoMain = plan(starter, { useDir: true, a: { dir: f.repo } });
+    assert.match(intoMain.refused!, /is protected: no burst may write there/);
+    const helper = planCheckout({ c: starter, p: { shared: true }, a: { dir: f.repo }, src: f.repo, useDir: true, blocks: [{ id: "o", name: "Orchestrator", role: "orchestrator", cwd: f.repo }], spawned: {}, name: "R", worktrees: f.worktrees, fetch: false });
+    assert.equal(helper.refused, null);
+    assert.equal(helper.role, "helper");
+    assert.equal(helper.base_commit, f.local);
+    assert.deepEqual(helper.others, ["Orchestrator"]);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("planCheckout reuses a free pinned checkout of the same repository before making one", () => {
+  const f = fixture();
+  try {
+    const pinned = join(f.tmp, "pinned");
+    git(f.repo, "worktree", "add", "-q", "-b", "pinned", pinned);
+    const conf = c({ pinned: [pinned] });
+    const free = planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
+    assert.equal(free.useDir, true);
+    assert.equal(free.pinned, true);
+    assert.equal(free.checkout, pinned);
+    assert.equal(free.role, "writer");
+    const taken = planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [{ id: "x", name: "X", role: "agent", cwd: pinned }], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
+    assert.equal(taken.new, true);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("a new effort gets its own worktree from origin's latest unless in place; the main checkout is untouched", () => {
+  const f = fixture();
+  try {
+    const head = git(f.repo, "rev-parse", "HEAD");
+    assert.equal(makeEffortCheckout(starter, f.repo, "Pay-v2", { in_place: true }, f.worktrees), null);
+    assert.equal(makeEffortCheckout(c({ mode: "ask" }), f.repo, "Pay-v2", {}, f.worktrees), null);
+    assert.throws(() => makeEffortCheckout(starter, f.repo, "x", { in_place: true, base: "HEAD" }, f.worktrees), /not both/);
+    const own = makeEffortCheckout(starter, f.repo, "Pay-v2", {}, f.worktrees)!;
+    assert.deepEqual(own, {
+      path: join(f.worktrees, "app-pay-v2"),
+      branch: "pay-v2",
+      base: "origin/main",
+      base_commit: f.ahead,
+      parent_checkout: f.repo,
+      main: f.repo,
+    });
+    assert.equal(git(f.repo, "rev-parse", "HEAD"), head);
+    assert.equal(git(f.repo, "branch", "--show-current"), "main");
+    assert.throws(() => makeEffortCheckout(starter, f.repo, "Pay-v2", {}, f.worktrees), /exists/);
+    removeEffortCheckout(own);
+    assert.equal(existsSync(own.path), false);
+    assert.throws(() => git(f.repo, "rev-parse", "--verify", "refs/heads/pay-v2"));
+    // --base gives an effort its own checkout under any policy.
+    const based = makeEffortCheckout(c({ mode: "manual" }), f.repo, "fix", { base: "HEAD" }, f.worktrees)!;
+    assert.equal(based.base_commit, head);
+    const plain = join(f.tmp, "plain");
+    mkdirSync(plain);
+    assert.equal(makeEffortCheckout(starter, plain, "p", {}, f.worktrees), null);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});

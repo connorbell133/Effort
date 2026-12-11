@@ -105,3 +105,21 @@ test("a real repository lists its worktrees with their uncommitted changes", asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("an effort's own checkout says what it was made from, like a burst's", () => {
+  const rows = assemble({
+    trees: new Map([["/r/main", [{ path: "/r/main", head: "1", branch: "main" }, { path: "/w/main-pay", head: "2", branch: "pay" }]]]),
+    changes: new Map(),
+    blocks: [{ id: "o", name: "Orchestrator", role: "orchestrator", top: "/w/main-pay", spawn: {} }],
+    prs: [],
+    repos: new Map([["/r/main", null]]),
+    exists: () => true,
+    made: [{ path: "/w/main-pay", branch: "pay", base: "origin/main", base_commit: "abc", parent_checkout: "/r/main", name: "Orchestrator" }],
+  });
+  const own = rows.find((r) => r.path === "/w/main-pay")!;
+  assert.equal(own.base, "origin/main");
+  assert.equal(own.base_commit, "abc");
+  assert.equal(own.parent, "/r/main");
+  assert.equal(own.made_by, "Orchestrator");
+  assert.equal(own.writer, "Orchestrator");
+});

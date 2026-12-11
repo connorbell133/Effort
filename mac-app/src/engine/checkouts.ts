@@ -59,6 +59,8 @@ export interface CheckoutInput {
   prs: Bag[]; // branch, repo, n, state, url
   repos: Map<string, string | null>; // main checkout → owner/name
   exists?: (path: string) => boolean;
+  /** Checkouts made other than by a burst: the effort's own (its config's own_checkout), made for its orchestrator. */
+  made?: Bag[];
 }
 
 const WORKERS = new Set(["orchestrator", "agent"]);
@@ -69,6 +71,7 @@ export function assemble(input: CheckoutInput): Bag[] {
   const seen = new Set<string>();
   const made = new Map<string, Bag>(); // checkout path → the burst record that made it
   for (const b of input.blocks) if (b.spawn?.dir && b.spawn?.branch) made.set(b.spawn.dir, { ...b.spawn, id: b.id });
+  for (const m of input.made ?? []) if (m.path && !made.has(m.path)) made.set(m.path, { ...m, dir: m.path });
   const row = (path: string, main: string, kind: string, t: TreeEntry | null): Bag => {
     seen.add(path);
     const here = input.blocks.filter((b) => b.top === path && WORKERS.has(b.role));
@@ -113,7 +116,7 @@ export function assemble(input: CheckoutInput): Bag[] {
 }
 
 /** Every checkout of the repositories the given blocks work in. */
-export async function checkoutsOf(blocks: Bag[], prs: Bag[]): Promise<Bag[]> {
+export async function checkoutsOf(blocks: Bag[], prs: Bag[], made: Bag[] = []): Promise<Bag[]> {
   const mains = new Map<string, string | null>();
   for (const b of blocks) {
     if (!b.cwd) continue;
@@ -146,7 +149,7 @@ export async function checkoutsOf(blocks: Bag[], prs: Bag[]): Promise<Bag[]> {
       }
     }),
   );
-  return assemble({ trees, changes, blocks, prs, repos: mains });
+  return assemble({ trees, changes, blocks, prs, repos: mains, made });
 }
 
 /** A block's checkout and its part in it, for the block chips. */

@@ -385,7 +385,8 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
-  const checkoutRows = await checkoutsOf(bl, allprs);
+  const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const checkoutRows = await checkoutsOf(bl, allprs, own);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   for (const b of bl)
     b.shared =
