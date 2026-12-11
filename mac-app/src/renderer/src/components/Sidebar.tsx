@@ -556,8 +556,11 @@ export default function Sidebar() {
     else void openProject({ kind: "project", project });
   };
   const [adding, setAdding] = useState(false);
-  const addProject = async (host: string, path: string) => {
-    if (await openProject({ kind: "add", host, path })) setSearchQuery("");
+  // A Mac with no other hosts chooses the folder natively (owning-root check, Git setup); with hosts, the folder
+  // browser picks the host too.
+  const nativeAdd = !!window.desktopBridge?.chooseProjectFolder && !connections.value?.length;
+  const addProject = async (where?: { host: string; path: string }) => {
+    if (await openProject(where ? { kind: "add", ...where } : { kind: "add" })) setSearchQuery("");
   };
 
   const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {
@@ -666,7 +669,7 @@ export default function Sidebar() {
   return (
     <>
       <SidebarChromeHeader isElectron={isElectron} />
-      <AddProjectDialog open={adding} onOpenChange={setAdding} onChoose={(host, path) => void addProject(host, path)} />
+      <AddProjectDialog open={adding} onOpenChange={setAdding} onChoose={(host, path) => void addProject({ host, path })} />
       <SidebarContent
         className="min-h-full"
         fixedHeader={
@@ -674,7 +677,7 @@ export default function Sidebar() {
             <Select value={selectedScope} onValueChange={(key, details) => {
               if (!key) return;
               if (key === ADD_PROJECT) {
-                if (details.reason === "item-press") setAdding(true);
+                if (details.reason === "item-press") { if (nativeAdd) void addProject(); else setAdding(true); }
                 return;
               }
               if (details.reason !== "item-press") return;
@@ -703,7 +706,7 @@ export default function Sidebar() {
                 </SelectItem>)}
                 {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
                 {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
-                {api.addProject && api.folders ? <>
+                {nativeAdd || (api.addProject && api.folders) ? <>
                   {projects.length > 0 || ungrouped.length > 0 || archivedEfforts.length > 0 ? <SelectSeparator /> : null}
                   <SelectItem value={ADD_PROJECT}>
                     <span className="flex items-center gap-2"><PlusIcon aria-hidden />Add project…</span>
