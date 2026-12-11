@@ -88,20 +88,24 @@ Ask only about a blocker and create the effort as soon as the goal and first use
 
 Label the original human request separately from scope, milestones, acceptance evidence, and constraints you add
 as Team Lead. Quote the human only when their wording is available and label paraphrases or inferences. Include
-your explicit source host, effort name, and full Rex block ID from `rex-effort -e SOURCE board --json`. Run
-`rex-effort new CHILD --repo CHECKOUT --json`, then run `rex-effort -e CHILD config` with the returned child
-name and save `briefs/team-lead-kickoff.md` beside the resolved `state` file. Immediately resolve the child's full
-orchestrator block ID from `rex-effort -e CHILD board --json` and send the absolute kickoff path and explicit source identity
-with `rex-effort -e CHILD send CHILD_BLOCK_ID "…"`. Keep the handoff pending until the child replies with its goal
-and first action. The child's first turn may start before the file is written.
+your explicit source host, effort name, and full Rex block ID from `rex-effort -e SOURCE board --json`. Write the
+kickoff to a file and run `rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json` in your own block. The
+kickoff (a file, or the text itself) is written to `briefs/team-lead-kickoff.md` beside the child's `state` file before
+its orchestrator starts, its source effort and block (yours; `--from BLOCK` names another block of your effort) are
+recorded in the child's state, and the child's first message names the kickoff path (`texts.new_orchestrator_kickoff`).
+There is no race: nothing has to be sent after launch. Keep the handoff pending until the child replies with its goal
+and first action.
 
-As the child, read any supplied absolute kickoff path first. Otherwise use any explicit kickoff text. With neither,
-run `rex-effort -e "SESSION_LABEL" config` before asking for the objective. Once the result has `_path`, check
-for `briefs/team-lead-kickoff.md` beside the resolved `state` file. Reply to the identified source with the goal
-and first action using `rex-effort -e SOURCE send SOURCE_BLOCK_ID "…"`. Preserve attribution in acknowledgments,
+As the child, read any supplied absolute kickoff path first; `rex-effort kickoff` prints this effort's kickoff and its
+source at any time (`--json` for `{path, text, source, at, acked}`). Otherwise use any explicit kickoff text. With
+neither, run `rex-effort -e "SESSION_LABEL" kickoff` and `config` before asking for the objective. Reply with the goal
+and first action using `rex-effort kickoff --ack "GOAL; FIRST ACTION"`: it is sent to the recorded source block
+(`texts.kickoff_ack`, a recorded `send` in both efforts) and noted in the child's state. A kickoff with no recorded
+source (written by hand, or `new` run outside an effort) is answered with `rex-effort -e SOURCE send SOURCE_BLOCK_ID "…"`
+to the explicitly identified source. Preserve attribution in acknowledgments,
 worker briefs, and reports. Attribute parent coordination to the parent even when it arrives with the user role.
 Honor newer human steering and work already under way. If the delegated kickoff is missing or unreadable,
-including while the config is being created, request it from the explicit source if available and wait for the handoff.
+request it from the explicit source if available and wait for the handoff.
 Use only your own kickoff or handoff and explicitly supplied source details to recover the assignment.
 A manual effort without an objective waits for the human.
 
@@ -214,9 +218,15 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 ## Every agent: conventions the Board reads
 - Need the human? Run `rex-effort ask "<one-sentence question>"` in your block, then end your turn. It lands in the user's Inbox (Mac + Rex iOS) and stands until a reply comes or you work again. Don't use it for status updates.
 - Finished? Write your report, then run `rex-effort done <report path or one line>`. The app's default Active Inbox includes read and unread notifications. An outlined Mark read/Mark unread button in a separate action footer changes read status only; separate Archive/Restore buttons change archive state only. Read status and View report remain in the metadata row. Compact filters select All/Unread/Read, Active/Archived/All, and All types/Completion/Question/Merge. Viewing a linked report in its owning block's File tab, or opening its conversation, still marks its completion read without archiving; repeated report/file-chip opens still select File. Opening Inbox or changing filters marks nothing read. Read and archive preferences persist independently on that device; existing read state is never migrated to archive. Completion read state retains per-block visit semantics, and sidebar completion counts include all unread reports regardless of archive state. The Inbox tab counts every nonarchived notification, regardless of read/type filters. Reading or archiving a question/merge notification never answers it or handles its PR; those decisions remain actionable until resolved. Archive preferences include host/effort, event generation (completion time, question signal/activity time or PR head/update time) and notification content, so new events revive. Legacy rows without reliable generation stay visible with Archive unavailable; completion read controls require a block identity. Notification archives are separate from archived blocks/efforts and never delete reports. Unmet finish checks alone are not a human ask. Both reach the orchestrator once (`DONE name: …`), so it need not poll `capture`. They are records in the effort's action log, not lines on your screen: a wrapped or scrolled line loses nothing. (A printed `NEEDS YOU:` / `DONE:` line is still read as a fallback, for agents that do not run the commands.)
-- Proof video: send a recorder `RECORD #<pr> <worktree> <tickets>`; it answers `RECORDED #<pr> <url>` or `RECORDER BLOCKED ...`.
+- Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N`, `#N` or `owner/repo#N`) sends a recorder
+  `RECORD #<pr> <worktree> <tickets>` and records the request, exactly as the Board's `R` and auto-record do. As a
+  recorder, answer with `rex-effort recorded <pr> <url>` or `rex-effort record-blocked <pr> "<why>"` in your block:
+  they are recorded in the action log like `done` / `ask`. A printed `RECORDED #<pr> <url>` / `RECORDER BLOCKED ...`
+  line is still read off the screen as a fallback.
   Recorders boot the PR's worktree themselves (own isolated server per PR, repo untouched) when config `recorder.setup` is `self` (default);
-  with `orchestrator`, the orchestrator points a shared dev server at the worktree before sending RECORD. New recorder: `rex-effort recorder-add` (a burst of the `recorder` profile).
+  with `orchestrator`, the Board asks the orchestrator (`texts.record_via_orchestrator`) to point the shared dev server at
+  the worktree and then run `rex-effort record PR --recorder NAME`, which holds the recorder (`proof:owner/repo#N`) until it
+  answers and refuses a second PR meanwhile. New recorder: `rex-effort recorder-add` (a burst of the `recorder` profile).
 - **Never merge a PR** (CLI, API or script). Merge is the user's only gate; ready = open, not draft, CI green, approved, proof current.
 - Don't close or relabel other blocks; finished agent blocks are retired from the Board (archives scrollback first).
   Every block rex-effort closes stays in the effort's archive (`rex-effort archived`): its transcript, saved screen,
@@ -225,7 +235,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 ## Commands
 | | |
 |---|---|
-| `rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L]` | new session + config + Orchestrator, a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
+| `rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L] [--kickoff FILE\|TEXT [--from BLOCK]]` | new session + config + Orchestrator (with `--kickoff`, its kickoff and source in its state before it starts), a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
 | `rex-effort burst "task" [-p PROFILE] [--name N] --repo\|--dir … [--brief F] [--parent BLOCK]` | new agent block from a profile, briefed and detached; its parent is the block that ran it (none for the orchestrator) |
 | `rex-effort profiles` | burst profiles, harnesses and finish modes (`--json` for the Mac app, as `settings`, `sweep`, `retire`) |
 | `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold`, `release`) |
@@ -237,6 +247,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |
+| `rex-effort kickoff [--ack "goal; first action"]` | this effort's kickoff and its source; `--ack` replies to the source block |
+| `rex-effort record PR [--recorder NAME]` | ask a recorder for proof of a PR (the Board's `R`) |
+| `rex-effort recorded PR URL` / `record-blocked PR "why"` | a recorder's answer, recorded in the action log |
 | `rex-effort reopen NAME` | an agent whose block or session is gone resumes its recorded conversation in a new block (name or any block ID it ran in) |
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |

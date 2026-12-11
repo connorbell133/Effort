@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { actions, loadState, type Bag } from "./core.ts";
+import { starter } from "./burst.ts";
+import {
+  findPr,
+  history,
+  recorderAnswer,
+  recorderCell,
+  recorderConf,
+  recorderLog,
+  requestRecording,
+  viaOrchestrator,
+} from "./recorder.ts";
+
+/** A temp effort (config path + state) and a fake `rex` on PATH that logs what it is asked to type. */
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-recorder-"));
+  const log = join(dir, "rex.log"),
+    fake = join(dir, "rex");
+  writeFileSync(fake, `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\n`);
+  chmodSync(fake, 0o700);
+  const path = process.env.PATH;
+  process.env.PATH = dir + ":" + path;
+  const cfg: Bag = { name: "fx", session: "FX", _path: join(dir, "fx.json"), state: join(dir, "state.json") };
+  const typed = () => {
+    try {
+      return readFileSync(log, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const done = () => {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { cfg, typed, done };
+}
+const pr = { n: 12, repo: "a/b", head: "abcdef1234567", worktree: "/wt/12", tickets: ["AB-1"], rec: null };
+const recorder = { id: "block:rec", name: "recorder", state: "idle", screen: "", app: "claude" };
+const orchestrator = { id: "block:orch", name: "Orchestrator", role: "orchestrator", app: "claude" };
+const home = (setup: string) => ({
+  recorder: recorderConf({ recorder: { setup } }),
+  recorders: [recorder],
+  agent_blocks: [orchestrator],
+  conf: starter,
+  prs: [pr],
+});
+
+test("record sends the request, notes it in state and the action log; the answer closes it", () => {
+  const { cfg, typed, done } = fixture();
+  try {
+    const out = requestRecording(cfg, home("self"), findPr([pr], "#12"), { direct: true });
+    assert.equal(out, "sent to recorder: RECORD #12 /wt/12 AB-1");
+    assert.match(typed(), /send -b block:rec -- RECORD #12 \/wt\/12 AB-1/);
+    const req = loadState(cfg).requested["a/b#12"];
+    assert.equal(req.sha, pr.head);
+    assert.equal(req.block, "block:rec");
+    assert.deepEqual(loadState(cfg).holds, {}, "a recorder on its own server holds nothing");
+    assert.equal(recorderCell(recorderConf({ recorder: { setup: "self" } }), pr, loadState(cfg), [recorder], [])[0], "asked 0m");
+
+    recorderAnswer(cfg, "recorded", "12", "https://proof", recorder);
+    const st = loadState(cfg);
+    assert.equal(st.requested["a/b#12"].result, "recorded");
+    assert.equal(recorderCell(recorderConf({ recorder: { setup: "self" } }), pr, st, [recorder], [])[0], "recorded 0m");
+    const log = actions(cfg, null).map((a) => [a.action, a.pr, a.url ?? a.text]);
+    assert.deepEqual(log, [
+      ["record", "a/b#12", "RECORD #12 /wt/12 AB-1"],
+      ["recorded", "a/b#12", "https://proof"],
+    ]);
+    assert.deepEqual(history(recorderConf({ recorder: { setup: "self" } })!, [recorder], () => "", [pr], recorderLog(cfg)), [
+      ["12", "AB-1", "recorded", "recorder", "https://proof"],
+    ]);
+  } finally {
+    done();
+  }
+});
+
+test("on a shared dev server, record holds the recorder until it answers and refuses a second PR meanwhile", () => {
+  const { cfg, done } = fixture();
+  try {
+    const d = home("orchestrator");
+    requestRecording(cfg, d, pr, { recorder: "recorder", direct: true });
+    assert.deepEqual(loadState(cfg).holds, { "block:rec": ["proof:a/b#12"] });
+    const other = { ...pr, n: 13 };
+    assert.throws(() => requestRecording(cfg, d, other, { direct: true }), /holds proof:a\/b#12/);
+    recorderAnswer(cfg, "record_blocked", "#12", "no proof skill", recorder);
+    assert.deepEqual(loadState(cfg).holds, {});
+    assert.equal(loadState(cfg).requested["a/b#12"].result, "blocked");
+    assert.equal(recorderCell(d.recorder, pr, loadState(cfg), [recorder], [])[0], "BLOCKED");
+    requestRecording(cfg, d, other, { direct: true });
+    assert.deepEqual(loadState(cfg).holds, { "block:rec": ["proof:a/b#13"] });
+  } finally {
+    done();
+  }
+});
+
+test("the Board on a shared dev server asks the orchestrator with texts.record_via_orchestrator", () => {
+  const { cfg, typed, done } = fixture();
+  try {
+    assert.equal(requestRecording(cfg, home("orchestrator"), pr, { direct: false }), "Recording requested through Orchestrator");
+    assert.match(typed(), /send -b block:orch -- Please get proof for a\/b#12: .*rex-effort record a\/b#12 --recorder recorder/);
+    assert.deepEqual(loadState(cfg).requested, {}, "nothing is requested until the orchestrator runs record");
+    const custom = viaOrchestrator(pr, recorder, { record_via_orchestrator: "proof {pr} on {recorder} at {head}" });
+    assert.equal(custom, "proof a/b#12 on recorder at abcdef1234");
+  } finally {
+    done();
+  }
+});
+
+test("record refuses a busy or unknown recorder, and a PR it cannot place", () => {
+  const { cfg, done } = fixture();
+  try {
+    const busy = { ...home("self"), recorders: [{ ...recorder, state: "working" }] };
+    assert.throws(() => requestRecording(cfg, busy, pr, { direct: true }), /no idle recorder/);
+    assert.throws(() => requestRecording(cfg, busy, pr, { recorder: "recorder", direct: true }), /busy/);
+    assert.throws(() => requestRecording(cfg, home("self"), pr, { recorder: "rec-9", direct: true }), /no recorder rec-9/);
+    assert.throws(() => requestRecording(cfg, home("self"), { ...pr, worktree: null }, { direct: true }), /no local worktree/);
+    assert.throws(() => findPr([pr, { ...pr, repo: "c/d" }], "12"), /name the repo/);
+    assert.equal(findPr([pr, { ...pr, repo: "c/d" }], "c/d#12").repo, "c/d");
+    assert.throws(() => findPr([pr], "99"), /no PR 99/);
+  } finally {
+    done();
+  }
+});
+
+test("recording history reads a Claude recorder's screen, not only Codex's prompt mark", () => {
+  const rc = recorderConf({ recorder: { setup: "self" } })!;
+  const claude =
+    "> RECORD #11 /wt AB-4\n⏺ Recording…\nRECORDED #11 https://rec\n\n> RECORD #12 /wt AB-5\nRECORDER BLOCKED #12 no server\n> \n";
+  assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => claude, []), [
+    ["12", "AB-5", "blocked", "Rec", "RECORDER BLOCKED #12 no server"],
+    ["11", "AB-4", "recorded", "Rec", "https://rec"],
+  ]);
+  const newer = "❯ RECORD #11 /wt AB-4\nworking\n❯ \n";
+  assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => newer, []), [["11", "AB-4", "in progress", "Rec", ""]]);
+});
+
+test("an answer in the action log wins over the same request on screen; an unrequested answer still shows", () => {
+  const rc = recorderConf({ recorder: { setup: "self" } })!;
+  const log = [
+    { action: "record", pr: "a/b#11", block: "b", name: "Rec" },
+    { action: "recorded", pr: "a/b#11", block: "b", name: "Rec", url: "https://log" },
+    { action: "record_blocked", pr: "a/b#14", block: "b", name: "Rec", text: "no proof skill" },
+  ];
+  assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => "› RECORD #11 /wt AB-4\n", [], log), [
+    ["14", "", "blocked", "Rec", "no proof skill"],
+    ["11", "", "recorded", "Rec", "https://log"],
+  ]);
+});

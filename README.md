@@ -149,6 +149,8 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. The human owns the merge.
 
+One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference.md#kickoff), [Recorders](docs/reference.md#use)
+
 | Settings scope | Where it lives |
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |

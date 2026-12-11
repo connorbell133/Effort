@@ -105,13 +105,18 @@ export function note(cfg: Bag, a: Bag) {
   );
 }
 
-export function signal(cfg: Bag, kind: string, text: string) {
-  if (!process.env.REX_BLOCK) throw Error("run rex-effort " + kind + " in the agent's block ($REX_BLOCK is not set)");
+/** The effort's block this command runs in ($REX_BLOCK, across switches and reopens): its id and name. */
+export function callerBlock(cfg: Bag, cmd: string): { id: string; name: string } {
+  if (!process.env.REX_BLOCK) throw Error("run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   const st = loadState(cfg),
     bid = successor(st, process.env.REX_BLOCK);
   const name = st.spawned[bid]?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === bid)?.name;
   if (!name) throw Error(bid + " is not in " + cfg.session);
+  return { id: bid, name };
+}
+export function signal(cfg: Bag, kind: string, text: string) {
+  const { id: bid, name } = callerBlock(cfg, kind);
   record(cfg, kind, { by: bid, block: bid, name, text: text.trim() || "finished" });
   return kind + " recorded for " + name + ": the engine tells the orchestrator";
 }

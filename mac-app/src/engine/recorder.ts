@@ -1,5 +1,5 @@
-import { sendText, type Bag } from "./core.ts";
-import { fill } from "./burst.ts";
+import { actions, record, sendText, updateState, type Bag } from "./core.ts";
+import { fill, starter } from "./burst.ts";
 
 export function recorderConf(cfg: Bag): Bag | null {
   if (!cfg.recorder || !Object.keys(cfg.recorder).length) return null;
@@ -18,6 +18,13 @@ export function recorderConf(cfg: Bag): Bag | null {
 
 export const covers = (rc: Bag | null, pr: Bag) => !!rc && (!rc.repos.length || rc.repos.includes(pr.repo));
 const escaped = (s: string) => s.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+/** The key of a PR in state `requested`, holds and the action log: owner/repo#n. */
+export const prKey = (pr: Bag) => pr.repo + "#" + pr.n;
+/** What a recorder holds while it records a PR on a shared dev server (recorder.setup "orchestrator"). */
+export const proofHold = (key: string) => "proof:" + key;
+/** Harness prompt marks before a typed request on a recorder's screen: Codex `›`, Claude `>` or `❯`. */
+const PROMPT = "[›>❯] ";
+const PR_SPEC = /^(?:([\w.-]+\/[\w.-]+))?#?(\d+)$/;
 
 function age(date: string) {
   const m = Math.floor((Date.now() - Date.parse(date)) / 60000);
@@ -31,8 +38,11 @@ function age(date: string) {
 export function recorderCell(rc: Bag | null, pr: Bag, st: Bag, recorders: Bag[], changed: string[]): [string, boolean] {
   if (!rc || !covers(rc, pr)) return ["n/a", false];
   if (pr.rec && !changed.length) return ["✓ " + pr.rec.sha.slice(0, 7), false];
-  const req = st.requested?.[pr.repo + "#" + pr.n];
+  const req = st.requested?.[prKey(pr)];
   if (req && req.sha === pr.head) {
+    if (req.result === "blocked") return ["BLOCKED", false];
+    if (req.result === "recorded") return ["recorded " + age(req.answered || req.at), false];
+    // Screen fallback: a recorder that printed its marker instead of running rex-effort record-blocked.
     const blocked = new RegExp(escaped(rc.blocked) + ".*#" + pr.n + "\\b");
     return [
       recorders.some((b) => blocked.test(b.screen)) ? "BLOCKED" : (pr.rec ? "retake asked " : "asked ") + age(req.at),
@@ -47,54 +57,188 @@ export const idle = (recorders: Bag[]) =>
 const requestLine = (rc: Bag, pr: Bag) =>
   fill(rc.request, { n: pr.n, worktree: pr.worktree || "", tickets: pr.tickets.join(" "), repo: pr.repo });
 
-export function viaOrchestrator(rc: Bag, pr: Bag, r: Bag) {
-  return (
-    "Please get proof for " +
-    pr.repo +
-    "#" +
-    pr.n +
-    ": point " +
-    r.name +
-    "'s dev server at " +
-    pr.worktree +
-    " (head " +
-    pr.head.slice(0, 10) +
-    "), then send " +
-    r.name +
-    ": " +
-    requestLine(rc, pr)
-  );
+/** texts.record_via_orchestrator: what the Board asks the orchestrator when recorders film a shared dev server. */
+export function viaOrchestrator(pr: Bag, r: Bag, texts: Bag = starter.texts) {
+  return fill(texts.record_via_orchestrator, {
+    repo: pr.repo,
+    n: pr.n,
+    pr: prKey(pr),
+    recorder: r.name,
+    worktree: pr.worktree || "",
+    head: pr.head.slice(0, 10),
+  });
 }
 
-export function requestProof(rc: Bag, pr: Bag, r: Bag, st: Bag, dry = false): string {
+/**
+ * The one request path: the Board's R, auto-record and `rex-effort record` all send through here.
+ * It types the request into the recorder, notes it in state `requested` (keyed by PR, with the head it is for) and,
+ * given the effort's config, records a `record` action in its action log.
+ */
+export function requestProof(
+  rc: Bag,
+  pr: Bag,
+  r: Bag,
+  st: Bag,
+  dry = false,
+  texts: Bag = starter.texts,
+  cfg: Bag | null = null,
+): string {
   let msg = requestLine(rc, pr);
-  if (pr.rec)
-    msg += " (retake: product files changed since " + pr.rec.sha.slice(0, 10) + "; head " + pr.head.slice(0, 10) + ")";
+  if (pr.rec) msg += fill(texts.record_retake, { since: pr.rec.sha.slice(0, 10), head: pr.head.slice(0, 10) });
   if (!dry) {
     sendText(r.id, msg, r.app);
-    st.requested[pr.repo + "#" + pr.n] = { sha: pr.head, at: new Date().toISOString(), recorder: r.name };
+    st.requested[prKey(pr)] = { sha: pr.head, at: new Date().toISOString(), recorder: r.name, block: r.id };
+    if (cfg?._path) record(cfg, "record", { block: r.id, name: r.name, pr: prKey(pr), head: pr.head, text: msg });
   }
   return msg;
 }
 
-export function history(rc: Bag, recorders: Bag[], capture: (id: string) => string, prs: Bag[]): string[][] {
+/** A PR named on the command line: 12, #12, or owner/repo#12. */
+export function findPr(prs: Bag[], spec: string): Bag {
+  const m = PR_SPEC.exec(spec.trim());
+  if (!m) throw Error(spec + ": expected a PR number, #N or owner/repo#N");
+  const hits = prs.filter((p) => String(p.n) === m[2] && (!m[1] || p.repo === m[1]));
+  if (!hits.length) throw Error("no PR " + spec + " in this effort's repositories");
+  if (hits.length > 1) throw Error(spec + " is in " + hits.map(prKey).join(" and ") + ": name the repo (owner/repo#N)");
+  return hits[0]!;
+}
+
+/**
+ * Ask for a recording of one PR: the Board's R and `rex-effort record`. `direct` sends the request to the recorder;
+ * otherwise (the Board, recorder.setup "orchestrator") the orchestrator is asked to point the shared dev server and
+ * then run `rex-effort record`, which comes back here direct. A direct request on a shared dev server holds the
+ * recorder (`proof:owner/repo#n`) until it answers, and refuses one that already holds another PR's proof.
+ */
+export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean }): string {
+  const rc = d.recorder;
+  if (!rc) throw Error("No recorder configured for this effort (config recorder)");
+  if (!covers(rc, p)) throw Error(prKey(p) + " is not in recorder.repos");
+  if (!p.worktree) throw Error(prKey(p) + " has no local worktree to record from");
+  const texts = d.conf?.texts || starter.texts;
+  let target: Bag | undefined;
+  if (opts.recorder) {
+    const spec = opts.recorder;
+    target = d.recorders.find((b: Bag) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id.endsWith(spec)));
+    if (!target)
+      throw Error("no recorder " + spec + " (recorders: " + (d.recorders.map((b: Bag) => b.name).join(", ") || "none") + ")");
+    if (!idle([target]).length) throw Error(target.name + " is busy: wait until it is idle");
+  } else {
+    target = idle(d.recorders)[0];
+    if (!target) throw Error("no idle recorder (rex-effort recorder-add starts one)");
+  }
+  if (!opts.direct) {
+    const o = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
+    if (!o) throw Error("No orchestrator block in this effort");
+    sendText(o.id, viaOrchestrator(p, target, texts), o.app);
+    return "Recording requested through " + o.name;
+  }
+  const r = target;
+  return updateState(cfg, (st) => {
+    if (rc.setup === "orchestrator") {
+      const mine: string[] = st.holds[r.id] ?? [];
+      const other = mine.find((h) => h.startsWith("proof:") && h !== proofHold(prKey(p)));
+      if (other)
+        throw Error(r.name + " holds " + other + ": it answers that one first (rex-effort recorded / record-blocked)");
+      st.holds[r.id] = [...new Set([...mine, proofHold(prKey(p))])];
+    }
+    return "sent to " + r.name + ": " + requestProof(rc, p, r, st, false, texts, cfg);
+  });
+}
+
+/**
+ * A recorder answers a request: `rex-effort recorded PR URL` or `rex-effort record-blocked PR WHY`, run in its block.
+ * It is recorded in the action log (`recorded` / `record_blocked`), marks the request answered in state and drops
+ * the recorder's proof hold. PR is #N, N or owner/repo#N; N alone is matched against this recorder's requests.
+ */
+export function recorderAnswer(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag) {
+  const m = PR_SPEC.exec(spec.trim());
+  if (!m) throw Error(spec + ": expected a PR number, #N or owner/repo#N");
+  if (!text.trim()) throw Error(kind === "recorded" ? "recorded: give the proof URL" : "record-blocked: say why");
+  const key = updateState(cfg, (st) => {
+    const keys = Object.keys(st.requested).filter((k) => (m[1] ? k === m[1] + "#" + m[2] : k.endsWith("#" + m[2])));
+    const ours = keys.filter((k) => st.requested[k].block === by.id || st.requested[k].recorder === by.name);
+    const key = ours.length === 1 ? ours[0]! : keys.length === 1 ? keys[0]! : (m[1] || "") + "#" + m[2];
+    const req = st.requested[key];
+    if (req)
+      Object.assign(req, {
+        result: kind === "recorded" ? "recorded" : "blocked",
+        answered: new Date().toISOString(),
+        detail: text.trim(),
+      });
+    if (st.holds[by.id]) {
+      st.holds[by.id] = st.holds[by.id].filter((h: string) => h !== proofHold(key));
+      if (!st.holds[by.id].length) delete st.holds[by.id];
+    }
+    return key;
+  });
+  const fields: Bag = { by: by.id, block: by.id, name: by.name, pr: key };
+  if (kind === "recorded") fields.url = text.trim();
+  else fields.text = text.trim();
+  record(cfg, kind, fields);
+  return (kind === "recorded" ? "recorded " : "record-blocked recorded for ") + key + " by " + by.name;
+}
+
+/** The effort's recorder actions (`record`, `recorded`, `record_blocked`), oldest first. */
+export const recorderLog = (cfg: Bag) =>
+  cfg._path ? actions(cfg, null).filter((a) => ["record", "recorded", "record_blocked"].includes(a.action)) : [];
+
+/**
+ * Every recording request and its result, newest first: [pr, tickets, status, recorder, url-or-why].
+ * The action log comes first (`record`, `recorded`, `record_blocked`); a recorder's screen is read as a fallback for
+ * requests and answers the log does not have (typed by hand, or a recorder that printed its marker).
+ */
+export function history(
+  rc: Bag,
+  recorders: Bag[],
+  capture: (id: string) => string,
+  prs: Bag[],
+  log: Bag[] = [],
+): string[][] {
   const rows: string[][] = [];
+  const num = (key: string) => key.slice(key.lastIndexOf("#") + 1);
+  const tickets = (key: string) => prs.find((p) => prKey(p) === key)?.tickets.join(",") ?? "";
+  const answers = log.filter((x) => ["recorded", "record_blocked"].includes(x.action));
+  const used = new Set<Bag>();
+  log.forEach((a, i) => {
+    if (a.action !== "record") return;
+    const answer = answers.find((x) => !used.has(x) && log.indexOf(x) > i && x.pr === a.pr && x.block === a.block);
+    if (answer) used.add(answer);
+    rows.push([
+      num(a.pr),
+      tickets(a.pr),
+      answer?.action === "recorded" ? "recorded" : answer ? "blocked" : "in progress",
+      a.name,
+      answer?.url || answer?.text?.slice(0, 80) || "",
+    ]);
+  });
+  // An answer to a request the log does not have (typed by hand).
+  for (const x of answers.filter((x) => !used.has(x)))
+    rows.push([
+      num(x.pr),
+      tickets(x.pr),
+      x.action === "recorded" ? "recorded" : "blocked",
+      x.name,
+      x.url || x.text?.slice(0, 80) || "",
+    ]);
+  const logged = new Set(rows.map((r) => r[0] + " " + r[3]));
   for (const r of recorders) {
     const screen = capture(r.id);
     const pattern = new RegExp(
-      "^› " + escaped(rc.request.split(/\s+/)[0]) + " #(\\d+)[ \\t]+(\\S+)[ \\t]*([^\\n(]*)",
+      "^" + PROMPT + escaped(rc.request.split(/\s+/)[0]) + " #(\\d+)[ \\t]+(\\S+)[ \\t]*([^\\n(]*)",
       "gm",
     );
     for (const match of screen.matchAll(pattern)) {
-      const n = match[1],
-        tail = screen.slice(match.index + match[0].length);
-      const next = tail.search(/^› /m),
+      const n = match[1]!;
+      if (logged.has(n + " " + r.name)) continue;
+      const tail = screen.slice(match.index + match[0].length);
+      // The next typed message ends this request; an empty input prompt does not.
+      const next = tail.search(new RegExp("^" + PROMPT + "\\S", "m")),
         body = next < 0 ? tail : tail.slice(0, next);
       const done = body.match(new RegExp(escaped(rc.done) + " #" + n + "\\s+(\\S+)"));
       const blocked = body.match(new RegExp(escaped(rc.blocked) + "[^\\n]*"));
       rows.push([
         n,
-        match[3].trim(),
+        match[3]!.trim(),
         done ? "recorded" : blocked ? "blocked" : next < 0 ? "in progress" : "no result",
         r.name,
         done?.[1] || blocked?.[0].slice(0, 80) || "",

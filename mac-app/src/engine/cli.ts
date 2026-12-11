@@ -14,7 +14,7 @@ import {
   sessionLabel,
   type Bag,
 } from "./core.ts";
-import { blockCommand, config, note, signal } from "./localCommands.ts";
+import { blockCommand, callerBlock, config, note, signal } from "./localCommands.ts";
 
 export async function main(argv: string[]) {
   let effort = "";
@@ -77,6 +77,18 @@ async function execute(cmd: string, raw: string[], effort: string) {
   }
   if (cmd === "done" || cmd === "ask") return console.log(signal(cfg, cmd, a.text.join(" ")));
   if (cmd === "note") return console.log(note(cfg, a));
+  if (cmd === "recorded" || cmd === "record-blocked") {
+    const { recorderAnswer } = await import("./recorder.ts");
+    const kind = cmd === "recorded" ? "recorded" : "record_blocked";
+    return console.log(recorderAnswer(cfg, kind, a.pr, cmd === "recorded" ? a.url : a.text.join(" "), callerBlock(cfg, cmd)));
+  }
+  if (cmd === "kickoff") {
+    if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+    const k = await import("./kickoff.ts");
+    if (a.ack === undefined) return console.log(k.showKickoff(cfg, a.json));
+    const { loadBurst } = await import("./burst.ts");
+    return console.log(await k.ackKickoff(cfg, a.ack, loadBurst(cfg).texts));
+  }
   if (cmd === "config") return console.log(config(cfg, a));
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
   let caller: ReturnType<typeof scope> = null;
@@ -108,6 +120,11 @@ async function execute(cmd: string, raw: string[], effort: string) {
       moved.push(label);
     }
     return console.log(moved.join("\n") || "nothing to detach");
+  }
+  if (cmd === "record") {
+    const { findPr, requestRecording } = await import("./recorder.ts");
+    const d = await (await import("./model.ts")).collect(cfg);
+    return console.log(requestRecording(cfg, d, findPr(d.prs, a.pr), { recorder: a.recorder, direct: true }));
   }
   if (["hold", "release", "holds", "capture", "place", "send"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));

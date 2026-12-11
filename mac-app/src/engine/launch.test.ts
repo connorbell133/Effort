@@ -222,7 +222,8 @@ for (const [agent, custom] of [
       } else {
         assert.match(prompt, /If an absolute kickoff path is supplied, read it first/);
         assert.match(prompt, /rex-effort -e "Fixture Effort" config/);
-        assert.match(prompt, /_path.*briefs\/team-lead-kickoff\.md beside the resolved state file/);
+        assert.match(prompt, /rex-effort -e "Fixture Effort" kickoff prints this effort's kickoff/);
+        assert.match(prompt, /kickoff --ack "GOAL; FIRST ACTION" \(it reaches the source block/);
         assert.match(prompt, /delegated kickoff.*wait for the explicit handoff/);
         assert.match(prompt, /manual effort without an objective, wait for the human/);
       }
@@ -352,7 +353,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.equal(seen.filter((m) => m.method === "turn/start").length, 1);
   const firstTurn = seen.find((m) => m.method === "turn/start")!.params.input[0].text;
   assert.match(firstTurn, /dedicated project lead/);
-  assert.match(firstTurn, /rex-effort -e CHILD config.*returned child effort name.*briefs\/team-lead-kickoff\.md beside the resolved state file/);
+  assert.match(firstTurn, /rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json.*in the child's state before its orchestrator starts/);
   assert.match(firstTurn, /Keep the handoff pending until the child replies with the goal and its first action/);
   assert.match(firstTurn, /linear-fixture/);
   assert.match(firstTurn, /gpt-project/);
