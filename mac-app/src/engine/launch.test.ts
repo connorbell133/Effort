@@ -4,13 +4,15 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { recordedLead } from "../main/leadBinding.ts";
+import { canChooseRecoveryAgent, leadFailureMessage, readLeadFailure } from "../shared/leadRecovery.ts";
 import { burstArgs, burstCheckArgs } from "../main/args.ts";
 import { address } from "./supervisor.ts";
 import { unframe } from "../main/harness/appserver.ts";
@@ -242,6 +244,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
   const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
   let refuseThread = false, requireLogin = false;
+  let crashOnBootstrap: (() => void) | undefined;
   const socketDir = join(dir, "codex-profile/app-server-control");
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
   const server = createServer((peer) => {
@@ -259,6 +262,15 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
         const m = JSON.parse(payload.toString());
         if (m.id === undefined) continue;
         seen.push(m);
+        if (m.method === "turn/start") {
+          const journalDir = join(dir, "project-leads");
+          const receipt = readdirSync(journalDir).find(f => f.endsWith(".json"));
+          assert.ok(receipt, "durable receipt precedes any bootstrap turn");
+          const journal = JSON.parse(readFileSync(join(journalDir, receipt), "utf8"));
+          assert.equal(journal.thread.session_id, m.params.threadId);
+          assert.equal(journal.thread.transcript_path, rollout);
+          if (crashOnBootstrap) { crashOnBootstrap(); crashOnBootstrap = undefined; continue; }
+        }
         const result = m.method === "initialize" ? { userAgent: "fixture", codexHome: join(dir, ".codex") }
           : m.method === "account/read" ? { account: null, requiresOpenaiAuth: requireLogin }
           : m.method === "thread/start" && !refuseThread ? { thread: { id: thread, path: rollout } }
@@ -358,6 +370,10 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   writeFileSync(made.path, JSON.stringify({ ...lead, project: { host: "local", root: second },
     project_lead: JSON.stringify(["local", second]) }));
   assert.deepEqual(JSON.parse((await invoke(fromCheckout(jjRoot))).stdout), made);
+  const legacyJj = JSON.parse(readFileSync(made.path, "utf8"));
+  const primaryKey = JSON.stringify(["local", jjRoot]);
+  assert.equal(recordedLead(made.name, made.orchestrator, primaryKey, legacyJj, state)?.binding.project, primaryKey);
+  assert.equal(recordedLead(made.name, made.orchestrator, JSON.stringify(["local", repo]), legacyJj, state), null);
   writeFileSync(made.path, JSON.stringify(lead));
   await assert.rejects(invoke(fromCheckout("relative/path")), /existing project directory/);
   await assert.rejects(invoke(fromCheckout(join(dir, "missing"))), /existing project directory/);
@@ -400,6 +416,11 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   requireLogin = true;
   const callsBeforeReopen = seen.filter(m => m.method === "thread/start").length;
   await assert.rejects(invoke(fromOldLead), /codex login/);
+  const savedFailure = await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)), "-e", made.name, "project-lead", "--json"],
+    { env }).then(() => assert.fail("expected saved lead sign-in failure"), err => readLeadFailure(Error(leadFailureMessage(err.stderr))));
+  assert.deepEqual(savedFailure.savedLead, { effort: made.name, block: made.orchestrator });
+  assert.equal(canChooseRecoveryAgent(savedFailure), false);
   assert.equal(seen.filter(m => m.method === "thread/start").length, callsBeforeReopen);
   assert.deepEqual(JSON.parse(readFileSync(oldStatePath, "utf8")).transcripts, preUpgrade.transcripts);
   requireLogin = false;
@@ -463,8 +484,17 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
   rmSync(join(dir, "fail-create"));
 
+  // Kill only this disposable fixture CLI after the daemon receives its turn and before it can reply.
+  const crashed = invoke(fromOldLead);
+  crashOnBootstrap = () => crashed.child.kill("SIGKILL");
+  await assert.rejects(crashed, (e: { signal?: string }) => e.signal === "SIGKILL");
+  const afterCrash = seen.length;
+  assert.equal(sessionList().length, 1, "the interrupted bootstrap has no Rex block yet");
   writeFileSync(join(dir, "exit-on-start"), "");
   await assert.rejects(invoke(fromOldLead), /codex exited while starting.*Orchestrator in Rex session/);
+  const retryMethods = seen.slice(afterCrash).map(m => m.method);
+  assert.ok(retryMethods.indexOf("turn/interrupt") >= 0 && retryMethods.indexOf("turn/interrupt") < retryMethods.indexOf("thread/start"),
+    "retry reconciles the exact crashed bootstrap before starting the replacement");
   const failedCount = sessionList().length;
   await assert.rejects(invoke(fromOldLead), /codex exited while starting/);
   assert.equal(sessionList().length, failedCount);
@@ -533,4 +563,23 @@ if [ "$1" = session ] && [ "$2" = list ]; then echo '{"sessions":[]}'; else exit
   assert.equal(existsSync(join(dir, "efforts")), false);
   rmSync(join(dir, "rex"));
   assert.equal((await failure()).code, "rex_missing");
+});
+
+test("folder inspection works before Rex and a changed owner cannot launch or adopt a sibling", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-owner-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir,"repo"), child = join(repo,"subdir");
+  mkdirSync(child, { recursive: true });
+  const env = { ...process.env, HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: join(dir,"config"),
+    REX_EFFORT_STATE: join(dir,"states"), REX_BLOCK: "", REX_SESSION: "" };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli,"project-lead","--repo", child,"--json",...args], { env });
+  const before = JSON.parse((await run("--inspect")).stdout);
+  assert.deepEqual(before, { key: JSON.stringify(["local",child]), name: "subdir", host: "local", root: child, selected: child, known: null });
+  execFileSync("git", ["-C",repo,"init","-q"]);
+  const after = JSON.parse((await run("--inspect")).stdout);
+  assert.equal(after.root, repo);
+  assert.equal(after.selected, child);
+  await assert.rejects(run("--project-key=" + before.key), (e: {stderr: string}) => JSON.parse(e.stderr).code === "folder_unavailable");
+  assert.equal(existsSync(join(env.REX_EFFORT_HOME,"efforts")), false);
 });

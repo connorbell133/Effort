@@ -63,11 +63,12 @@ export function blockHarness(board: unknown, proc: Parameters<typeof harnessOf>[
   return typeof board === "string" && /^[\w-]{1,40}$/.test(board) ? board : harnessOf(proc);
 }
 
-/** "claude" or "codex" from the block's foreground process (as `rex block call process` gives it), else null. */
-export function harnessOf(proc: { argv0?: string; invoked_path?: string; path?: string }): "claude" | "codex" | null {
+/** The harness executable in the foreground process reported by Rex. */
+export function harnessOf(proc: { argv0?: string; invoked_path?: string; path?: string }): "claude" | "codex" | "opencode" | null {
   const names = [proc.argv0, proc.invoked_path, proc.path].filter(Boolean).map((p) => basename(p!));
   if (names.some((n) => n.startsWith("claude"))) return "claude";
   if (names.some((n) => n.startsWith("codex"))) return "codex";
+  if (names.includes("opencode")) return "opencode";
   return null;
 }
 

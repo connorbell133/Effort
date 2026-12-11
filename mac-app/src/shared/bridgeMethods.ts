@@ -12,7 +12,7 @@ const names = [
   "run", "settings", "profiles", "projectConfig", "projectConfigUpdate", "configPatch", "configSet", "configUnset",
   "prompt", "promptSet", "which", "burst", "sweep", "retire",
   "doctor", "closeBlock", "archived", "closeEffort", "init", "handoff",
-  "notes", "addNote", "newEffort", "openProjectLead", "poll", "dictate", "dictation", "dictationModels",
+  "notes", "addNote", "newEffort", "inspectProject", "projectProvider", "leadBinding", "openProjectLead", "poll", "dictate", "dictation", "dictationModels",
   "hosts", "hostSet", "addProject", "folders",
 ] as const satisfies readonly BridgeMethod[];
 

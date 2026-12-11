@@ -22,7 +22,7 @@ import {
   type Bag,
 } from "./core.ts";
 import { branch, changedSince, fetchPrs, repoOf, ticketIds, topLevel, worktrees } from "./gitinfo.ts";
-import { linearProjectTickets, linearStates, progress } from "./tickets.ts";
+import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
@@ -275,6 +275,8 @@ export interface CollectOptions {
   writeSignals?: boolean;
   engine?: string | null;
   forcePoll?: boolean;
+  retryWork?: boolean;
+  panelErrors?: boolean;
 }
 export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag> {
   return withProjectResolution(() => collectResolved(cfg,opts));
@@ -316,9 +318,14 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   ]);
   const cache: Bag = { dir: join(stateDir, ".pr-cache"), ttl: opts.forcePoll ? 0 : cfg.pr_poll_seconds };
   // The poller's records belong to its shared cache; block pointers below belong only to this effort.
-  const allprs = (
-    await (opts.prs || fetchPrs)(repos, cfg.ticket, cfg.since_days, (rc || cfg).proof_marker, mine, cache, tix)
-  ).map((p) => ({ ...p }) as Bag);
+  let fetched: Bag[];
+  try { fetched = await (opts.prs || fetchPrs)(repos, cfg.ticket, cfg.since_days, (rc || cfg).proof_marker, mine, cache, tix); }
+  catch (error) {
+    if (!opts.panelErrors) throw error;
+    cache.stale = "GitHub is unavailable.";
+    fetched = [];
+  }
+  const allprs = fetched.map((p) => ({ ...p }) as Bag);
   allprs.sort(
     (a, b) =>
       Number(b.state === "OPEN") - Number(a.state === "OPEN") || a.tickets.join().localeCompare(b.tickets.join()),
@@ -381,6 +388,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   const conf = loadBurst(cfg),
     project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
+  const linearWork = await linearProjectWork(project, opts.retryWork);
   if (Object.keys(st.compare).length !== oldCompareSize)
     updateState(cfg, (cur) => Object.assign(cur.compare, st.compare));
   return {
@@ -401,7 +409,9 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     conf,
     merge: allprs.filter((p) => p.via && mergeReady(p, cfg.merge_ready, conf.check_commands)),
     merged_today: allprs.filter((p) => p.state === "MERGED" && Date.parse(p.closed) >= day),
-    project_tickets: await linearProjectTickets(project),
+    project_tickets: linearWork.tickets,
+    workSources: { linear: linearWork.status, github: !repos.size ? "unconfigured" :
+      cache.stale ? (cache.at ? "stale" : "unavailable") : cache.pending ? "loading" : "ready" },
     progress: await progress(cfg.tickets_dir, allprs),
     compare: st.compare,
     requested: st.requested,
@@ -701,11 +711,13 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
     name: cfg.name,
     session: cfg.session,
     host: "local",
+    ...(cfg.project_lead && { leadProject: projectIdentity(cfg)?.key }),
     orchestrator: d.agent_blocks.find((b: Bag) => b.role === "orchestrator")?.id ?? null,
     blocks: d.blocks.map((b: Bag) => blockJson(b, ready, tr)),
     inbox: inbox(d),
     prs: d.prs.map((p: Bag) => prJson(p, ready)),
     tickets,
+    workSources: d.workSources,
     at: d.at,
     notices: notices(cfg),
     prs_at: d.prs_at ? new Date(d.prs_at * 1000).toISOString() : null,
@@ -714,7 +726,7 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
   };
 }
 export async function board(cfg: Bag) {
-  return home(cfg, await collect(cfg));
+  return home(cfg, await collect(cfg, { panelErrors: true }));
 }
 function projectSummary(cfg: Bag, blocks: Bag[] | undefined, problems: string[]) {
   try {

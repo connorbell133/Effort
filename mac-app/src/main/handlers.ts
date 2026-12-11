@@ -14,7 +14,10 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { appPath } from "./appPath.ts";
 import { listFolders } from "./folders.ts";
-import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args.ts";
+import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
+import { createBlockSender } from "./blockSend.ts";
+import { recordedLead } from "./leadBinding.ts";
+import type { LeadBinding, ProjectSelection } from "../shared/projectOpen.ts";
 import { TERMINAL_KEYS } from "../shared/effort.ts";
 import type {
   ArchivedBlock,
@@ -111,7 +114,6 @@ let favoriteWrites: Promise<unknown> = Promise.resolve();
 /** How much of a block's screen and scrollback the terminal view shows. */
 const SCREEN_LINES = 400;
 
-const sending = new Map<string, Promise<void>>(); // block id → its last send, which the next one waits for
 /** The block's foreground process, as Rex reports it. */
 async function foregroundOf(blockId: string) {
   const proc = await rex.viaServe<any>("block", { block: blockId, method: "process" }, async () =>
@@ -129,6 +131,20 @@ async function harnessIn(blockId: string, board?: unknown) {
   const harness = blockHarness(board, fg);
   const args = harness && fg.pid ? await cli("ps", "-ww", "-o", "args=", "-p", String(fg.pid)).catch(() => "") : "";
   return { harness, cwd: String(fg.cwd ?? ""), args };
+}
+
+async function leadBinding(effort: string, block: string, project: string): Promise<LeadBinding | null> {
+  const cfg = loadConfig(checkEffort(effort));
+  if (!cfg._path || typeof project !== "string") return null;
+  const state = JSON.parse(await readFile(cfg.state, "utf8"));
+  const saved = recordedLead(effort, block, project, cfg, state);
+  if (!saved) return null;
+  const { binding, path } = saved;
+  const current = blockHarness(undefined, await foregroundOf(block));
+  if (current !== binding.kind || !(await stat(path).catch(() => null))?.isFile()) return null;
+  const server = harnessFor(current)?.server;
+  if (server && !await server.ready(homedir(), binding.session)) return null;
+  return binding;
 }
 
 /** session (a thread) → the block it is recorded for: whose chat a server's live change is. */
@@ -320,29 +336,18 @@ export const handlers = {
     if (typeof tool !== "string") throw new Error("bad tool id");
     return chatImage(STATE_DIR, blockId, tool, index);
   },
-  send: (effort: string, blockId: string, text: string) => {
-    if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) return Promise.reject(new Error("send: a block id"));
-    if (typeof text !== "string") return Promise.reject(new Error("send: text"));
-    // One at a time per block: two sends at once (a picker's /model and a message) interleave their typing.
-    const done = (sending.get(blockId) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      // Which harness is asked beside the typing, so a Claude send waits on nothing more than before.
-      const harness = foregroundOf(blockId).then((fg) => blockHarness(undefined, fg), () => null);
-      // A slash command stays typed: it is the TUI's (Codex's /model), not a message for the model.
-      const known = text.startsWith("/") ? null : await recordedLog(STATE_DIR, blockId);
-      const server = known?.session && harnessFor(known.kind)?.server?.send;
-      if (server && harnessFor(await harness) === harnessFor(known.kind) && (await server(homedir(), known.session!, text))) {
-        rex.changed({ effort, block: blockId }); // a turn over the harness's own server: nothing typed into the terminal
-        return;
-      }
-      await cli("rex", ...sendArgs(blockId, text)); // straight to Rex, as `rex-effort send` does: the text, then Enter
-      const pause = harnessFor(await harness)?.submitPause;
-      if (pause) await new Promise((r) => setTimeout(r, pause));
-      await cli("rex", "send-key", "-b", blockId, "enter");
-      rex.changed({ effort, block: blockId }); // the block is working now: don't serve its board as it was
-    });
-    sending.set(blockId, done);
-    return done;
-  },
+  leadBinding,
+  send: createBlockSender({
+    foreground: foregroundOf,
+    projectLead: async (effort) => {
+      const config = loadConfig(checkEffort(effort));
+      return config._path ? { config, state: JSON.parse(await readFile(config.state, "utf8")) } : null;
+    },
+    leadBinding,
+    recordedLog: (block) => recordedLog(STATE_DIR, block),
+    rex: (...args) => cli("rex", ...args),
+    changed: (effort, block) => rex.changed({ effort, block }),
+  }),
   key: async (effort: string, blockId: string, key: string) => {
     if (!(TERMINAL_KEYS as readonly string[]).includes(key)) throw new Error(`key: one of ${TERMINAL_KEYS.join(", ")}`);
     await cli("rex", "send-key", "-b", blockId, key);
@@ -494,9 +499,13 @@ export const handlers = {
     rex.changed({ portfolio: true }); // serve's model takes the new config within a second; its {summary} patch follows
     return out;
   },
-  openProjectLead: async (effort: string, host: string, agent?: string): Promise<NewEffort> => {
+  inspectProject: async (effort: string): Promise<ProjectSelection> =>
+    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "project-lead", "--inspect", "--json"))),
+  projectProvider: async (effort: string): Promise<{ agent: string; existing: boolean }> =>
+    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "project-lead", "--provider", "--json"))),
+  openProjectLead: async (effort: string, host: string, agent?: string, expectedProject?: string): Promise<NewEffort> => {
     if (host !== "local") throw new Error("Project leads on remote hosts are not supported yet");
-    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, ...recoveryAgentArgs(agent), "--json"));
+    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, ...recoveryAgentArgs(agent), ...(expectedProject ? ["--project-key=" + expectedProject] : []), "--json"));
   },
   favorites: async (): Promise<string[]> => favoritesFrom(await globalSettings()),
   // One write at a time, each on the list as the last one left it: two quick stars both land.

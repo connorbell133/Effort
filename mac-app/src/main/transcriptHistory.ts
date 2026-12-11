@@ -131,6 +131,9 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
   const parts = loaded.map(part => ({ ...part, length: part.log?.parser.out.length ?? 0 }));
   const lastPart = parts.at(-1);
   const last = lastPart?.log;
+  const current = lastPart?.session;
+  const binding = last?.fileId && current?.session && current.block === blockId && history?.current === blockId
+    ? { block: blockId, kind: current.kind, session: current.session } : undefined;
   const rev = last?.rev ?? 0;
   // Earlier files are sealed. A late write to one invalidates offsets; the current file still sends ordinary deltas.
   const id = parts.map(({ log, session }, i) => [log?.id, i === parts.length - 1 ? "" : log?.rev, session.switchAt].join(":")).join("/");
@@ -152,7 +155,7 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
     if (!last) return { log: id, rev: 0, total, start: total, messages: [], changed: [] };
     const delta = sliceOf(last, { log: last.id, rev: query.rev });
     const offset = total - delta.total, i = parts.length - 1;
-    return { ...delta, log: id, total, start: offset + delta.start, continuity, messages: delta.messages.map(m => qualify(m, i)),
+    return { ...delta, binding, log: id, total, start: offset + delta.start, continuity, messages: delta.messages.map(m => qualify(m, i)),
       changed: delta.changed.map(([j, m]) => [offset + j, qualify(m, i)]) };
   }
   const previous = query?.continuity;
@@ -183,7 +186,7 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
     for (let j = Math.max(0, start - offset); j < Math.min(length, end - offset); j++) messages.push(qualify(rows[j]!, i));
     offset += length;
   }
-  return { log: id, rev, total, start, messages, changed: [], continuity, ...(restored && { restored: true as const }) };
+  return { ...(binding && { binding }), log: id, rev, total, start, messages, changed: [], continuity, ...(restored && { restored: true as const }) };
 }
 
 export async function chatImage(stateDir: string, blockId: string, tool: string, index: number) {

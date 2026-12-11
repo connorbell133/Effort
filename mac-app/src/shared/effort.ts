@@ -2,6 +2,7 @@
 // The engine emits these shapes (snake_case keys are converted nowhere: keys here ARE the JSON keys).
 // Change this file first, in its own commit, when a shape changes.
 
+import type { LeadBinding, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
 
 /**
@@ -120,16 +121,20 @@ export interface Ticket {
   prs: string[]; // PR urls
 }
 
+export type WorkSource = "ready" | "unconfigured" | "disconnected" | "loading" | "unavailable" | "stale";
+
 /** `rex-effort -e NAME board --json`: everything the effort home shows. */
 export interface EffortHome {
   name: string;
   session: string;
   host: Host;
   orchestrator: string | null; // block id
+  leadProject?: string; // dedicated lead owner, available independently of portfolio discovery
   blocks: Block[];
   inbox: InboxItem[];
   prs: PR[];
   tickets: Ticket[];
+  workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected
   /** How the engine types a signal into the orchestrator (burst.json texts.notice_done / notice_ask, with {name} and
    * {what}): the chat shows that line as the signal's card; absent for a closed effort. */
@@ -233,6 +238,7 @@ export const TRANSCRIPT_PAGE = 100;
  * page replaces nothing the asker holds outside it.
  */
 export interface TranscriptSlice {
+  binding?: { block: string; session: string; kind: string }; // current readable native log, even if empty
   log: string; // this read of the file: another one means start over
   rev: number; // pass back as `rev` for the next delta
   total: number;
@@ -417,7 +423,7 @@ export interface Bridge extends EffortActions {
   transcriptSlice(blockId: string, q: TranscriptQuery): Promise<TranscriptSlice>;
   /** A tool result's image (ToolImage) as a data URL, read out of the block's transcript, live or archived. */
   toolImage(blockId: string, tool: string, index: number): Promise<string>;
-  send(effort: string, blockId: string, text: string): Promise<void>;
+  send(effort: string, blockId: string, text: string, binding?: LeadBinding | TerminalLead): Promise<void>;
   /**
    * Saves a file attached in the block chat under the effort's state dir (`uploads/<block>/<time>-<name>`) and answers
    * its absolute path. Refuses files over MAX_UPLOAD_BYTES (shared/attachments.ts); never overwrites.
@@ -657,6 +663,8 @@ export interface NewEffortRequest {
 
 /** `rex-effort new --json`: the effort made. */
 export interface NewEffort {
+  terminalOnly?: boolean;
+  disposition?: "created" | "reused";
   host?: Host;
   orchestrator?: string | null; // first-click lead chat; absent/null until the session is visible
   name: string; // the config name: what -e and the dashboard's route take
@@ -705,8 +713,11 @@ export interface EffortActions {
   addNote?(effort: string, text: string): Promise<Note[]>;
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
-  /** Explicitly create or open the dedicated lead for a real member effort, on the host it is on. */
-  openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex"): Promise<NewEffort>;
+  /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
+  inspectProject?(effort: string): Promise<ProjectSelection>;
+  projectProvider?(effort: string): Promise<{ agent: string; existing: boolean }>;
+  leadBinding?(effort: string, block: string, project: string): Promise<LeadBinding | null>;
+  openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex", expectedProject?: string): Promise<NewEffort>;
   /**
    * The connections to other hosts (burst.json `hosts`) and each one's state. A host runs its own engine and bridge
    * (`rex-effort serve --http`); its efforts join the portfolio. Optional: an older bridge has none.

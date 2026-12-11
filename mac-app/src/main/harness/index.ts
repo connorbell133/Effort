@@ -25,6 +25,7 @@ export interface Harness {
   models: ((b: Running, transcript: string | null, session: string | null) => Promise<BlockModels>) | null;
   /** The harness's own server, for a block that is its client (Codex's app-server daemon); session: its thread. */
   server?: {
+    ready: (home: string, session: string) => Promise<boolean>;
     /** Sends as the human's next message: false when the block is not the server's client (then it is typed). */
     send: (home: string, session: string, text: string) => Promise<boolean>;
     /** What it asks and writes now (subscribing to it first, when the server holds it). */

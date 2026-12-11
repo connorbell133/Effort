@@ -1,15 +1,20 @@
 // The chats this page has open or opened: each block's window of its transcript (chat.logic.ts), updated by slices
 // that carry only what changed, and its sends not yet in the transcript. A chat left keeps its tail, so coming back
 // shows it at once while the update since then loads.
-import { useEffect, useSyncExternalStore } from "react";
+import { FirstExchange, type OpenTrace } from "./projectOpening";
+import { sameBinding, type LeadBinding } from "../../../shared/projectOpen";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { type ChatMessage, TRANSCRIPT_PAGE } from "../../../shared/effort";
 import { serial } from "../../../shared/serial";
 import { api, everything } from "./api";
 import { markSent, unmarkSent } from "./blockSeen";
 import { applySlice, type Chat, type PendingSend, tailOf, unrecorded } from "./chat.logic";
 
+import { beginDelivery, deliveryRecorded, deliverySlot, finishDelivery, readDelivery, type LeadDelivery } from "./leadDelivery";
+
 interface Entry {
   chat: Chat | null;
+  exchange?: FirstExchange;
   pending: PendingSend[];
   update: () => Promise<void>;
   enqueue: (load: () => Promise<void>) => Promise<void>;
@@ -46,6 +51,10 @@ function entry(blockId: string): Entry {
           } : {});
           const now = entries.get(blockId)!;
           const updated = applySlice(now.chat, s);
+          const tracking = now.exchange;
+          if (tracking && updated.binding?.session === tracking.binding.session &&
+              updated.binding.kind === tracking.binding.kind && updated.binding.block === blockId &&
+              tracking.observe(tracking.binding, updated.start, updated.messages)) delete now.exchange;
           const chat = listeners.get(blockId)?.size ? updated : tailOf(updated, TRANSCRIPT_PAGE);
           // A send the transcript has taken drops out; one never recorded (a picker's command) after ten minutes.
           const left = unrecorded(now.pending, updated).filter((p) => p.state !== "sent" || Date.now() - p.at < 600_000);
@@ -78,6 +87,8 @@ const subscribe = (blockId: string) => {
 };
 
 export interface ChatState {
+  binding?: Chat["binding"];
+  continuity?: Chat["continuity"];
   /** The window of the transcript held; null until the first slice lands. */
   messages: ChatMessage[] | null;
   /** Messages before the window: "earlier" loads them. */
@@ -93,7 +104,7 @@ const stateOf = (e: Entry | undefined): ChatState => {
   if (!e) return NONE;
   let s = states.get(e);
   if (!s) {
-    s = { messages: e.chat?.messages ?? null, start: e.chat?.start ?? 0, pending: unrecorded(e.pending, e.chat), error: e.error };
+    s = { binding: e.chat?.binding, continuity: e.chat?.continuity, messages: e.chat?.messages ?? null, start: e.chat?.start ?? 0, pending: unrecorded(e.pending, e.chat), error: e.error };
     states.set(e, s);
   }
   return s;
@@ -123,6 +134,8 @@ export function useChat(blockId: string | null): ChatState {
 }
 
 /** Loads the page before the held window, once at a time; resolves when it is shown. */
+export const refreshChat = (block: string) => entry(block).update();
+
 export function loadEarlier(blockId: string): Promise<void> {
   const e = entries.get(blockId);
   if (!e?.chat || e.chat.start === 0) return Promise.resolve();
@@ -153,8 +166,12 @@ let keys = 0;
  * Sends a message: it shows in the chat (sending, then queued until the transcript records it) and the block's row
  * reads Working at once, before the bridge answers. A failed send stays, with its error, for retry.
  */
-export function sendMessage(effort: string, blockId: string, text: string, key = `send-${++keys}`): Promise<void> {
+export function sendMessage(effort: string, blockId: string, text: string, key = `send-${++keys}`, binding?: LeadBinding, trace?: OpenTrace): Promise<void> {
   const e = entry(blockId);
+  if (binding) {
+    if (binding.block !== blockId || binding.effort !== effort) return Promise.reject(Error("The conversation changed. Reconnect before sending."));
+    return sendLead(binding, text, trace);
+  }
   const p: PendingSend = { key, text, after: e.chat?.total ?? 0, at: Date.now(), state: "sending" };
   set(blockId, e, { pending: [...e.pending.filter((x) => x.key !== key), p] });
   markSent(blockId);
@@ -162,13 +179,15 @@ export function sendMessage(effort: string, blockId: string, text: string, key =
     const now = entries.get(blockId)!;
     set(blockId, now, { pending: now.pending.map((x) => (x.key === key ? { ...x, ...patch } : x)) });
   };
-  return api.send(effort, blockId, text).then(
+  const delivery = api.send(effort, blockId, text);
+  return delivery.then(
     () => {
       settle({ state: "sent" });
       void entry(blockId).update();
     },
     (err: unknown) => {
       unmarkSent(blockId);
+      void entry(blockId).update();
       settle({ state: "failed", error: err instanceof Error ? err.message : String(err) });
       throw err;
     },
@@ -176,7 +195,7 @@ export function sendMessage(effort: string, blockId: string, text: string, key =
 }
 
 /** A failed send again, as it was. */
-export function retrySend(effort: string, blockId: string, key: string): Promise<void> {
+export async function retrySend(effort: string, blockId: string, key: string): Promise<void> {
   const p = entries.get(blockId)?.pending.find((x) => x.key === key);
   return p ? sendMessage(effort, blockId, p.text, key) : Promise.resolve();
 }
@@ -185,4 +204,75 @@ export function retrySend(effort: string, blockId: string, key: string): Promise
 export function discardSend(blockId: string, key: string) {
   const e = entries.get(blockId);
   if (e) set(blockId, e, { pending: e.pending.filter((x) => x.key !== key) });
+}
+
+const deliveryChange = "effort-delivery-change";
+function deliveryChanged() { window.dispatchEvent(new Event(deliveryChange)); }
+function subscribeDelivery(notify: () => void) {
+  window.addEventListener("storage", notify);
+  window.addEventListener(deliveryChange, notify);
+  return () => { window.removeEventListener("storage", notify); window.removeEventListener(deliveryChange, notify); };
+}
+
+export function useLeadDelivery(project: string | null, effort: string | undefined, chat: ChatState) {
+  const b = chat.binding;
+  const binding = project && effort && b && (b.kind === "codex" || b.kind === "claude") ?
+    { project, effort, block: b.block, kind: b.kind, session: b.session } as LeadBinding : null;
+  const slot = binding && deliverySlot(binding);
+  const raw = useSyncExternalStore(subscribeDelivery, () => {
+    try { return slot ? localStorage.getItem(slot) : null; } catch { return null; }
+  });
+  const pending: LeadDelivery | null = useMemo(() => raw ? JSON.parse(raw) : null, [raw]);
+  useEffect(() => {
+    if (pending && chat.messages && deliveryRecorded(pending, { ...chat, messages: chat.messages })) {
+      finishDelivery(localStorage, pending, "clear");
+      deliveryChanged();
+    }
+  }, [pending, chat]);
+  return pending;
+}
+
+export async function clearLeadDelivery(p: LeadDelivery) {
+  await navigator.locks.request(deliverySlot(p.binding), { ifAvailable: true }, lock => {
+    if (!lock) return;
+    finishDelivery(localStorage, p, "clear");
+    deliveryChanged();
+  });
+}
+
+async function sendLead(binding: LeadBinding, text: string, trace?: OpenTrace) {
+  // Reserve durably before native dispatch, including across two windows. A crashed renderer releases the
+  // browser lock but leaves the submission for the next window to inspect. Never resend it on mount or refresh.
+  await navigator.locks.request(deliverySlot(binding), { ifAvailable: true }, async lock => {
+    if (!lock) throw Error("A delivery is already in progress for this conversation.");
+    const e = entry(binding.block);
+    const chat = e.chat;
+    if (!chat?.binding || chat.binding.block !== binding.block || chat.binding.session !== binding.session ||
+        chat.binding.kind !== binding.kind) throw Error("The conversation changed. Reconnect before sending.");
+    const p: LeadDelivery = { binding, key: crypto.randomUUID(), text, after: chat.total, history: chat.continuity?.history,
+      at: Date.now(), state: "checking" };
+    beginDelivery(localStorage, p);
+    deliveryChanged();
+    markSent(binding.block);
+    try {
+      await api.send(binding.effort, binding.block, text, binding);
+    } catch (error) {
+      if (error instanceof Error && /Reconnect before sending/i.test(error.message)) {
+        finishDelivery(localStorage, p, "clear");
+        unmarkSent(binding.block);
+        deliveryChanged();
+        throw error;
+      }
+      void entry(binding.block).update();
+      throw Error("Delivery is unconfirmed. Your message is saved. Check the conversation before sending again.");
+    }
+    if (trace && (!e.exchange || e.exchange.trace !== trace || !sameBinding(e.exchange.binding, binding))) {
+      const tracking = new FirstExchange(trace, binding, text, chat.total);
+      entry(binding.block).exchange = tracking;
+      if (binding.kind === "codex" && !text.startsWith("/")) tracking.accepted();
+    }
+    finishDelivery(localStorage, p, "sent");
+    deliveryChanged();
+    void entry(binding.block).update();
+  });
 }

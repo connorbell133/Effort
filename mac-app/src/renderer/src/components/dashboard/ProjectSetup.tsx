@@ -209,6 +209,12 @@ export function ProjectSetup({
   onEdited: () => void;
 }) {
   const [name, setName] = useState(config.name);
+  const [git, setGit] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void window.desktopBridge?.projectGit?.(effort, config.key, false).then(value => { if (active) setGit(value); }).catch(() => {});
+    return () => { active = false; };
+  }, [effort, config.key]);
   const [baseline, setBaseline] = useState(config);
   const [folders, setFolders] = useState(config.folders);
   const [linear, setLinear] = useState(config.linear_projects);
@@ -299,6 +305,15 @@ export function ProjectSetup({
               control={<Switch aria-label="Recorded Jujutsu changes" checked={config.jj_enabled === true}
                 disabled={busy || !api.projectConfigUpdate} onCheckedChange={(enabled) => void save({ jj_enabled: String(enabled) })} />} />
             <SettingsRow title="Project root" description={config.root} />
+            {(git === "plain" || git === "unborn") && <SettingsRow title="Parallel worktrees"
+              description="An empty base commit lets each writing burst use its own Git worktree."
+              control={<Button type="button" variant="outline" size="sm" disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try { setGit(await window.desktopBridge!.projectGit!(effort, config.key, true)); }
+                  catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+                  finally { setBusy(false); }
+                }}>Set up Git…</Button>} />}
           </SettingsSection>
           <SettingsSection
             title="Context folders"

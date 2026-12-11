@@ -256,6 +256,7 @@ class Live {
   lastLayout = Date.now();
   lastPoll = 0;
   polledAt = 0;
+  retryWork = false;
   pollError: string | null = null;
   prs: Bag[] = [];
   memo: Bag = { full: 600 };
@@ -325,6 +326,7 @@ class Live {
       this.poked = true;
       this.model.wake();
     }
+    if (cache && !this.polledAt) cache.pending = true;
     if (cache && this.polledAt) cache.at = this.polledAt / 1000;
     if (cache && this.pollError) cache.stale = this.pollError;
     return structuredClone(this.prs);
@@ -388,12 +390,14 @@ class Live {
     }
     if (this.retired) return;
     projectIdentity(cfg, bl);
+    const retryWork = this.retryWork;
+    if (full || !this.d) this.retryWork = false;
     const d =
       full || !this.d
         ? await collect(cfg, {
             sid: this.sid,
             blocks: bl,
-            prs: this.cached,
+            prs: this.cached, retryWork,
             writeSignals: acts,
             engine: acts ? "serve" : engineOf(cfg),
           })
@@ -581,7 +585,10 @@ export class ServiceModel {
         return { ok: true };
       case "poll":
         for (const lv of this.lives.values())
-          if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) lv.poked = true;
+          if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) {
+            lv.poked = true;
+            if (q.effort) lv.retryWork = true;
+          }
         this.wake();
         return { ok: true };
       case "portfolio":

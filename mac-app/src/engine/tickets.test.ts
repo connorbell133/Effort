@@ -132,3 +132,18 @@ test("project queries discard old in-flight results after credential rotation",a
   key="project-new";assert.equal((await linearProjectTickets(project))[0].title,"New");
   finish(result("Old"));assert.deepEqual(await old,[]);
 });
+
+test("Work distinguishes an empty Linear response from an unavailable mapping and retries the failed project", async t => {
+  const { linearProjectWork, clearLinearCaches } = await import("./tickets.ts");
+  clearLinearCaches();
+  t.mock.method(linearCredential, "read", async () => "test-key");
+  let available = false;
+  t.mock.method(globalThis, "fetch", async () => available
+    ? Response.json({ data: { project: { issues: { nodes: [], pageInfo: {hasNextPage:false} } } } })
+    : Promise.reject(Error("offline")));
+  const project = { linear_projects: [{ id: "mapped" }], folders: [] } as any;
+  assert.deepEqual(await linearProjectWork(null), { status: "unconfigured", tickets: [] });
+  assert.deepEqual(await linearProjectWork(project), { status: "unavailable", tickets: [] });
+  available = true;
+  assert.deepEqual(await linearProjectWork(project, true), { status: "ready", tickets: [] });
+});

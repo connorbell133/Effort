@@ -44,7 +44,8 @@ To read a workspace’s recorded `@` patch, enable **Recorded Jujutsu changes** 
 The native sidebar groups known projects by host and canonical checkout root, including worktrees. New efforts save
 `project: {host, root}`; legacy live efforts infer it from the orchestrator cwd. Same-named folders stay distinct.
 Only an explicit project selection, sidebar action or `rex-effort -e EFFORT project-lead --host local --json` creates a dedicated lead.
-On the Mac app, choose **Add project…** from the sidebar project dropdown, even when it has no projects yet. Select an existing local checkout to open its team lead. The checkout stays in the dropdown and choosing it again reuses the lead. The equivalent CLI command is `rex-effort project-lead --repo /absolute/checkout --json`.
+The Mac Projects picker offers **Open existing folder** and **Start in an empty folder** during discovery. For a new folder, choose a parent and confirm the displayed full path before creation. The sidebar’s **Add project…** opens a local folder. Confirm the working root if the selected directory resolves elsewhere. To inspect the owner and saved lead without opening it, use `rex-effort project-lead --repo /absolute/folder --inspect --json`. To open it, omit `--inspect`.
+The identified project shows its own draft and available Team Lead history while the configured agent connects. **Change agent** on the picker applies to this opening. **Retry** retains the folder. Send requires the same live block, recorded harness session and readable transcript. Switching projects, opening Dashboard or stopping the wait leaves the draft in its window. A plain folder can host a conversation. For parallel worktrees, **Dashboard → Project setup → Set up Git…** asks before creating an empty base commit. Work shows unavailable, disconnected and unmapped integrations in the panel.
 Use the sidebar’s Team lead and Dashboard links to switch project pages. The Team Lead header’s adjacent copy icon copies the full Rex block ID (`block:<uuid>`), with no identifier shown in the header.
 The project selector above Search shows one project's Team lead leaf first, Dashboard leaf second, then independently
 foldable Efforts and Bursts groups, including empty groups. There is no project folder level. Switching projects opens
@@ -76,7 +77,7 @@ startup failure writes a recovery code and message to stderr and exits nonzero.
 
 Codex leads start or reconnect to the configured daemon, check whether its provider requires sign-in, and record
 the new thread and rollout on the Rex block. Claude leads using the built-in harness load the bundled transcript
-hook. Normal chat uses the recorded conversation. For older live leads, recover only their own verified thread and
+hook. A terminal-only lead opens in its existing Rex block. Normal chat uses the recorded conversation. An unconfirmed submission stays with its exact project, block and harness session across app restarts. Check the history before explicitly clearing its delivery notice. For older live leads, recover only their own verified thread and
 rollout through the transcript recorder. Preserve prior history when recording a new session.
 The lead coordinates bursts and reports through its own normal effort; its role comes from `texts.project_lead` and
 persists in harness switches and regenerated handoffs. Do not edit ownership metadata to promote legacy efforts.

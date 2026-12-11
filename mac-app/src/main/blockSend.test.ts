@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TerminalLead } from "../shared/projectOpen.ts";
+import { createBlockSender } from "./blockSend.ts";
+import { harnessFor } from "./harness/index.ts";
+
+const target: TerminalLead = { project: "p", effort: "effort", block: "block:abc", kind: "opencode" };
+const { effort, block } = target;
+const text = "- read this file\nthen summarize it";
+type IO = Parameters<typeof createBlockSender>[0];
+
+function fixture(overrides: Partial<IO> = {}) {
+  const commands: string[][] = [], changes: string[][] = [];
+  const send = createBlockSender({
+    foreground: async (id) => { assert.equal(id, block); return { argv0: "opencode" }; },
+    projectLead: async (name) => {
+      assert.equal(name, effort);
+      return { config: { project_lead: "p" }, state: { project_lead: { block } } };
+    },
+    leadBinding: async () => assert.fail("terminal input requested a native binding"),
+    recordedLog: async () => assert.fail("terminal input requested a transcript"),
+    rex: async (...args) => { commands.push(args); },
+    changed: (...args) => { changes.push(args); },
+    ...overrides,
+  });
+  return { send, commands, changes };
+}
+
+test("the main send handler types into the exact OpenCode lead and presses Enter once", async () => {
+  for (const field of ["argv0", "invoked_path", "path"]) {
+    const { send, commands, changes } = fixture({
+      foreground: async (id) => {
+        assert.equal(id, block);
+        return { [field]: field === "argv0" ? "opencode" : "/opt/homebrew/bin/opencode" };
+      },
+    });
+    await send(effort, block, text, target);
+    assert.deepEqual(commands, [["send", "-b", block, "--", text], ["send-key", "-b", block, "enter"]]);
+    assert.deepEqual(changes, [[effort, block]]);
+  }
+});
+
+test("a stale, unowned or differently occupied terminal rejects before either Rex command", async () => {
+  const valid = { project_lead: { block } };
+  for (const state of [
+    { ...valid, closed: true }, { ...valid, archived: { [block]: {} } },
+    { project_lead: { block: "block:def" } }, { project_lead: { block, starting: true } },
+    { project_lead: { block, failed_start: true } },
+  ]) {
+    const { send, commands } = fixture({
+      projectLead: async () => ({ config: { project_lead: "p" }, state }),
+    });
+    await assert.rejects(send(effort, block, text, target), /conversation changed/);
+    assert.deepEqual(commands, []);
+  }
+  for (const proc of [{ argv0: "codex" }, { argv0: "zsh" }, { path: "/tmp/opencode-helper" }, {}]) {
+    const { send, commands } = fixture({ foreground: async () => proc });
+    await assert.rejects(send(effort, block, text, target), /conversation changed/);
+    assert.deepEqual(commands, []);
+  }
+  const { send, commands } = fixture();
+  for (const other of [{ ...target, project: "another" }, { ...target, effort: "another" }, { ...target, block: "block:def" }]) {
+    await assert.rejects(send(effort, block, text, other), /conversation changed/);
+  }
+  assert.deepEqual(commands, []);
+});
+
+test("queued terminal input rechecks the registered lead after a replacement", async () => {
+  let current = block;
+  let started!: () => void, release!: () => void;
+  const typing = new Promise<void>((resolve) => { started = resolve; });
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const commands: string[][] = [];
+  const { send } = fixture({
+    projectLead: async () => ({ config: { project_lead: "p" }, state: { project_lead: { block: current } } }),
+    rex: async (...args) => {
+      commands.push(args);
+      if (args[0] === "send") { started(); await held; }
+    },
+  });
+  const first = send(effort, block, "first", target);
+  const second = send(effort, block, "second", target);
+  await typing;
+  current = "block:def";
+  release();
+  await first;
+  await assert.rejects(second, /conversation changed/);
+  assert.deepEqual(commands, [["send", "-b", block, "--", "first"], ["send-key", "-b", block, "enter"]]);
+});
+
+test("native Codex sends use the bound session and never type a fallback after a refusal", async (t) => {
+  const binding = { ...target, session: "thread-a", kind: "codex" } as const;
+  const { send, commands } = fixture({ leadBinding: async () => binding });
+  const transport = t.mock.method(harnessFor("codex")!.server!, "send", async () => true);
+  await send(effort, block, text, binding);
+  assert.deepEqual(transport.mock.calls[0]!.arguments.slice(1), ["thread-a", text]);
+  transport.mock.mockImplementation(async () => false);
+  await assert.rejects(send(effort, block, text, binding), /thread is unavailable/);
+  await assert.rejects(send(effort, block, text, { ...binding, session: "old" }), /conversation changed/);
+  assert.equal(transport.mock.callCount(), 2);
+  assert.deepEqual(commands, []);
+});
+
+test("unbound shell input keeps the existing Rex text and Enter sequence", async () => {
+  const { send, commands } = fixture({ foreground: async () => ({ path: "/bin/zsh" }), recordedLog: async () => null });
+  await send(effort, block, text);
+  assert.deepEqual(commands, [["send", "-b", block, "--", text], ["send-key", "-b", block, "enter"]]);
+});

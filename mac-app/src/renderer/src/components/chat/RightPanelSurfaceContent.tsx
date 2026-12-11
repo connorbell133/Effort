@@ -1,3 +1,4 @@
+import { WorkSourceStatus } from "../WorkSourceStatus";
 import { RexIcon } from "../RexIcon";
 import { openInRex } from "~/lib/openInRex";
 // Ported from t3code apps/web/src/components/chat/RightPanelSurfaceContent.tsx: its surfaces (browser, terminal, diff,
@@ -208,9 +209,13 @@ function InboxSurface({ home }: { home: EffortHome }) {
 
 function WorkSurface({ home }: { home: EffortHome }) {
   const { prsByUrl, loosePrs, otherPrs } = workPrs(home);
-  if (home.tickets.length === 0 && home.prs.length === 0) return <EmptyRow>No tickets or PRs yet.</EmptyRow>;
+  if (home.tickets.length === 0 && home.prs.length === 0) return <>
+    <WorkSourceStatus home={home} />
+    {(!home.workSources || Object.values(home.workSources).every(s => s === "ready")) && <EmptyRow>No tickets or PRs yet.</EmptyRow>}
+  </>;
   return (
     <>
+      <WorkSourceStatus home={home} />
       <ThreadDetailsSection headingId="work-tickets" title="Tickets">
         <div>
           {home.tickets.map((t) => (
