@@ -65,7 +65,7 @@ import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
-import { makeEffortCheckout, ownCheckoutText, planCheckout, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
+import { effortStart, makeEffortCheckout, ownCheckoutText, planCheckout, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -144,7 +144,8 @@ async function newEffort(name: string, a: Bag) {
     c = loadBurst({ project });
   // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
   const own = a.projectLead ? null : makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s));
-  const path = own?.path ?? checkout;
+  // A --repo inside the repository (a package of a monorepo) starts the orchestrator in that folder of its worktree.
+  const path = own ? effortStart(own) : checkout;
   try {
     return await startEffort(name, slug, a, c, project, path, own);
   } catch (e) {

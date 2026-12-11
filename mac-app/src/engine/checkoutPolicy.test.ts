@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBurst, problems, starter } from "./burst.ts";
 import {
+  effortStart,
   explicitChoice,
   layoutText,
   makeEffortCheckout,
@@ -200,4 +201,32 @@ test("a new effort gets its own worktree from origin's latest unless in place; t
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
   }
+});
+
+test("a new effort named from a folder inside the repository starts in that folder of its own worktree", () => {
+  const f = fixture();
+  try {
+    const pkg = join(f.repo, "packages", "web");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, "index.ts"), "");
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "pkg");
+    const own = makeEffortCheckout(starter, realpathSync(pkg), "mono", { base: "HEAD" }, f.worktrees)!;
+    assert.equal(own.path, join(f.worktrees, "app-mono"));
+    assert.equal(effortStart(own), join(own.path, "packages", "web"));
+    // A folder the base does not have: the worktree's top.
+    const bare = makeEffortCheckout(starter, realpathSync(pkg), "older", { base: "HEAD~1" }, f.worktrees)!;
+    assert.equal(effortStart(bare), bare.path);
+    const top = makeEffortCheckout(starter, f.repo, "top", { base: "HEAD" }, f.worktrees)!;
+    assert.equal(effortStart(top), top.path);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("--approved belongs to burst, not to switch", () => {
+  const commands = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));
+  const keys = (cmd: string) => commands[cmd].args.map((a: { key: string }) => a.key);
+  assert.ok(keys("burst").includes("approved"));
+  assert.ok(!keys("switch").includes("approved"));
 });

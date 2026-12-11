@@ -215,7 +215,8 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
         <SelectValueRow {...props("mode", "Mode")} fallback="automatic" options={["automatic", "ask", "manual"]} />
         <TextValueRow
           {...props("max_checkouts", "Max parallel checkouts")}
-          write={(k, v, what) => write(k, v === undefined ? v : Number(v), what)}
+          // Not a number: written as typed, so Settings shows the problem instead of saving null.
+          write={(k, v, what) => write(k, v === undefined || !Number.isFinite(Number(v)) ? v : Number(v), what)}
           description="Checkouts made by bursts in use at once; 0 for no cap."
           field="max_checkouts"
         />

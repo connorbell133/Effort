@@ -2,7 +2,7 @@
 // (global, per effort, per project); every word said to an agent about it is in burst.json `texts`.
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import type { Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
@@ -276,6 +276,14 @@ export function makeEffortCheckout(
   const made = git("worktree", "add", "-q", "-b", slug, path, commit);
   if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
   return { path: realpathSync(path), branch: slug, base, base_commit: commit, parent_checkout: checkout, main };
+}
+
+/** Where the orchestrator starts in its own worktree: the folder --repo named, at the same place in the worktree. */
+export function effortStart(own: OwnCheckout): string {
+  const top = topLevel(own.parent_checkout);
+  const rel = top ? relative(top, own.parent_checkout) : "";
+  const at = rel && !rel.startsWith("..") && !isAbsolute(rel) ? join(own.path, rel) : own.path;
+  return isDir(at) ? at : own.path;
 }
 
 /** Undo makeEffortCheckout when the effort could not start, only while nothing was done in it. */

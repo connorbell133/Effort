@@ -1046,7 +1046,8 @@ A refused burst fails with `texts.checkout_refused` (the mode and the reason fro
 
 **A new effort in its own checkout.** Under the automatic policy (or with `--base REF` under any), `rex-effort new NAME
 --repo CHECKOUT` makes a worktree `<worktrees>/<repo>-<name>` on a new branch named after the effort, from the latest
-remote default branch or `--base`, and starts the orchestrator there; CHECKOUT is left as it is. `--in-place` starts it
+remote default branch or `--base`, and starts the orchestrator there (in the same folder of it when CHECKOUT is a
+folder inside the repository); CHECKOUT is left as it is. `--in-place` starts it
 in CHECKOUT itself, as before; so does a folder that is not a Git checkout, a jj workspace, a repository with no commit,
 and a Team Lead. The effort config records it as `own_checkout` (`path`, `branch`, `base`, `base_commit`,
 `parent_checkout`, `main`), and the effort belongs to the same project as CHECKOUT (a worktree resolves to its main
