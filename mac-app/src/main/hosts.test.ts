@@ -64,10 +64,11 @@ test("a connection's address is a tailnet name or this machine, with nothing aft
   assert.equal(checkHostUrl("https://studio.example-tailnet.ts.net:8445/"), "https://studio.example-tailnet.ts.net:8445");
   assert.equal(checkHostUrl(" http://127.0.0.1:5199 "), "http://127.0.0.1:5199");
   for (const bad of ["studio", "https://evil.com", "ftp://x.ts.net", "https://x.ts.net/bridge", "https://u:p@x.ts.net", "https://x.ts.net?a=1", 5, null])
-    assert.throws(() => checkHostUrl(bad), /hosts:/, String(bad));
+    assert.throws(() => checkHostUrl(bad), /address|not a URL/, String(bad));
   const problems: string[] = [];
   assert.deepEqual(parseHosts({ studio: "https://s.x.ts.net", local: "https://l.x.ts.net", Bad: "https://b.x.ts.net", mini: "https://evil.com" }, problems), [{ name: "studio", url: "https://s.x.ts.net" }]);
   assert.equal(problems.length, 3);
+  assert.match(problems.join("\n"), /burst\.json hosts: local is not a name/);
   assert.deepEqual(parseHosts(undefined), []);
   assert.deepEqual(parseHosts(["https://s.x.ts.net"]), []);
 });
@@ -206,7 +207,7 @@ test("connections are added and removed in settings, and a settings change on th
   assert.deepEqual(r.saved.at(-1), { studio: studio.url });
   await r.up("studio");
   assert.deepEqual(await r.handlers.addProject("studio", "/src/web", "codex"), { host: "studio", name: "web@studio", session: "web", path: "local:/src/web" });
-  assert.deepEqual(await r.handlers.addProject("local", "/src/web"), { name: "made", session: "made", path: "/src/web" });
+  assert.deepEqual(await r.handlers.addProject("local", "/src/web", null), { name: "made", session: "made", path: "/src/web" }); // null: how an absent agent arrives over HTTP
   await assert.rejects(() => r.handlers.addProject("studio", "web"), /absolute path/);
   await assert.rejects(() => r.handlers.addProject("nowhere", "/src/web"), /no connection named nowhere/);
 

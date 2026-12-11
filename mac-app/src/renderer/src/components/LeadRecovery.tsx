@@ -64,6 +64,12 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   </Context.Provider>;
 }
 
+/** The other host a request is for; undefined on this machine, where Rex and Terminal can be opened. */
+const requestHost = (request: Request) => {
+  const host = request.kind === "lead" ? request.host : request.kind === "project" ? request.project.host : "local";
+  return host === "local" ? undefined : host;
+};
+
 function description(failure: LeadFailure) {
   return failure.code === "harness_missing" && failure.installAgent
     ? `The configured agent (${failure.installAgent}) is unavailable. Set it up, then retry, or choose another installed agent.`
@@ -82,7 +88,7 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
     if (!offerAlternatives || !api.which) return;
     let current = true;
     const agents: RecoveryAgent[] = ["codex", "claude"];
-    void api.which(agents).then(found => {
+    void api.which(agents, requestHost(pending.request)).then(found => {
       if (current) setAvailable(agents.filter(agent => agent !== pending.failure.agent && !!found[agent]?.path && found[agent]?.version != null));
     }).catch(() => {});
     return () => { current = false; };
@@ -93,12 +99,13 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   const settings = code !== "lead_starting" && !inspect;
   const agent = pending.failure.agent;
   const installer = pending.failure.installAgent;
-  const terminal = installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
+  const here = !requestHost(pending.request); // Rex and Terminal open on this machine: no help for another host
+  const terminal = !here ? null : installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
     code === "harness_sign_in" && (agent === "codex" || agent === "claude") ?
     { id: agent + "-login", label: agent === "codex" ? "Sign in to Codex" : "Sign in to Claude" } :
     code === "codex_daemon" && agent === "codex" ? { id: "codex-daemon", label: "Start Codex daemon" } : null;
   return <>
-    {inspect && window.desktopBridge?.openRexApp &&
+    {inspect && here && window.desktopBridge?.openRexApp &&
       <Button variant="outline" onClick={() => { void window.desktopBridge!.openRexApp!().catch(() => setNotice("Open Rex from Applications and select the session named above.")); }}>Open Rex</Button>}
     {terminal && window.desktopBridge && <Button variant="outline" onClick={() => {
       void api.openSetupTerminal(terminal.id).then(() => setNotice("Press Enter in Terminal to run the command, then retry here."),

@@ -249,3 +249,33 @@ test("without a root, only the bridge answers", async (t) => {
   t.after(() => server.close());
   assert.equal((await call((server.address() as AddressInfo).port, "GET", "/")).status, 404);
 });
+
+test("says its version and methods to another Effort, and answers a request from one for this host alone", async (t) => {
+  const events: string[] = [];
+  const server = serveBridge(
+    { portfolio: async () => ["mine", "another host's"], hosts: async () => ["studio"] },
+    (cb) => (events.push("all"), cb({}), () => {}),
+    undefined,
+    undefined,
+    { info: { version: "1.2.3" }, own: { handlers: { portfolio: async () => ["mine"] }, subscribe: (cb) => (events.push("own"), cb({}), () => {}) } },
+  );
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => (server.closeAllConnections(), server.close()));
+  const port = (server.address() as AddressInfo).port;
+  const via = { "x-effort-via": "1" };
+
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge/info")).body), { version: "1.2.3", methods: ["portfolio", "hosts"] });
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge/info", { headers: via })).body), { version: "1.2.3", methods: ["portfolio"] });
+  assert.equal((await call(port, "GET", "/bridge/info", { host: "evil.com" })).status, 403); // the same checks as every path
+
+  assert.deepEqual(JSON.parse((await call(port, "POST", "/bridge/portfolio", { body: "[]" })).body), ["mine", "another host's"]);
+  assert.deepEqual(JSON.parse((await call(port, "POST", "/bridge/portfolio", { body: "[]", headers: via })).body), ["mine"]);
+  assert.equal((await call(port, "POST", "/bridge/hosts", { body: "[]", headers: via })).status, 404); // not one of its own
+
+  for (const headers of [{}, via]) {
+    const res = await fetch(`http://127.0.0.1:${port}/bridge/events`, { headers });
+    await res.body!.getReader().read();
+    await res.body!.cancel().catch(() => {});
+  }
+  assert.deepEqual(events, ["all", "own"]);
+});

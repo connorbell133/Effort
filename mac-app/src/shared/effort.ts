@@ -387,7 +387,8 @@ export interface SettingRow {
   problem: string; // "" = fine
 }
 
-export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean };
+/** hosts: a connection to another host opened, closed or was edited (with portfolio: its rows changed with it). */
+export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean; hosts?: boolean };
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
@@ -704,7 +705,7 @@ export interface EffortActions {
   addNote?(effort: string, text: string): Promise<Note[]>;
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
-  /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
+  /** Explicitly create or open the dedicated lead for a real member effort, on the host it is on. */
   openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex"): Promise<NewEffort>;
   /**
    * The connections to other hosts (burst.json `hosts`) and each one's state. A host runs its own engine and bridge

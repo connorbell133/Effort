@@ -24,16 +24,16 @@ export interface HostConfig {
  * engine), the only Hosts a bridge answers. No path, query or credentials.
  */
 export function checkHostUrl(url: unknown): string {
-  if (typeof url !== "string") throw new Error("hosts: a URL, as `tailscale serve status` prints it");
+  if (typeof url !== "string") throw new Error("A connection's address is a URL, as `tailscale serve status` prints it.");
   let u: URL;
   try {
     u = new URL(url.trim());
   } catch {
-    throw new Error(`hosts: ${url} is not a URL`);
+    throw new Error(`${url} is not a URL.`);
   }
   if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash || !["", "/"].includes(u.pathname))
-    throw new Error("hosts: an http(s) address with no path, as `tailscale serve status` prints it");
-  if (!allowedHost(u.host)) throw new Error("hosts: a tailnet name (….ts.net) or localhost; an Effort bridge answers no other");
+    throw new Error("A connection's address is http(s) with no path, as `tailscale serve status` prints it.");
+  if (!allowedHost(u.host)) throw new Error("A connection's address is a tailnet name (….ts.net) or localhost: an Effort bridge answers no other.");
   return u.origin;
 }
 
@@ -43,10 +43,10 @@ export function parseHosts(raw: unknown, problems: string[] = []): HostConfig[] 
   const out: HostConfig[] = [];
   for (const [name, url] of Object.entries(raw)) {
     try {
-      if (!validHostName(name)) throw new Error(`hosts: ${name} is not a name (lowercase letters, digits and -, not "local")`);
+      if (!validHostName(name)) throw new Error(`${name} is not a name (lowercase letters, digits and -, not "local").`);
       out.push({ name, url: checkHostUrl(url) });
     } catch (e) {
-      problems.push((e as Error).message);
+      problems.push(`burst.json hosts: ${(e as Error).message}`);
     }
   }
   return out;
@@ -134,7 +134,7 @@ export class HostConnection {
     const changed = state !== this.state || error !== this.error;
     this.state = state;
     this.error = error;
-    if (changed) this.opts.emit({ setup: true, portfolio: true }); // the Connections list and the rows' live state
+    if (changed) this.opts.emit({ hosts: true, portfolio: true }); // the Connections list and the rows' live state
   }
 
   private async connect() {
@@ -200,7 +200,7 @@ export class HostConnection {
     if (!event || typeof event !== "object") return;
     if (!("patch" in event)) {
       if (event.dictation) return; // its own speech model: not this machine's
-      const { setup: _setup, dictation: _dictation, ...change } = event;
+      const { setup: _setup, dictation: _dictation, hosts: _hosts, ...change } = event; // its own, not this machine's
       if (change.portfolio || (!change.effort && !change.block)) void this.refresh();
       this.opts.emit(eventFromHost(change, this.name));
       return;
@@ -323,7 +323,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
         void c.start();
         changed = true;
       }
-    if (changed) emit({ portfolio: true, setup: true });
+    if (changed) emit({ hosts: true, portfolio: true });
   }
 
   const offLocal = opts.subscribe((event) => {
@@ -344,10 +344,10 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
 
   const addProject = async (host: unknown, path: unknown, agent?: unknown): Promise<NewEffort> => {
     if (typeof path !== "string" || !path.startsWith("/")) throw new Error("addProject: the checkout's absolute path on that host");
-    if (agent !== undefined && agent !== "claude" && agent !== "codex") throw new Error("addProject: agent is claude or codex");
-    if (host === "local" || host === undefined) return opts.addProject(path, agent);
+    if (agent != null && agent !== "claude" && agent !== "codex") throw new Error("addProject: agent is claude or codex");
+    if (host === "local" || host == null) return opts.addProject(path, agent ?? undefined);
     if (typeof host !== "string") throw new Error("addProject: a host");
-    return on(host).call("addProject", [host, path, agent]) as Promise<NewEffort>;
+    return on(host).call("addProject", [host, path, ...(agent ? [agent] : [])]) as Promise<NewEffort>;
   };
 
   const own = {

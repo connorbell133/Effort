@@ -297,11 +297,11 @@ export const dictateWith = (from: GlossarySource, effort: string, blockId: strin
 export const handlers = {
   setupStatus,
   openSetupTerminal: async (id: string) => {
+    const open = openPath;
+    if (!open) throw new Error("Setup actions open a Terminal window: use the Effort desktop app on this Mac.");
     const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
     const selected = harness.kind || profile.agent || "claude";
     const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
-    const open = openPath;
-    if (!open) throw new Error("Setup actions open a Terminal window: use the Effort desktop app on this Mac.");
     await openSetupTerminal(setupAction(id,kind,dirname(appPath()),effortHome(),process.env.GH_HOST || "github.com"),file => open(file));
   },
   saveLinearKey: (key: string) => changeLinearKey(key, false),

@@ -91,7 +91,7 @@ In the PR, say exactly what you ran and what remains unverified. For example, te
 | --- | --- |
 | CLI entry point | `bin/rex-effort` |
 | Engine, model, config, launches, supervision | `mac-app/src/engine/` |
-| Electron bridge and harness readers | `mac-app/src/main/` |
+| Bridge handlers, HTTP bridge, host connections, harness readers | `mac-app/src/main/` (`handlers.ts`, `bridgeServer.ts`, `hosts.ts` and `headless.ts` load no Electron; `bridge.ts` and `index.ts` are the desktop app) |
 | React interface | `mac-app/src/renderer/` |
 | Shared app and CLI contract | `mac-app/src/shared/effort.ts` |
 | Rex scripting and terminal integration | `rex/`, `rex_effort/*.lua` |

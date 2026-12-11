@@ -13,6 +13,7 @@
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#install-effort-skills">Install skills</a> ·
   <a href="#use-it-from-your-phone">Remote access</a> ·
+  <a href="#remote-hosts">Remote hosts</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="docs/reference.md">Technical reference</a>
 </p>
@@ -152,26 +153,44 @@ Rex runs the agents and owns their terminal blocks. Effort’s engine tracks the
 
 ## Use it from your phone
 
-Run Effort on an always-on Mac and connect your devices to the same tailnet. With `pnpm --dir mac-app live` running on the host, expose its local bridge using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):
+Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):
 
 ```sh
+rex-effort serve --http
 tailscale serve --bg --https=8445 http://127.0.0.1:5199
 tailscale serve status
 ```
 
 Open the HTTPS URL Tailscale reports from an authorized device. You can read chats, reply to agents, start bursts, review changes, and inspect terminal output through that UI. Add the page to your phone’s Home Screen for a standalone window.
 
-The browser bridge currently runs in the Electron app. Keep the host awake and the app running for browser access. To keep the **engine** nudging agents and collecting status after the app quits, install its optional login service:
+`rex-effort serve --http` is the bridge with no desktop app. The desktop app serves the same bridge on the same port while it is open, so run one or the other. A source checkout serves the interface to browsers after `pnpm --dir mac-app build`. To keep the host working after you log out of its terminal, install the login services:
 
 ```sh
-rex-effort serve --install
+rex-effort serve --install          # the engine: nudges agents and collects status
+rex-effort serve --http --install   # the bridge: browsers and other hosts
 ```
-
-That service keeps the engine running; it does not replace the app’s HTTP bridge.
 
 **Keep access private.** The bridge has host/origin checks but no separate app login. Tailnet access rules control who can reach it, and reachable clients can issue commands on the host. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
 
 This setup uses a macOS host.
+
+## Remote hosts
+
+One Effort can show projects from several machines. Each host runs Rex, its own engine, and its own bridge, as in [Use it from your phone](#use-it-from-your-phone). Your app is one more client of each: agents, checkouts, transcripts, and settings stay on the host they belong to.
+
+1. On each host, run `rex-effort serve --http` and `tailscale serve`, and note the HTTPS URL.
+2. In the app, open **Settings → Connections**, give the host a short name such as `studio`, and paste its URL.
+
+The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, choose **Add project…** beside the connection and enter the checkout’s path on that host.
+
+| Setting | What it does |
+| --- | --- |
+| `hosts` | Connections to other hosts, name → bridge URL, in `~/.rex-effort/burst.json`: `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. Starter: none. [Reference](docs/reference.md#remote-hosts) |
+| `REX_EFFORT_HTTP_PORT` | The bridge’s port on `127.0.0.1`. Default `5199` |
+
+An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
+
+What stays on this machine: the native terminal view, **Open in Rex**, the folder picker, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 
 ## Harness and model support
 
