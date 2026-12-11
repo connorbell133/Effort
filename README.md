@@ -179,7 +179,7 @@ This setup uses a macOS host.
 One Effort can show projects from several machines. Each host runs Rex, its own engine, and its own bridge, as in [Use it from your phone](#use-it-from-your-phone). Your app is one more client of each: agents, checkouts, transcripts, and settings stay on the host they belong to.
 
 1. On each host, run `rex-effort serve --http` and `tailscale serve`, and note the HTTPS URL.
-2. In the app, open **Settings → Connections**, give the host a short name such as `studio`, and paste its URL.
+2. In the app, open **Settings → Connections**, choose **Add connection**, give the host a short name such as `studio`, and paste its URL.
 
 The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, choose **Add project…** beside the connection and enter the checkout’s path on that host.
 

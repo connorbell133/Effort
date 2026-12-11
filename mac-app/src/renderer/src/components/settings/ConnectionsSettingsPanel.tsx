@@ -1,35 +1,116 @@
 // Settings → Connections: the other hosts whose projects this Effort shows (burst.json `hosts`). Each host runs its
 // own engine and bridge; this page only says where they are and how they answer.
+// The rows, menu, dialog and empty state follow t3code's ConnectionsSettings, SavedEnvironmentRows and AddEnvironmentDialog.
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, EllipsisIcon, FolderPlusIcon, ListChecksIcon, PencilIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import type { HostStatus } from "../../../../shared/hostIds";
 import { validHostName } from "../../../../shared/hostIds";
 import { useHosts } from "../../hooks/useHosts";
 import { api, refreshEfforts, useLiveState } from "../../lib/api";
+import { cn } from "../../lib/utils";
 import { projectLeadRoute } from "../Sidebar.logic";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { EnvironmentRow } from "./EnvironmentRow";
+import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SetupStatusRow } from "./SetupStatusRow";
 
-const STATE: Record<HostStatus["state"], { label: string; color: string; Icon: typeof CircleIcon }> = {
-  up: { label: "Connected", color: "text-success-foreground", Icon: CircleCheckIcon },
-  outdated: { label: "Connected, another version", color: "text-warning-foreground", Icon: CircleAlertIcon },
-  connecting: { label: "Connecting…", color: "text-muted-foreground", Icon: CircleDashedIcon },
-  down: { label: "Not reachable", color: "text-destructive", Icon: CircleIcon },
+const STATE: Record<HostStatus["state"], { label: string; color: string }> = {
+  up: { label: "Connected", color: "" },
+  outdated: { label: "Connected, another version", color: "text-warning-foreground" },
+  connecting: { label: "Connecting…", color: "" },
+  down: { label: "Not reachable", color: "text-destructive" },
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
 
-function HostRow({ host, onList }: { host: HostStatus; onList: (list: HostStatus[]) => void }) {
+/** Add a connection, or change the address of `target`. */
+function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
+  open: boolean;
+  target: HostStatus | null;
+  hosts: HostStatus[];
+  onOpenChange: (open: boolean) => void;
+  onList: (list: HostStatus[]) => void;
+}) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [seen, setSeen] = useState<string | null | undefined>(undefined);
+  const key = open ? (target?.name ?? null) : undefined;
+  if (key !== seen) {
+    // Opened, or opened for another host: start from that host's values.
+    setSeen(key);
+    setName(target?.name ?? "");
+    setUrl(target?.url ?? "");
+    setError("");
+  }
+  const taken = !target && hosts.some((h) => h.name === name);
+  const badName = name !== "" && !validHostName(name);
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      onList(await api.hostSet!(name, url.trim()));
+      void refreshEfforts();
+      onOpenChange(false);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-h-[80dvh] sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{target ? `Change the address of ${target.name}` : "Add a connection"}</DialogTitle>
+          <DialogDescription>
+            On the host, run <code className="whitespace-nowrap">rex-effort serve --http</code> and expose it to your tailnet with <code>tailscale serve</code>. Anyone who can reach the address can act on that host: there is no separate sign-in.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            <div className="grid gap-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <div>
+                <label htmlFor="host-name" className="mb-1.5 block text-xs font-medium text-foreground">Name</label>
+                <Input id="host-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} disabled={busy || !!target} placeholder="studio" maxLength={32} autoComplete="off" spellCheck={false} aria-describedby="host-name-hint" />
+              </div>
+              <div>
+                <label htmlFor="host-url" className="mb-1.5 block text-xs font-medium text-foreground">Address</label>
+                <Input id="host-url" value={url} onChange={(e) => setUrl(e.target.value)} disabled={busy} placeholder="https://studio.your-tailnet.ts.net:8445" autoComplete="off" spellCheck={false} />
+              </div>
+            </div>
+            <p id="host-name-hint" className={cn("text-xs text-muted-foreground", (badName || taken) && "text-destructive")}>
+              {badName ? 'A name is lowercase letters, digits and -, and not "local".'
+                : taken ? `${name} is already a connection. Change its address from its row.`
+                : <>The name follows the host's efforts and blocks after @, as in <code>main@studio</code>. The address is what <code>tailscale serve status</code> prints on that host.</>}
+            </p>
+            {error ? <Alert variant="error"><AlertDescription className="whitespace-pre-wrap break-words">{error}</AlertDescription></Alert> : null}
+            <Button type="submit" variant="outline" className="w-full" disabled={busy || !validHostName(name) || taken || !url.trim()}>
+              {target ? null : <PlusIcon className="size-3.5" />}
+              {busy ? "Connecting…" : target ? "Change address" : "Add connection"}
+            </Button>
+          </form>
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: HostStatus[]) => void; onEdit: (host: HostStatus) => void }) {
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const { label, color, Icon } = STATE[host.state];
+  const { label, color } = STATE[host.state];
   const reachable = host.state === "up" || host.state === "outdated";
   // The host's own setup checks (Rex, GitHub, harnesses), read there; a command is copied, to run in its terminal.
   const setup = useLiveState(showSetup && reachable ? `setup@${host.name}` : null, () => api.setupStatus(false, host.name), { onFocus: true });
@@ -59,89 +140,101 @@ function HostRow({ host, onList }: { host: HostStatus; onList: (list: HostStatus
     }
   };
   return (
-    <SettingsRow
-      title={<span className="flex items-center gap-2"><Icon aria-hidden="true" className={`size-4 shrink-0 ${color}`} />{host.name}</span>}
-      description={<span className="break-all">{host.url}</span>}
-      status={<>
-        <span className={color}>{label}</span>
-        {host.version ? ` · Effort ${host.version}` : ""}
-        {host.efforts > 0 ? ` · ${efforts}${reachable ? "" : " when last seen"}` : ""}
-        {host.error ? <span className="block whitespace-pre-wrap break-words pt-0.5">{host.error}</span> : null}
+    <EnvironmentRow
+      label={host.name}
+      dimmed={host.state === "down"}
+      subtitle={<span className="flex min-w-0 items-center gap-1">
+        <span className={cn("shrink-0", color)}>{label}</span>
+        <span aria-hidden className="shrink-0">·</span>
+        <span className="min-w-0 truncate" title={host.url}>{host.url.replace(/^https?:\/\//, "")}</span>
+      </span>}
+      below={<>
+        {host.version || host.efforts > 0 ? (
+          <p className="truncate text-xs text-muted-foreground">
+            {[host.version ? `Effort ${host.version}` : "", host.efforts > 0 ? `${efforts}${reachable ? "" : " when last seen"}` : ""].filter(Boolean).join(" · ")}
+          </p>
+        ) : null}
+        {host.error ? <p className="whitespace-pre-wrap break-words pt-0.5 text-xs text-muted-foreground">{host.error}</p> : null}
       </>}
-      control={<div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={!reachable} aria-expanded={showSetup} onClick={() => setShowSetup(!showSetup)}>Setup</Button>
-        <Button variant="outline" disabled={busy || !reachable} aria-expanded={adding} onClick={() => { setAdding(!adding); setNote(""); }}>Add project…</Button>
-        <Button variant="outline" disabled={busy} onClick={() => void remove()} aria-label={`Remove ${host.name}`}>Remove</Button>
-      </div>}
+      detail={<>
+        {adding && (
+          <form className="flex flex-wrap items-center gap-2 pt-2" onSubmit={(e) => { e.preventDefault(); void addProject(); }}>
+            <label htmlFor={`host-project-${host.name}`} className="sr-only">Project folder on {host.name}</label>
+            <Input id={`host-project-${host.name}`} value={path} onChange={(e) => setPath(e.target.value)} disabled={busy} placeholder={`/absolute/path/on/${host.name}`} autoComplete="off" spellCheck={false} className="min-w-48 flex-1 font-mono" />
+            <Button type="submit" variant="outline" disabled={busy || !path.trim().startsWith("/")}>{busy ? "Opening…" : "Open Team lead"}</Button>
+          </form>
+        )}
+        {showSetup && reachable && (
+          <div className="mt-2 border-t border-border/50 pt-1">
+            {!setup.value && !setup.error && <p role="status" className="py-1 text-xs text-muted-foreground">Checking setup on {host.name}…</p>}
+            {setup.error && <p role="alert" className="py-1 text-xs">Could not check setup on {host.name}: {message(setup.error)}</p>}
+            <ul className="divide-y">{setup.value?.items.map((item) => <li key={item.id}><SetupStatusRow item={item} stale={false} canOpenTerminal={false} /></li>)}</ul>
+          </div>
+        )}
+        <p role="status" aria-live="polite" className={cn("whitespace-pre-wrap break-words text-xs text-destructive", note && "pt-2")}>{note}</p>
+      </>}
     >
-      {adding && (
-        <form className="flex flex-wrap items-center gap-2 py-2" onSubmit={(e) => { e.preventDefault(); void addProject(); }}>
-          <label htmlFor={`host-project-${host.name}`} className="sr-only">Project folder on {host.name}</label>
-          <Input id={`host-project-${host.name}`} value={path} onChange={(e) => setPath(e.target.value)} disabled={busy} placeholder={`/absolute/path/on/${host.name}`} autoComplete="off" spellCheck={false} className="min-w-48 flex-1 font-mono" />
-          <Button type="submit" disabled={busy || !path.trim().startsWith("/")}>{busy ? "Opening…" : "Open Team lead"}</Button>
-        </form>
-      )}
-      {showSetup && reachable && (
-        <div className="py-1">
-          {!setup.value && !setup.error && <p role="status" className="py-1 text-xs text-muted-foreground">Checking setup on {host.name}…</p>}
-          {setup.error && <p role="alert" className="py-1 text-xs">Could not check setup on {host.name}: {message(setup.error)}</p>}
-          <ul className="divide-y">{setup.value?.items.map((item) => <li key={item.id}><SetupStatusRow item={item} stale={false} canOpenTerminal={false} /></li>)}</ul>
-        </div>
-      )}
-      <p role="status" aria-live="polite" className="whitespace-pre-wrap break-words pb-2 text-sm">{note}</p>
-    </SettingsRow>
+      <Menu>
+        <MenuTrigger render={<Button type="button" variant="ghost-muted" size="icon-xs" disabled={busy} aria-label={`More actions for ${host.name}`} />}>
+          <EllipsisIcon className="size-3.5" />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem disabled={!reachable} onClick={() => { setAdding(!adding); setNote(""); }}>
+            <FolderPlusIcon />
+            {adding ? "Hide add project" : "Add project…"}
+          </MenuItem>
+          <MenuItem disabled={!reachable} onClick={() => setShowSetup(!showSetup)}>
+            <ListChecksIcon />
+            {showSetup ? "Hide setup" : "Setup"}
+          </MenuItem>
+          <MenuItem onClick={() => onEdit(host)}>
+            <PencilIcon />
+            Change address…
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem variant="destructive" onClick={() => void remove()}>Remove from this Effort</MenuItem>
+        </MenuPopup>
+      </Menu>
+    </EnvironmentRow>
   );
 }
 
 export function ConnectionsSettingsPanel() {
   const { value, error, loading, set, retry } = useHosts();
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  const [dialog, setDialog] = useState<{ open: boolean; target: HostStatus | null }>({ open: false, target: null });
   const hosts = (value ?? []).filter((h) => h.name);
   const problems = (value ?? []).filter((h) => !h.name);
-  const taken = hosts.some((h) => h.name === name);
-  const add = async () => {
-    setBusy(true);
-    setNote("");
-    try {
-      set(await api.hostSet!(name, url.trim()));
-      setName("");
-      setUrl("");
-    } catch (e) {
-      setNote(message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
   if (!api.hosts || !api.hostSet)
     return <SettingsPageContainer><SettingsSection title="Connections"><p role="status" className="p-4 text-sm">This bridge has no connections to other hosts. Update Effort on the machine serving this page.</p></SettingsSection></SettingsPageContainer>;
   return <SettingsPageContainer>
     <SettingsSection
       title="Connections"
-      description={<>Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host. On each host, run <code className="whitespace-nowrap">rex-effort serve --http</code> and expose it to your tailnet with <code>tailscale serve</code>.</>}
-      headerAction={<Button onClick={retry} variant="outline">Check again</Button>}
+      description="Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host."
+      headerAction={<div className="flex items-center gap-1">
+        <Button size="xs" variant="ghost-muted" onClick={retry}>
+          <RefreshCwIcon className="size-3" />
+          <span>Check again</span>
+        </Button>
+        <Button size="xs" variant="ghost-muted" onClick={() => setDialog({ open: true, target: null })}>
+          <PlusIcon className="size-3" />
+          <span>Add connection</span>
+        </Button>
+      </div>}
     >
       {loading && !value && <p role="status" className="p-4 text-sm">Reading connections…</p>}
       {error && <p role="alert" className="p-4 text-sm">Could not read connections: {error}</p>}
-      {value && hosts.length === 0 && <p role="status" className="p-4 text-sm text-muted-foreground">No connections. Everything shown is on this machine.</p>}
-      {hosts.map((host) => <HostRow key={host.name} host={host} onList={set} />)}
+      {value && hosts.length === 0 && (
+        <Empty className="min-h-52">
+          <EmptyMedia variant="icon"><ChevronsLeftRightEllipsisIcon /></EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>No connections</EmptyTitle>
+            <EmptyDescription>Everything shown is on this machine. Click “Add connection” to show another host's projects.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+      {hosts.map((host) => <HostRow key={host.name} host={host} onList={set} onEdit={(target) => setDialog({ open: true, target })} />)}
       {problems.map((p) => <p key={p.error} role="alert" className="px-4 py-2 text-sm">{p.error}</p>)}
     </SettingsSection>
-    <SettingsSection title="Add a connection" description={<>The name follows a host's efforts and blocks after @, as in <code>main@studio</code>. The address is what <code>tailscale serve status</code> prints on that host.</>}>
-      <SettingsRow title="Host" description="Anyone who can reach this address on your tailnet can act on that host: there is no separate sign-in.">
-        <form className="flex flex-wrap items-center gap-2 py-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          <label htmlFor="host-name" className="sr-only">Name</label>
-          <Input id="host-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} disabled={busy} placeholder="studio" maxLength={32} autoComplete="off" spellCheck={false} className="w-32" />
-          <label htmlFor="host-url" className="sr-only">Address</label>
-          <Input id="host-url" value={url} onChange={(e) => setUrl(e.target.value)} disabled={busy} placeholder="https://studio.your-tailnet.ts.net:8445" autoComplete="off" spellCheck={false} className="min-w-56 flex-1" />
-          <Button type="submit" disabled={busy || !validHostName(name) || !url.trim()}>{taken ? "Change address" : "Connect"}</Button>
-        </form>
-        <p role="status" aria-live="polite" className="whitespace-pre-wrap break-words pb-2 text-sm">
-          {note || (name && !validHostName(name) ? 'A name is lowercase letters, digits and -, and not "local".' : "")}
-        </p>
-      </SettingsRow>
-    </SettingsSection>
+    <ConnectionDialog open={dialog.open} target={dialog.target} hosts={hosts} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} onList={set} />
   </SettingsPageContainer>;
 }
