@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { blockChain } from "../shared/blockChain.ts";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 import { harnessFor } from "./harness/index.ts";
 import { pageRange, readTranscript, sliceOf } from "./transcript.ts";
@@ -15,21 +16,6 @@ type Json = Record<string, any>;
 export const recordedTranscript = async (stateDir: string, blockId: string) => (await recordedLog(stateDir, blockId))?.path ?? null;
 
 type SessionFile = { path: string | null; kind: string; session: string | null; switchAt: string | null; switchModel: string | null; block: string };
-
-function blockChain(st: Json, id: string) {
-  const links = Object.entries(st.predecessors ?? {});
-  const seen = new Set([id]);
-  let next = id;
-  for (;;) {
-    const child = links.find(([, parent]) => parent === next)?.[0];
-    if (!child || seen.has(child)) break;
-    seen.add(child);
-    next = child;
-  }
-  const chain: string[] = [];
-  for (let block = next; block && !chain.includes(block); block = st.predecessors?.[block]) chain.unshift(block);
-  return chain;
-}
 
 const readHistory = (stateDir: string, blockId: string) =>
   recorded(stateDir, (st, dir) => {

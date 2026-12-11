@@ -36,6 +36,7 @@ import type {
   TranscriptQuery,
   Profile,
   PromptFile,
+  ReopenResult,
   SettingRow,
   SwitchTarget,
 } from "../shared/effort.ts";
@@ -372,6 +373,13 @@ export const handlers = {
     return readText(path, cwd, roots);
   },
   openInRex: (block: string) => openInRex(block),
+  reopen: async (effort: string, blockId: string): Promise<ReopenResult> => {
+    // A Rex block id, never a flag: it goes on rex-effort's command line.
+    if (typeof blockId !== "string" || !/^block:[\w-]+$/.test(blockId)) throw new Error("reopen: a block id");
+    const out: ReopenResult = JSON.parse((await cli("rex-effort", ...effortArgs(effort, "reopen", blockId, "--json"))).trim().split("\n").at(-1)!);
+    rex.changed({ effort });
+    return out;
+  },
   commands: commandsOf,
   models: async (blockId: string, board?: unknown): Promise<BlockModels | null> => {
     // A Rex block id, never a flag: it goes on rex's command line.

@@ -327,6 +327,13 @@ async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requeste
   return { name: candidate.name, session: candidate.session, path: candidate._path, host: "local", orchestrator: id };
 }
 
+/** Not closed, lead not archived, and no Rex session left under its saved ID or label. */
+export function lostLead(c: Bag, live: Bag[]) {
+  const st = loadState(c), saved = st.project_lead;
+  if (st.closed || (saved?.block && st.archived[saved.block])) return false;
+  return !live.some(s => s.label === c.session || (saved?.session && s.session_id === saved.session));
+}
+
 function selectedOwner(cfg: Bag, host: unknown, checkout?: string) {
   if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
   if (checkout !== undefined) {
@@ -378,6 +385,23 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     for (const candidate of latest) {
       const current = await currentLead(candidate, live, configs, requestedAgent);
       if (current) return expectedKey ? { ...current, terminalOnly: kind(loadBurst(candidate), { agent: candidate.agent_cmd }) === "opencode", disposition: "reused" as const } : current;
+    }
+    // Rex quitting or restarting drops the lead's session. A lead with a recorded conversation reopens in its own
+    // effort and resumes it, so its board, bursts and reports stay attached. Without one, a closed effort or an
+    // archived lead, it gets a replacement below.
+    const lost = latest.find(c => lostLead(c, live));
+    const block = lost && loadState(lost).project_lead?.block;
+    const conversation = block && loadState(lost).transcripts[block];
+    if (lost && conversation?.session_id && (!requestedAgent || requestedAgent === lost.agent_cmd)) {
+      // The same checks as a live lead's before its harness resumes: installed, signed in.
+      const conf = loadBurst({ project }),
+        agent = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : effectiveAgent(lost, conf));
+      checkLeadHarness(conf, agent, project.root);
+      if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
+      const r = await (await import("./reopen.ts")).reopen(lost, block);
+      await checkNewLead(loadConfig(lost._path));
+      const reopened = { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
+      return expectedKey ? { ...reopened, terminalOnly: kind(conf, { agent }) === "opencode", disposition: "reused" as const } : reopened;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
     const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);

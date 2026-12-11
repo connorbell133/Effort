@@ -1,12 +1,12 @@
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once, EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { root, type Bag } from "./core.ts";
+import { root, stateDir, type Bag } from "./core.ts";
 
 export function runtimeCommand(entry: string, ...argv: string[]) {
   const paths = ["REX_EFFORT_HOME", "REX_EFFORT_STATE", "CODEX_HOME"].flatMap((k) =>
@@ -16,8 +16,32 @@ export function runtimeCommand(entry: string, ...argv: string[]) {
   const cmd = [process.execPath, entry, ...argv];
   return paths.length ? ["/usr/bin/env", ...paths, ...cmd] : cmd;
 }
+const argvPrefix = "argv-";
+/** Endpoint security can SIGKILL a Node process whose one argument is long (a kickoff prompt), so the harness argv
+ *  reaches the supervisor in a private file it deletes once read. A block that never started leaves its file: drop
+ *  those after a day. */
 export function supervisorCommand(argv: string[], effort?: string) {
-  return runtimeCommand(join(root, "mac-app/src/engine/supervisor.ts"), ...(effort ? ["--effort", effort] : []), "--", ...argv);
+  const parent = join(stateDir, ".supervisor-argv");
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(parent)) {
+    const dir = join(parent, name);
+    if (Date.now() - (statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(dir, { recursive: true, force: true });
+  }
+  const file = join(mkdtempSync(join(parent, argvPrefix)), "argv.json");
+  writeFileSync(file, JSON.stringify(argv), { mode: 0o600 });
+  return runtimeCommand(join(root, "mac-app/src/engine/supervisor.ts"), ...(effort ? ["--effort", effort] : []), "--argv-file", file);
+}
+/** Reads and removes an argv file written by supervisorCommand. */
+export function takeArgv(file: string): string[] {
+  const dir = dirname(file);
+  if (!basename(dir).startsWith(argvPrefix) || basename(dirname(dir)) !== ".supervisor-argv") throw Error("not a supervisor argv file: " + file);
+  try {
+    const argv = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(argv) || !argv.length || !argv.every((a) => typeof a === "string")) throw Error("expected an argv list in " + file);
+    return argv;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 export function address(bid: string, create = false) {
   if (!/^block:[\w-]{1,64}$/.test(bid)) throw Error("expected a Rex block ID");
@@ -451,7 +475,7 @@ if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
     const effort = args[0] === "--effort" ? args.splice(0, 2)[1] : undefined;
-    await supervise(args[0] === "--" ? args.slice(1) : args, effort);
+    await supervise(args[0] === "--argv-file" ? takeArgv(args[1]!) : args[0] === "--" ? args.slice(1) : args, effort);
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;

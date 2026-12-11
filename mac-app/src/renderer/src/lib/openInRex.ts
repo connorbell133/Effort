@@ -4,6 +4,17 @@ import { openInRexFeedback } from "../../../shared/openInRexFeedback";
 import { effortsStore } from "./api";
 import { api } from "./bridge";
 
+/** An agent whose Rex block is gone: resume its recorded conversation in a new block, then show that block in Rex. */
+export async function reopenInRex(effort: string, id: string) {
+  try {
+    if (!api.reopen) throw Error("This bridge cannot reopen blocks.");
+    const { block } = await api.reopen(effort, id);
+    await api.openInRex(block);
+  } catch (error) {
+    toastManager.add({ type: "error", title: "Could not reopen in Rex", description: openInRexFeedback(error) });
+  }
+}
+
 /** Selects the block in the Rex app on this machine. A block on another host is not in it: say where it is. */
 export async function openInRex(id: string) {
   const hosts = [...new Set((effortsStore.get().value ?? []).map((e) => e.host))].filter((h) => h !== "local");

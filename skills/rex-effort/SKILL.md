@@ -65,7 +65,7 @@ for failed CI or requested changes, and purple for merged. Closed PRs and unconf
 color. Read the status in the tooltip or accessible label.
 For an existing lead, `rex-effort -e EFFORT project-lead --host local --json` resolves the current Rex session
 and block under the project lock. A verified older Codex lead reuses the thread recorded against its own block.
-When the lead was archived, its session stopped, or its block disappeared, the command creates one replacement.
+When Rex lost the lead's session, the command reopens it in the same effort, resuming its recorded conversation. When the lead was archived, exited, or its block disappeared, the command creates one replacement.
 A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
 Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
 be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
@@ -229,11 +229,12 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold`, `release`) |
 | `rex-effort init` / `open` | adopt the current session / add a Board window (optional: a viewer while serve runs) |
 | `rex-effort serve --install` | keep the engine running with the Mac app closed (a launchd agent); `doctor` says when nothing acts for an effort |
-| `rex-effort detach` / `place` | detach blocks into folders / place each back in its own window |
+| `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
 | `rex-effort blocks` / `capture` / `send` | list / read / type into blocks |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |
+| `rex-effort reopen NAME` | an agent whose block or session is gone resumes its recorded conversation in a new block (name or any block ID it ran in) |
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |

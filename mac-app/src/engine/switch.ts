@@ -51,7 +51,7 @@ export async function settle(sid: string, bid: string, dialogs: Bag) {
   }
   return true;
 }
-function move(st: Bag, old: string, next: string) {
+export function move(st: Bag, old: string, next: string) {
   st.predecessors[next] = old;
   if (st.project_lead?.block === old) st.project_lead.block = next;
   for (const key of ["spawned", "holds", "waited", "nudged", "answered", "done_seen"]) {

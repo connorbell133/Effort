@@ -14,9 +14,15 @@ import { fileURLToPath } from "node:url";
 import { recordedLead } from "../main/leadBinding.ts";
 import { canChooseRecoveryAgent, leadFailureMessage, readLeadFailure } from "../shared/leadRecovery.ts";
 import { burstArgs, burstCheckArgs } from "../main/args.ts";
-import { address } from "./supervisor.ts";
+import { address, takeArgv } from "./supervisor.ts";
 import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
+
+/** The harness argv a supervisor command carries in its private argv file. */
+const harnessArgv = (command: string[]): string[] => {
+  const i = command.indexOf("--argv-file");
+  return i < 0 ? command : takeArgv(command[i + 1]!);
+};
 
 test("burst writes a ticket brief, answers startup once and detaches only the new block in the target session", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rex-effort-burst-"));
@@ -206,8 +212,10 @@ for (const [agent, custom] of [
       });
       const calls = readFileSync(log, "utf8").trim().split("\n").map((s) => JSON.parse(s));
       const create = calls.find((args) => args[2] === "session.create");
-      const argv = JSON.parse(create[3]).initial_windows[0].layout.block.options.command;
-      const prompt = argv.at(-1);
+      const command: string[] = JSON.parse(create[3]).initial_windows[0].layout.block.options.command;
+      assert.ok(command.every((a) => a.length < 500), "no long argument reaches the Node supervisor");
+      const argv = harnessArgv(command);
+      const prompt = argv.at(-1)!;
       if (custom) {
         assert.match(prompt, /^Custom kickoff/);
         assert.doesNotMatch(prompt, /team-lead-kickoff\.md/);
@@ -350,7 +358,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.match(firstTurn, /gpt-project/);
   assert.match(firstTurn, /ABC/);
   const spec = JSON.parse(created[0][3]);
-  assert.deepEqual(spec.initial_windows[0].layout.block.options.command.slice(-3), ["codex", "resume", thread]);
+  assert.deepEqual(harnessArgv(spec.initial_windows[0].layout.block.options.command).slice(-3), ["codex", "resume", thread]);
   const state = JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8"));
   assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
   const again = await invoke();
@@ -460,9 +468,30 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   replaceSessions(sessionList().map(s => s.label === afterArchive.session ? { ...s, status: "exited" } : s));
   const afterExit = JSON.parse((await invoke()).stdout);
   assert.notEqual(afterExit.name, afterArchive.name);
-  replaceSessions(sessionList().filter(s => s.label !== afterExit.session));
+  // Rex quitting drops the lead's session. The lead reopens in its own effort, keeping its name and generation, and
+  // resumes its own conversation in a new block instead of starting one.
+  const exitState = join(dir, "state", afterExit.name, "state.json");
+  const generationOf = (p: string) => JSON.parse(readFileSync(p, "utf8")).project_lead_generation;
+  const exitGeneration = generationOf(afterExit.path);
+  const exitThread = JSON.parse(readFileSync(exitState, "utf8")).transcripts[afterExit.orchestrator].session_id;
+  const threadsBefore = seen.filter((m) => m.method === "thread/start").length;
+  // An unrelated session keeps the fixture count, so the reopen gets a fresh block ID as Rex's UUIDs would.
+  replaceSessions(sessionList().map(s => s.label === afterExit.session ? { label: "Unrelated", session_id: "session:unrelated" } : s));
   const afterMissing = JSON.parse((await invoke()).stdout);
-  assert.notEqual(afterMissing.name, afterExit.name);
+  assert.equal(afterMissing.name, afterExit.name);
+  assert.equal(afterMissing.session, afterExit.session);
+  assert.notEqual(afterMissing.orchestrator, afterExit.orchestrator);
+  assert.equal(generationOf(afterMissing.path), exitGeneration);
+  assert.equal(seen.filter((m) => m.method === "thread/start").length, threadsBefore, "no new conversation");
+  const reopenCreate = readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s)).findLast(a => a[2] === "session.create");
+  const reopenSpec = JSON.parse(reopenCreate[3]);
+  assert.equal(reopenSpec.label, afterExit.session);
+  assert.deepEqual(harnessArgv(reopenSpec.initial_windows[0].layout.block.options.command), ["codex", "resume", exitThread]);
+  const relaunched = JSON.parse(readFileSync(exitState, "utf8"));
+  assert.equal(relaunched.project_lead.block, afterMissing.orchestrator);
+  assert.equal(relaunched.predecessors[afterMissing.orchestrator], afterExit.orchestrator);
+  assert.equal(relaunched.transcripts[afterMissing.orchestrator].session_id, exitThread);
+  assert.equal(relaunched.transcripts[afterExit.orchestrator], undefined);
   assert.equal(JSON.parse((await invoke()).stdout).name, afterMissing.name);
   // Even if every Rex session stops, the recorded histories still reserve their names.
   replaceSessions([ordinary]);
@@ -474,6 +503,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.match(signIn.message, /codex login/);
   assert.equal(sessionList().length, 1);
   requireLogin = false;
+  // Replacement failures from here on: a closed effort's lead is never reopened.
+  writeFileSync(exitState, JSON.stringify({ ...JSON.parse(readFileSync(exitState, "utf8")), closed: "2026-01-01" }));
   refuseThread = true;
   await assert.rejects(invoke(), /project lead was not created/);
   assert.equal(sessionList().length, 1);
@@ -512,7 +543,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.deepEqual(added, repeated);
   const addCalls = readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s));
   const addCommand: string[] = JSON.parse(addCalls.findLast(args => args[2] === "session.create")[3]).initial_windows[0].layout.block.options.command;
-  assert.equal(addCommand[addCommand.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../", import.meta.url))));
+  const addHarness = harnessArgv(addCommand);
+  assert.equal(addHarness[addHarness.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../", import.meta.url))));
   assert.ok(addCommand.includes(added.name), "the supervisor binds the launch effort to its actual Rex block");
   assert.equal(added.orchestrator, "block:lead");
   assert.notEqual(added.name, made.name);

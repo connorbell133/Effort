@@ -87,4 +87,7 @@ test("recipient routing uses the recorded effort, board host and block identity 
   assert.equal(conversationDestination(outgoing.endpoint!, target, { ...summary, isProjectLead: false }, block).label, "Orchestrator");
   assert.equal(conversationDestination(outgoing.endpoint!, target, summary, { ...renamed, role: "agent" }).label, "Coordinator");
   assert.equal(recipientBlock(target.blocks, action.name), undefined);
+  // A block reopened twice: a route or action naming its first block finds the block it runs in now.
+  const reopened = { id: "block:c", predecessor: "block:b", previous: ["block:a", "block:b"] };
+  assert.equal(recipientBlock([{ id: "block:x" }, reopened], "block:a"), reopened);
 });

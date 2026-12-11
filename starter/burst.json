@@ -9,6 +9,7 @@
       "plugin": "--plugin-dir {plugin}",
       "skills": "--plugin-dir {skills}",
       "tools": "--tools {tools}",
+      "continue": "--resume {conversation}",
       "prompt": "-- {prompt}",
       "dialogs": {
         "Yes, I trust this folder": "enter"
@@ -23,6 +24,7 @@
       "plugin": "--plugin-dir {plugin}",
       "skills": "--plugin-dir {skills}",
       "tools": "--tools {tools}",
+      "continue": "--resume {conversation}",
       "prompt": "-- {prompt}",
       "dialogs": {
         "Allow external CLAUDE.md file imports?": "enter",
