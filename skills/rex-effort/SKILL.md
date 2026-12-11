@@ -202,7 +202,9 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - One writer per checkout: `--dir` refuses a checkout another block works in; use `--repo`, or `--shared` for a block that
   must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
-  `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
+  `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). `rex-effort board` ends with
+  the same checkouts as a map (a fork under its parent, the rest under the main checkout; ● working, ▲ needs you,
+  ○ idle, ✓ done, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`.
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.
 - To answer "how does X work in block Y": capture the block and read its brief/report first. Send it a focused question if

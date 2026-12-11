@@ -68,7 +68,14 @@ export function assemble(input: CheckoutInput): Bag[] {
   const out: Bag[] = [];
   const seen = new Set<string>();
   const made = new Map<string, Bag>(); // checkout path → the burst record that made it
-  for (const b of input.blocks) if (b.spawn?.dir && b.spawn?.branch) made.set(b.spawn.dir, { ...b.spawn, id: b.id });
+  for (const b of input.blocks) {
+    const sp = b.spawn;
+    if (!sp?.dir || !sp?.branch) continue;
+    // The burst that made the worktree records its base; a later --dir burst into it (a helper) only works there.
+    const maker = sp.base != null || sp.parent_checkout != null;
+    const had = made.get(sp.dir);
+    if (!had || (maker && had.base == null && had.parent_checkout == null)) made.set(sp.dir, { ...sp, id: b.id });
+  }
   const row = (path: string, main: string, kind: string, t: TreeEntry | null): Bag => {
     seen.add(path);
     const here = input.blocks.filter((b) => b.top === path && WORKERS.has(b.role));

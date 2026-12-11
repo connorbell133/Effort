@@ -1022,6 +1022,28 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
 
+### Checkout map
+
+The same checkouts drawn as lanes, one per checkout (`mac-app/src/shared/checkoutMap.ts`, one model for all three
+views):
+
+- **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
+  **This effort** to show one effort's lanes (and the lanes above them). A fork made from another checkout hangs under
+  it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
+  Each lane's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots: a filled dot working
+  (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
+  dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked. A
+  lane whose PR is merged or closed and where nobody works fades and folds under its parent until opened.
+  A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
+  checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none
+  otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
+  effort's own checkouts, so the app and the CLI do one operation and refuse the same things.
+- **`rex-effort board`** ends with a CHECKOUTS section: the map as an indented tree.
+- **The terminal Board**'s page 3 (Checkouts) lists the lanes with an agent row under each; Enter on an agent jumps to
+  it, Enter on `… N finished` opens or folds them.
+- Every block shows its checkout's folder name, branch and part (writer, or helper outlined) on the dashboard's Blocks
+  rows, in its chat's header, and in its sidebar row's tooltip.
+
 ## Agent conventions
 
 - Run `rex-effort ask "<question>"` when you need the human, and `rex-effort done <report path or one line>` when

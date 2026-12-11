@@ -31,6 +31,7 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useConversationView } from "./chat/useConversationView";
 import { ChatComposer } from "./chat/ChatComposer";
 import { ChatHeader } from "./chat/ChatHeader";
+import { CheckoutChip } from "./CheckoutChip";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { BlockScreen } from "./chat/BlockScreen";
@@ -341,6 +342,7 @@ export default function ChatView(props: ChatViewProps) {
                   }}>Terminal</Button>
                 </div>
               )}
+              {live ? <CheckoutChip block={live} checkouts={home.checkouts} className="max-w-64 max-sm:hidden [-webkit-app-region:no-drag]" /> : null}
               <SampleDataBadge />
             </ChatHeader>
           </header>

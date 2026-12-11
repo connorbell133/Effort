@@ -14,8 +14,9 @@ import {
   type Bag,
 } from "./core.ts";
 import { checkoutLines } from "./checkouts.ts";
+import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
-import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
+import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
@@ -282,7 +283,7 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   return out;
 }
 
-function boardText(d: Bag) {
+export function boardText(d: Bag) {
   const color = (s: string, c: string) => (c ? `\x1b[${c}m${s}\x1b[0m` : s);
   const title = (s: string, c: string) => "\n" + color("▌ " + s, "1;" + c);
   const out = [
@@ -317,6 +318,10 @@ function boardText(d: Bag) {
         color(b.state.slice(0, 8).padEnd(8), b.state === "working" ? "1;38;2;255;79;216" : "") +
         color(age.padStart(6), !Number.isFinite(min) || min < 15 ? "2" : min < 120 ? "33" : "31"),
     );
+  }
+  if (d.checkouts?.length) {
+    out.push(title("CHECKOUTS", "92"));
+    for (const line of mapLines(mapLanes([mapSource(d)]))) out.push("  " + line);
   }
   return out.join("\n");
 }

@@ -83,6 +83,28 @@ test("two unshared blocks in one checkout are flagged, and a checkout Git does n
   assert.match(checkoutLines(rows).join(), /MISSING.*TWO WRITERS/);
 });
 
+test("a helper started --dir in a worktree later does not take over what made it", () => {
+  const maker = { dir: "/r/wt", branch: "wt", name: "impl", base: "main", base_commit: "abc", parent_checkout: "/r/main" };
+  const helper = { dir: "/r/wt", branch: "wt", name: "help", base: null, parent_checkout: null, shared: true };
+  const rows = (order: unknown[]) =>
+    assemble({
+      trees: new Map([["/r/main", [{ path: "/r/main", head: "1", branch: "main" }, { path: "/r/wt", head: "2", branch: "wt" }]]]),
+      changes: new Map(),
+      blocks: order as never,
+      prs: [],
+      repos: new Map([["/r/main", "o/r"]]),
+      exists: () => true,
+    }).find((c) => c.path === "/r/wt")!;
+  const w = { id: "w", name: "impl", role: "agent", top: "/r/wt", spawn: maker };
+  const h = { id: "h", name: "help", role: "agent", top: "/r/wt", spawn: helper };
+  for (const order of [[w, h], [h, w]]) {
+    const c = rows(order);
+    assert.equal(c.made_by, "impl");
+    assert.equal(c.base, "main");
+    assert.equal(c.parent, "/r/main");
+  }
+});
+
 test("a real repository lists its worktrees with their uncommitted changes", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-checkouts-")));
   const git = (cwd: string, ...args: string[]) =>

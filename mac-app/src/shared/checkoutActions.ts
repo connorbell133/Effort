@@ -1,0 +1,82 @@
+// What a lane of the checkout map offers: the CLI's checkout commands. An action appears only when the CLI on the
+// effort's host has its command (commands.json), so the app never offers what the CLI cannot do, and runs it through
+// the CLI, so app and CLI make one operation with the same refusals. The checkout is named by its path; the bridge
+// looks it up in the effort's own checkouts and builds the arguments, never the caller.
+import type { Checkout } from "./effort.ts";
+
+export interface CheckoutAction {
+  id: string; // the CLI command
+  label: string;
+  description: string;
+  /** Asks for a name first (a new fork's). */
+  needsName?: boolean;
+  /** Asks before it runs: it changes or removes work. */
+  confirm?: boolean;
+  /** Removes work: shown as destructive. */
+  destructive?: boolean;
+  /** Whether it applies to this checkout at all. */
+  applies: (c: Checkout) => boolean;
+  /** The CLI arguments after `-e EFFORT`; null when this checkout does not give what the command needs. */
+  args: (c: Checkout, name?: string) => string[] | null;
+}
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const made = (c: Checkout) => c.kind !== "main" && !!c.made_by;
+
+export const CHECKOUT_ACTIONS: CheckoutAction[] = [
+  {
+    id: "fork",
+    label: "Fork…",
+    description: "Start a burst in a new checkout made from this one.",
+    needsName: true,
+    applies: (c) => !c.missing && c.kind !== "folder",
+    args: (c, name) => (name && NAME.test(name) ? ["fork", name, `--from=${c.path}`] : null),
+  },
+  {
+    id: "merge-back",
+    label: "Merge back",
+    description: "Merge this fork into its parent's branch, locally.",
+    confirm: true,
+    applies: (c) => made(c) && !!c.parent && !c.missing,
+    args: (c) => (c.made_by && NAME.test(c.made_by) ? ["merge-back", c.made_by] : null),
+  },
+  {
+    id: "abandon",
+    label: "Abandon",
+    description: "Drop this fork: its checkout and branch.",
+    confirm: true,
+    destructive: true,
+    applies: made,
+    args: (c) => (c.made_by && NAME.test(c.made_by) ? ["abandon", c.made_by] : null),
+  },
+];
+
+/** The lane actions a CLI with these commands has. */
+export const availableActions = (commands: readonly string[]): string[] =>
+  CHECKOUT_ACTIONS.filter((a) => commands.includes(a.id)).map((a) => a.id);
+
+/** The actions a lane offers: known to the CLI, and applying to this checkout. */
+export const laneActions = (c: Checkout, available: readonly string[]): CheckoutAction[] =>
+  CHECKOUT_ACTIONS.filter((a) => available.includes(a.id) && a.applies(c));
+
+/**
+ * The CLI arguments for `action` on the checkout at `path` among `checkouts` (the effort's own), or an error saying why
+ * not. The CLI then refuses what it refuses, as it does from a terminal.
+ */
+export function checkoutActionArgs(
+  action: unknown,
+  path: unknown,
+  checkouts: Checkout[],
+  available: readonly string[],
+  name?: unknown,
+): string[] {
+  const a = CHECKOUT_ACTIONS.find((x) => x.id === action);
+  if (!a || !available.includes(a.id)) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
+  const c = checkouts.find((x) => x.path === path);
+  if (!c) throw new Error(`${String(path)}: not a checkout of this effort`);
+  if (!a.applies(c)) throw new Error(`${a.id} does not apply to ${c.path}`);
+  if (name !== undefined && typeof name !== "string") throw new Error(`${a.id}: a name`);
+  const args = a.args(c, name as string | undefined);
+  if (!args) throw new Error(a.needsName ? `${a.id}: a name of letters, digits, _ . -` : `${a.id}: no burst made ${c.path}`);
+  return args;
+}

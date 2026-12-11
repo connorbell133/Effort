@@ -27,6 +27,7 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import type { MapSource } from "../shared/checkoutMap.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
 
@@ -593,6 +594,17 @@ const ci: Record<string, string> = {
   EXPECTED: "pending",
 };
 const chat = (p: Bag) => p.block?.id ?? p.from ?? null;
+/** The checkout map's part of one collected effort (shared/checkoutMap.ts), for `board` and the terminal Board. */
+export function mapSource(d: Bag): MapSource {
+  const ready = new Set<Bag>(d.merge);
+  return {
+    effort: d.session,
+    checkouts: d.checkouts ?? [],
+    blocks: d.blocks,
+    prs: d.prs.map((p: Bag) => ({ url: p.url, state: String(p.state).toLowerCase(), ci: ci[p.ci] ?? null, merge_ready: ready.has(p) })),
+    asks: d.asks.map((b: Bag) => b.id),
+  };
+}
 function prJson(p: Bag, ready: Set<Bag>): Bag {
   return {
     repo: p.repo,
