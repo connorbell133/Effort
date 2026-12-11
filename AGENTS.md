@@ -44,6 +44,13 @@ with a regression test next to the TypeScript module. Keep reference parity test
 Unit tests cover the logic. Most behaviour only shows in a live Rex session, so say in the PR what you ran for real
 in Rex (Board, burst, detach, nudges) and what you did not.
 
+## Linear
+
+Work is planned in Linear, team `EFT`. Before you create, pick up, update or file a Linear issue, read
+`.agents/skills/linear/SKILL.md` (Codex finds it there; `.claude/skills/linear` links to it for Claude Code). It
+covers how efforts and bursts map to issues, the statuses, labels and estimates, and how to start work from a ticket
+(`rex-effort burst EFT-N`). The skill is for this repository only and is not part of the plugin in `skills/`.
+
 ## Docs
 
 `README.md` and `skills/rex-effort/SKILL.md` change in the same PR as the behaviour they describe.
