@@ -1002,6 +1002,7 @@ To reproduce native storage verification with isolated synthetic credentials, ru
 | `notify_orchestrator` | default `true`: each new signal of an agent (Signals) is typed into the orchestrator once by the engine (serve, or a Board), as `texts.notice_done` / `notice_ask` (default `DONE {name}: {what}` / `ASK {name}: {what}`; `board --json` gives both as `notices`, so the app's chat shows that line as the signal's card). The engine waits while someone has typed, unsent text in that prompt, and the same goes for nudges |
 | `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty |
 | `lock_wait` | default `900`: the seconds a burst waits for another burst of this effort that is still starting, before it fails and names the process in its way (after 5 seconds it says who it waits for); `0` waits for ever |
+| `state_store` | default `json`. `sqlite` (experimental) keeps this effort's state in `state.db`, see Damaged files and stuck locks. `REX_EFFORT_STATE_STORE=sqlite` sets it for every effort |
 
 ### Damaged files and stuck locks
 
@@ -1019,6 +1020,15 @@ power cut leaves the old or the new file. The state file it replaces is kept as 
   run on a copy: `burst`, `switch`, `reopen`, opening a project's team lead and `config set` stop with the file's
   path until it is fixed. Another effort's damaged config never stops this effort. A config damaged before it was
   ever read has no copy: its own effort stops with the path, and other efforts list it in `doctor`.
+- **`state_store: "sqlite"`** (experimental) keeps the state in `state.db` beside `state.json`: one row per entry
+  (a burst, a hold, a transcript), and each change is one transaction that writes only the rows it changed, so a
+  failed or killed update stores nothing and a map can never be stored as anything else. `state.json` is still
+  written after every change, for everything that reads it and as the way back to `json`; a `state.json` that
+  something else wrote is taken in again, a damaged one is ignored, and a damaged `state.db` is set aside as
+  `state.db.damaged-<time>` and rebuilt from `state.json`. It needs Node's own `node:sqlite`.
+- **A burst that dies while it starts** (a killed terminal, a power cut) may leave a worktree, a branch or a block
+  with no record. Before it makes anything, a burst notes what it is about to make; `doctor` lists a note whose
+  process is gone, with its checkout and branch, and `sweep --yes` forgets it once you have looked.
 - **Locks** are kernel locks: they end with the process that holds them, so nothing is ever stale after a crash, and
   there is no lock file to delete. A holder that is alive but stuck is named instead of waited on for ever: state
   and config writers give up after 60 seconds, a burst after `lock_wait`, each with the holder's pid and command.

@@ -3,6 +3,7 @@ import { join, relative, resolve } from "node:path";
 import {
   api,
   findBlock,
+  interrupted,
   loadState,
   record,
   rex,
@@ -262,6 +263,10 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         }
       } else out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
     }
+  }
+  for (const [name, b] of interrupted(st)) {
+    out.push(did + "forget the interrupted start of " + name + " (" + b.dir + " is left as it is)");
+    if (!dry) updateState(cfg, (cur) => void delete cur.bursting[name]);
   }
   const ids = new Set(live.map((b) => b.id)),
     stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name));

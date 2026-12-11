@@ -12,6 +12,7 @@ import {
   defaults,
   engineOf,
   loadConfig,
+  interrupted,
   keptStates,
   loadState,
   readState,
@@ -484,6 +485,8 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     out.push(
       `${gone.length} burst${gone.length === 1 ? "" : "s"} in state with no block (${gone.map((k) => st.spawned[k].name).join(", ")}): rex-effort sweep --yes`,
     );
+  for (const [name, b] of interrupted(st))
+    out.push(`burst ${name} was interrupted while it started (${b.dir}${b.branch ? ", branch " + b.branch : ""}): check for a block named ${name} and for that checkout, then rex-effort sweep --yes forgets the attempt`);
   for (const [path, why] of staleConfigs())
     out.unshift(`config ${path} is damaged (${why}): the Board runs on its last good copy; bursts, switches and reopens that read it are refused until it is fixed`);
   const { damage, source } = readState(cfg);

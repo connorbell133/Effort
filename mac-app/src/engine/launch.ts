@@ -493,6 +493,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+  // What this burst is about to make, written before it is made: a burst killed half way is one doctor can name.
+  const starting = (made: Bag | null) =>
+    updateState(cfg, (s) => {
+      if (made) s.bursting[name] = { ...made, pid: process.pid, at: new Date().toISOString() };
+      else delete s.bursting[name];
+    });
   let path: string,
     main: string | null = null,
     newBranch: string | undefined,
@@ -530,11 +536,18 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       "--end-of-options",
       (a.base || "HEAD") + "^{commit}",
     ).trim();
-    run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    starting({ dir: path, branch: newBranch, base: baseCommit });
+    try {
+      run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    } catch (e) {
+      starting(null);
+      throw e;
+    }
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
     report = join(state, "reports", name + ".md");
+  if (useDir) starting({ dir: path });
   let thread: Bag | null = null,
     bid = "";
   try {
@@ -607,6 +620,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     };
     updateState(cfg, (s) => {
       s.spawned[bid] = saved;
+      delete s.bursting[name];
       if (a.holds?.length) s.holds[bid] = a.holds;
       if (thread) putTranscript(s, bid, thread, "codex");
     });
@@ -629,6 +643,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       } catch {
         /* Git retains a worktree or branch that changed during cleanup. */
       }
+    }
+    try {
+      starting(null);
+    } catch {
+      /* the failure itself is what the caller needs */
     }
     throw e;
   }

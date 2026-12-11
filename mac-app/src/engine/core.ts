@@ -27,6 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATE_DIR, effortHome as homePath } from "../main/effortPaths.ts";
 import { blockChain } from "../shared/blockChain.ts";
+import { dbRead, dbUpdate, usesDb } from "./stateDb.ts";
 
 /** Persisted records are extensible: older and user-defined keys survive updates. */
 export type Bag = Record<string, any>;
@@ -68,6 +69,7 @@ export const defaults: Bag = {
   board_window: false,
   dictation_vocabulary: [],
   lock_wait: 900,
+  state_store: "json",
 };
 
 export function run(cmd: string, ...args: string[]): string {
@@ -456,9 +458,10 @@ const stateMaps = [
   "transcripts",
   "archived",
   "predecessors",
+  "bursting",
 ];
 /** Gives every known key its type. Returns the keys that held something else: a string or list there loses writes silently. */
-function shape(st: Bag): string[] {
+export function shape(st: Bag): string[] {
   const wrong: string[] = [];
   for (const k of stateMaps) {
     if (st[k] != null && !object(st[k])) wrong.push(k);
@@ -480,6 +483,10 @@ export interface StateRead {
  * the next updateState keeps the damaged file aside and writes the recovered state.
  */
 export function readState(cfg: Bag): StateRead {
+  return usesDb(cfg) ? { st: dbRead(cfg), damage: null, source: "file" } : readJsonState(cfg);
+}
+/** The state as state.json has it. */
+export function readJsonState(cfg: Bag): StateRead {
   let st: Bag,
     damage: string | null = null,
     source: StateRead["source"] = "file";
@@ -504,6 +511,17 @@ export function readState(cfg: Bag): StateRead {
   return { st, damage, source };
 }
 export const loadState = (cfg: Bag): Bag => readState(cfg).st;
+/** Bursts that began to start and whose process is gone: a worktree, a branch or a block may be left with no record. */
+export function interrupted(st: Bag): [string, Bag][] {
+  return Object.entries<Bag>(st.bursting ?? {}).filter(([, b]) => {
+    try {
+      process.kill(b.pid, 0);
+      return false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code !== "EPERM";
+    }
+  });
+}
 /** Damaged state files this effort has recovered from, oldest first. */
 export function keptStates(cfg: Bag): string[] {
   const dir = dirname(cfg.state),
@@ -516,7 +534,8 @@ export function keptStates(cfg: Bag): string[] {
 }
 export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
   return withLock(cfg.state + ".lock", () => {
-    const { st, damage, source } = readState(cfg);
+    if (usesDb(cfg)) return dbUpdate(cfg, fn);
+    const { st, damage, source } = readJsonState(cfg);
     let kept = "";
     if (damage) {
       // A copy, not a rename: until the recovered state is written, the damaged file is still the only one.

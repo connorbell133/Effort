@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 const dir = mkdtempSync("/tmp/rex-recovery-");
 process.env.REX_EFFORT_HOME = join(dir, "home");
 process.env.REX_EFFORT_STATE = join(dir, "state");
+delete process.env.REX_EFFORT_STATE_STORE; // these are the JSON store's own recoveries
 const core = await import("./core.ts"),
   { loadBurst, readUser } = await import("./burst.ts"),
   { doctor } = await import("./model.ts");
