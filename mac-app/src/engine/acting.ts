@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { acquireLock, api, rex, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { acquireLock, actions, api, rex, sendText, stateDir, updateState, type Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 import { seen, unmet } from "./model.ts";
 import { idle, requestProof } from "./recorder.ts";
@@ -107,6 +107,48 @@ function typing(id: string, marker: string): boolean {
   return !!line && new RegExp("^(?:" + marker + ") ?(?!\\x1b)\\S").test(line);
 }
 
+/**
+ * What a shared checkout raises, once each: a file two blocks changed and a change outside a block's area (to the
+ * orchestrator and the blocks concerned), and what the guard saw but Git could not refuse (to the orchestrator).
+ */
+export function dueCheckoutNotices(d: Bag, st: Bag, texts: Bag, log: Bag[], now = Date.now()): [string, string[], string][] {
+  const out: [string, string[], string][] = [];
+  for (const c of d.checkouts ?? []) {
+    for (const x of c.collisions ?? []) {
+      const key = "COLLIDE:" + c.path + ":" + x.path + ":" + x.blocks.join(",");
+      if (!st.pushed[key]) out.push([key, x.blocks, fill(texts.collision, { checkout: c.path, path: x.path, blocks: x.blocks.join(" and ") })]);
+    }
+    for (const x of c.outside ?? []) {
+      const key = "OUTSIDE:" + c.path + ":" + x.path + ":" + x.block;
+      if (!st.pushed[key])
+        out.push([key, [x.block], fill(texts.outside, { checkout: c.path, path: x.path, block: x.block, owns: x.owns.join(", ") })]);
+    }
+  }
+  for (const a of log) {
+    if (a.action !== "guard" || a.refused || now - Date.parse(a.at) > 3_600_000) continue;
+    const key = "GUARD:" + a.at + ":" + a.block;
+    if (!st.pushed[key]) out.push([key, [], fill(texts.notice_guard, { name: a.name, text: a.text })]);
+  }
+  return out;
+}
+
+export function autoCheckouts(cfg: Bag, d: Bag) {
+  const orch = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
+  updateState(cfg, (st: Bag) => {
+    const due = dueCheckoutNotices(d, st, d.conf.texts, actions(cfg, 200));
+    for (const [key, names, msg] of due) {
+      const to = [...(orch && cfg.notify_orchestrator ? [orch] : []), ...d.agent_blocks.filter((b: Bag) => names.includes(b.name) && b !== orch)];
+      try {
+        for (const b of to) if (b !== orch || !typing(b.id, cfg.typing_marker)) sendText(b.id, msg, b.app);
+      } catch (error) {
+        console.error(String(error));
+        continue;
+      }
+      st.pushed[key] = new Date().toISOString();
+    }
+  });
+}
+
 export function autoNotify(cfg: Bag, d: Bag) {
   const orch = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
   if (!orch || !cfg.notify_orchestrator) return;
@@ -161,6 +203,7 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
     }
   });
   autoNotify(cfg, d);
+  autoCheckouts(cfg, d);
   for (const b of dueDetach(cfg, d.blocks, memo)) {
     try {
       api(d.sid, "session.set_block_label", { block_id: b.id, label: b.folder + "/" + b.name });

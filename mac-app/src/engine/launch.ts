@@ -9,6 +9,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { blockChain } from "../shared/blockChain.ts";
+import { clashes, describeArea, installGuard, needsGuard, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
@@ -427,7 +429,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
-function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
+function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[], role: CheckoutRole = "helper", owns: string[] = []) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
@@ -437,7 +439,8 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
     fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
   ];
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
-  if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
+  if (sharing.length)
+    out.push(fill(role === "writer" ? texts.area : texts.shared, { blocks: sharing.join(", "), owns: describeArea(owns) }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
   return out.join("\n") + "\n";
 }
@@ -489,23 +492,37 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
-    sharing: string[] = [];
+    sharing: string[] = [],
+    here: Bag[] = [],
+    key = "",
+    role: CheckoutRole | undefined = a.as || (p.shared ? "helper" : undefined),
+    owns: string[] = [];
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
     const top = topLevel(path);
-    sharing = blocks
-      .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top)
-      .map((b) => b.name);
-    if (sharing.length && !p.shared)
-      throw Error(
-        path +
-          " is already the checkout of " +
-          sharing.join(", ") +
-          ". One writer per checkout: " +
-          (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
-          ", or --shared if this block only reads or leaves changes uncommitted.",
-      );
+    key = top || path;
+    owns = parseOwns(a.owns, key);
+    here = blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top);
+    sharing = here.map((b) => b.name);
+    for (const b of here) b.chain = blockChain(st, b.id);
+    // Writers split a shared checkout by file area; a block that only edits joins as a helper.
+    if (sharing.length && role !== "helper") {
+      const clash = clashes(policyFor(st.checkout_policy?.[key], here, st.spawned), owns);
+      if (clash.length)
+        throw Error(
+          path +
+            " is already the checkout of " +
+            sharing.join(", ") +
+            ", and " +
+            clash.map((m) => m.name + " writes " + describeArea(m.owns)).join("; ") +
+            (owns.length ? ", which overlaps " + describeArea(owns) : "") +
+            ". Join it with --as helper (edits, no commits), give --owns an area no writer has, " +
+            (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
+            ", or hand the writer role over with rex-effort writer.",
+        );
+    }
+    role ??= "writer";
   } else {
     [main] = repoOf(src);
     if (!main) throw Error(src + " is not a git checkout");
@@ -523,6 +540,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       (a.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    if (role === "helper") role = "writer"; // a new worktree has no one else to help
+    owns = parseOwns(a.owns, path);
+    key = path;
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -543,6 +563,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
           report,
           sharing,
           blocks.filter((b) => held(b)),
+          role,
+          owns,
         ),
     );
     const h = harness(c, p, fallback),
@@ -584,7 +606,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       brief: briefPath,
       report,
       task: a.task || text.match(/^#+\s*(.+)/m)?.[1]?.trim() || "",
-      shared: !!sharing.length,
+      shared: role === "helper",
+      checkout_role: role,
+      ...(owns.length ? { owns } : {}),
       profile: p.profile,
       kind: kind(c, p, fallback),
       agent: p.agent || fallback,
@@ -599,11 +623,24 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
       at: new Date().toISOString(),
     };
-    updateState(cfg, (s) => {
+    const policy = updateState(cfg, (s) => {
       s.spawned[bid] = saved;
       if (a.holds?.length) s.holds[bid] = a.holds;
       if (thread) putTranscript(s, bid, thread, "codex");
+      if (!useDir && !owns.length) return null;
+      // The checkout policy: every block working there now and its part, this one included.
+      const pol = policyFor(s.checkout_policy?.[key], here, s.spawned);
+      pol[bid] = { name, role: role!, owns };
+      (s.checkout_policy ??= {})[key] = pol;
+      return pol;
     });
+    if (policy && needsGuard(policy) && !jjOnly(key)) {
+      try {
+        installGuard({ stateDir: state, checkout: key, effort: cfg.name, state: cfg.state, texts: c.texts, members: policy });
+      } catch (e) {
+        console.error("warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + (e as Error).message);
+      }
+    }
     return { label: fold + "/" + name + " " + bid, bid, saved };
   } catch (e) {
     if (thread) await interruptThread(thread.session_id);
@@ -645,10 +682,18 @@ async function ticketText(cfg: Bag, id: string) {
   if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
+/** `--in CHECKOUT`: a checkout path, or the name of a block working in one. */
+function checkoutNamed(spec: string, blocks: () => Bag[]): string {
+  const path = expand(spec);
+  if (directory(path)) return resolve(path);
+  const b = blocks().find((b) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id.endsWith(spec)));
+  if (!b?.cwd) throw Error("--in " + spec + ": no folder or block of that name");
+  return topLevel(b.cwd) || b.cwd;
+}
 function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
-  if (a.dir && a.repo) throw Error("give --dir or --repo, not both");
-  const path = expand(a.dir || a.repo || p.dir || "");
-  const useDir = a.dir || (!a.repo && (p.dir || p.place === "dir"));
+  if ([a.dir, a.repo, a.in].filter(Boolean).length > 1) throw Error("give one of --in, --dir or --repo");
+  const path = a.in ? checkoutNamed(a.in, blocks) : expand(a.dir || a.repo || p.dir || "");
+  const useDir = a.in || a.dir || (!a.repo && (p.dir || p.place === "dir"));
   let source: string | null;
   if (a.from_orchestrator && !isAbsolute(path)) {
     const guidance = "Choose a Repo or Directory for this burst.";

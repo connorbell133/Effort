@@ -557,6 +557,9 @@ For agents (the orchestrator):
                                                     # only a bare file name or a path a profile's prompt names
     rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT
     rex-effort checkouts [--json]   # every checkout of the effort's repositories and who works in each
+    rex-effort burst "the task" --in CHECKOUT [--as helper | --owns AREA…]   # join an existing checkout (a path or a block's name)
+    rex-effort writer CHECKOUT BLOCK [--owns AREA]…   # BLOCK writes there (in AREA); writers it overlaps become helpers
+    rex-effort changed [BLOCK] [--json]   # the paths a block changed (default: the calling block)
     rex-effort hold BLOCK ITEM… | release BLOCK [ITEM…] | holds
     rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
     rex-effort note "text"     # dated note in the handoff; note --clear N removes one
@@ -571,8 +574,10 @@ For agents (the orchestrator):
   that harness, plus the other skills it could add (the Mac app's burst dialog shows this).
 - **Where, a place**: `--repo PATH` makes the worktree `<worktrees>/<repo>-<name>` (`worktrees` in `burst.json`) on a new branch
   (`--branch`, `--base`); `--dir PATH` starts in any existing directory as it is. With neither, the current
-  directory is used the way the profile's `place` says (`worktree` or `dir`), or the profile's own `dir`. `--dir` refuses a checkout another
-  agent or orchestrator already works in (one writer per checkout) unless the profile or `--shared` allows it.
+  directory is used the way the profile's `place` says (`worktree` or `dir`), or the profile's own `dir`. `--in CHECKOUT`
+  starts in an existing checkout too, named by its path or by a block working there. In a checkout another block
+  already works in, the new block is a writer only with `--owns AREA` that no writer there has (Shared checkouts);
+  otherwise the burst is refused unless it joins as a helper (`--as helper`, `--shared`, or a profile with `shared`).
 - **What, a task**: the prompt and/or `--brief FILE`, or a ticket id alone (the brief is then the ticket's markdown brief
   in `tickets_dir`, else its Linear title and description with its images saved beside it; the block takes the ticket's name), copied to `<state>/briefs/NAME.md` with a conventions footer
   (NEEDS YOU, the finish mode's paragraph, report path `<state>/reports/NAME.md`, the shared-checkout rule, what
@@ -654,7 +659,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` (a helper), `area` (a writer sharing a checkout: `{blocks}`, `{owns}`) and `held` lines, `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), and for shared checkouts the guard's `guard_helper_commit`, `guard_outside`, `guard_stash`, `guard_reset`, `guard_moved`, `guard_switch` and `edit_outside` (`{name}`, `{checkout}`, `{owns}`, `{others}`, `{paths}`, `{ref}`, `{was}`, `{now}`, `{path}`, `{owner}`; copied into the guard when it is written), `collision` and `outside` (to the orchestrator and the blocks concerned) and `notice_guard` (`{name}`, `{text}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
@@ -1016,19 +1021,71 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - for a worktree `burst --repo` made, what it was made from (`base`, `base_commit`) and the checkout it came from
   (`parent`), as the burst recorded them;
 - the writer (the orchestrator, or the first block not started `--shared`) and the helpers (every other block there).
-  More than one block that may write is shown as `TWO WRITERS`;
+  With a checkout policy (Shared checkouts) every writer and its area (`areas`); writers that may commit the same file
+  are shown as `TWO WRITERS` (`overlap`);
+- in a shared checkout, uncommitted files two blocks changed (`collisions`, `N changed twice`) and files a block
+  changed outside its area (`outside`), as far as rex-effort saw (below);
 - uncommitted paths (`git status`), and the PR of its branch;
 - `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
 
-`--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
+`--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout`, `checkout_role`
+and, for a writer with an area, `owns`.
+
+### Shared checkouts
+
+Several blocks may work in one checkout. Each has a part there, the **checkout policy**, kept in the effort's state
+(`checkout_policy`, by checkout and block):
+
+- a **writer** commits there, only inside its **area**: paths and globs relative to the checkout (`src/api`,
+  `docs/**/*.md`; a path owns everything under it; `*` stays in a folder, `**` crosses folders). No area is the
+  whole checkout. Writers in one checkout need areas that do not overlap; two globs under the same folder count as
+  overlapping, so split by folder. `burst --owns AREA` (repeatable or comma-separated) gives one;
+- a **helper** (`--as helper`, `--shared`) edits but does not commit, switch branch, stash or reset; its writer commits.
+  A helper with `--owns` keeps its edits to that area.
+
+`burst --in CHECKOUT` with no part given makes the block the writer when the checkout has none, and is refused when
+it has one. The orchestrator is the writer of its own checkout, over all of it, until it is given an area or the role
+moves: `rex-effort writer CHECKOUT BLOCK [--owns AREA]…` makes BLOCK a writer there (with that area, or all of it)
+and turns every writer whose area overlaps into a helper. Tell the blocks whose part changed: their briefs do not.
+
+**The guard.** Once a checkout has more than one block, a helper or an area, `burst` and `writer` write Git hooks for
+it in `<state>/guards/` and point only that worktree at them (`extensions.worktreeConfig` and a per-worktree
+`core.hooksPath`), so other worktrees and the repository's own hook settings stay as they are. Every hook first runs
+the guard for the block running Git (`$REX_BLOCK`, which Rex sets in each block; a block not in the policy, such as
+your own shell, is never checked), then the hook the checkout had before. What it does:
+
+| What | How |
+|---|---|
+| a helper's commit | refused (`pre-commit`, and `reference-transaction`, which `--no-verify` does not skip) |
+| a writer's commit touching paths outside its area | refused the same way, naming the paths |
+| a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
+| a helper moving the branch (a reset) | refused; for `reset --mixed`/`--hard` Git has already changed the index or files |
+| a branch switch, a writer's reset or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`) |
+| a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`) |
+
+Each refusal and report is recorded in the action log (`guard`); the engine types each report into the orchestrator
+once (`texts.notice_guard`). `rex-effort archive` puts every guarded checkout's hooks back. A raw command, a
+non-Claude harness or a `git -c core.hooksPath=…` can still get past the hooks: what it changes shows up as below.
+
+**What a block changed.** rex-effort sees edits two ways: the plugin's `PostToolUse` hook records each Claude Code
+`Edit`/`Write` (`rex-effort touched`, in `<state>/touches.jsonl`), and the engine, each time it looks, puts an
+uncommitted file whose modification time moved down to the block Rex says was working there, when exactly one was.
+Edits from a shell, a formatter, or two blocks working at once are not attributed. `rex-effort changed [BLOCK]` lists
+for a block: files it was seen to change and still uncommitted, uncommitted files in its area, every uncommitted file
+when it works there alone, and files committed since its base (a worktree `burst --repo` made) in its area.
+
+**Collisions.** An uncommitted file two blocks were seen to change is a collision on the checkout (`collisions`); a
+change a block with an area made outside it is in `outside`. The engine types each once into the orchestrator and the
+blocks concerned (`texts.collision`, `texts.outside`). A touch older than the file's last commit no longer counts.
 
 ## Agent conventions
 
 - Run `rex-effort ask "<question>"` when you need the human, and `rex-effort done <report path or one line>` when
   finished (Signals). Each reaches the Inbox and, once, the orchestrator. A printed `NEEDS YOU:` / `DONE:` line still
   works as a fallback.
-- One writer per checkout: a block burst `--shared` into another block's checkout never commits, switches
-  branch, stashes or resets there; it leaves changes uncommitted and lists the paths in its report.
+- Writers split a shared checkout by area: a helper (burst `--as helper` or `--shared`) never commits, switches
+  branch, stashes or resets there; it leaves changes uncommitted and puts `rex-effort changed` in its report. A writer
+  commits only in its area (Shared checkouts).
 - Recorder plugin: `RECORD #<pr> <worktree> <tickets>` → `RECORDED #<pr> <url>` or `RECORDER BLOCKED …`;
   the proof comment's first line carries the recorded commit SHA.
 

@@ -147,7 +147,7 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
-Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. The human owns the merge.
+Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. Each worker gets a worktree of its own, or shares a checkout: then writers split it by file area (`burst --in CHECKOUT --owns src/api`) and helpers edit without committing, with Git hooks for that checkout alone refusing what each may not do ([Shared checkouts](docs/reference.md#shared-checkouts)). The human owns the merge.
 
 | Settings scope | Where it lives |
 | --- | --- |

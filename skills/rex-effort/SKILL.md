@@ -199,8 +199,16 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them.
-- One writer per checkout: `--dir` refuses a checkout another block works in; use `--repo`, or `--shared` for a block that
-  must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
+- Writers split a checkout by file area. `--in CHECKOUT` (a path, or a block working there) or `--dir` into a checkout
+  another block works in is refused unless the new block joins as a helper (`--as helper` or `--shared`: edits, never
+  commits, switches branch, stashes or resets) or gets an area no writer there has (`--owns src/api`, repeatable;
+  the orchestrator writes all of its checkout until given an area). Else use `--repo` for a worktree of its own.
+  `rex-effort writer CHECKOUT BLOCK [--owns AREA]` moves or splits the writer role (overlapping writers become
+  helpers); tell the blocks concerned. Git hooks only that worktree uses refuse a helper's commit, a writer's commit
+  outside its area and a stash, and report a branch switch or reset to you (`CHECKOUT name: …`); Claude edits outside
+  an area are refused. `CHANGED TWICE` means two blocks changed one uncommitted file: decide who keeps it.
+  In a block: `rex-effort changed` lists the paths you changed (what rex-effort saw, your area, your commits) for
+  your report. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`.
@@ -233,7 +241,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort serve --install` | keep the engine running with the Mac app closed (a launchd agent); `doctor` says when nothing acts for an effort |
 | `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
 | `rex-effort blocks` / `capture` / `send` | list / read / type into blocks |
-| `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
+| `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans; for a shared one each writer's area, files changed twice and outside an area |
+| `rex-effort writer CHECKOUT BLOCK [--owns AREA]` | make BLOCK a writer there (in AREA, default all of it); writers it overlaps become helpers |
+| `rex-effort changed [BLOCK] [--json]` | the paths a block changed (default: the calling block), and how rex-effort knows |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |

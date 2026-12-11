@@ -27,6 +27,7 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import { keepCheckouts, readTouches } from "./sharedCheckouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
 
@@ -385,7 +386,9 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
-  const checkoutRows = await checkoutsOf(bl, allprs);
+  const dirty = new Map<string, string[]>();
+  const checkoutRows = await checkoutsOf(bl, allprs, { policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
+  if (opts.writeSignals) keepCheckouts(cfg, checkoutRows, bl, dirty);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   for (const b of bl)
     b.shared =

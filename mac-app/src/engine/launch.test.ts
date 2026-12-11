@@ -159,6 +159,11 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
     /launch directory .*repo-explicit\nhas repo skill false/);
   assert.equal(check({ profile: "read" }).checkout, checkout);
   assert.throws(() => launch("read"), launchedAt(checkout));
+  // --in names a checkout by a block working there; a second writer needs an area no writer has.
+  const joinLead = (...more: string[]) => run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--", "task"]);
+  assert.throws(() => joinLead("--owns", "docs"), /already the checkout of Lead, and Lead writes the whole checkout/);
+  assert.throws(() => joinLead("--as", "helper"), launchedAt(checkout));
+  assert.throws(() => joinLead("--owns", "../x", "--as", "writer"), /an area stays inside the checkout/);
   assert.equal(check({ profile: "folder" }).checkout, join(checkout, "relative-folder"));
   assert.equal(existsSync(join(checkout, "relative-folder")), false);
   assert.throws(() => launch("folder"), launchedAt(join(checkout, "relative-folder")));
@@ -171,7 +176,7 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   writeFileSync(join(second, ".jj/repo"), "../../jj/.jj/repo");
   orchestrator(join(jj, "nested"));
   const writer = (dir: string) => run(burstArgs("target", { profile: "fixed", dir, name: "Writer", task: "task" }));
-  assert.throws(() => writer(jj), /One writer per checkout.*another jj workspace/);
+  assert.throws(() => writer(jj), /already the checkout of Lead.*another jj workspace/);
   assert.throws(() => writer(second), launchedAt(second));
   assert.throws(() => check({ profile: "tree" }), /Use --dir/);
   assert.throws(() => launch("tree"), /Use --dir/);

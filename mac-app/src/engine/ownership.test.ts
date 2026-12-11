@@ -1,0 +1,197 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  clashes,
+  commitVerdict,
+  editVerdict,
+  fixedPart,
+  guardOf,
+  inArea,
+  installGuard,
+  needsGuard,
+  nodePath,
+  overlaps,
+  parseOwns,
+  parseRefUpdates,
+  policyFor,
+  refVerdict,
+  removeGuard,
+  switchVerdict,
+  type GuardContext,
+} from "./ownership.ts";
+
+const texts = {
+  guard_helper_commit: "HELPER {name}",
+  guard_outside: "OUTSIDE {name} {owns} {paths}",
+  guard_stash: "STASH {others}",
+  guard_reset: "RESET {ref}",
+  guard_moved: "MOVED {ref}",
+  guard_switch: "SWITCH {was} {now}",
+  edit_outside: "EDIT {path} {owner}",
+};
+
+test("an area owns the paths it names and everything under them; globs stay within a folder unless **", () => {
+  assert.ok(inArea("src/api/x.ts", ["src/api"]));
+  assert.ok(inArea("src/api", ["src/api"]));
+  assert.ok(!inArea("src/apix/y.ts", ["src/api"]));
+  assert.ok(inArea("docs/a.md", ["docs/*.md"]));
+  assert.ok(!inArea("docs/sub/a.md", ["docs/*.md"]));
+  assert.ok(inArea("docs/sub/a.md", ["docs/**/*.md"]));
+  assert.ok(inArea("a.ts", ["**/*.ts"]));
+  assert.ok(inArea("anything", []), "no area is the whole checkout");
+  assert.equal(fixedPart("src/**/x.ts"), "src");
+  assert.equal(fixedPart("*.md"), "");
+});
+
+test("areas overlap when one can name a file of the other; the whole checkout overlaps everything", () => {
+  assert.ok(overlaps([], ["src"]));
+  assert.ok(overlaps(["src"], ["src/api"]));
+  assert.ok(!overlaps(["src/api"], ["src/web"]));
+  assert.ok(!overlaps(["src/api"], ["docs/*.md"]));
+  assert.ok(overlaps(["docs"], ["docs/*.md"]));
+  assert.ok(overlaps(["docs/a.md"], ["docs/*.md"]));
+  assert.ok(!overlaps(["docs/a.txt"], ["docs/*.md"]));
+  assert.ok(overlaps(["src/api"], ["src/**/*.ts"]));
+  assert.ok(overlaps(["src/*.ts"], ["src/*.css"]), "two globs in one folder count as overlapping");
+  assert.ok(!overlaps(["src/*.ts"], ["docs/*.md"]));
+});
+
+test("--owns values become areas relative to the checkout", () => {
+  assert.deepEqual(parseOwns(["./src/api/", "docs,README.md", "/r/c/lib"], "/r/c"), ["src/api", "docs", "README.md", "lib"]);
+  assert.throws(() => parseOwns(["/elsewhere"], "/r/c"), /not inside/);
+  assert.throws(() => parseOwns(["."], "/r/c"), /whole checkout/);
+  assert.throws(() => parseOwns(["../x"], "/r/c"), /inside the checkout/);
+});
+
+test("the checkout policy: recorded parts survive a harness switch, defaults fill the rest, gone blocks drop", () => {
+  const saved = { OLD: { name: "a", role: "writer" as const, owns: ["src"] }, GONE: { name: "g", role: "helper" as const, owns: [] } };
+  const here = [
+    { id: "NEW", name: "a", role: "agent", chain: ["OLD", "NEW"] },
+    { id: "O", name: "orch", role: "orchestrator" },
+    { id: "H", name: "h", role: "agent", spawn: { shared: true } },
+  ];
+  const pol = policyFor(saved, here);
+  assert.deepEqual(pol, {
+    NEW: { name: "a", role: "writer", owns: ["src"] },
+    O: { name: "orch", role: "writer", owns: [] },
+    H: { name: "h", role: "helper", owns: [] },
+  });
+  assert.deepEqual(clashes(pol, ["docs"]).map((m) => m.name), ["orch"], "the orchestrator writes the whole checkout");
+  assert.deepEqual(clashes({ A: { name: "a", role: "writer", owns: ["src"] } }, ["docs"]), []);
+  assert.ok(needsGuard(pol));
+  assert.ok(!needsGuard({ A: { name: "a", role: "writer", owns: [] } }));
+});
+
+const ctx = (role: "writer" | "helper", owns: string[] = [], others = ["b"]): GuardContext => ({
+  member: { name: "a", role, owns },
+  others,
+  checkout: "/c",
+  texts,
+});
+
+test("helpers do not commit; a writer commits only inside its area", () => {
+  assert.equal(commitVerdict(ctx("helper"), ["x"]).refuse, "HELPER a");
+  assert.equal(commitVerdict(ctx("writer", ["src"]), ["src/a", "docs/b"]).refuse, "OUTSIDE a src docs/b");
+  assert.deepEqual(commitVerdict(ctx("writer", ["src"]), ["src/a"]), {});
+  assert.deepEqual(commitVerdict(ctx("writer"), ["anything"]), {});
+});
+
+test("ref updates: a stash is refused when shared, a helper's commit or reset refused, other moves reported", () => {
+  const z = "0".repeat(40);
+  const git = (child: boolean, paths: string[] = []) => ({
+    headRef: "refs/heads/main",
+    current: "aaa",
+    isChild: () => child,
+    paths: () => paths,
+  });
+  const stash = parseRefUpdates(`${z} sss refs/stash\n`);
+  assert.equal(refVerdict(ctx("writer"), stash, git(false)).what, "stash");
+  assert.deepEqual(refVerdict(ctx("writer", [], []), stash, git(false)), {}, "alone in a checkout, a writer may stash");
+  const commit = parseRefUpdates(`${z} bbb HEAD\naaa bbb refs/heads/main\n`);
+  assert.equal(refVerdict(ctx("helper"), commit, git(true)).what, "commit");
+  assert.equal(refVerdict(ctx("writer", ["src"]), commit, git(true, ["docs/x"])).what, "outside");
+  assert.deepEqual(refVerdict(ctx("writer", ["src"]), commit, git(true, ["src/x"])), {});
+  assert.equal(refVerdict(ctx("helper"), commit, git(false)).what, "reset");
+  assert.equal(refVerdict(ctx("writer"), commit, git(false)).report, "MOVED refs/heads/main");
+  assert.deepEqual(refVerdict(ctx("writer"), parseRefUpdates(`${z} ref:refs/heads/x HEAD\n`), git(false)), {}, "a switch is post-checkout's");
+  assert.deepEqual(refVerdict(ctx("helper"), parseRefUpdates(`${z} ccc refs/heads/other\n`), git(false)), {}, "a new branch is fine");
+});
+
+test("a branch switch in a shared checkout is reported; an edit outside the area is refused", () => {
+  assert.equal(switchVerdict(ctx("writer"), "main", "x").report, "SWITCH main x");
+  assert.deepEqual(switchVerdict(ctx("writer", [], []), "main", "x"), {});
+  assert.deepEqual(switchVerdict(ctx("writer"), "main", "main"), {});
+  assert.equal(editVerdict(ctx("writer", ["src"]), "docs/a", ["b"]).refuse, "EDIT docs/a b");
+  assert.deepEqual(editVerdict(ctx("writer", ["src"]), "src/a", []), {});
+});
+
+test("the hooks run a Node that survives a Homebrew upgrade", () => {
+  assert.equal(nodePath("/usr/local/bin/node"), "/usr/local/bin/node");
+  assert.equal(nodePath("/nowhere/Cellar/node/26.0.0/bin/node"), "/nowhere/Cellar/node/26.0.0/bin/node");
+});
+
+test("the guard: per-worktree hooks refuse and report for the block running Git, then run the checkout's own hooks", () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
+  try {
+    const repo = join(tmp, "r");
+    const g = (env: Record<string, string>, ...args: string[]) =>
+      spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, ...env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    mkdirSync(join(repo, "src"));
+    mkdirSync(join(repo, "docs"));
+    writeFileSync(join(repo, "src/a"), "1");
+    writeFileSync(join(repo, "docs/b"), "1");
+    writeFileSync(join(repo, ".git/hooks/post-commit"), "#!/bin/sh\necho ran >> \"$(git rev-parse --git-dir)/own-hook\"\n");
+    chmodSync(join(repo, ".git/hooks/post-commit"), 0o755);
+    g({}, "add", "-A");
+    assert.equal(g({}, "commit", "-qm", "init").status, 0);
+    const state = join(tmp, "state", "state.json");
+    const dir = installGuard({
+      stateDir: join(tmp, "state"),
+      checkout: repo,
+      effort: "t",
+      state,
+      texts,
+      members: { W: { name: "w", role: "writer", owns: ["src"] }, H: { name: "h", role: "helper", owns: [] } },
+    });
+    assert.equal(guardOf(repo), dir);
+    writeFileSync(join(repo, "src/a"), "2");
+    writeFileSync(join(repo, "docs/b"), "2");
+    g({}, "add", "-A");
+    let r = g({ REX_BLOCK: "W" }, "commit", "-qm", "both");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /OUTSIDE w src docs\/b/);
+    r = g({ REX_BLOCK: "W" }, "commit", "-qm", "both", "--no-verify");
+    assert.notEqual(r.status, 0, "--no-verify does not get past the reference-transaction guard");
+    r = g({ REX_BLOCK: "H" }, "commit", "-qm", "h");
+    assert.match(r.stderr, /HELPER h/);
+    r = g({ REX_BLOCK: "H" }, "stash");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /STASH w/);
+    g({}, "restore", "--staged", "docs/b");
+    assert.equal(g({ REX_BLOCK: "W" }, "commit", "-qm", "src").status, 0);
+    r = g({ REX_BLOCK: "W" }, "switch", "-qc", "other");
+    assert.equal(r.status, 0, "a switch cannot be refused");
+    assert.match(r.stderr, /SWITCH main other/);
+    assert.equal(g({}, "switch", "-q", "main").status, 0);
+    assert.equal(g({}, "commit", "-qam", "human").status, 0, "a block not in the policy (the human) is not guarded");
+    assert.equal(readFileSync(join(repo, ".git/own-hook"), "utf8"), "ran\nran\nran\n", "the checkout's own hooks still run");
+    const log = readFileSync(join(tmp, "state", "actions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(log.map((a) => [a.name, a.what, a.refused]), [
+      ["w", "outside", true],
+      ["w", "outside", true],
+      ["h", "commit", true],
+      ["h", "stash", true],
+      ["w", "switch", false],
+    ]);
+    assert.equal(removeGuard(dir), repo);
+    assert.equal(guardOf(repo), null);
+    assert.equal(spawnSync("git", ["-C", repo, "config", "--worktree", "--get", "core.hooksPath"]).status, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
