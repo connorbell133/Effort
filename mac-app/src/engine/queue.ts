@@ -43,7 +43,12 @@ const records = (st: Bag): [string, Bag][] =>
 export function afterId(st: Bag, after: string): string | null {
   if (st.spawned[after] || st.archived[after] || st.verdicts?.[after]) return successor(st, after);
   if (/^block:/.test(after)) return successor(st, after);
-  const made = records(st).filter(([, r]) => r.name === after).at(-1);
+  // A queued burst is the block made under its name since it was queued, not an older, closed block of that name
+  // (`queue defer` queues a burst under the name of the block it closed).
+  const queued = queueOf(st).find((e) => e.name === after);
+  const made = records(st)
+    .filter(([, r]) => r.name === after && (!queued || String(r.at ?? r.closed_at ?? "") > queued.at))
+    .at(-1);
   return made ? successor(st, made[0]) : null;
 }
 
@@ -127,29 +132,42 @@ export function queueLines(rows: Bag[]): string[] {
 /** Live blocks of the effort, with their roles. */
 const liveBlocks = (cfg: Bag, st: Bag) => roles(cfg, rawBlocks(sessionId(cfg.session), cfg), st);
 
+/** What `--after SPEC` waits for: a queued burst (by name) or a block (its id). A block that already handed its checkout
+ * over to a burst queued after it is followed to that burst: that one writes in the checkout now. */
+export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, string] {
+  if (!spec) throw Error("--after needs a block");
+  const queued = queueOf(st).find((e) => e.name.toLowerCase() === String(spec).toLowerCase());
+  if (queued) return [queued.name, queued.name];
+  let b: Bag | undefined;
+  try {
+    b = findBlock(blocks.filter((x) => x.role === "agent"), successor(st, spec));
+  } catch (e) {
+    const id = afterId(st, spec);
+    if (!id) throw e;
+    b = { id, name: (st.spawned[id] ?? st.archived[id])?.name ?? spec };
+  }
+  let [after, afterName] = [b.id as string, b.name as string];
+  for (const seen = new Set<string>(); st.spawned[after]?.handed_to && !seen.has(after); ) {
+    seen.add(after);
+    const next: string = st.spawned[after].handed_to,
+      id = afterId(st, next);
+    if (!id) return [next, next];
+    [after, afterName] = [id, next];
+  }
+  return [after, afterName];
+}
+
 /** `burst --after BLOCK`: add a queued burst. Its name is fixed now, so later bursts can queue after it. */
-export function queueBurst(cfg: Bag, a: Bag, ticket: string | null): QueueEntry {
+export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: string): QueueEntry {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
     if (a[k]) throw Error(flag + " does not go with --after: a queued burst starts in that block's checkout, on its branch");
   if (a.base && a.base !== "HEAD") throw Error("--base does not go with --after: a queued burst starts on that block's branch");
   const st = loadState(cfg),
     blocks = liveBlocks(cfg, st);
-  let after: string, afterName: string;
-  const queued = queueOf(st).find((e) => e.name.toLowerCase() === String(a.after).toLowerCase());
-  if (queued) [after, afterName] = [queued.name, queued.name];
-  else {
-    let b: Bag | undefined;
-    try {
-      b = findBlock(blocks.filter((x) => x.role === "agent"), successor(st, a.after));
-    } catch (e) {
-      const id = afterId(st, a.after);
-      if (!id) throw e;
-      b = { id, name: (st.spawned[id] ?? st.archived[id])?.name ?? a.after };
-    }
-    [after, afterName] = [b.id, b.name];
-  }
+  const [after, afterName] = resolveAfter(st, blocks, a.after);
   const taken = new Set([...blocks.map((b) => b.name), ...queueOf(st).map((e) => e.name)]);
+  if (replacing) taken.delete(replacing);
   const parent = successor(st, a.parent || process.env.REX_BLOCK || "");
   return updateState(cfg, (s) => {
     const name = a.name || ticket || nextName(s, taken);
@@ -253,6 +271,9 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     b = findBlock(blocks.filter((x) => x.role === "agent"), successor(st, spec)),
     sp = st.spawned[b.id];
   if (!sp) throw Error(b.name + " was not started by rex-effort burst");
+  // Resolve what it will wait for before closing anything, so a wrong OTHER loses no burst.
+  const [waitFor] = resolveAfter(st, blocks, after);
+  if (waitFor === b.id || waitFor.toLowerCase() === b.name.toLowerCase()) throw Error(b.name + " cannot wait for itself");
   const dir: string = sp.dir || b.cwd;
   const made = !!sp.base_commit && !jjOnly(dir);
   if (made) {
@@ -295,7 +316,7 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     task: sp.task,
     without_skill: sp.skills_without,
     base: "HEAD",
-  }, null);
+  }, null, b.name);
   record(cfg, "defer", { block: b.id, name: b.name, after: entry.after, text: "queued after " + entry.after_name });
   return "closed " + b.name + " and queued it after " + entry.after_name;
 }

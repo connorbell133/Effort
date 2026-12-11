@@ -10,7 +10,7 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { defaults, loadState, root, updateState } = await import("./core.ts");
-const { afterId, attachQueued, autoQueue, cancelQueued, dueQueued, moveQueued, queueLines, queueRows } = await import("./queue.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, dueQueued, moveQueued, queueLines, queueRows, resolveAfter } = await import("./queue.ts");
 const { assemble } = await import("./checkouts.ts");
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -47,11 +47,40 @@ test("a queued burst is due once the block it waits for is accepted, first in li
 test("a queued name resolves to the block it became; a block id follows switches", () => {
   const st = state();
   assert.equal(afterId(st, "B"), null);
-  st.spawned["block:b"] = { name: "B", at: "2" };
+  st.spawned["block:b"] = { name: "B", at: "2026-01-02T00:00:00Z" };
   assert.equal(afterId(st, "B"), "block:b");
   st.predecessors["block:a2"] = "block:a";
   st.spawned["block:a2"] = st.spawned["block:a"];
   assert.equal(afterId(st, "block:a"), "block:a2");
+});
+
+test("a queued name is no block yet, even when an older closed block had that name", () => {
+  // `queue defer` queues a burst under the name of the block it closed: what waits for it must not see the old block.
+  const st = state();
+  st.archived["block:b-old"] = { name: "B", cwd: "/w/gone", closed_at: "2025-12-02T00:00:00Z" };
+  st.verdicts["block:b-old"] = { verdict: "accepted" };
+  st.verdicts["block:a"] = { verdict: "accepted" };
+  assert.equal(afterId(st, "B"), null);
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+  st.queue[0].status = "starting";
+  assert.deepEqual(dueQueued(st), []);
+  // The block it starts as, made after it was queued, is what waits for it now.
+  st.spawned["block:b"] = { name: "B", at: "2026-02-01T00:00:00Z" };
+  assert.equal(afterId(st, "B"), "block:b");
+});
+
+test("--after a block that handed its checkout over waits for the burst that writes there now", () => {
+  const st = state();
+  st.spawned["block:a"].handed_to = "B";
+  st.spawned["block:b"] = { name: "B", dir: "/w/repo-a", at: "2", handed_to: "D" };
+  st.queue = [entry("D", "B")];
+  // A queued successor: wait for it by name.
+  assert.deepEqual(resolveAfter(st, [], "block:a"), ["D", "D"]);
+  st.queue = [];
+  st.spawned["block:d"] = { name: "D", dir: "/w/repo-a", at: "3" };
+  assert.deepEqual(resolveAfter(st, [], "block:a"), ["block:d", "D"]);
+  assert.deepEqual(resolveAfter(st, [{ id: "block:a", name: "A", role: "agent" }], "A"), ["block:d", "D"]);
+  assert.throws(() => resolveAfter(st, [], "nobody"));
 });
 
 test("cancel hands a burst's followers to what it waited for; move reorders the line", () => {

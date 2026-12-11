@@ -257,7 +257,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
 
 `burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done`, `ask`, `accept`, `reject` and `queue` record each action in the effort's action log
-(`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it.
+(`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it
+(not yet `accept`, `reject` and `queue`).
 In chat, **From** opens the recorded sender and **To** opens the recipient. Each link names the conversation and effort. Older incoming sends without a recorded sender show **Sender unknown**.
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.
 

@@ -164,6 +164,13 @@ card belongs in that chat), or in the new effort's own log when run from outside
 | `note` | `note TEXT`, `note --clear N` | `text`, or `cleared` (N) |
 | `new` | `new NAME` | `session`, `path` (its config), `repo` |
 | `done` / `ask` | `done [TEXT]` / `ask QUESTION`, run by an agent in its block; the engine, for a printed marker (below) | `block`, `name`, `text` (report path or one line; the question), `via` (`"screen"`: read off its screen) |
+| `accept` / `reject` | `accept BLOCK [NOTE]` / `reject BLOCK "what is missing"` | `block`, `name`, `text` (the note; what is missing), `done` (the time of the DONE it judged, when there was one) |
+| `queue` | `burst --after BLOCK` | `name` (the queued burst), `after` (the block id or queued name it waits for), `text` |
+| `queue_start` / `queue_failed` | `queue start NAME`, which the engine runs once its block is accepted | `name`, and `block`, `after`, `dir` (started) or `text` (the error) |
+| `queue_cancel` / `queue_move` | `queue cancel NAME` / `queue move NAME N` | `name`, `position` (move) |
+| `defer` | `queue defer BLOCK --after OTHER` | `block`, `name`, `after`, `text` |
+
+The Mac app does not show the `accept` … `defer` actions as cards yet.
 
 ### Signals: DONE and NEEDS YOU
 
