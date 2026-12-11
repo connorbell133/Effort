@@ -26,6 +26,7 @@ import { branch, changedSince, fetchPrs, repoOf, ticketIds, topLevel, worktrees 
 import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
+import { blockCheckout, checkoutsOf } from "./checkouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
 
@@ -384,6 +385,8 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
+  const checkoutRows = await checkoutsOf(bl, allprs);
+  for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   for (const b of bl)
     b.shared =
       agentBlocks.includes(b) && b.top ? agentBlocks.filter((o) => o !== b && o.top === b.top).map((o) => o.name) : [];
@@ -400,6 +403,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     session: cfg.session,
     at: new Date().toISOString(),
     blocks: bl,
+    checkouts: checkoutRows,
     agent_blocks: agentBlocks,
     recorders,
     prs: allprs,
@@ -542,6 +546,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
     if (b.done) out.push("- DONE: " + b.done);
     if (asks.has(b.id)) out.push("- ASK: " + b.question);
     if (held(b)) out.push("- holds " + held(b));
+    if (b.checkout_role) out.push(`- ${b.checkout_role} in ${tick}${b.checkout}${tick}`);
     if (b.shared.length) out.push("- shares its checkout with " + b.shared.join(", "));
     if (b.prs.length) out.push("- PRs " + b.prs.map((p: Bag) => `${p.repo}#${p.n} ${p.state}`).join(", "));
   }
@@ -635,6 +640,8 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
     brief: sp.brief ?? null,
     report: sp.report ?? null,
     branch: sp.branch ?? null,
+    checkout: b.checkout ?? null,
+    checkout_role: b.checkout_role ?? null,
     harness: sp.kind || (app?.startsWith("claude") ? "claude" : app) || null,
     since: b.since || null,
   };
@@ -701,6 +708,7 @@ export function closedHome(cfg: Bag): Bag {
     blocks: [],
     inbox: [],
     prs: [],
+    checkouts: [],
     tickets: [],
     at: new Date().toISOString(),
     notices: notices(cfg),
@@ -721,6 +729,7 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
     blocks: d.blocks.map((b: Bag) => blockJson(b, ready, tr)),
     inbox: inbox(d),
     prs: d.prs.map((p: Bag) => prJson(p, ready)),
+    checkouts: d.checkouts ?? [],
     tickets,
     workSources: d.workSources,
     at: d.at,

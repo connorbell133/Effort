@@ -595,6 +595,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       checks: burstChecks(c, p),
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
+      // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
+      ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
