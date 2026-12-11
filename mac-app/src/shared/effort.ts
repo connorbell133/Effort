@@ -832,7 +832,9 @@ export type EffortAction = { effort: string; at: string; by: string | null; cut?
       task?: string | null;
     }
   | { action: "send"; block: string; name: string; text: string; source?: { host: Host; effort: string; block: string } }
-  | { action: "retire"; block: string; name: string; screen?: string | null }
+  | { action: "retire"; block: string; name: string; screen?: string | null; replaced?: boolean }
+  /** `rex-effort key`: keys pressed in a block, e.g. to answer a dialog. */
+  | { action: "key"; block: string; name: string; keys: string[] }
   | {
       action: "sweep";
       retired: { block: string; name: string }[];

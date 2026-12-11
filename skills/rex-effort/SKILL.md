@@ -199,11 +199,16 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them.
+- A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
+  checkout holds changes it made. Undo them and put them in the report for a writer.
 - One writer per checkout: `--dir` refuses a checkout another block works in; use `--repo`, or `--shared` for a block that
   must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
-- List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`.
+- List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
+  someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
+  Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
+  Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.
 - To answer "how does X work in block Y": capture the block and read its brief/report first. Send it a focused question if
   more investigation is needed, or start a researcher burst; do not take over substantive investigation inline.
@@ -232,7 +237,12 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort init` / `open` | adopt the current session / add a Board window (optional: a viewer while serve runs) |
 | `rex-effort serve --install` | keep the engine running with the Mac app closed (a launchd agent); `doctor` says when nothing acts for an effort |
 | `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
-| `rex-effort blocks` / `capture` / `send` | list / read / type into blocks |
+| `rex-effort blocks` / `capture` / `send` | list / read / type into blocks (`send` refuses over unsent typed text: `--queue`, `--force`) |
+| `rex-effort wait BLOCK [--until idle\|done\|ask] [--timeout S]` | block until the block is idle, done or asks; exit 124 on timeout |
+| `rex-effort key BLOCK KEY…` | press keys in a block (enter, esc, up, down, tab, y, n, …) to answer a dialog |
+| `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, report so far, branch and what is left |
+| `rex-effort burst … --brief -` | read the brief from stdin |
+| `rex-effort tickets [PARENT] [--json]` | the effort's tickets or PARENT's subtickets: status, PRs, and the burst on each |
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |

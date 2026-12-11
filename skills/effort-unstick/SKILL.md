@@ -13,12 +13,16 @@ description: Find out why an agent block in the current rex-effort session stopp
    - **Needs a decision** it is not allowed to make.
 3. Act on it:
    - A decision only the human can make: say so with your recommendation. Do not make it for them.
+   - A dialog waits on its screen (a permission prompt, a y/n, a menu): answer it with `rex-effort key <block> …`
+     (`y`, `enter`, `down enter`, `esc`) when the answer is clear and within its brief; otherwise ask the human.
    - Anything else: one `rex-effort send <block> '<instruction>'` that names the cause and the next step
      ("CI fails on test_x because …; fix that, push, then wait for green"). Not "keep going".
-   - If the last line of its screen holds text nobody sent, someone is typing there: leave it.
-4. Check back with `capture` after it has had time to act. Two sends that change nothing: reassign to a real `rex-effort burst`
-   in an isolated checkout if the task and authority are clear, or report the blocker and decision needed to the human.
-   Include the old brief, current evidence and remaining acceptance checks in a reassignment; avoid concurrent writers.
+   - If its prompt holds text nobody sent, someone is typing there: `send` refuses; leave it, or `send --queue`.
+4. Wait for it to act instead of polling `capture`: `rex-effort wait <block> --timeout 600` (idle, done or asking; exit 124
+   when it is still working), then read what it did. Two sends that change nothing: replace it with
+   `rex-effort burst --replace <block> "<what to do next>"` when the task and authority are clear (it retires the block and
+   starts a successor in the same checkout with its brief, report so far, branch and what is left: never two writers),
+   or report the blocker and decision needed to the human.
    Delegate substantive investigation and fixes instead of doing the blocked worker's work yourself.
 
-Never fix the work in its worktree yourself, and never close the block.
+Never fix the work in its worktree yourself, and never close the block except through `burst --replace`.

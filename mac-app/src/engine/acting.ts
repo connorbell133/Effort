@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { acquireLock, api, rex, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { acquireLock, api, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { typing } from "./blockControl.ts";
 import { fill } from "./burst.ts";
 import { seen, unmet } from "./model.ts";
 import { idle, requestProof } from "./recorder.ts";
@@ -94,17 +95,6 @@ export function dueNudges(cfg: Bag, blocks: Bag[], st: Bag, conf: Bag, now = Dat
     out.push([b, fill(conf.texts.nudge, { left: left.map(([, label]) => label).join("; "), next })]);
   }
   return out;
-}
-
-function typing(id: string, marker: string): boolean {
-  const prefix = new RegExp("^(?:" + marker + ")");
-  const line = rex("block", "capture", "-b", id, "--format=vt", "--trim")
-    .trimEnd()
-    .split(/\r?\n/)
-    .slice(-12)
-    .filter((s) => prefix.test(s))
-    .at(-1);
-  return !!line && new RegExp("^(?:" + marker + ") ?(?!\\x1b)\\S").test(line);
 }
 
 export function autoNotify(cfg: Bag, d: Bag) {

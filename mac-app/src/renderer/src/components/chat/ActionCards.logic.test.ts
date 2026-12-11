@@ -22,6 +22,7 @@ test("titles say what happened", () => {
   const e = { effort: "e", at: "2026-12-07T00:00:00Z", by: null };
   assert.equal(actionTitle({ ...e, action: "burst", block: "b", name: "n" }), "Burst started");
   assert.equal(actionTitle({ ...e, action: "retire", block: "b", name: "n" }), "Retired");
+  assert.equal(actionTitle({ ...e, action: "key", block: "b", name: "n", keys: ["y"] }), "Keys pressed");
   assert.equal(actionTitle({ ...e, action: "sweep", retired: [], removed: [], kept: [], forgotten: [] }), "Swept");
   assert.equal(actionTitle({ ...e, action: "note", cleared: 2 }), "Note 2 removed");
   assert.equal(actionTitle({ ...e, action: "archive", session: "S", closed: [] }), "Effort archived");

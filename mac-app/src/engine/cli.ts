@@ -109,7 +109,8 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
     return console.log(moved.join("\n") || "nothing to detach");
   }
-  if (["hold", "release", "holds", "capture", "place", "send"].includes(cmd))
+  if (cmd === "wait") return console.log(await (await import("./blockControl.ts")).waitFor(cfg, a.name, a.until, a.timeout));
+  if (["hold", "release", "holds", "capture", "place", "send", "key"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
 }

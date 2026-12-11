@@ -1,0 +1,249 @@
+// Block control: wait for a block, press a key in it, guard a send against unsent typing, replace a block, read-only
+// profiles and the ticket list. The pure parts are exported for the tests; the Rex calls are thin around them.
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, relative } from "node:path";
+import { actions, findBlock, loadState, rawBlocks, rex, run, sessionId, successor, type Bag } from "./core.ts";
+import { fill } from "./burst.ts";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Whether the last prompt line of a VT capture holds typed text (a placeholder is styled, so it starts with ESC). */
+export function typingIn(vt: string, marker: string): boolean {
+  const prefix = new RegExp("^(?:" + marker + ")");
+  const line = vt
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(-12)
+    .filter((s) => prefix.test(s))
+    .at(-1);
+  return !!line && new RegExp("^(?:" + marker + ") ?(?!\\x1b)\\S").test(line);
+}
+export function typing(id: string, marker: string): boolean {
+  return typingIn(rex("block", "capture", "-b", id, "--format=vt", "--trim"), marker);
+}
+
+export const untils = ["idle", "done", "ask"] as const;
+export type Until = (typeof untils)[number];
+/** A send starts work a moment later: until then an idle block has not yet answered it. */
+export const SEND_GRACE_MS = 10_000;
+
+/**
+ * What `wait` has reached, or null to keep waiting. idle: the block is not working (done and asking count);
+ * done: it signalled DONE; ask: it asks the human or a dialog waits on its screen.
+ */
+export function reached(b: Bag, until: Until, seen: { working: boolean; sentAt?: number | null; now: number }): string | null {
+  const ask = b.ask || b.question || "";
+  if (until === "done") return b.done ? "done: " + b.done : null;
+  if (until === "ask") return ask ? "asks: " + ask : null;
+  if (b.done) return "done: " + b.done;
+  if (ask) return "asks: " + ask;
+  if (b.state === "working") return null;
+  // A block with no agent status (a plain command) is idle once Rex reports no state for it.
+  if (!seen.working && seen.sentAt != null && seen.now - seen.sentAt < SEND_GRACE_MS) return null;
+  return "idle" + (b.now ? ": " + String(b.now).slice(0, 160) : "");
+}
+
+export async function waitFor(cfg: Bag, spec: string, until: Until, timeoutS: number, intervalMs = 2000) {
+  const { roles, signals } = await import("./model.ts");
+  const sid = sessionId(cfg.session);
+  const deadline = Date.now() + timeoutS * 1000;
+  let working = false,
+    id = "";
+  for (;;) {
+    const st = loadState(cfg);
+    const bl = roles(cfg, rawBlocks(sid, cfg), st);
+    let b: Bag | undefined;
+    if (id) b = bl.find((x) => x.id === successor(st, id));
+    else b = findBlock(bl, successor(st, spec));
+    if (!b) throw Error(spec + " is gone: its block closed");
+    id = b.id;
+    const log = actions(cfg, null);
+    // A burst run as a plain command has no agent status, but its done and ask signals still count.
+    if (st.spawned[b.id] && b.role === "shell") b.role = "agent";
+    signals(cfg, [b], st, false, log);
+    const sentAt = log.findLast((a) => a.action === "send" && a.block === b.id)?.at;
+    working ||= b.state === "working";
+    const hit = reached(b, until, { working, sentAt: sentAt ? Date.parse(sentAt) : null, now: Date.now() });
+    if (hit) return b.name + " " + hit;
+    if (Date.now() >= deadline)
+      throw Object.assign(Error(`timeout: ${b.name} is not ${until} after ${timeoutS}s (state ${b.state || "none"})`), {
+        exitCode: 124,
+      });
+    await sleep(Math.min(intervalMs, Math.max(0, deadline - Date.now())));
+  }
+}
+
+/** Friendly key names to Rex's key binding syntax; anything else passes through (ctrl+c, shift+tab, 1, y). */
+const keyNames: Record<string, string> = { esc: "escape", return: "enter", del: "delete", bs: "backspace", space: "space" };
+export function keyArgs(keys: string[]): string[] {
+  if (!keys.length) throw Error("name a key: enter, esc, up, down, tab, y, n, ctrl+c, …");
+  return keys.map((k) => {
+    const s = k.trim();
+    if (!s || /\s/.test(s)) throw Error(JSON.stringify(k) + " is not a key: use send for text");
+    return keyNames[s.toLowerCase()] ?? s;
+  });
+}
+
+/** Wait (or refuse) while a block's prompt holds typed text nobody sent. */
+export async function sendGuard(
+  b: Bag,
+  marker: string,
+  opts: { force?: boolean; queue?: boolean; timeout?: number },
+  isTyping: (id: string) => boolean = (id) => typing(id, marker),
+  intervalMs = 2000,
+) {
+  if (opts.force || !isTyping(b.id)) return;
+  if (!opts.queue)
+    throw Error(
+      `${b.name} has unsent text at its prompt (someone is typing there). --queue waits until it is sent or cleared; --force sends anyway.`,
+    );
+  const deadline = Date.now() + (opts.timeout ?? 600) * 1000;
+  while (isTyping(b.id)) {
+    if (Date.now() >= deadline)
+      throw Object.assign(Error(`timeout: ${b.name} still has unsent text at its prompt; nothing sent`), { exitCode: 124 });
+    await sleep(intervalMs);
+  }
+}
+
+/** Paths in `git status --porcelain -z`, a rename's new path only. */
+export function statusPaths(out: string): string[] {
+  const parts = out.split("\0"),
+    paths: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]!;
+    if (p.length < 4) continue;
+    paths.push(p.slice(3));
+    if (/^[RC]/.test(p)) i++;
+  }
+  return paths;
+}
+/** The files a harness transcript says the agent edited: Claude's Edit/Write/MultiEdit/NotebookEdit, Codex's patches. */
+export function editedIn(transcript: string): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (!v || typeof v !== "object") {
+      if (typeof v === "string" && v.includes("*** "))
+        for (const m of v.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) out.add(m[1]!.trim());
+      return;
+    }
+    const o = v as Bag;
+    if (o.type === "tool_use" && ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(o.name)) {
+      const p = o.input?.file_path ?? o.input?.notebook_path;
+      if (typeof p === "string") out.add(p);
+    }
+    Object.values(o).forEach(walk);
+  };
+  for (const line of transcript.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      walk(JSON.parse(line));
+    } catch {
+      /* a torn line */
+    }
+  }
+  return [...out];
+}
+
+export interface ReadonlyInput {
+  top: string; // the checkout's top level
+  baseline: { head: string | null; dirty: string[] }; // when the block started
+  head: string | null;
+  dirty: string[]; // now
+  alone: boolean; // no other block works in the checkout
+  edited: string[] | null; // from its transcript; null when unreadable
+}
+/** What a read-only block changed. Alone: everything since it started. Shared: what its own transcript edited. */
+export function readonlyChanges(i: ReadonlyInput): string[] {
+  const rel = (p: string) => (isAbsolute(p) ? relative(i.top, p) : p);
+  const edited = new Set((i.edited ?? []).map(rel));
+  const out = new Set(i.dirty.filter((p) => edited.has(p)));
+  if (i.alone) {
+    for (const p of i.dirty) if (!i.baseline.dirty.includes(p)) out.add(p);
+    if (i.baseline.head && i.head && i.head !== i.baseline.head) out.add("commits since " + i.baseline.head.slice(0, 8));
+  }
+  return [...out].sort();
+}
+export function readonlyBaseline(dir: string): { head: string | null; dirty: string[] } | null {
+  try {
+    const head = run("git", "-C", dir, "rev-parse", "HEAD").trim();
+    return { head, dirty: statusPaths(run("git", "-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal")) };
+  } catch {
+    return null; // not a Git checkout: nothing to compare
+  }
+}
+/** The refusal `done` gives a read-only block that changed its checkout, or "" when it changed nothing. */
+export function readonlyRefusal(cfg: Bag, st: Bag, bid: string, texts: Bag): string {
+  const sp = st.spawned[bid];
+  if (!sp?.readonly || !sp.dir) return "";
+  const now = readonlyBaseline(sp.dir);
+  if (!now) return "";
+  const top = run("git", "-C", sp.dir, "rev-parse", "--show-toplevel").trim();
+  let alone = true;
+  try {
+    alone = !rawBlocks(sessionId(cfg.session), cfg).some((b) => b.id !== bid && b.cwd && runTop(b.cwd) === top && b.app);
+  } catch {
+    /* outside Rex: judge it alone */
+  }
+  const path = st.transcripts[bid]?.transcript_path;
+  let edited: string[] | null = null;
+  try {
+    if (path && statSync(path).size < 64 << 20) edited = editedIn(readFileSync(path, "utf8"));
+  } catch {
+    /* unreadable */
+  }
+  const changed = readonlyChanges({ top, baseline: sp.readonly, head: now.head, dirty: now.dirty, alone, edited });
+  return changed.length
+    ? fill(texts.readonly_changed, { name: sp.name, profile: sp.profile || "", checkout: sp.dir, paths: changed.join(", ") })
+    : "";
+}
+function runTop(cwd: string) {
+  try {
+    return run("git", "-C", cwd, "rev-parse", "--show-toplevel").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** The brief as the burst wrote it, without the conventions footer burst adds (a replacement gets a fresh one). */
+export function ownBrief(text: string): string {
+  const i = text.indexOf("\n---\n## rex-effort conventions");
+  return (i < 0 ? text : text.slice(0, i)).trimEnd();
+}
+/** The brief of a block that replaces another: config text filled with the old brief, report, branch and what is left. */
+export function replacementBrief(texts: Bag, v: { old: string; brief: string; report: string; branch: string | null; checkout: string; left: string[]; prs: string[] }) {
+  return fill(texts.replace_brief, {
+    old: v.old,
+    brief: v.brief.trim() || "(none)",
+    report: v.report.trim() || "(none yet)",
+    branch: v.branch || "(none)",
+    checkout: v.checkout,
+    left: v.left.length ? v.left.join("; ") : "(nothing recorded)",
+    prs: v.prs.length ? v.prs.join(", ") : "none",
+  });
+}
+
+/** `rex-effort tickets [PARENT]`: the effort's tickets (or PARENT's subtickets) with status, PRs and the burst on each. */
+export function ticketTable(rows: Bag[], blocks: Bag[], parent?: string): Bag[] {
+  const want = parent?.toUpperCase();
+  return rows
+    .filter((t) => (want ? String(t.parent || "").toUpperCase() === want : true))
+    .map((t) => {
+      const id = String(t.id).toUpperCase();
+      const b = blocks.find(
+        (b) => (b.role === "agent" || !!b.spawn?.name) && (String(b.name).toUpperCase() === id || (b.tickets || []).some((x: string) => x.toUpperCase() === id)),
+      );
+      return { id: t.id, title: t.title || "", state: t.state || "", parent: t.parent ?? null, prs: t.prs || [], burst: b?.name ?? null };
+    });
+}
+export function ticketLines(rows: Bag[]): string[] {
+  return rows.map((t) =>
+    [
+      String(t.id).padEnd(12),
+      (t.state || "-").slice(0, 12).padEnd(12),
+      (t.burst || "-").slice(0, 22).padEnd(22),
+      (t.prs.length ? t.prs.map((u: string) => "#" + u.split("/").at(-1)).join(",") : "-").padEnd(10),
+      String(t.title).slice(0, 80),
+    ].join(" "),
+  );
+}

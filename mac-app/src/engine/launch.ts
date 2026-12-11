@@ -67,6 +67,7 @@ import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
+import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
 const cli = join(root, "bin/rex-effort");
@@ -460,7 +461,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   const { source: src, useDir } = burstLocation(p, a, readBlocks);
   if (!src) throw Error("Choose a Repo or Directory for this burst.");
   if (!a.dir && !a.repo && p.dir) mkdirSync(src, { recursive: true });
-  const briefText = a.brief ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
+  const briefText = a.brief && a.brief !== "-" ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
   if (!a.brief && !briefText && !a.task) throw Error("give a prompt and/or --brief FILE");
   const text =
     [
@@ -497,7 +498,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     sharing = blocks
       .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top)
       .map((b) => b.name);
-    if (sharing.length && !p.shared)
+    // A replacement takes over its predecessor's part: the writer's (the helpers left stay helpers), or a helper's.
+    if (a.replaces && !a.replaces.shared) sharing = [];
+    if (sharing.length && !p.shared && !a.replaces?.shared)
       throw Error(
         path +
           " is already the checkout of " +
@@ -597,6 +600,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
       ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(a.replaces ? { replaces: a.replaces.id, ...a.replaces.origin } : {}),
+      // A read-only profile: what the checkout held when it started, so done can tell what it changed.
+      ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { head: null, dirty: [] } } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
@@ -769,9 +775,12 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     return;
   }
   const isRecorder = cmd === "recorder-add";
+  // --replace: the block it replaces stops first; its successor starts where it worked, from its profile.
+  const replacing = cmd === "burst" && !a.check && a.replace ? await replaced(cfg, c, a) : null;
+  if (replacing && (a.repo || a.dir)) throw Error("--replace starts in the replaced block's checkout: drop --repo / --dir");
   const p = resolveProfile(
     c,
-    a.profile || (isRecorder ? "recorder" : undefined),
+    a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
     a.skill || [],
     { agent: a.agent, model: a.model, effort: a.level, until: a.until, shared: a.shared },
     a.without_skill || [],
@@ -804,19 +813,25 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (warning) console.error("warning: " + warning);
     for (const k of ignored(c, p, fallback))
       console.error("warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
-    const id = !a.brief && (task || blockName);
+    if (a.brief === "-") text = readFileSync(0, "utf8");
+    const id = !a.brief && !replacing && (task || blockName);
     if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
       text = await ticketText(cfg, id);
       blockName ||= id;
       task = "";
     }
   }
+  if (replacing) {
+    text = [replacing.brief, text].filter(Boolean).join("\n\n");
+    replacing.stop();
+  }
   const { label, bid, saved } = await spawnBlock(cfg, c, p, {
     ...a,
     holds: (a.holds || "").split(",").filter(Boolean),
-    name: blockName,
+    name: blockName || replacing?.name,
     task,
     ticketText: text,
+    ...(replacing && { dir: replacing.checkout, replaces: replacing.replaces }),
   });
   const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
   console.log(label);
@@ -831,6 +846,48 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     report,
     task: saved.task,
   });
+}
+/** The block --replace names, read before anything changes: its brief, report, branch, what is left, and how to stop it. */
+async function replaced(cfg: Bag, c: Bag, a: Bag) {
+  if (!cfg._path) throw Error("--replace needs an effort");
+  const { collect } = await import("./model.ts");
+  const { retireBlock } = await import("./upkeep.ts");
+  const d = await collect(cfg);
+  const st = loadState(cfg);
+  const old = findBlock(d.blocks.filter((b: Bag) => st.spawned[b.id] || b.role === "agent"), successor(st, a.replace));
+  const sp = st.spawned[old.id];
+  if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
+  const checkout = sp.dir || old.cwd;
+  if (!checkout || !directory(checkout)) throw Error(old.name + ": its checkout " + (checkout || "?") + " is gone");
+  const read = (path?: string) => {
+    try {
+      return path ? readFileSync(path, "utf8") : "";
+    } catch {
+      return "";
+    }
+  };
+  const brief = replacementBrief(c.texts, {
+    old: old.name,
+    brief: ownBrief(read(sp.brief)),
+    report: read(sp.report),
+    branch: branch(checkout) || sp.branch || null,
+    checkout,
+    left: (old.left || []).map(([, text]: [string, string]) => text),
+    prs: (old.prs || []).map((p: Bag) => p.url),
+  });
+  const origin = Object.fromEntries(["base", "base_commit", "parent_checkout"].filter((k) => sp[k] != null).map((k) => [k, sp[k]]));
+  return {
+    name: old.name,
+    profile: sp.profile || undefined,
+    checkout,
+    brief,
+    replaces: { id: old.id, shared: !!sp.shared, origin },
+    stop: () => {
+      const screen = retireBlock(cfg, old, d.sid);
+      record(cfg, "retire", { block: old.id, name: old.name, screen, replaced: true });
+      console.error("retired " + old.name + " → " + (screen || "no screen saved"));
+    },
+  };
 }
 if (import.meta.main && process.argv[2] === "ticket-brief") {
   console.log(JSON.stringify(await brief(process.argv[3]!, process.argv[4], process.argv[5])));
