@@ -99,7 +99,7 @@ async function newEffort(name: string, a: Bag) {
     throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
   if (sessions().some((s) => s.label === name)) throw Error("a Rex session named " + name + " exists");
   const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-  if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
+  if (!a.reuse && configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
     throw Error("an effort named " + name + " exists");
   if (!directory(repo)) throw Error(repo + " is not a directory");
   const path = realpathSync(repo),
@@ -140,7 +140,7 @@ async function newEffort(name: string, a: Bag) {
     if (thread) await interruptThread(thread.session_id);
     throw error;
   }
-  const config = initConfig(name),
+  const config = a.reuse?._path ?? initConfig(name),
     raw = readJson(config);
   raw.orchestrator = "Orchestrator";
   raw.project = project && { host: project.host, root: project.root };
@@ -283,6 +283,18 @@ async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requeste
   return { name: candidate.name, session: candidate.session, path: candidate._path, host: "local", orchestrator: id };
 }
 
+function leadAgent(project: Bag) {
+  const conf = loadBurst({ project });
+  return conf.profiles[conf.default]?.agent || "claude";
+}
+
+/** Not closed, lead not archived, and no Rex session left under its saved ID or label. */
+export function lostLead(c: Bag, live: Bag[]) {
+  const st = loadState(c), saved = st.project_lead;
+  if (st.closed || (saved?.block && st.archived[saved.block])) return false;
+  return !live.some(s => s.label === c.session || (saved?.session && s.session_id === saved.session));
+}
+
 /** The lock covers lookup and normal launch, including CLI callers in other processes. */
 export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string) {
   if (host !== "local") throw Error("Project leads on remote hosts are not supported yet");
@@ -304,6 +316,29 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       const current = await currentLead(candidate, live, configs, requestedAgent);
       if (current) return current;
     }
+    // Rex quitting or restarting drops the lead's session. Reopen it in its own effort so its board, bursts and
+    // reports stay attached: it resumes its recorded conversation, or starts again when none was recorded. Only a
+    // closed effort or an archived lead gets a replacement effort.
+    const lost = latest.find(c => lostLead(c, live));
+    const block = lost && loadState(lost).project_lead?.block;
+    const conversation = block && loadState(lost).transcripts[block];
+    if (lost && conversation?.session_id && (!requestedAgent || requestedAgent === lost.agent_cmd)) {
+      // The same checks as a live lead's before its harness resumes: installed, signed in.
+      const conf = loadBurst({ project }),
+        agent = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : leadAgent(project));
+      checkLeadHarness(conf, agent, project.root);
+      if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
+      const r = await (await import("./reopen.ts")).reopen(lost, block);
+      await checkNewLead(loadConfig(lost._path));
+      return { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
+    }
+    if (lost) {
+      const agent = requestedAgent || lost.agent_cmd || leadAgent(project);
+      checkLeadHarness(loadBurst({ project }), agent, project.root);
+      const made = await newEffort(lost.session, { repo: project.root, project, projectLead: true, generation, agent, quiet: true, reuse: lost });
+      await checkNewLead(loadConfig(made.path));
+      return made;
+    }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
     const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
     const occupied = new Set([...configs.flatMap(c => [basename(c._path, ".json"), c.session]), ...live.map(s => s.label)]);
@@ -313,9 +348,8 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       if (!occupied.has(name) && !occupied.has(slug) && !existsSync(join(stateDir, slug))) break;
       name = base + "-" + n;
     }
-    const conf = loadBurst({ project });
-    const agent = requestedAgent || cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
-    checkLeadHarness(conf, agent, project.root);
+    const agent = requestedAgent || cfg.agent_cmd || leadAgent(project);
+    checkLeadHarness(loadBurst({ project }), agent, project.root);
     const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true });
     await checkNewLead(loadConfig(made.path));
     return made;

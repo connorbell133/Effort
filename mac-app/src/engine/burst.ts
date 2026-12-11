@@ -21,7 +21,7 @@ const starterDir = join(root, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
 export const kinds = ["claude", "codex", "opencode"];
 const options = ["model", "effort", "plugin", "skills", "tools"];
-const notFlags = ["cmd", "prompt", "dialogs", "kind", "models", "default_model", "thread", "resume"];
+const notFlags = ["cmd", "prompt", "dialogs", "kind", "models", "default_model", "thread", "resume", "continue"];
 export const expand = (p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 const file = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile();
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
@@ -187,6 +187,16 @@ export function command(conf: Bag, p: Bag, first?: string, fallback = "claude", 
   if (first !== undefined) argv.push(...splitArgs(h.prompt ?? "{prompt}").map((t) => (t === "{prompt}" ? first : t)));
   if (!argv[0]) throw Error("empty harness command");
   return argv;
+}
+/**
+ * The harness command that carries on a recorded conversation instead of starting one: the launch command with the
+ * harness's `continue` flags (Claude: `--resume {conversation}`), or its own `resume` command (Codex: a thread).
+ */
+export function resumeCommand(conf: Bag, p: Bag, conversation: string, fallback = "claude", skillsDir?: string): string[] {
+  const h = harness(conf, p, fallback);
+  if (h.continue) return [...command(conf, p, undefined, fallback, skillsDir), ...splitArgs(h.continue).map((t) => fill(t, { conversation }))];
+  if (h.resume) return splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => conversation));
+  throw Error(`harness '${p.agent || fallback}' cannot resume a conversation: give it a continue or resume setting`);
 }
 function promptPaths(conf: Bag, name: string) {
   const path = expand(name);

@@ -49,13 +49,27 @@ test("a claimed nudge, pending CI or an ask suppresses another nudge; an identic
 
 test("detach seeds existing blocks; a new block gets one chance after it starts its harness", () => {
   const memo = { known: null, first: new Map<string, number>() };
-  const one = { id: "one", name: "a", placed: true, wlabel: "w", role: "agent" };
+  const one = { id: "one", name: "a", placed: true, wlabel: "w", role: "agent", spawn: { name: "a" } };
   assert.deepEqual(dueDetach({}, [one], memo), []);
   const two = { ...one, id: "two", role: "shell" };
   assert.deepEqual(dueDetach({}, [one, two], memo), []);
   two.role = "agent";
   assert.deepEqual(dueDetach({}, [one, two], memo), [two]);
   assert.deepEqual(dueDetach({}, [one, two], memo), []);
+});
+
+test("detach leaves agents and servers Effort did not start where they are", () => {
+  const memo = { known: null, first: new Map<string, number>() };
+  dueDetach({}, [], memo);
+  const handStarted = { id: "hand", name: "claude", placed: true, wlabel: "w", role: "agent", spawn: {} };
+  const server = { id: "dev", name: "pnpm dev", placed: true, wlabel: "w", role: "service" };
+  assert.deepEqual(dueDetach({}, [handStarted, server], memo), []);
+  assert.deepEqual(dueDetach({}, [handStarted, server], memo), []);
+  // A burst is recorded once it settles: the same block is detached on a later pass inside the window.
+  const burst = { id: "burst", name: "LIB-1", placed: true, wlabel: "w", role: "agent", spawn: {} as Bag };
+  assert.deepEqual(dueDetach({}, [burst], memo), []);
+  burst.spawn = { name: "LIB-1" };
+  assert.deepEqual(dueDetach({}, [burst], memo), [burst]);
 });
 
 test("recorder marks a retake once per SHA and recovers completed recordings from scrollback", () => {

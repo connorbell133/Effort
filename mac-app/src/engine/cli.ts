@@ -6,6 +6,7 @@ import {
   defaults,
   initConfig,
   loadConfig,
+  loadState,
   rawBlocks,
   recordTranscript,
   scope,
@@ -89,12 +90,18 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
   if (cmd === "tui") return (await import("./boardTui.ts")).tuiCommand(cfg);
+  if (cmd === "reopen") {
+    const r = await (await import("./reopen.ts")).reopen(cfg, a.agent);
+    return console.log(a.json ? JSON.stringify(r) : r.reopened ? `reopened ${a.agent} in ${r.block}` : `${a.agent} is still open in ${r.block}`);
+  }
   if (cmd === "detach") {
     const sid = sessionId(cfg.session),
-      { roles } = await import("./model.ts");
+      { roles } = await import("./model.ts"),
+      { spawned } = loadState(cfg);
     const moved = [];
     for (const b of roles(cfg, rawBlocks(sid, cfg))) {
-      if (!b.placed || b.wlabel === "Block" || ["cockpit", "orchestrator"].includes(b.role)) continue;
+      // Only blocks this effort started; a hand-started agent, server or shell stays in its window.
+      if (!b.placed || !spawned[b.id] || b.wlabel === "Block" || ["cockpit", "orchestrator"].includes(b.role)) continue;
       const label = b.folder + "/" + b.name;
       api(sid, "session.set_block_label", { block_id: b.id, label });
       api(sid, "session.detach_block", { block_id: b.id });

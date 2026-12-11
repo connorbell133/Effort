@@ -7,7 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { composeMessage } from "../../../shared/attachments";
-import { openInRex } from "~/lib/openInRex";
+import { openInRex, reopenInRex } from "~/lib/openInRex";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { usePageTitle } from "~/hooks/usePageTitle";
@@ -37,7 +37,7 @@ import { BlockScreen } from "./chat/BlockScreen";
 import { MessagesTimeline } from "./chat/MessagesTimeline";
 import { CardsHomeContext } from "./chat/ActionCards";
 import { ToolImageBlockContext } from "./chat/ToolImages";
-import { actionPaths } from "./chat/ActionCards.logic";
+import { actionPaths, recipientBlock } from "./chat/ActionCards.logic";
 import { opensTerminal } from "../../../shared/effort";
 import { placeActions } from "../../../shared/effortActions.logic";
 import { archivedAsBlock, blockTitle, hasChat } from "~/lib/blocks";
@@ -77,7 +77,7 @@ export default function ChatView(props: ChatViewProps) {
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
   const listed = useEfforts()?.find((e) => e.name === effort && e.host === host);
   const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
-  const live = home?.blocks.find((b) => b.predecessor === requested) ?? home?.blocks.find((b) => b.id === requested) ?? null;
+  const live = (requested && recipientBlock(home?.blocks, requested)) || null;
   const archived = useArchived(home && !live && requested ? home : null);
   const closed = live ? null : archived?.find((a) => a.predecessor === requested) ?? archived?.find((a) => a.id === requested) ?? null;
   const block = live ?? (closed ? archivedAsBlock(closed) : null);
@@ -267,7 +267,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
               }
               onOpenEffort={() => openBlock(null)}
-              onOpenInRex={closed ? null : () => void openInRex(block.id)}
+              onOpenInRex={!closed ? () => void openInRex(block.id) : closed.transcript ? () => void reopenInRex(home.name, closed.id) : null}
               rightPanelOpen={rightPanelOpen && !sheet}
               teamLeadId={teamLeadId}
               pageToggle={

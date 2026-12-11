@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { address, replace, running } from "./supervisor.ts";
 import { shellJoin } from "./burst.ts";
@@ -136,3 +137,29 @@ test(
     }
   },
 );
+
+test("supervisor commands carry the harness argv in a private file, never a long argument", async () => {
+  const state = mkdtempSync(join(tmpdir(), "rex-effort-argv-test-"));
+  try {
+    const url = new URL("./supervisor.ts", import.meta.url).href;
+    const prompt = "x".repeat(4000) + "\n'quoted' \"text\"";
+    const program = `import {supervisorCommand,takeArgv} from ${JSON.stringify(url)}; import {statSync,existsSync,utimesSync,mkdirSync} from "node:fs"; import {dirname,join} from "node:path";
+      const stale = join(process.env.REX_EFFORT_STATE, ".supervisor-argv", "argv-stale"); mkdirSync(stale, {recursive: true}); utimesSync(stale, 0, 0);
+      const command = supervisorCommand(["claude", "--", ${JSON.stringify(prompt)}], "fixture-effort");
+      const file = command[command.indexOf("--argv-file") + 1];
+      const out = {command, modes: [statSync(file).mode & 0o777, statSync(dirname(file)).mode & 0o777], staleGone: !existsSync(stale), argv: takeArgv(file), left: existsSync(dirname(file))};
+      let refused = ""; try { takeArgv(join(dirname(dirname(file)), "..", "argv-elsewhere", "argv.json")); } catch (e) { refused = e.message; }
+      console.log(JSON.stringify({...out, refused}));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env: { ...process.env, REX_EFFORT_STATE: state } });
+    const r = JSON.parse(stdout);
+    assert.ok(r.command.every((a: string) => a.length < 500), "no long argument reaches the Node supervisor");
+    assert.deepEqual(r.command.slice(r.command.indexOf("--effort"), r.command.indexOf("--effort") + 2), ["--effort", "fixture-effort"]);
+    assert.deepEqual(r.modes, [0o600, 0o700]);
+    assert.ok(r.staleGone, "argv files older than a day are pruned");
+    assert.deepEqual(r.argv, ["claude", "--", prompt]);
+    assert.equal(r.left, false);
+    assert.match(r.refused, /not a supervisor argv file/);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
+});

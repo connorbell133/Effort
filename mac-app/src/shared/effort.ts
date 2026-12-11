@@ -61,9 +61,23 @@ export interface PR {
 const HARNESS_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "opencode", gemini: "Gemini CLI" };
 export const harnessName = (harness: string) => HARNESS_NAMES[harness] ?? harness;
 
+export interface ReopenResult {
+  effort: string;
+  block: string; // the agent's current Rex block
+  session: string;
+  agent: string; // its stable id, the first block it ran in
+  reopened: boolean;
+}
+
 export interface Block {
   id: string; // Rex block id
   predecessor?: string; // the direct-command block this agent replaced
+  /** The agent's stable id, the first Rex block it ran in; set once it has moved (a harness switch or a reopen). */
+  agent?: string;
+  /** Every Rex block this agent ran in before `id`, oldest first: a route to any of them opens this block. */
+  previous?: string[];
+  /** The harness conversation recorded for it: a Claude session id or Codex thread id. */
+  conversation?: string;
   name: string;
   role: Role;
   /** An unadopted legacy Team Lead with a registered Codex rollout for this block. */
@@ -688,6 +702,11 @@ export interface EffortActions {
   doctor?(effort: string): Promise<string[]>;
   /** `retire BLOCK`: closes exactly that block (any but the orchestrator) and archives it; the lines it printed. */
   closeBlock?(effort: string, blockId: string): Promise<string[]>;
+  /**
+   * `reopen BLOCK`: an agent whose Rex block or session is gone (any block it ran in names it) resumes its recorded
+   * conversation in a new block; one still running is left alone (`reopened: false`).
+   */
+  reopen?(effort: string, blockId: string): Promise<ReopenResult>;
   /** The effort's closed blocks, newest first. Afterwards `transcript` and `capture` serve their saved chat and screen. */
   archived?(effort: string): Promise<ArchivedBlock[]>;
   /** `close`: dry = what it would do (uncommitted work first); otherwise handoff, archive every block, kill the session. */

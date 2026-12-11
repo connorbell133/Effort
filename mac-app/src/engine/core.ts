@@ -20,6 +20,7 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATE_DIR, effortHome as homePath } from "../main/effortPaths.ts";
+import { blockChain } from "../shared/blockChain.ts";
 
 /** Persisted records are extensible: older and user-defined keys survive updates. */
 export type Bag = Record<string, any>;
@@ -255,12 +256,13 @@ export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
     return result;
   });
 }
+/** The current block for any block an agent once ran in (a full id, or its last 6+ characters), across switches and reopens. */
 export function successor(st: Bag, spec: string): string {
   if (!spec) return spec;
-  const matches = Object.entries(st.predecessors ?? {}).filter(
-    ([, old]) => old === spec || (spec.length >= 6 && String(old).endsWith(spec)),
+  const matches = Object.values<string>(st.predecessors ?? {}).filter(
+    (old) => old === spec || (spec.length >= 6 && String(old).endsWith(spec)),
   );
-  return matches.length === 1 ? matches[0]![0] : spec;
+  return matches.length === 1 ? blockChain(st, matches[0]!).at(-1)! : spec;
 }
 export function findBlock(bl: Bag[], spec: string): Bag {
   const name = spec.toLowerCase();

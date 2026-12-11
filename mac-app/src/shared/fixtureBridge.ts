@@ -53,6 +53,7 @@ export const fixtureBridge: Bridge = {
     return { path: p, kind: "text", text, truncated: false, mtime: new Date().toISOString() };
   },
   openInRex: async () => { throw Error("Sample blocks cannot open in Rex."); },
+  reopen: async () => { throw Error("Sample blocks cannot reopen."); },
   commands: async () => fixtures.commands,
   capture: async (blockId) => fixtures.screen(blockId),
   models: async () => structuredClone(fixtures.models),

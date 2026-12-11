@@ -47,7 +47,10 @@ export function dueDetach(cfg: Bag, blocks: Bag[], memo: DetachMemo, now = Date.
     if (memo.known.has(b.id)) continue;
     if (!memo.first.has(b.id)) memo.first.set(b.id, now);
     if (b.placed && !b.predecessor && b.wlabel !== "Harness switch" && now - memo.first.get(b.id)! <= 600000) {
-      if (!["agent", "service", "recorder"].includes(b.role) || b.wlabel === "Block" || b.wlabel?.startsWith("Board"))
+      // Only blocks Effort started itself (bursts, recorders), never an agent or server someone else runs in the session.
+      // Burst records the block once it settles, so an unrecorded block keeps its chance until the window closes.
+      if (!["agent", "service", "recorder"].includes(b.role) || !Object.keys(b.spawn ?? {}).length ||
+          b.wlabel === "Block" || b.wlabel?.startsWith("Board"))
         continue;
       out.push(b);
     }

@@ -19,8 +19,9 @@ export function cardBlock(home: EffortHome | null, effort: string, id: string | 
 }
 
 /** Match the same saved identities as the chat route, including harness replacements. */
-export function recipientBlock<T extends Pick<Block | ArchivedBlock, "id" | "predecessor">>(rows: T[] | undefined | null, id: string) {
-  return id ? rows?.find(b => b.predecessor === id) ?? rows?.find(b => b.id === id) : undefined;
+export function recipientBlock<T extends Pick<Block | ArchivedBlock, "id" | "predecessor"> & { previous?: string[] }>(rows: T[] | undefined | null, id: string) {
+  // Any block the agent ran in before (a harness switch, a reopen) still names it.
+  return id ? rows?.find(b => b.predecessor === id || b.previous?.includes(id)) ?? rows?.find(b => b.id === id) : undefined;
 }
 
 type Send = Extract<EffortAction, { action: "send" }>;

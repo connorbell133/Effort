@@ -1,4 +1,5 @@
 import { ownsProjectLead } from "./project.ts";
+import { blockChain } from "../shared/blockChain.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { AmbiguousProject, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawnSync } from "node:child_process";
@@ -72,6 +73,8 @@ function annotateState(bl: Bag[], st: Bag) {
     b.spawn = st.spawned[b.id] || {};
     b.task = b.spawn.task || "";
     b.predecessor = st.predecessors[b.id] ?? null;
+    b.chain = blockChain(st, b.id);
+    b.conversation = st.transcripts[b.id]?.session_id ?? null;
     b.holds = st.holds[b.id] || [];
   }
 }
@@ -597,6 +600,8 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
   return {
     ...(b.predecessor ? { predecessor: b.predecessor } : {}),
     id: b.id,
+    ...(b.chain?.length > 1 ? { agent: b.chain[0], previous: b.chain.slice(0, -1) } : {}),
+    ...(b.conversation ? { conversation: b.conversation } : {}),
     name: b.name,
     role: b.role,
     ...(b.needsLeadCheck && { needsLeadCheck: true }),
