@@ -718,21 +718,23 @@ command runs in the burst's block and reads what the burst recorded: its checkou
 
 - `rex-effort pr [--draft] [--title T] [--body B]` pushes the branch the burst was started on (`git push -u origin`)
   and opens its PR on the base the burst was made from (a branch; `HEAD` or a commit means the repository's default),
-  titled with the block's ticket or name (put in front of `--title` when missing). With a PR already open it pushes
+  titled with the block's ticket or name and the first line of its task (the ticket or name is put in front of
+  `--title` when missing). With a PR already open it pushes
   and, given `--title`, retitles it. It refuses a helper (a block burst `--shared`), a checkout that is on another
   branch than the burst's, a burst whose branch is `main`, `master` or its own base, and a merged PR. It says how many
   uncommitted paths are not in the PR. The body is `texts.finish_commands.pr_body` (`{task}`, `{name}`, `{base}`).
 - `rex-effort checks [--wait] [--json]` shows the PR's checks (`gh pr checks`), the last 25 lines of each failing job's
   log, then each of the burst's finish checks as the engine judges it (`report`, `pr`, `green`, `proof` and its
-  `check_commands`), the effort's `merge_ready` gates that are commands, and what is left. `--wait` waits while the
+  `check_commands`), the effort's `merge_ready` gates that are commands, and what is left. Proof counts only in the PR's
+  last 10 comments, as the engine reads them. `--wait` waits while the
   PR's check rollup is pending. It exits 1 while something is left.
 - `rex-effort done` with no argument records the burst's report as its DONE, but only once nothing is left: otherwise it
   prints what is (missing report, no PR, failing checks, stale proof, a failing check command), records nothing and
   exits 1. `done TEXT` records TEXT as before, and a block no burst briefed records `finished`.
 - `rex-effort proof post FILE|URL [--pr N]` posts proof on the PR of this checkout's branch (or #N) in the format the
   proof check reads: `Proof of <head SHA>` as the first line, then the URL or the text file's contents, which must
-  hold `proof_marker` (default `user-attachments/assets`, GitHub's upload URLs). It refuses when the checkout's commit
-  is not the PR's head (push first), a binary file (upload it to GitHub and post the URL), and proof without the marker.
+  hold `proof_marker` (default `user-attachments/assets`, GitHub's upload URLs). It refuses a PR that is not open, a checkout
+  whose commit is not the PR's head (push first), a binary file (upload it to GitHub and post the URL), and proof without the marker.
 
 BLOCK is a block label, a block id, or its last 6+ characters.
 

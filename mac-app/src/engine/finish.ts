@@ -39,10 +39,11 @@ function requireBurst(cfg: Bag, texts: Bag): { id: string; rec: Bag } {
 }
 
 const PR_FIELDS =
-  "number url title state isDraft headRefName headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state}}}} comments(last:20){nodes{body url}}";
+  "number url title state isDraft headRefName headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state}}}} comments(last:10){nodes{body url}}";
 const BY_BRANCH = `query($owner:String!,$name:String!,$head:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$head,first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{${PR_FIELDS}}}}}`;
 const BY_NUMBER = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){${PR_FIELDS}}}}`;
 
+// comments(last:10), as fetchPrs reads them: proof the engine does not see is not proof here either.
 /** A PR as the engine sees it: `n`, `state`, `ci` (its head's check rollup), `head`, `rec` (the proof comment). */
 export function findPr(repo: string, by: { branch?: string; n?: number }, marker?: string | null): Bag | null {
   const [owner, name] = repo.split("/");
@@ -102,7 +103,10 @@ export function openPr(cfg: Bag, a: Bag, conf = loadBurst(cfg)): string {
   const repo = githubRepo(rec.dir);
   const label = ticketIds(cfg.ticket, rec.name.toUpperCase())[0] || rec.name;
   const has = (t: string) => t.toUpperCase().includes(label.toUpperCase());
-  const title = a.title ? (has(a.title) ? a.title : label + ": " + a.title) : rec.task ? label + ": " + rec.task : label;
+  // A burst's task can be a whole brief: only its first line, clipped, goes in a title.
+  const line = String(rec.task || "").trim().split("\n")[0].trim();
+  const task = line.length > 80 ? line.slice(0, 79).trimEnd() + "…" : line;
+  const title = a.title ? (has(a.title) ? a.title : label + ": " + a.title) : task ? label + ": " + task : label;
   // A ref the burst was made from: a branch goes to gh as it is; HEAD or a commit leaves the repository's default.
   const base = String(rec.base || "").replace(/^origin\//, "");
   const named = base && base !== "HEAD" && !/^[0-9a-f]{7,40}$/.test(base) ? base : "";
@@ -126,13 +130,14 @@ export function openPr(cfg: Bag, a: Bag, conf = loadBurst(cfg)): string {
 
 /** The PR's GitHub checks: name, bucket, link, and the tail of a failing job's log. */
 export function prChecks(pr: Bag, tail = 25): Bag[] {
-  // gh exits 8 while a check is pending and 1 when one fails, still printing them all.
-  const out = run("gh", ["pr", "checks", String(pr.n), "-R", pr.repo, "--json", "name,bucket,link,workflow"], undefined, true);
+  // gh exits 8 while a check is pending and 1 when one fails, still printing them all; a PR with no
+  // checks at all exits 1 with nothing on stdout ("no checks reported").
   let rows: Bag[] = [];
   try {
-    rows = JSON.parse(out || "[]");
-  } catch {
-    /* no checks reported */
+    rows = JSON.parse(run("gh", ["pr", "checks", String(pr.n), "-R", pr.repo, "--json", "name,bucket,link,workflow"], undefined, true) || "[]");
+  } catch (e) {
+    if (!/no checks reported/i.test(String((e as Error).message)))
+      rows = [{ name: "gh pr checks failed: " + String((e as Error).message).slice(0, 200), bucket: "fail" }];
   }
   for (const r of rows) {
     const job = r.bucket === "fail" ? String(r.link || "").match(/\/job\/(\d+)/)?.[1] : null;
@@ -189,7 +194,10 @@ export async function doneDefault(cfg: Bag, conf = loadBurst(cfg)): Promise<{ te
   const texts = conf.texts.finish_commands;
   const { id, rec } = callerBurst(cfg);
   if (!rec?.report) return { text: "", recorded: false };
-  const left = await judge(cfg, conf, rec.name, rec, rec.branch && rec.dir ? burstPr(cfg, rec) : null);
+  // Only a check other than the report needs the PR: a report-only burst (or one in a checkout with no
+  // GitHub origin) records without asking GitHub.
+  const needsPr = (rec.checks || []).some((c: string) => c !== "report");
+  const left = await judge(cfg, conf, rec.name, rec, needsPr && rec.branch && rec.dir ? burstPr(cfg, rec) : null);
   if (left.length) return { text: fill(texts.done_left, { name: rec.name, left: left.map(([, t]) => t).join("; ") }), recorded: false };
   record(cfg, "done", { by: id, block: id, name: rec.name, text: rec.report });
   return { text: "done recorded for " + rec.name + ": the engine tells the orchestrator", recorded: true };
@@ -216,14 +224,14 @@ export function postProof(cfg: Bag, a: Bag, conf = loadBurst(cfg)): string {
   const here = branch(dir);
   const pr = findPr(repo, a.pr ? { n: a.pr } : { branch: here }, marker);
   if (!pr) throw Error(texts.no_pr);
-  if (pr.state !== "OPEN") throw Error(`#${pr.n} is ${pr.state.toLowerCase()}`);
+  if (pr.state !== "OPEN") throw Error(fill(texts.proof_closed, { n: pr.n, state: pr.state.toLowerCase() }));
   if (pr.branch === here) {
     const local = git(dir, "rev-parse", "HEAD");
     if (local !== pr.head) throw Error(fill(texts.proof_unpushed, { n: pr.n, local: local.slice(0, 7), head: pr.head.slice(0, 7) }));
   }
-  let proof = a.target as string;
+  let proof = String(a.target ?? "");
   if (!/^https?:\/\//.test(proof)) {
-    if (!statSync(proof, { throwIfNoEntry: false })?.isFile()) throw Error(proof + " is not a file or a URL");
+    if (!proof || !statSync(proof, { throwIfNoEntry: false })?.isFile()) throw Error(fill(texts.proof_target, { target: proof }));
     const bytes = readFileSync(proof);
     if (bytes.includes(0)) throw Error(fill(texts.proof_binary, { file: proof, marker }));
     proof = bytes.toString("utf8");

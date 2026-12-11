@@ -33,6 +33,7 @@ if (args[0] === "api" && args[1] === "graphql") {
   world.pr.title = args[args.indexOf("--title") + 1];
   save();
 } else if (args[0] === "pr" && args[1] === "checks") {
+  if (!world.checks.length) { console.error("no checks reported on the 'dev-42' branch"); process.exit(1); }
   console.log(JSON.stringify(world.checks));
   if (world.checks.some((c) => c.bucket === "fail")) process.exit(1);
 } else if (args[0] === "run" && args[1] === "view") {
@@ -181,4 +182,43 @@ test("proof post writes the comment the proof check reads, and refuses unpushed 
 
   f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "more");
   assert.throws(() => postProof(f.cfg, { target: url }, f.conf), /run `rex-effort pr` first/);
+});
+
+test("pr titles a long, multi-line task by its first line only", (t) => {
+  const f = fixture(t);
+  f.setRec({ task: "Fix the login redirect after the session expires and the user is sent back to a page " + "x".repeat(60) + "\n\nThe rest of the brief." });
+  openPr(f.cfg, {}, f.conf);
+  const title = f.world().pr.title;
+  assert.match(title, /^DEV-42: Fix the login redirect/);
+  assert.ok(!title.includes("\n") && !title.includes("rest of the brief"));
+  assert.ok(title.length <= "DEV-42: ".length + 80, title);
+});
+
+test("checks on a PR with no CI at all is not an error; done for a report-only burst never asks GitHub", async (t) => {
+  const f = fixture(t);
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD") });
+  const r = await checksReport(f.cfg, {}, f.conf, 0);
+  assert.match(r.text, /#7 open, checks none/);
+  assert.doesNotMatch(r.text, /gh pr checks failed/);
+
+  // A burst in a checkout whose origin is not GitHub, finishing on its report alone.
+  f.git(f.dir, "remote", "set-url", "origin", f.bare);
+  f.setRec({ checks: ["report"] });
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done\n");
+  const before = existsSync(join(f.root, "bin", "calls")) ? f.calls().length : 0;
+  const done = await doneDefault(f.cfg, f.conf);
+  assert.equal(done.recorded, true);
+  assert.equal(existsSync(join(f.root, "bin", "calls")) ? f.calls().length : 0, before);
+});
+
+test("proof post refuses a closed PR and a missing target with the starter's texts", (t) => {
+  const f = fixture(t);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head });
+  process.chdir(f.dir);
+  assert.throws(() => postProof(f.cfg, {}, f.conf), /is not a file or a URL/);
+  assert.throws(() => postProof(f.cfg, { target: join(f.root, "nope.md") }, f.conf), /nope\.md is not a file or a URL/);
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "CLOSED" } });
+  assert.throws(() => postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
 });
