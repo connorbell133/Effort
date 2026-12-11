@@ -1,7 +1,7 @@
 // The checkout guard's hook entry: `node guard.ts HOOK GUARD_DIR HOOK_ARGS...`, run by the hook scripts ownership.ts
 // writes. Exits REFUSED to make Git fail, 0 otherwise. A guard that cannot work never blocks Git: it warns.
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { loadState, record, type Bag } from "./core.ts";
 import { blockChain } from "../shared/blockChain.ts";
@@ -78,6 +78,13 @@ export function tell(reg: Registry, ctx: GuardContext & { id: string }, v: Verdi
   }
 }
 
+/** Whether a rebase or `git am` is under way in the checkout. */
+const replaying = (cwd: string) =>
+  ["rebase-merge", "rebase-apply"].some((d) => {
+    const p = tryGit(cwd, "rev-parse", "--path-format=absolute", "--git-path", d);
+    return !!p && existsSync(p);
+  });
+
 export function decide(hook: string, reg: Registry, ctx: GuardContext, args: string[], input: string): Verdict {
   const cwd = reg.checkout;
   if (hook === "pre-commit")
@@ -85,11 +92,14 @@ export function decide(hook: string, reg: Registry, ctx: GuardContext, args: str
   if (hook === "reference-transaction")
     return refVerdict(ctx, parseRefUpdates(input), {
       headRef: tryGit(cwd, "symbolic-ref", "-q", "HEAD") || null,
+      branchRef: reg.branch ? "refs/heads/" + reg.branch : null,
       current: tryGit(cwd, "rev-parse", "-q", "--verify", "HEAD") || null,
-      isChild: (old, next) => tryGit(cwd, "rev-parse", "-q", "--verify", next + "^1") === old,
+      parents: (c) => (tryGit(cwd, "rev-list", "--parents", "-n", "1", c) ?? "").split(" ").slice(1).filter(Boolean),
       paths: (old, next) => git(cwd, "diff", "--name-only", "-z", old, next).split("\0").filter(Boolean),
+      replaying: () => replaying(cwd),
     });
-  if (hook === "post-checkout" && args[2] === "1") return switchVerdict(ctx, reg.branch, tryGit(cwd, "branch", "--show-current") || null);
+  if (hook === "post-checkout" && args[2] === "1")
+    return switchVerdict(ctx, reg.branch, tryGit(cwd, "branch", "--show-current") || null, replaying(cwd));
   return {};
 }
 

@@ -1050,17 +1050,20 @@ and turns every writer whose area overlaps into a helper. Tell the blocks whose 
 
 **The guard.** Once a checkout has more than one block, a helper or an area, `burst` and `writer` write Git hooks for
 it in `<state>/guards/` and point only that worktree at them (`extensions.worktreeConfig` and a per-worktree
-`core.hooksPath`), so other worktrees and the repository's own hook settings stay as they are. Every hook first runs
+`core.hooksPath`), so other worktrees and the repository's own hook settings stay as they are.
+`extensions.worktreeConfig` stays on afterwards; turning it on first moves a `core.bare` or `core.worktree` from the
+shared config into the main worktree's own (`config.worktree`), as Git's documentation asks, so a bare repository's
+worktrees keep working. A `push-to-checkout` hook is passed through only when the checkout had one. Every hook first runs
 the guard for the block running Git (`$REX_BLOCK`, which Rex sets in each block; a block not in the policy, such as
 your own shell, is never checked), then the hook the checkout had before. What it does:
 
 | What | How |
 |---|---|
-| a helper's commit | refused (`pre-commit`, and `reference-transaction`, which `--no-verify` does not skip) |
-| a writer's commit touching paths outside its area | refused the same way, naming the paths |
+| a helper's commit, merge or rebase | refused (`pre-commit`, and `reference-transaction`, which `--no-verify` does not skip); a refused rebase is left for `git rebase --abort` |
+| a writer's commit or amend touching paths outside its area | refused the same way, naming the paths |
 | a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
 | a helper moving the branch (a reset) | refused; for `reset --mixed`/`--hard` Git has already changed the index or files |
-| a branch switch, a writer's reset or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`) |
+| a branch switch, a writer's reset, merge or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`). A merge or rebase brings other blocks' and upstream changes, so it is not checked by area; the commits a rebase replays are not checked one by one |
 | a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`) |
 
 Each refusal and report is recorded in the action log (`guard`); the engine types each report into the orchestrator

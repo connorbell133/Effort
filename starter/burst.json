@@ -103,7 +103,7 @@
     "guard_outside": "rex-effort: {name} owns {owns} in {checkout}, and this commit touches {paths}, outside that area. Unstage them (git restore --staged PATH) and leave them to their owner, or ask the orchestrator to change the areas (rex-effort writer).",
     "guard_stash": "rex-effort: {checkout} is shared with {others}: a stash would take their uncommitted changes too. Refused.",
     "guard_reset": "rex-effort: {name} is a helper in {checkout} and may not move {ref} (a reset). Refused. If Git had already reset the files, `git status` shows what changed.",
-    "guard_moved": "rex-effort: {name} moved {ref} in {checkout} other than by a commit (a reset or rebase), and the checkout is shared with {others}. Git cannot refuse this safely; the orchestrator is told.",
+    "guard_moved": "rex-effort: {name} moved {ref} in {checkout} other than by a commit of its own (a merge, reset or rebase), and the checkout is shared with {others}. Git cannot refuse this safely; the orchestrator is told.",
     "guard_switch": "rex-effort: {name} switched {checkout} from {was} to {now}, and the checkout is shared with {others}. Git cannot refuse a switch; the orchestrator is told. Switch back: git switch {was}",
     "edit_outside": "{path} is outside your area in {checkout} ({owns}); its owner is {owner}. Leave it to them, or ask the orchestrator to change the areas (rex-effort writer).",
     "collision": "CHANGED TWICE in {checkout}: {path} was changed by {blocks}. Agree who keeps which change before either of you commits it; the orchestrator decides.",

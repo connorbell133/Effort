@@ -178,12 +178,22 @@ export function parseRefUpdates(input: string): RefUpdate[] {
 
 /**
  * A reference-transaction in its prepared state. `headRef` is the branch HEAD points to (null when detached),
- * `current` HEAD's commit now, `isChild` whether a commit's first parent is another, `paths` what a commit changes.
+ * `branchRef` the checkout's own branch (HEAD is detached while a rebase runs), `current` HEAD's commit now,
+ * `parents` a commit's parents, `paths` what changed between two commits, `replaying` whether a rebase or `git am`
+ * is under way. A plain commit (or an amend) is checked by area. A merge, and the commits a rebase replays on a
+ * detached HEAD, carry other blocks' changes: a writer's are reported once the branch moves, a helper's refused.
  */
 export function refVerdict(
   g: GuardContext,
   updates: RefUpdate[],
-  git: { headRef: string | null; current: string | null; isChild: (old: string, next: string) => boolean; paths: (old: string, next: string) => string[] },
+  git: {
+    headRef: string | null;
+    branchRef?: string | null;
+    current: string | null;
+    parents: (commit: string) => string[];
+    paths: (old: string, next: string) => string[];
+    replaying?: () => boolean;
+  },
 ): Verdict {
   const shared = g.others.length > 0;
   const reports: Verdict[] = [];
@@ -194,18 +204,27 @@ export function refVerdict(
         return { refuse: fill(g.texts.guard_stash, values(g)), what: "stash" };
       continue;
     }
-    const onBranch = git.headRef !== null && u.ref === git.headRef;
+    const onBranch = u.ref === (git.headRef ?? git.branchRef ?? null);
     const detachedHead = git.headRef === null && u.ref === "HEAD";
     if ((!onBranch && !detachedHead) || ZERO.test(u.new)) continue;
     const old = ZERO.test(u.old) ? git.current : u.old;
     if (!old) continue; // the first commit of a branch
     if (old === u.new) continue;
-    if (git.isChild(old, u.new)) {
-      const v = commitVerdict(g, git.paths(old, u.new));
+    if (detachedHead && git.replaying?.()) {
+      // A rebase replaying commits, other blocks' among them: refusing one would stop it half done.
+      if (g.member.role === "helper") return { refuse: fill(g.texts.guard_helper_commit, values(g)), what: "commit" };
+      continue;
+    }
+    const ps = git.parents(u.new);
+    const amend = ps.length === 1 && ps[0] !== old && git.parents(old)[0] === ps[0];
+    if ((ps.length === 1 && ps[0] === old) || amend) {
+      const v = commitVerdict(g, git.paths(ps[0]!, u.new));
       if (v.refuse) return v;
       continue;
     }
-    // Not a commit: a reset, a rebase finishing, or a detached checkout. Git has changed the files by now.
+    if (ps.length > 1 && ps[0] === old && g.member.role === "helper")
+      return { refuse: fill(g.texts.guard_helper_commit, values(g)), what: "commit" };
+    // Not a commit: a merge, a reset, a rebase finishing, or a detached checkout. Git has changed the files by now.
     if (g.member.role === "helper" && onBranch) return { refuse: fill(g.texts.guard_reset, values(g, { ref: u.ref })), what: "reset" };
     if (shared || g.member.role === "helper") reports.push({ report: fill(g.texts.guard_moved, values(g, { ref: u.ref })), what: "moved" });
   }
@@ -213,8 +232,9 @@ export function refVerdict(
 }
 
 /** post-checkout after a branch checkout: a switch away from the checkout's branch cannot be refused, only told. */
-export function switchVerdict(g: GuardContext, was: string | null, now: string | null): Verdict {
-  if (!was || was === now || (!g.others.length && g.member.role !== "helper")) return {};
+export function switchVerdict(g: GuardContext, was: string | null, now: string | null, replaying = false): Verdict {
+  // A rebase detaches HEAD while it runs and puts the branch back at the end: that is not a switch.
+  if (!was || was === now || replaying || (!g.others.length && g.member.role !== "helper")) return {};
   return { report: fill(g.texts.guard_switch, values(g, { was, now: now || "a detached HEAD" })), what: "switch" };
 }
 
@@ -318,13 +338,36 @@ export function guardOf(checkout: string): string | null {
 }
 
 /**
+ * Turn on extensions.worktreeConfig the way Git's documentation (and `git sparse-checkout`) does: a `core.bare = true`
+ * or `core.worktree` in the shared config moves to the main worktree's own config first. Left in the shared config,
+ * a bare repository's `core.bare` would apply to every linked worktree and break them all.
+ */
+export function enableWorktreeConfig(checkout: string) {
+  if (tryGit(checkout, "config", "--type=bool", "--get", "extensions.worktreeConfig") === "true") return;
+  const common = git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  const shared = join(common, "config"),
+    own = join(common, "config.worktree");
+  const bare = tryGit(checkout, "config", "--file", shared, "--type=bool", "--get", "core.bare");
+  if (bare === "true") {
+    git(checkout, "config", "--file", own, "core.bare", "true");
+    git(checkout, "config", "--file", shared, "--unset", "core.bare");
+  }
+  const worktree = tryGit(checkout, "config", "--file", shared, "--get", "core.worktree");
+  if (worktree !== null) {
+    git(checkout, "config", "--file", own, "core.worktree", worktree);
+    git(checkout, "config", "--file", shared, "--unset", "core.worktree");
+  }
+  git(checkout, "config", "--file", shared, "extensions.worktreeConfig", "true");
+}
+
+/**
  * Write the guard for one checkout and point that worktree (only) at it: extensions.worktreeConfig and a per-worktree
  * core.hooksPath, so other worktrees and the user's own hooks configuration stay as they are.
  */
 export function installGuard(o: { stateDir: string; checkout: string; effort: string; state: string; texts: Bag; members: Policy; node?: string }): string {
   const dir = guardDir(o.stateDir, o.checkout);
   const old = readRegistry(dir);
-  git(o.checkout, "config", "extensions.worktreeConfig", "true");
+  enableWorktreeConfig(o.checkout);
   let previous = old ? old.previous : tryGit(o.checkout, "config", "--worktree", "--get", "core.hooksPath");
   if (previous === dir) previous = null;
   let original = old?.original;
@@ -336,6 +379,11 @@ export function installGuard(o: { stateDir: string; checkout: string; effort: st
   mkdirSync(dir, { recursive: true });
   const text = hookText(original, o.node ?? nodePath(), guardScript);
   for (const h of HOOKS) {
+    // A push-to-checkout hook replaces Git's own update of a pushed-to checkout: only stand in for one that exists.
+    if (h === "push-to-checkout" && !existsSync(join(original, h))) {
+      rmSync(join(dir, h), { force: true });
+      continue;
+    }
     writeFileSync(join(dir, h), text);
     chmodSync(join(dir, h), 0o755);
   }

@@ -136,10 +136,12 @@ export function autoCheckouts(cfg: Bag, d: Bag) {
   const orch = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
   updateState(cfg, (st: Bag) => {
     const due = dueCheckoutNotices(d, st, d.conf.texts, actions(cfg, 200));
+    // While the human types into the orchestrator, wait: a notice marked sent must have reached it.
+    if (!due.length || (orch && cfg.notify_orchestrator && typing(orch.id, cfg.typing_marker))) return;
     for (const [key, names, msg] of due) {
       const to = [...(orch && cfg.notify_orchestrator ? [orch] : []), ...d.agent_blocks.filter((b: Bag) => names.includes(b.name) && b !== orch)];
       try {
-        for (const b of to) if (b !== orch || !typing(b.id, cfg.typing_marker)) sendText(b.id, msg, b.app);
+        for (const b of to) sendText(b.id, msg, b.app);
       } catch (error) {
         console.error(String(error));
         continue;

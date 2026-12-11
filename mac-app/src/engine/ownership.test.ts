@@ -105,7 +105,7 @@ test("ref updates: a stash is refused when shared, a helper's commit or reset re
   const git = (child: boolean, paths: string[] = []) => ({
     headRef: "refs/heads/main",
     current: "aaa",
-    isChild: () => child,
+    parents: (c: string) => (c === "bbb" && child ? ["aaa"] : []),
     paths: () => paths,
   });
   const stash = parseRefUpdates(`${z} sss refs/stash\n`);
@@ -121,6 +121,30 @@ test("ref updates: a stash is refused when shared, a helper's commit or reset re
   assert.deepEqual(refVerdict(ctx("helper"), parseRefUpdates(`${z} ccc refs/heads/other\n`), git(false)), {}, "a new branch is fine");
 });
 
+test("ref updates: an amend is checked like a commit; a merge or a rebase is reported for a writer, refused for a helper", () => {
+  const graph: Record<string, string[]> = { bbb: ["aaa"], amended: ["aaa"], merge: ["bbb", "theirs"], rebased: ["onto"] };
+  const git = (o: { headRef?: string | null; paths?: string[]; replaying?: boolean } = {}) => ({
+    headRef: o.headRef === undefined ? "refs/heads/main" : o.headRef,
+    branchRef: "refs/heads/main",
+    current: "bbb",
+    parents: (c: string) => graph[c] ?? [],
+    paths: () => o.paths ?? ["docs/x"],
+    replaying: () => !!o.replaying,
+  });
+  const amend = parseRefUpdates("bbb amended refs/heads/main\n");
+  assert.equal(refVerdict(ctx("writer", ["src"]), amend, git()).what, "outside", "an amend outside the area is refused");
+  assert.deepEqual(refVerdict(ctx("writer", ["src"]), amend, git({ paths: ["src/a"] })), {}, "an amend inside it is not reported as a move");
+  const merge = parseRefUpdates("bbb merge refs/heads/main\n");
+  assert.equal(refVerdict(ctx("writer", ["src"]), merge, git()).report, "MOVED refs/heads/main", "a writer's merge brings others' paths: reported");
+  assert.equal(refVerdict(ctx("helper"), merge, git()).what, "commit");
+  // A rebase: HEAD detached, commits (other writers' among them) replayed one by one, then the branch moved.
+  const pick = parseRefUpdates("onto rebased HEAD\n");
+  assert.deepEqual(refVerdict(ctx("writer", ["src"]), pick, git({ headRef: null, replaying: true })), {}, "a replayed commit does not stop the rebase");
+  assert.equal(refVerdict(ctx("helper"), pick, git({ headRef: null, replaying: true })).what, "commit");
+  assert.equal(refVerdict(ctx("writer", ["src"]), parseRefUpdates("bbb rebased refs/heads/main\n"), git({ headRef: null, replaying: true })).report, "MOVED refs/heads/main", "the rebased branch is reported though HEAD is detached");
+  assert.deepEqual(switchVerdict(ctx("writer"), "main", null, true), {}, "a rebase detaching HEAD is not a switch");
+});
+
 test("a branch switch in a shared checkout is reported; an edit outside the area is refused", () => {
   assert.equal(switchVerdict(ctx("writer"), "main", "x").report, "SWITCH main x");
   assert.deepEqual(switchVerdict(ctx("writer", [], []), "main", "x"), {});
@@ -132,6 +156,84 @@ test("a branch switch in a shared checkout is reported; an edit outside the area
 test("the hooks run a Node that survives a Homebrew upgrade", () => {
   assert.equal(nodePath("/usr/local/bin/node"), "/usr/local/bin/node");
   assert.equal(nodePath("/nowhere/Cellar/node/26.0.0/bin/node"), "/nowhere/Cellar/node/26.0.0/bin/node");
+});
+
+const gitEnv = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+
+test("the guard lets a writer in a shared checkout rebase onto and merge upstream work outside its area", () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
+  try {
+    const repo = join(tmp, "r");
+    const g = (env: Record<string, string>, ...args: string[]) =>
+      spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...gitEnv } });
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    mkdirSync(join(repo, "src"));
+    mkdirSync(join(repo, "docs"));
+    writeFileSync(join(repo, "src/a"), "1");
+    writeFileSync(join(repo, "docs/b"), "1");
+    g({}, "add", "-A");
+    g({}, "commit", "-qm", "init");
+    g({}, "branch", "up");
+    g({}, "switch", "-q", "up");
+    writeFileSync(join(repo, "docs/c"), "upstream");
+    g({}, "add", "-A");
+    g({}, "commit", "-qm", "upstream docs");
+    g({}, "switch", "-q", "main");
+    writeFileSync(join(repo, "docs/b"), "2");
+    g({}, "commit", "-qam", "D's docs");
+    installGuard({
+      stateDir: join(tmp, "state"),
+      checkout: repo,
+      effort: "t",
+      state: join(tmp, "state", "state.json"),
+      texts,
+      members: { W: { name: "w", role: "writer", owns: ["src"] }, D: { name: "d", role: "writer", owns: ["docs"] } },
+    });
+    writeFileSync(join(repo, "src/a"), "2");
+    assert.equal(g({ REX_BLOCK: "W" }, "commit", "-qam", "w's src").status, 0);
+    let r = g({ REX_BLOCK: "W" }, "commit", "--amend", "-qm", "w's src, amended");
+    assert.equal(r.status, 0);
+    assert.doesNotMatch(r.stderr, /MOVED/, "an amend is a commit, not a move");
+    const tip = g({}, "rev-parse", "HEAD").stdout.trim();
+    r = g({ REX_BLOCK: "W" }, "merge", "-q", "--no-edit", "up");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /MOVED refs\/heads\/main/);
+    assert.equal(g({}, "reset", "-q", "--hard", tip).status, 0);
+    r = g({ REX_BLOCK: "W" }, "rebase", "-q", "up");
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /SWITCH/, "a rebase is not a branch switch");
+    assert.match(r.stderr, /MOVED refs\/heads\/main/);
+    assert.equal(g({}, "branch", "--show-current").stdout.trim(), "main");
+    assert.equal(g({}, "status", "--porcelain").stdout, "");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the guard in a worktree of a bare repository leaves the other worktrees working", () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
+  try {
+    const src = join(tmp, "src");
+    execFileSync("git", ["init", "-q", "-b", "main", src]);
+    execFileSync("git", ["-C", src, "commit", "-q", "--allow-empty", "-m", "i"], { env: { ...process.env, ...gitEnv } });
+    execFileSync("git", ["clone", "-q", "--bare", src, join(tmp, "r.git")]);
+    execFileSync("git", ["-C", join(tmp, "r.git"), "worktree", "add", "-q", join(tmp, "a")]);
+    execFileSync("git", ["-C", join(tmp, "r.git"), "worktree", "add", "-q", "-b", "b", join(tmp, "b")]);
+    const dir = installGuard({
+      stateDir: join(tmp, "state"),
+      checkout: join(tmp, "a"),
+      effort: "t",
+      state: join(tmp, "state", "state.json"),
+      texts,
+      members: { H: { name: "h", role: "helper", owns: [] } },
+    });
+    for (const wt of ["a", "b"]) assert.equal(spawnSync("git", ["-C", join(tmp, wt), "status", "-s"]).status, 0, wt + " still works");
+    assert.equal(execFileSync("git", ["-C", join(tmp, "r.git"), "rev-parse", "--is-bare-repository"], { encoding: "utf8" }).trim(), "true");
+    assert.equal(guardOf(join(tmp, "a")), dir);
+    assert.equal(guardOf(join(tmp, "b")), null);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("the guard: per-worktree hooks refuse and report for the block running Git, then run the checkout's own hooks", () => {
