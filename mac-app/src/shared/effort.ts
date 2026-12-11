@@ -618,6 +618,7 @@ export interface Profile {
   place: "worktree" | "dir";
   dir: string | null;
   shared: boolean;
+  readonly?: boolean; // `done` is refused while it has changed its checkout
   skills: string[];
   prompt: string | null; // the prompt file's name (ui.md) or path; its text: EffortActions.prompt
   /** Where each field's value comes from; fields not listed are built-in. */

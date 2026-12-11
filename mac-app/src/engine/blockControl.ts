@@ -1,7 +1,7 @@
 // Block control: wait for a block, press a key in it, guard a send against unsent typing, replace a block, read-only
 // profiles and the ticket list. The pure parts are exported for the tests; the Rex calls are thin around them.
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { relative, resolve } from "node:path";
 import { actions, findBlock, loadState, rawBlocks, rex, run, sessionId, successor, type Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 
@@ -61,7 +61,8 @@ export async function waitFor(cfg: Bag, spec: string, until: Until, timeoutS: nu
     // A burst run as a plain command has no agent status, but its done and ask signals still count.
     if (st.spawned[b.id] && b.role === "shell") b.role = "agent";
     signals(cfg, [b], st, false, log);
-    const sentAt = log.findLast((a) => a.action === "send" && a.block === b.id)?.at;
+    // A send, a key press or the burst itself starts work a moment later.
+    const sentAt = log.findLast((a) => ["send", "key", "burst"].includes(a.action) && a.block === b.id)?.at;
     working ||= b.state === "working";
     const hit = reached(b, until, { working, sentAt: sentAt ? Date.parse(sentAt) : null, now: Date.now() });
     if (hit) return b.name + " " + hit;
@@ -74,7 +75,7 @@ export async function waitFor(cfg: Bag, spec: string, until: Until, timeoutS: nu
 }
 
 /** Friendly key names to Rex's key binding syntax; anything else passes through (ctrl+c, shift+tab, 1, y). */
-const keyNames: Record<string, string> = { esc: "escape", return: "enter", del: "delete", bs: "backspace", space: "space" };
+const keyNames: Record<string, string> = { return: "enter", del: "delete", bs: "backspace" };
 export function keyArgs(keys: string[]): string[] {
   if (!keys.length) throw Error("name a key: enter, esc, up, down, tab, y, n, ctrl+c, …");
   return keys.map((k) => {
@@ -147,6 +148,7 @@ export function editedIn(transcript: string): string[] {
 
 export interface ReadonlyInput {
   top: string; // the checkout's top level
+  cwd?: string; // the block's directory, which a relative transcript path is relative to; default top
   baseline: { head: string | null; dirty: string[] }; // when the block started
   head: string | null;
   dirty: string[]; // now
@@ -155,9 +157,11 @@ export interface ReadonlyInput {
 }
 /** What a read-only block changed. Alone: everything since it started. Shared: what its own transcript edited. */
 export function readonlyChanges(i: ReadonlyInput): string[] {
-  const rel = (p: string) => (isAbsolute(p) ? relative(i.top, p) : p);
-  const edited = new Set((i.edited ?? []).map(rel));
-  const out = new Set(i.dirty.filter((p) => edited.has(p)));
+  const rel = (p: string) => relative(i.top, resolve(i.cwd ?? i.top, p));
+  const edited = (i.edited ?? []).map(rel);
+  // An untracked directory is one status entry ("dir/"): a file edited inside it is in it.
+  const mine = (p: string) => edited.some((e) => e === p || (p.endsWith("/") && e.startsWith(p)));
+  const out = new Set(i.dirty.filter(mine));
   if (i.alone) {
     for (const p of i.dirty) if (!i.baseline.dirty.includes(p)) out.add(p);
     if (i.baseline.head && i.head && i.head !== i.baseline.head) out.add("commits since " + i.baseline.head.slice(0, 8));
@@ -192,7 +196,7 @@ export function readonlyRefusal(cfg: Bag, st: Bag, bid: string, texts: Bag): str
   } catch {
     /* unreadable */
   }
-  const changed = readonlyChanges({ top, baseline: sp.readonly, head: now.head, dirty: now.dirty, alone, edited });
+  const changed = readonlyChanges({ top, cwd: sp.dir, baseline: sp.readonly, head: now.head, dirty: now.dirty, alone, edited });
   return changed.length
     ? fill(texts.readonly_changed, { name: sp.name, profile: sp.profile || "", checkout: sp.dir, paths: changed.join(", ") })
     : "";

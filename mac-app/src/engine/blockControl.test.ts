@@ -51,7 +51,8 @@ test("wait, key, send and tickets parse their flags", () => {
 });
 
 test("key names map to Rex's and text is refused", () => {
-  assert.deepEqual(keyArgs(["esc", "Enter", "y", "ctrl+c", "1"]), ["escape", "Enter", "y", "ctrl+c", "1"]);
+  // esc is Rex's own name (the app's key bar sends it as is).
+  assert.deepEqual(keyArgs(["esc", "Enter", "y", "ctrl+c", "1", "return"]), ["esc", "Enter", "y", "ctrl+c", "1", "enter"]);
   assert.throws(() => keyArgs([]), /name a key/);
   assert.throws(() => keyArgs(["yes please"]), /use send/);
 });
@@ -94,6 +95,10 @@ test("read-only: alone everything since start counts, shared only what its own t
     ["src/x.ts"],
   );
   assert.deepEqual(readonlyChanges({ ...base, dirty: ["new.ts"], alone: false, edited: null }), []);
+  // A file it wrote in a new directory shows in status as the directory alone.
+  assert.deepEqual(readonlyChanges({ ...base, dirty: ["notes/", "new.ts"], alone: false, edited: ["/r/notes/a.md"] }), ["notes/"]);
+  // A relative patch path is relative to the block's directory, which may be below the top level.
+  assert.deepEqual(readonlyChanges({ ...base, cwd: "/r/app", dirty: ["app/y.ts", "y.ts"], alone: false, edited: ["y.ts"] }), ["app/y.ts"]);
   assert.equal(starter.profiles.researcher.readonly, true);
   assert.match(starter.texts.readonly_changed, /\{paths\}/);
 });

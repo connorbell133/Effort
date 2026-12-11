@@ -472,6 +472,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   command(c, p, undefined, fallback);
   // Before anything is made: every skill must be one this harness can use.
   firstMessage(c, p, "", "", src, "", "", fallback, {}, requireAvailable(selectSkills(c, p, src, fallback)));
+  // --replace: the block it replaces stops being the checkout's writer now, once the profile and skills checked out.
+  if (a.replaces?.stop) {
+    a.replaces.stop();
+    snapshot = undefined;
+  }
   const sid = sidOf(),
     st = loadState(cfg),
     blocks = readBlocks(),
@@ -775,8 +780,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     return;
   }
   const isRecorder = cmd === "recorder-add";
-  // --replace: the block it replaces stops first; its successor starts where it worked, from its profile.
-  const replacing = cmd === "burst" && !a.check && a.replace ? await replaced(cfg, c, a) : null;
+  // --replace: read the block it replaces; it stops just before its successor starts where it worked, from its profile.
+  const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
   if (replacing && (a.repo || a.dir)) throw Error("--replace starts in the replaced block's checkout: drop --repo / --dir");
   const p = resolveProfile(
     c,
@@ -787,7 +792,9 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   );
   if (a.check) {
     const fallback = cfg.agent_cmd || "claude",
-      where = burstLocation(p, a, () => roles(cfg, rawBlocks(sessionId(cfg.session), cfg))).source,
+      where = replacing
+        ? replacing.checkout
+        : burstLocation(p, a, () => roles(cfg, rawBlocks(sessionId(cfg.session), cfg))).source,
       list = selectSkills(c, p, where, fallback);
     return json({
       agent: p.agent || fallback,
@@ -814,6 +821,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     for (const k of ignored(c, p, fallback))
       console.error("warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
     if (a.brief === "-") text = readFileSync(0, "utf8");
+    // A replacement's brief comes first; a --brief FILE is added after it, as a prompt is.
+    else if (replacing && a.brief) text = readFileSync(expand(a.brief), "utf8");
     const id = !a.brief && !replacing && (task || blockName);
     if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
       text = await ticketText(cfg, id);
@@ -821,18 +830,23 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       task = "";
     }
   }
-  if (replacing) {
-    text = [replacing.brief, text].filter(Boolean).join("\n\n");
-    replacing.stop();
+  if (replacing) text = [replacing.brief, text].filter(Boolean).join("\n\n");
+  let started;
+  try {
+    started = await spawnBlock(cfg, c, p, {
+      ...a,
+      holds: (a.holds || "").split(",").filter(Boolean),
+      name: blockName || replacing?.name,
+      task,
+      ticketText: text,
+      ...(replacing && { dir: replacing.checkout, brief: undefined, replaces: replacing.replaces }),
+    });
+  } catch (e) {
+    if (replacing?.stopped())
+      (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.name} brings it back.`;
+    throw e;
   }
-  const { label, bid, saved } = await spawnBlock(cfg, c, p, {
-    ...a,
-    holds: (a.holds || "").split(",").filter(Boolean),
-    name: blockName || replacing?.name,
-    task,
-    ticketText: text,
-    ...(replacing && { dir: replacing.checkout, replaces: replacing.replaces }),
-  });
+  const { label, bid, saved } = started;
   const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
   console.log(label);
   record(cfg, "burst", {
@@ -875,17 +889,24 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
     left: (old.left || []).map(([, text]: [string, string]) => text),
     prs: (old.prs || []).map((p: Bag) => p.url),
   });
+  let stopped = false;
   const origin = Object.fromEntries(["base", "base_commit", "parent_checkout"].filter((k) => sp[k] != null).map((k) => [k, sp[k]]));
   return {
     name: old.name,
     profile: sp.profile || undefined,
     checkout,
     brief,
-    replaces: { id: old.id, shared: !!sp.shared, origin },
-    stop: () => {
-      const screen = retireBlock(cfg, old, d.sid);
-      record(cfg, "retire", { block: old.id, name: old.name, screen, replaced: true });
-      console.error("retired " + old.name + " → " + (screen || "no screen saved"));
+    stopped: () => stopped,
+    replaces: {
+      id: old.id,
+      shared: !!sp.shared,
+      origin,
+      stop: () => {
+        stopped = true;
+        const screen = retireBlock(cfg, old, d.sid);
+        record(cfg, "retire", { block: old.id, name: old.name, screen, replaced: true });
+        console.error("retired " + old.name + " → " + (screen || "no screen saved"));
+      },
     },
   };
 }

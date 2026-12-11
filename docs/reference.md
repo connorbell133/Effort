@@ -583,18 +583,20 @@ For agents (the orchestrator):
   (NEEDS YOU, the finish mode's paragraph, report path `<state>/reports/NAME.md`, the shared-checkout rule, what
   other blocks hold).
 
-`--replace BLOCK` replaces a block that stopped, looped or ran out of context: it retires BLOCK first (its screen
-archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a block of the same name and profile
-in the same checkout (no new worktree; `--repo` / `--dir` are refused), its writer if BLOCK was, a helper if BLOCK was
-one. Its brief is `texts.replace_brief` filled with BLOCK's brief (without its footer), its report so far, its branch,
-PRs and what was left; a prompt is added after it. It writes to the same report; its state records `replaces` (the old
-block id) and keeps the checkout's `base`, `base_commit` and `parent_checkout`.
+`--replace BLOCK` replaces a block that stopped, looped or ran out of context. Once the profile and its skills check
+out, it retires BLOCK (its screen archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a
+block of the same name and profile in the same checkout (no new worktree; `--repo` / `--dir` are refused), its writer if
+BLOCK was, a helper if BLOCK was one. If the new block then fails to start, BLOCK stays retired: `rex-effort reopen BLOCK`
+brings it back. Its brief is `texts.replace_brief` filled with BLOCK's brief (without its footer), its report so far, its
+branch, PRs and what was left; a `--brief FILE` and a prompt are added after it. With `--check` it changes nothing and
+names BLOCK's checkout. It writes to the same report; its state records `replaces` (the old block id) and keeps the
+checkout's `base`, `base_commit` and `parent_checkout`.
 
 A profile with `readonly: true` (the starter `researcher`) may not change its checkout: `rex-effort done` is refused
 with `texts.readonly_changed` while the checkout holds changes the block made. Alone in its checkout, that is every
 path changed since it started (and any commit); sharing the checkout, only the files its own transcript edited (Claude's
 Edit / Write, Codex's patches) that are still changed. Its state records the checkout's `HEAD` and changed paths when it
-started (`readonly`).
+started (`readonly`). Only `rex-effort done` is checked: a `DONE:` line read off the screen (Signals) is not.
 
 The block lands in this effort's session, or in the standing `Burst` session (made with a Board on first use) when
 the current session is not an effort. It is detached into its folder and recorded in state; `--holds db:x,…`
