@@ -80,6 +80,14 @@ const portfolio = sharedLoad(() => api.portfolio(), 0);
 api.onChange((c) => void ((c.portfolio || everything(c)) && portfolio.refresh()));
 /** The shared portfolio outside React (notifications): subscribing keeps it loading, as a screen showing it does. */
 export const effortsStore = { subscribe: portfolio.subscribe, get: portfolio.get };
+/**
+ * The other host an effort is on (undefined on this machine), from the portfolio: for the few calls that name no effort
+ * or block and still mean that host's harnesses, models or setup.
+ */
+export const remoteHost = (effort: string | null | undefined): string | undefined => {
+  const host = effort ? portfolio.get().value?.find((e) => e.name === effort)?.host : undefined;
+  return host && host !== "local" ? host : undefined;
+};
 /** After an action that changes the list (init): load it now. */
 export const refreshEfforts = () => portfolio.refresh();
 export function useEffortsState(): Live<EffortSummary[]> {

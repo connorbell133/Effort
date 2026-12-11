@@ -23,9 +23,11 @@ extraResources:
       - skills/**/*
       - .claude-plugin/*.json
       - hooks/hooks.json
+      - mac-app/package.json
       - mac-app/src/engine/*.{ts,json}
-      - mac-app/src/main/{effortPaths,readCli,readConnection,readEngine,serve}.ts
-      - mac-app/src/main/harness/appserver.ts
+      # `rex-effort live` and `serve --http` run the main process's handlers by Node, with no Electron.
+      - mac-app/src/main/**/*.ts
+      - mac-app/src/shared/*.ts
       - mac-app/src/node/linearCredential.ts
       - '!**/*.test.ts'
 publish:

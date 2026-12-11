@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { checkoutOf } from "../engine/gitinfo.ts";
 import { promisify } from "node:util";
-import type { BlockDiff, DiffFile } from "../shared/effort";
+import type { BlockDiff, DiffFile } from "../shared/effort.ts";
 
 const run = promisify(execFile);
 

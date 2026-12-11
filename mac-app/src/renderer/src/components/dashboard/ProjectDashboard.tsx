@@ -19,6 +19,7 @@ import {
 } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
+import { useLeadRecovery } from "../LeadRecovery";
 import { ProjectSetup } from "./ProjectSetup";
 import { projectMembers } from "./projectDashboard.logic";
 import type { EffortSummary } from "../../../../shared/effort";
@@ -269,6 +270,8 @@ function ProjectContent({
 }
 
 export function ProjectDashboard({ projectKey }: { projectKey: string }) {
+  const recovery = useLeadRecovery();
+  const selection = recovery.selections.get(projectKey);
   const portfolio = useEffortsState();
   const members = projectMembers(portfolio.value ?? [], projectKey);
   return (
@@ -282,6 +285,10 @@ export function ProjectDashboard({ projectKey }: { projectKey: string }) {
               <h1 className="text-sm font-medium">Project dashboard</h1>
             </WorkspacePageHeader>
             <SettingsPageContainer>
+              {selection && <SettingsSection title={selection.name} description={selection.root}>
+                <SettingsRow title="Team Lead" description="Continue opening the project conversation."
+                  control={<Button size="sm" onClick={() => recovery.resume(selection)}>Open Team Lead</Button>} />
+              </SettingsSection>}
               {portfolio.error ? (
                 <LoadError
                   title="Could not load project"

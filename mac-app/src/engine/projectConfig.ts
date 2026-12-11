@@ -37,7 +37,7 @@ export function withProjectResolution<T>(fn: () => T): T {
   return resolution.getStore() ? fn() : resolution.run({ identities: new Map(), configs: new Map() }, fn);
 }
 
-function invalidateResolution() {
+export function invalidateResolution() {
   const cache = resolution.getStore();
   if (!cache) return;
   cache.records = undefined;

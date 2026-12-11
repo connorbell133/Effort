@@ -4,7 +4,7 @@
 // Only ever a thread recorded for a block of one of the human's efforts (its session record's session_id): the caller
 // passes the record, never a thread id from outside. Anything the daemon does not answer as expected: null, and the
 // caller falls back to the file and typing.
-import type { Approval, BlockLive, BlockModels, Channel, HarnessModel } from "../../shared/effort";
+import type { Approval, BlockLive, BlockModels, Channel, HarnessModel } from "../../shared/effort.ts";
 import { type Conn, type Message, connect, daemonSocket, RequestRejected } from "./appserver.ts";
 
 const APPROVALS = { "item/commandExecution/requestApproval": "command", "item/fileChange/requestApproval": "file" } as const;
@@ -171,5 +171,11 @@ export function createCodexLive(connecting: (path: string) => Promise<Conn | nul
     }
   }
 
-  return { send, watch, liveOf, approve, onChange, models };
+  async function ready(home: string, session: string) {
+    const held = await loaded(home, session);
+    if (!held) return false;
+    const account = await held.c.request<{ requiresOpenaiAuth?: boolean; account?: unknown }>("account/read", { refreshToken: false });
+    return account.requiresOpenaiAuth !== true || !!account.account;
+  }
+  return { send, watch, liveOf, approve, onChange, models, ready };
 }

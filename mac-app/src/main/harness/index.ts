@@ -1,6 +1,6 @@
 // The harnesses the app knows, by kind (Block.harness): per kind, how its chat, slash commands and models are read.
 // Each kind is its own file; a function a kind does not have yet is null, and the bridge then answers as for a shell.
-import type { BlockLive, BlockModels, BlockSession, HarnessKind, SlashCommand } from "../../shared/effort";
+import type { BlockLive, BlockModels, BlockSession, HarnessKind, SlashCommand } from "../../shared/effort.ts";
 import type { TranscriptParser } from "../transcript.ts";
 import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";
@@ -25,6 +25,7 @@ export interface Harness {
   models: ((b: Running, transcript: string | null, session: string | null) => Promise<BlockModels>) | null;
   /** The harness's own server, for a block that is its client (Codex's app-server daemon); session: its thread. */
   server?: {
+    ready: (home: string, session: string) => Promise<boolean>;
     /** Sends as the human's next message: false when the block is not the server's client (then it is typed). */
     send: (home: string, session: string, text: string) => Promise<boolean>;
     /** What it asks and writes now (subscribing to it first, when the server holds it). */

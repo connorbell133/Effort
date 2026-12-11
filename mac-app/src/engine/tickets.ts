@@ -1,6 +1,6 @@
 import { linearCredential } from "../node/linearCredential.ts";
 import { createHash } from "node:crypto";
-import type { ProjectConfig, Ticket } from "../shared/effort.ts";
+import type { ProjectConfig, Ticket, WorkSource } from "../shared/effort.ts";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -158,22 +158,28 @@ export async function progress(folder: string | null, prs: Bag[]): Promise<Bag[]
     .map(([id, children]) => ({ id, title: tk[id]?.title || "", children }));
 }
 
-const projectIssues = new Map<string, { at: number; rows: Bag[]; pending?: Promise<Bag[]> }>();
+const projectIssues = new Map<string, { at: number; failed?: boolean; succeeded?: boolean; rows: Bag[]; pending?: Promise<Bag[]> }>();
 /** Query the mapped projects by ID. Prefixes only suggest folders after lookup. */
 export async function linearProjectTickets(project: ProjectConfig | null): Promise<Ticket[]> {
-  if (!project?.linear_projects.length) return [];
+  return (await linearProjectWork(project)).tickets;
+}
+
+export async function linearProjectWork(project: ProjectConfig | null, retry = false): Promise<{ tickets: Ticket[]; status: WorkSource }> {
+  if (!project?.linear_projects.length) return { tickets: [], status: "unconfigured" };
   const token = await linearCredential.read().catch(() => undefined);
   const fingerprint = useCredential(token);
-  if (!token) return [];
+  if (!token) return { tickets: [], status: "disconnected" };
+  const entries: {failed?: boolean; succeeded?: boolean}[] = [];
   const rows = await Promise.all([...new Set(project.linear_projects.map(p => p.id))].sort().map(async id => {
     const key = createHash("sha256").update(token).update("\0" + id).digest("hex");
     let entry = projectIssues.get(key);
-    if (entry?.pending) return entry.pending;
-    if (entry && Date.now() - entry.at < 300_000) return entry.rows;
     if (!entry) {
       if (projectIssues.size >= 64) projectIssues.delete(projectIssues.keys().next().value!);
       entry = {at:0,rows:[]}; projectIssues.set(key,entry);
     }
+    entries.push(entry);
+    if (entry.pending) return entry.pending;
+    if (!(retry && entry.failed) && Date.now() - entry.at < (entry.failed ? 30_000 : 300_000)) return entry.rows;
     const cached = entry;
     cached.pending = (async () => {
       const all: Bag[] = [];
@@ -190,11 +196,15 @@ export async function linearProjectTickets(project: ProjectConfig | null): Promi
         if (after && cursors.has(after)) throw Error("Linear repeated a pagination cursor");
         if (after) cursors.add(after);
       } while (after);
+      cached.failed = false; cached.succeeded = true;
       cached.rows = all; cached.at = Date.now();
       return all;
-    })().catch(() => { cached.at = Date.now(); return cached.rows; }).finally(() => { delete cached.pending; });
+    })().catch(() => { cached.failed = true; cached.at = Date.now(); return cached.rows; }).finally(() => { delete cached.pending; });
     return cached.pending;
   }));
-  if (credential !== fingerprint) return [];
-  return rows.flat().map(issue => ({...issue,context_folders:project.folders.filter(folder => folder.prefixes?.some(prefix => prefix === issue.team || prefix === issue.id)).map(folder => folder.path)} as Ticket));
+  if (credential !== fingerprint) return { tickets: [], status: "disconnected" };
+  const failed = entries.filter(e => e.failed);
+  const status = !failed.length ? "ready" : entries.some(e => e.succeeded) ? "stale" : "unavailable";
+  const tickets = rows.flat().map(issue => ({...issue,context_folders:project.folders.filter(folder => folder.prefixes?.some(prefix => prefix === issue.team || prefix === issue.id)).map(folder => folder.path)} as Ticket));
+  return { tickets, status };
 }

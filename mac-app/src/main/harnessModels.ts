@@ -2,7 +2,7 @@
 // (shared/models.ts pickCommand): Claude Code takes `/model <id>`, `/effort <level>` and `/fast on|off` on the line and
 // applies them without its picker (each also saves the choice as the user's default for
 // new sessions). Codex takes `/model <model>` (its docs); its list comes from ~/.codex/models_cache.json (models.ts).
-import type { HarnessModel } from "../shared/effort";
+import type { HarnessModel } from "../shared/effort.ts";
 
 /** Claude Code's /model aliases, then the older models its picker lists under "More models", as /model takes them. */
 export const CLAUDE_MODELS: HarnessModel[] = [

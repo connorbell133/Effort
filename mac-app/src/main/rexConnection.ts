@@ -1,15 +1,15 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
-import { app } from "electron";
-import { cli, effortProcess, loginPath } from "./cli";
-import { coalesce, effortOf } from "./changes";
-import { serveLink } from "./serve";
+import { appPath } from "./appPath.ts";
+import { cli, effortProcess, loginPath } from "./cli.ts";
+import { coalesce, effortOf } from "./changes.ts";
+import { serveLink } from "./serve.ts";
 
 let legacyOwner = false;
 const serve = serveLink({
   start: () => {
-    const child = effortProcess(app.getAppPath(), ["serve", "--connect"]);
+    const child = effortProcess(appPath(), ["serve", "--connect"]);
     child.once("exit", code => { if (code === 78) { legacyOwner = true; started(); changed({}); } });
     return child;
   },

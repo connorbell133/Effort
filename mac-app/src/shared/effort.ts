@@ -2,9 +2,14 @@
 // The engine emits these shapes (snake_case keys are converted nowhere: keys here ARE the JSON keys).
 // Change this file first, in its own commit, when a shape changes.
 
+import type { LeadBinding, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
 
-/** "local" for this Mac, otherwise a name from `rex hosts`. */
+/**
+ * "local" for this machine, otherwise the name of a connection to another host's Effort (burst.json `hosts`). An effort
+ * or block on another host carries that name after its id ("main@studio", shared/hostIds.ts), so a bridge call
+ * reaches the host its ids name.
+ */
 export type Host = string;
 
 /** `rex-effort portfolio --json`: one per effort on the host, then one per live Rex session without an effort config. */
@@ -130,16 +135,20 @@ export interface Ticket {
   prs: string[]; // PR urls
 }
 
+export type WorkSource = "ready" | "unconfigured" | "disconnected" | "loading" | "unavailable" | "stale";
+
 /** `rex-effort -e NAME board --json`: everything the effort home shows. */
 export interface EffortHome {
   name: string;
   session: string;
   host: Host;
   orchestrator: string | null; // block id
+  leadProject?: string; // dedicated lead owner, available independently of portfolio discovery
   blocks: Block[];
   inbox: InboxItem[];
   prs: PR[];
   tickets: Ticket[];
+  workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected
   /** How the engine types a signal into the orchestrator (burst.json texts.notice_done / notice_ask, with {name} and
    * {what}): the chat shows that line as the signal's card; absent for a closed effort. */
@@ -243,6 +252,7 @@ export const TRANSCRIPT_PAGE = 100;
  * page replaces nothing the asker holds outside it.
  */
 export interface TranscriptSlice {
+  binding?: { block: string; session: string; kind: string }; // current readable native log, even if empty
   log: string; // this read of the file: another one means start over
   rev: number; // pass back as `rev` for the next delta
   total: number;
@@ -397,7 +407,8 @@ export interface SettingRow {
   problem: string; // "" = fine
 }
 
-export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean };
+/** hosts: a connection to another host opened, closed or was edited (with portfolio: its rows changed with it). */
+export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean; hosts?: boolean };
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
@@ -411,7 +422,8 @@ export interface Found {
 
 export interface Bridge extends EffortActions {
   openSetupTerminal(id: string): Promise<void>;
-  setupStatus(explicit?: boolean): Promise<import("./setup").SetupSnapshot>;
+  /** host: another host's setup, for Settings → Connections; its own by default. */
+  setupStatus(explicit?: boolean, host?: Host): Promise<import("./setup").SetupSnapshot>;
   saveLinearKey(key: string): Promise<void>;
   removeLinearKey(): Promise<void>;
   /**
@@ -425,7 +437,7 @@ export interface Bridge extends EffortActions {
   transcriptSlice(blockId: string, q: TranscriptQuery): Promise<TranscriptSlice>;
   /** A tool result's image (ToolImage) as a data URL, read out of the block's transcript, live or archived. */
   toolImage(blockId: string, tool: string, index: number): Promise<string>;
-  send(effort: string, blockId: string, text: string): Promise<void>;
+  send(effort: string, blockId: string, text: string, binding?: LeadBinding | TerminalLead): Promise<void>;
   /**
    * Saves a file attached in the block chat under the effort's state dir (`uploads/<block>/<time>-<name>`) and answers
    * its absolute path. Refuses files over MAX_UPLOAD_BYTES (shared/attachments.ts); never overwrites.
@@ -463,9 +475,9 @@ export interface Bridge extends EffortActions {
   /** `switch --check`: what the switch would run with and which launched skills the target harness cannot use. */
   switchCheck?(effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck>;
   /** The model catalog for a profile editor, independent of running blocks. */
-  profileModels?(kind: HarnessKind): Promise<HarnessModel[]>;
+  profileModels?(kind: HarnessKind, host?: Host): Promise<HarnessModel[]>;
   /** The ready harnesses a new effort's orchestrator can run, one per kind, with their models (no effort's settings). */
-  newTargets?(): Promise<SwitchTarget[]>;
+  newTargets?(host?: Host): Promise<SwitchTarget[]>;
   /** The model favourites, "kind/model id" (burst.json model_favorites: the same on every device). */
   favorites?(): Promise<string[]>;
   /** Stars (on) or unstars one; the list after it. */
@@ -665,6 +677,8 @@ export interface NewEffortRequest {
 
 /** `rex-effort new --json`: the effort made. */
 export interface NewEffort {
+  terminalOnly?: boolean;
+  disposition?: "created" | "reused";
   host?: Host;
   orchestrator?: string | null; // first-click lead chat; absent/null until the session is visible
   name: string; // the config name: what -e and the dashboard's route take
@@ -690,7 +704,7 @@ export interface EffortActions {
   promptSet?(effort: string, name: string, text: string | null): Promise<void>;
   /** Each command's path on the app's PATH (null: not found) and the first line of its `--version` (null: it failed or
    * did not answer in time): an agent harness's status. */
-  which?(commands: string[]): Promise<Record<string, Found>>;
+  which?(commands: string[], host?: Host): Promise<Record<string, Found>>;
   /** Starts a burst; resolves to "folder/name block-id" as the CLI prints it. */
   burst?(effort: string, req: BurstRequest): Promise<string>;
   /** `burst --check`: the harness, model and skills the burst would start with, judged; starts nothing. */
@@ -719,7 +733,36 @@ export interface EffortActions {
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
   /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
-  openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex"): Promise<NewEffort>;
+  inspectProject?(effort: string): Promise<ProjectSelection>;
+  projectProvider?(effort: string): Promise<{ agent: string; existing: boolean }>;
+  leadBinding?(effort: string, block: string, project: string): Promise<LeadBinding | null>;
+  openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex", expectedProject?: string): Promise<NewEffort>;
+  /**
+   * The connections to other hosts (burst.json `hosts`) and each one's state. A host runs its own engine and bridge
+   * (`rex-effort serve --http`); its efforts join the portfolio. Optional: an older bridge has none.
+   */
+  hosts?(): Promise<import("./hostIds.ts").HostStatus[]>;
+  /**
+   * Adds a connection or changes its address (url), or removes it (null); the list after it. `password` is the
+   * host's bridge password: a string saves it (checked with the host first when it answers), null forgets it, none
+   * keeps what is saved.
+   */
+  hostSet?(name: string, url: string | null, password?: string | null): Promise<import("./hostIds.ts").HostStatus[]>;
+  /**
+   * Adds the project whose checkout is at `path` (absolute, on `host`) and opens its Team lead.
+   */
+  addProject?(host: Host, path: string, agent?: "claude" | "codex"): Promise<NewEffort>;
+  /** One level of a host's folders (path none: its home folder), for choosing a project's checkout there. */
+  folders?(path?: string | null, host?: Host): Promise<FolderList>;
+}
+
+/** The folders in `path` on one host; `repo` marks a checkout (git or jj). `parent` is null at the root. */
+export interface FolderList {
+  path: string;
+  parent: string | null;
+  home: string;
+  repo: boolean;
+  folders: { name: string; path: string; repo: boolean }[];
 }
 
 /** The keys the chat's terminal peek can press: enough to work a picker, nothing that types text. */

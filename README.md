@@ -13,6 +13,7 @@
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#install-effort-skills">Install skills</a> ·
   <a href="#use-it-from-your-phone">Remote access</a> ·
+  <a href="#remote-hosts">Remote hosts</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="docs/reference.md">Technical reference</a>
 </p>
@@ -77,11 +78,15 @@ Review **Settings → Agents** before launching. The starter Claude and Codex co
 
 Choose **New effort +**, give it a fresh name, enter the absolute path to your project, and select your signed-in harness and model. Open the orchestrator from its live dashboard. Paste the researcher request above and name the harness you want the worker to use.
 
-To open a project’s **Team lead**, choose **Add project…** in the sidebar and select its local checkout. Effort uses the harness in the project’s default burst profile for the first lead. Selecting the project again reconnects to the same Rex block. If Rex lost the lead's session (Rex quit or restarted), Effort reopens the lead in the same effort and it resumes its own conversation, so its board, bursts and reports stay attached. Any agent whose block is gone reopens the same way: **Open in Rex** on its archived chat, or `rex-effort reopen NAME`. If the lead was archived, exited, or its effort was closed, Effort opens a replacement. Both keep the recorded conversations. Open **Settings → Archived** to read a closed block’s saved chat.
+On **Projects**, choose **Open existing folder** or **Start in an empty folder**. For a new folder, choose its parent, enter a name and confirm the full path with **Create folder and open**. **Add project…** in the sidebar also opens an existing folder. When a checkout or context folder belongs to another working root, Effort shows both paths for confirmation.
+
+The Team Lead page opens as soon as Effort identifies the project. You can read its available history and draft while the selected agent connects. **Send** becomes available when the live lead and readable conversation match. Switching projects keeps each draft in its window. **Retry** checks the same folder. **Change agent** on the picker chooses a harness for a new lead on this open. An existing lead keeps its harness. For a terminal-only lead, choose **Open Team Lead terminal**. The desktop attaches its Rex terminal. In a browser, **Type in terminal** submits input to the block shown on screen. If delivery is unconfirmed, Effort saves the submission in this app profile. **Check conversation** refreshes its history. After inspecting the message, **Clear saved delivery** lets you send again.
+
+A plain folder supports a first conversation. When you want independent Git worktrees, choose **Dashboard → Project setup → Set up Git…** and confirm the empty base commit. The Work panel reports GitHub and Linear availability separately. For an archived or stopped lead, open **Settings → Archived** to read saved chat and **Open current Team Lead** to continue in the current conversation. If Rex lost the lead's session (Rex quit or restarted), opening the project reopens the lead in the same effort and it resumes its own conversation, so its board, bursts and reports stay attached. Any agent whose block is gone reopens the same way: **Open in Rex** on its archived chat, or `rex-effort reopen NAME`.
 
 Use the eye beside **Efforts** to see working orchestrators and bursts across the selected project, plus completions you still need to read. Opening a completion clears its row and keeps the conversation open. Turn the eye off to return to your folders.
 
-A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. If the other harness is installed, choose **Try Codex** or **Try Claude** to use it for this lead. Use the sidebar **+** to create a separate named effort.
+A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. When creating a lead, you can choose **Try Codex** or **Try Claude** if that harness is installed. For a saved conversation, sign in to its existing harness and retry. Use the sidebar **+** to create a separate named effort.
 
 In chat, select **From** on a received card to open the sender’s conversation, or **To** on a sent card to open the recipient’s.
 
@@ -152,26 +157,56 @@ Rex runs the agents and owns their terminal blocks. Effort’s engine tracks the
 
 ## Use it from your phone
 
-Run Effort on an always-on Mac and connect your devices to the same tailnet. With `pnpm --dir mac-app live` running on the host, expose its local bridge using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):
+Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):
 
 ```sh
+rex-effort serve --http
 tailscale serve --bg --https=8445 http://127.0.0.1:5199
 tailscale serve status
 ```
 
 Open the HTTPS URL Tailscale reports from an authorized device. You can read chats, reply to agents, start bursts, review changes, and inspect terminal output through that UI. Add the page to your phone’s Home Screen for a standalone window.
 
-The browser bridge currently runs in the Electron app. Keep the host awake and the app running for browser access. To keep the **engine** nudging agents and collecting status after the app quits, install its optional login service:
+`rex-effort serve --http` is the bridge with no desktop app. The desktop app serves the same bridge on the same port while it is open, so run one or the other. A source checkout serves the interface to browsers after `pnpm --dir mac-app build`. To keep the host working after you log out of its terminal, install the login services:
 
 ```sh
-rex-effort serve --install
+rex-effort serve --install          # the engine: nudges agents and collects status
+rex-effort serve --http --install   # the bridge: browsers and other hosts
 ```
 
-That service keeps the engine running; it does not replace the app’s HTTP bridge.
+**Keep access private.** Without a password, tailnet access rules alone control who can reach the bridge, and reachable clients can issue commands on the host. To ask for a password as well:
 
-**Keep access private.** The bridge has host/origin checks but no separate app login. Tailnet access rules control who can reach it, and reachable clients can issue commands on the host. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
+```sh
+rex-effort serve --password show    # prints the host’s bridge password, making one if there is none
+rex-effort serve --password reset   # a new one: every browser and connection signs in again
+rex-effort serve --password off     # back to no password
+```
+
+A browser then gets a sign-in page first, and a connection from another Effort carries the password. It takes effect at once, with no restart. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
 
 This setup uses a macOS host.
+
+## Remote hosts
+
+One Effort can show projects from several machines. Each host runs Rex, its own engine, and its own bridge, as in [Use it from your phone](#use-it-from-your-phone). Your app is one more client of each: agents, checkouts, transcripts, and settings stay on the host they belong to.
+
+1. On each host, run `rex-effort serve --http` and `tailscale serve`, and note the HTTPS URL.
+2. In the app, open **Settings → Connections**, choose **Add connection**, give the host a short name such as `studio`, and paste its URL. If the host has a bridge password, enter it too.
+
+The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, open the sidebar’s project dropdown, choose **Add project…**, pick the host, then pick the checkout from that host’s folders.
+
+| Setting | What it does |
+| --- | --- |
+| `hosts` | Connections to other hosts, name → bridge URL, in `~/.rex-effort/burst.json`: `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. Starter: none. [Reference](docs/reference.md#remote-hosts) |
+| `bridgeNames` | Names besides localhost and `*.ts.net` this host’s bridge answers at, such as `["effort.example.com", "*.pods.example.com"]`, for a host behind your own HTTPS proxy on another private network. Answered only while the host has a bridge password. Starter: none |
+| `REX_EFFORT_HTTP_PORT` | The bridge’s port on `127.0.0.1`. Default `5199` |
+| `REX_EFFORT_BRIDGE_PASSWORD` | The bridge password from the environment, for a container that is given it; it comes before the one `serve --password` keeps |
+
+**Outside a tailnet.** A host on another private network (a VPN, a cloud network) works the same way with three things of your own: an HTTPS proxy in front of `127.0.0.1:5199` that keeps the request’s Host, that name in the host’s `bridgeNames`, and a bridge password. A connection’s address outside the tailnet must be `https`. Connections’ passwords are kept in `~/.rex-effort/host-passwords.json`, readable by you only, never in `burst.json`.
+
+An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
+
+What stays on this machine: the native terminal view, **Open in Rex**, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 
 ## Harness and model support
 

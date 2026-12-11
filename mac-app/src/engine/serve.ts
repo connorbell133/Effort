@@ -256,6 +256,7 @@ class Live {
   lastLayout = Date.now();
   lastPoll = 0;
   polledAt = 0;
+  retryWork = false;
   pollError: string | null = null;
   prs: Bag[] = [];
   memo: Bag = { full: 600 };
@@ -325,6 +326,7 @@ class Live {
       this.poked = true;
       this.model.wake();
     }
+    if (cache && !this.polledAt) cache.pending = true;
     if (cache && this.polledAt) cache.at = this.polledAt / 1000;
     if (cache && this.pollError) cache.stale = this.pollError;
     return structuredClone(this.prs);
@@ -388,12 +390,14 @@ class Live {
     }
     if (this.retired) return;
     projectIdentity(cfg, bl);
+    const retryWork = this.retryWork;
+    if (full || !this.d) this.retryWork = false;
     const d =
       full || !this.d
         ? await collect(cfg, {
             sid: this.sid,
             blocks: bl,
-            prs: this.cached,
+            prs: this.cached, retryWork,
             writeSignals: acts,
             engine: acts ? "serve" : engineOf(cfg),
           })
@@ -581,7 +585,10 @@ export class ServiceModel {
         return { ok: true };
       case "poll":
         for (const lv of this.lives.values())
-          if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) lv.poked = true;
+          if (!q.effort || [lv.cfg.name, lv.cfg.session].includes(q.effort)) {
+            lv.poked = true;
+            if (q.effort) lv.retryWork = true;
+          }
         this.wake();
         return { ok: true };
       case "portfolio":
@@ -791,14 +798,15 @@ async function connectDaemon() {
 }
 
 const launchLabel = "com.rex-effort.serve";
-export function plist(argv: string[], pathEnv: string, workdir: string, logPath: string, electron = false) {
+const bridgeLabel = "com.rex-effort.bridge"; // serve --http: the bridge for browsers and other hosts
+export function plist(argv: string[], pathEnv: string, workdir: string, logPath: string, electron = false, label = launchLabel) {
   const element = (s: string) =>
     "<string>" + s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</string>";
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
     '<plist version="1.0"><dict>',
-    "<key>Label</key>" + element(launchLabel),
+    "<key>Label</key>" + element(label),
     "<key>ProgramArguments</key><array>" + argv.map(element).join("") + "</array>",
     "<key>RunAtLoad</key><true/>",
     "<key>KeepAlive</key><true/>",
@@ -814,37 +822,38 @@ export function plist(argv: string[], pathEnv: string, workdir: string, logPath:
   ].join("\n");
 }
 
-function install(remove: boolean) {
+function install(remove: boolean, http: boolean) {
   if (process.platform !== "darwin") throw new Error("launchd requires macOS");
-  const file = join(homedir(), "Library", "LaunchAgents", launchLabel + ".plist"),
+  const label = http ? bridgeLabel : launchLabel,
+    mode = http ? "--http" : "--daemon",
+    log = join(stateDir, http ? "bridge.log" : "serve.log");
+  const file = join(homedir(), "Library", "LaunchAgents", label + ".plist"),
     domain = "gui/" + process.getuid!();
-  spawnSync("launchctl", ["bootout", domain + "/" + launchLabel], { stdio: "ignore" });
+  spawnSync("launchctl", ["bootout", domain + "/" + label], { stdio: "ignore" });
   if (remove) {
     rmSync(file, { force: true });
     console.log("removed " + file);
     return;
   }
-  const args = [process.execPath, executable(), "serve", "--daemon"];
+  const args = [process.execPath, executable(), "serve", mode];
   if (existsSync(join(effortHome, ".env.onepass"))) args.unshift(run("/usr/bin/which", "dev-env").trim(), "--");
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(effortHome, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
-  writeFileSync(
-    file,
-    plist(args, process.env.PATH || "", effortHome, join(stateDir, "serve.log"), !!process.versions.electron),
-    {
-      mode: 0o600,
-    },
-  );
+  writeFileSync(file, plist(args, process.env.PATH || "", effortHome, log, !!process.versions.electron, label), {
+    mode: 0o600,
+  });
   run("launchctl", "bootstrap", domain, file);
-  console.log(file + ": rex-effort serve --daemon runs now and at every login");
+  console.log(file + ": rex-effort serve " + mode + " runs now and at every login");
 }
 
 export async function serveCommand(args: string[]) {
-  if (args.includes("--install") || args.includes("--uninstall")) return install(args.includes("--uninstall"));
+  if (args.includes("--password")) return (await import("../main/headless.ts")).passwordCommand(args[args.indexOf("--password") + 1]);
+  if (args.includes("--install") || args.includes("--uninstall")) return install(args.includes("--uninstall"), args.includes("--http"));
   mkdirSync(stateDir, { recursive: true });
   delete process.env.REX_BLOCK;
   delete process.env.REX_SESSION;
+  if (args.includes("--http")) return (await import("../main/headless.ts")).httpCommand();
   if (args.includes("--connect")) return connectDaemon();
   const daemon = args.includes("--daemon");
   let lease: (() => void) | null = null;

@@ -3,7 +3,7 @@ import { openInRex } from "~/lib/openInRex";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { doneReport, unreadCompletion } from "~/lib/blockSeen.logic";
 import { attentionStatus, effortAttentionSummary } from "~/lib/notifications.logic";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useLeadRecovery } from "./LeadRecovery";
 import {
   ArchiveIcon,
@@ -51,6 +51,10 @@ import {
   type AgentSort,
 } from "./Sidebar.logic";
 import { UpkeepDialog, type Upkeep } from "./dashboard/DashboardActions";
+import type { HostStatus } from "../../../shared/hostIds";
+import { useHosts } from "../hooks/useHosts";
+import { cn } from "../lib/utils";
+import { AddProjectDialog } from "./sidebar/AddProjectDialog";
 import { CloseBlocksDialog, type CloseRequest } from "./sidebar/CloseBlocksDialog";
 import type { RowAction } from "./sidebar/SidebarRowMenu";
 import { Button } from "./ui/button";
@@ -120,6 +124,14 @@ function useAgentsView() {
 
 const effortKey = (e: Pick<EffortSummary, "host" | "name">) => `${e.host}:${e.name}`;
 export const hostLabel = (host: string) => (host === "local" ? "This Mac" : host);
+
+const connectionLive = (state: HostStatus["state"] | undefined) => state === "up" || state === "outdated";
+/** A project's host, as its connection stands: green while it answers, amber for a password, grey when it does not. */
+function HostDot({ state }: { state: HostStatus["state"] | undefined }) {
+  const label = connectionLive(state) ? "Connected" : state === "locked" ? "Password needed" : state === "connecting" ? "Connecting" : "Not reachable";
+  return <span role="img" aria-label={label} title={label}
+    className={cn("size-1.5 shrink-0 rounded-full", connectionLive(state) ? "bg-success" : state === "locked" ? "bg-warning" : "bg-muted-foreground/50")} />;
+}
 
 function EffortFolderRows({
   effort,
@@ -193,7 +205,7 @@ function EffortFolderRows({
           onClick={() => {
             setMaking(true);
             api
-              .init!(effort.session)
+              .init!(effort.name)
               // The portfolio now lists the session as an effort.
               .then(refreshEfforts, (e) => alert(String(e))).finally(() => setMaking(false));
           }}
@@ -466,7 +478,7 @@ export default function Sidebar() {
               onClick: () => {
                 setMaking(e.session);
                 api
-                  .init!(e.session)
+                  .init!(e.name)
                   .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: String(err) }))
                   .finally(() => setMaking(null));
               },
@@ -492,15 +504,28 @@ export default function Sidebar() {
   // Archived starts folded; a search looks inside it anyway.
   const archivedOpen = query.length > 0 || !(hostsCollapsed[ARCHIVED_SHELF] ?? true);
 
+  const recovery = useLeadRecovery();
+  const inLeadShell = useSearch({ strict: false }).lead === true;
   const { projects, ungrouped } = projectGroups(current);
-  const routeScope = sidebarScopeForRoute(efforts ?? [], params.host, params.effort, params.projectKey);
+  for (const selection of recovery.selections.values()) {
+    const key = JSON.stringify([selection.host, selection.key]);
+    if (!projects.some(p => p.key === key))
+      projects.push({ key, name: selection.name, host: selection.host, efforts: [], lead: null });
+  }
+  const provisional = (project: SidebarProject) => [...recovery.selections.values()]
+    .find(s => JSON.stringify([s.host, s.key]) === project.key);
+  const selectedShell = params.projectKey ? recovery.selections.get(params.projectKey) : null;
+  const routeScope = sidebarScopeForRoute(efforts ?? [], params.host, params.effort, params.projectKey) ??
+    (selectedShell ? JSON.stringify([selectedShell.host, selectedShell.key]) : null);
   const selectedProject = projects.find((p) => p.key === selectedScope);
+  const connections = useHosts();
+  const connectionStates = new Map((connections.value ?? []).map((h) => [h.name, h.state]));
   const selectedLabel = selectedProject?.name ?? (selectedScope === "*sessions" ? "Other sessions" : selectedScope === "*archived" ? "Archived" : "Choose project");
   useEffect(() => {
     if (routeScope) setSelectedScope(routeScope);
     if (routeScope === "*archived") setHostCollapsed(ARCHIVED_SHELF, false);
   }, [routeEffortKey, routeScope]);
-  const { open: openProject, opening: openingLead } = useLeadRecovery();
+  const { open: openProject, opening: openingLead } = recovery;
   // A route change reveals its own ancestry; a chevron can still fold it manually afterwards.
   useEffect(() => {
     // Wait for the portfolio to identify the owner before changing its saved hierarchy on a deep link.
@@ -525,10 +550,17 @@ export default function Sidebar() {
     else void navigate({ to: "/$host/$effort", params: { host: e.host, effort: e.name } });
   };
   const openLead = (project: SidebarProject, reason = "item-press") => {
-    if (reason === "item-press") void openProject({ kind: "project", project });
+    if (reason !== "item-press") return;
+    const saved = !project.lead && !project.efforts.length && provisional(project);
+    if (saved) recovery.resume(saved);
+    else void openProject({ kind: "project", project });
   };
-  const addProject = async () => {
-    if (await openProject({ kind: "add" })) setSearchQuery("");
+  const [adding, setAdding] = useState(false);
+  // A Mac with no other hosts chooses the folder natively (owning-root check, Git setup); with hosts, the folder
+  // browser picks the host too.
+  const nativeAdd = !!window.desktopBridge?.chooseProjectFolder && !connections.value?.length;
+  const addProject = async (where?: { host: string; path: string }) => {
+    if (await openProject(where ? { kind: "add", ...where } : { kind: "add" })) setSearchQuery("");
   };
 
   const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {
@@ -564,6 +596,7 @@ export default function Sidebar() {
     const rowId = `project:${project.key}`;
     const projectMatches = !!query && project.name.toLowerCase().includes(query);
     const lead = project.lead;
+    const projectKey = (lead ?? project.efforts[0])?.projectKey ?? provisional(project)?.key;
     const leadSummary = lead ? effortAttentionSummary(lead, visitedAt) : undefined;
     const effortsKey = `${project.key}:efforts`;
     const active = activityByProject[project.key] ?? false;
@@ -578,17 +611,17 @@ export default function Sidebar() {
           <SidebarProjectFolderHeader title={openingLead === project.key ? "Starting team lead…" : "Team lead"}
             icon={<BotIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
             rowId={`${rowId}:lead`} parentRowId={rowId} collapsed={false} hiddenCount={0}
-            active={!!lead && effortKey(lead) === routeEffortKey && params.block === lead.orchestrator}
+            active={(inLeadShell && params.projectKey === projectKey) || (!!lead && effortKey(lead) === routeEffortKey && params.block === lead.orchestrator)}
             live={lead?.live} dot={leadSummary ? attentionStatus(leadSummary, !!lead?.problems.length) : null}
             summary={leadSummary} problems={lead?.problems}
             actions={lead ? effortActions(lead) : []}
-            disabled={openingLead !== null || (!lead && !api.openProjectLead)}
+            disabled={!lead && !api.openProjectLead}
             onOpen={() => void openLead(project)} />
           <SidebarProjectFolderHeader title="Dashboard"
             icon={<LayoutDashboardIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
             rowId={`${rowId}:dashboard`} parentRowId={rowId} collapsed={false} hiddenCount={0}
-            active={params.projectKey === (lead ?? project.efforts[0])?.projectKey}
-            onOpen={() => { const projectKey = (lead ?? project.efforts[0])?.projectKey; if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey } }); } }} />
+            active={!inLeadShell && !!projectKey && params.projectKey === projectKey}
+            onOpen={() => { if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey }, search: {} }); } }} />
           <SidebarSectionHeader label="Efforts" count={activity ? (activity.unavailable.length ? null : activity.rows.length) : project.efforts.length} projectLevel
             expanded={effortsOpen} onToggle={() => setProjectCollapsed(foldKey, effortsOpen)}
             quickAction={{
@@ -636,6 +669,7 @@ export default function Sidebar() {
   return (
     <>
       <SidebarChromeHeader isElectron={isElectron} />
+      <AddProjectDialog open={adding} onOpenChange={setAdding} onChoose={(host, path) => void addProject({ host, path })} />
       <SidebarContent
         className="min-h-full"
         fixedHeader={
@@ -643,9 +677,10 @@ export default function Sidebar() {
             <Select value={selectedScope} onValueChange={(key, details) => {
               if (!key) return;
               if (key === ADD_PROJECT) {
-                if (details.reason === "item-press") void addProject();
+                if (details.reason === "item-press") { if (nativeAdd) void addProject(); else setAdding(true); }
                 return;
               }
+              if (details.reason !== "item-press") return;
               setSelectedScope(key);
               setSearchQuery("");
               const project = projects.find((p) => p.key === key);
@@ -653,19 +688,27 @@ export default function Sidebar() {
             }}>
               <SelectTrigger variant="ghost" aria-label="Project" data-sidebar-row={selectedProject ? `project:${selectedProject.key}` : undefined}
                 className="h-8 w-full min-w-0 px-2 text-sm text-sidebar-foreground">
-                <SelectValue>{selectedLabel}</SelectValue>
+                <SelectValue>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {selectedProject && selectedProject.host !== "local" ? <HostDot state={connectionStates.get(selectedProject.host)} /> : null}
+                    <span className="min-w-0 truncate">{selectedLabel}</span>
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup alignItemWithTrigger={false} className="max-w-(--anchor-width)">
                 {projects.map((p) => <SelectItem key={p.key} value={p.key}>
                   <span className="block truncate">{p.name}</span>
                   {projects.filter((other) => other.name === p.name).length > 1 || p.host !== "local"
-                    ? <span className="block truncate text-xs text-muted-foreground">{hostLabel(p.host)} · {projectLocation(p)}</span> : null}
+                    ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      {p.host !== "local" ? <HostDot state={connectionStates.get(p.host)} /> : null}
+                      <span className="min-w-0 truncate"><span className={connectionLive(connectionStates.get(p.host)) ? "text-success-foreground" : undefined}>{hostLabel(p.host)}</span> · {projectLocation(p) || provisional(p)?.root}</span>
+                    </span> : null}
                 </SelectItem>)}
                 {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
                 {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
-                {window.desktopBridge?.addProject ? <>
+                {nativeAdd || (api.addProject && api.folders) ? <>
                   {projects.length > 0 || ungrouped.length > 0 || archivedEfforts.length > 0 ? <SelectSeparator /> : null}
-                  <SelectItem value={ADD_PROJECT} disabled={openingLead !== null}>
+                  <SelectItem value={ADD_PROJECT}>
                     <span className="flex items-center gap-2"><PlusIcon aria-hidden />Add project…</span>
                   </SelectItem>
                 </> : null}

@@ -37,7 +37,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () => ipcRenderer.removeListener("desktop:update:changed", listener);
     },
   } } : {}),
-  addProject: (retry?: boolean, agent?: string) => ipcRenderer.invoke("desktop:addProject", retry === true, agent),
+  projectGit: (effort: string, project: string, initialize: boolean) => ipcRenderer.invoke("desktop:projectGit", effort, project, initialize),
+  createProjectFolder: (ticket: string, name: string) => ipcRenderer.invoke("desktop:createProjectFolder", ticket, name),
+  chooseProjectFolder: (empty: boolean | "parent") => ipcRenderer.invoke("desktop:chooseProjectFolder", empty),
+  inspectFolder: (ticket: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "inspect"),
+  folderProvider: (ticket: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "provider"),
+  openFolder: (ticket: string, key: string, agent?: string) => ipcRenderer.invoke("desktop:projectFolder", ticket, "open", key, agent),
   openRexApp: () => ipcRenderer.invoke("desktop:openRexApp"),
   terminal: Object.fromEntries(["open", "refresh", "read", "input", "size", "resize", "close"].map(method => [
     method, (...args: unknown[]) => ipcRenderer.invoke(`desktop:terminal:${method}`, ...args),
