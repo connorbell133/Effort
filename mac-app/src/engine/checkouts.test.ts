@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assemble, blockCheckout, checkoutLines, checkoutsOf, countChanges, parseWorktrees } from "./checkouts.ts";
+
+test("worktree porcelain parses branches, detached heads, bare and prunable entries", () => {
+  const out = [
+    "worktree /r/main", "HEAD aaa", "branch refs/heads/main", "",
+    "worktree /r/wt-a", "HEAD bbb", "branch refs/heads/feature/a", "",
+    "worktree /r/wt-b", "HEAD ccc", "detached", "",
+    "worktree /r/gone", "HEAD ddd", "branch refs/heads/gone", "prunable gitdir file points to non-existent location", "",
+  ].join("\0");
+  assert.deepEqual(parseWorktrees(out), [
+    { path: "/r/main", head: "aaa", branch: "main" },
+    { path: "/r/wt-a", head: "bbb", branch: "feature/a" },
+    { path: "/r/wt-b", head: "ccc", branch: null },
+    { path: "/r/gone", head: "ddd", branch: "gone", prunable: true },
+  ]);
+});
+
+test("status counts one path per record, and a rename once", () => {
+  assert.equal(countChanges(""), 0);
+  assert.equal(countChanges(" M a.ts\0?? b.ts\0R  new.ts\0old.ts\0"), 3);
+});
+
+test("the writer is the orchestrator or the first unshared block; the rest are helpers; orphans and PRs show", () => {
+  const blocks = [
+    { id: "o", name: "Orchestrator", role: "orchestrator", top: "/r/main", spawn: {} },
+    { id: "w", name: "impl", role: "agent", top: "/r/wt-a", spawn: { dir: "/r/wt-a", branch: "a", name: "impl", base: "origin/main", base_commit: "abc", parent_checkout: "/r/main" } },
+    { id: "h", name: "tester", role: "agent", top: "/r/wt-a", spawn: { shared: true } },
+    { id: "s", name: "server", role: "service", top: "/r/wt-a", spawn: {} },
+  ];
+  const rows = assemble({
+    trees: new Map([["/r/main", [
+      { path: "/r/main", head: "1", branch: "main" },
+      { path: "/r/wt-a", head: "2", branch: "a" },
+      { path: "/r/wt-old", head: "3", branch: "old" },
+      { path: "/r/wt-pr", head: "4", branch: "pr-branch" },
+    ]]]),
+    changes: new Map([["/r/wt-a", 2]]),
+    blocks,
+    prs: [
+      { branch: "pr-branch", repo: "o/r", n: 7, state: "MERGED", url: "u7" },
+      { branch: "a", repo: "o/r", n: 9, state: "OPEN", url: "u9" },
+      { branch: "a", repo: "other/x", n: 1, state: "OPEN", url: "x1" },
+    ],
+    repos: new Map([["/r/main", "o/r"]]),
+    exists: () => true,
+  });
+  const by = Object.fromEntries(rows.map((r) => [r.path, r]));
+  assert.equal(by["/r/main"].kind, "main");
+  assert.equal(by["/r/main"].writer, "Orchestrator");
+  assert.equal(by["/r/main"].orphan, false);
+  const a = by["/r/wt-a"];
+  assert.deepEqual([a.writer, a.helpers, a.writers, a.changes], ["impl", ["tester"], 1, 2]);
+  assert.deepEqual([a.base, a.base_commit, a.parent, a.made_by], ["origin/main", "abc", "/r/main", "impl"]);
+  assert.deepEqual(a.pr, { repo: "o/r", n: 9, state: "open", url: "u9" });
+  assert.equal(a.blocks.includes("s"), false, "a service is not a worker in the checkout");
+  assert.equal(by["/r/wt-old"].orphan, true);
+  assert.equal(by["/r/wt-old"].changes, null);
+  assert.equal(by["/r/wt-pr"].orphan, false, "a worktree with a PR is not an orphan");
+  assert.deepEqual(blockCheckout(blocks[2], rows), { checkout: "/r/wt-a", checkout_role: "helper" });
+  assert.deepEqual(blockCheckout(blocks[1], rows), { checkout: "/r/wt-a", checkout_role: "writer" });
+  assert.match(checkoutLines([a], "/r").join(), /~\/wt-a .*from origin\/main .*2 changed, #9 open .*writer impl; helpers tester/);
+});
+
+test("two unshared blocks in one checkout are flagged, and a checkout Git does not list still shows", () => {
+  const rows = assemble({
+    trees: new Map(),
+    changes: new Map(),
+    blocks: [
+      { id: "1", name: "a", role: "agent", top: "/jj/ws", main: "/jj/main", jj: true, spawn: {} },
+      { id: "2", name: "b", role: "agent", top: "/jj/ws", main: "/jj/main", jj: true, spawn: {} },
+    ],
+    prs: [],
+    repos: new Map(),
+  });
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].kind, rows[0].main, rows[0].writers, rows[0].missing], ["jj", "/jj/main", 2, true]);
+  assert.match(checkoutLines(rows).join(), /MISSING.*TWO WRITERS/);
+});
+
+test("a real repository lists its worktrees with their uncommitted changes", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-checkouts-")));
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { stdio: "pipe" });
+  try {
+    const main = join(root, "repo");
+    mkdirSync(main);
+    git(main, "init", "-q", "-b", "main");
+    writeFileSync(join(main, "a.txt"), "a");
+    git(main, "add", ".");
+    git(main, "commit", "-q", "-m", "a");
+    git(main, "worktree", "add", "-q", "-b", "side", join(root, "side"));
+    writeFileSync(join(root, "side", "b.txt"), "b");
+    const rows = await checkoutsOf([{ id: "x", name: "worker", role: "agent", cwd: join(root, "side"), spawn: {} }], []);
+    const by = Object.fromEntries(rows.map((r) => [r.path, r]));
+    assert.deepEqual([by[main].kind, by[main].branch, by[main].changes, by[main].writer], ["main", "main", 0, null]);
+    const side = by[join(root, "side")];
+    assert.deepEqual([side.kind, side.branch, side.changes, side.writer, side.orphan], ["worktree", "side", 1, "worker", false]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

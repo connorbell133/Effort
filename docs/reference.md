@@ -556,6 +556,7 @@ For agents (the orchestrator):
                                                     # --unset removes it so the built-in one is read again;
                                                     # only a bare file name or a path a profile's prompt names
     rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT
+    rex-effort checkouts [--json]   # every checkout of the effort's repositories and who works in each
     rex-effort hold BLOCK ITEM… | release BLOCK [ITEM…] | holds
     rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
     rex-effort note "text"     # dated note in the handoff; note --clear N removes one
@@ -1004,6 +1005,22 @@ To reproduce native storage verification with isolated synthetic credentials, ru
 
 Linear status appears when `LINEAR_API_KEY` is set: `open` runs every Board under `dev-env --` when
 `~/.rex-effort/.env.onepass` exists (one reference pair for all efforts).
+
+## Checkouts
+
+`rex-effort checkouts` lists every working directory of the repositories the effort's blocks work in: the main
+checkout, each Git worktree, and any folder or jj workspace a block works in that Git does not list. Nothing is
+configured; it is read from `git worktree list` and the blocks. Each row gives:
+
+- the branch and the commit checked out;
+- for a worktree `burst --repo` made, what it was made from (`base`, `base_commit`) and the checkout it came from
+  (`parent`), as the burst recorded them;
+- the writer (the orchestrator, or the first block not started `--shared`) and the helpers (every other block there).
+  More than one block that may write is shown as `TWO WRITERS`;
+- uncommitted paths (`git status`), and the PR of its branch;
+- `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
+
+`--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
 
 ## Agent conventions
 

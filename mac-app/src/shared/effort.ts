@@ -108,8 +108,36 @@ export interface Block {
   brief: string | null; // a burst's brief file, when it was started with one
   report: string | null; // where a burst's report goes
   branch: string | null; // the branch a burst started on
+  /** The checkout it works in (its git top level), and whether it is that checkout's writer or a helper there; absent
+   * from an older CLI. A helper may edit but must not commit, switch branch, stash or reset. */
+  checkout?: string | null;
+  checkout_role?: "writer" | "helper" | null;
   harness: string | null; // the agent harness it runs: its burst's harness kind, else Rex's status: "claude", "codex", "opencode", …; null for a shell
   since: string | null; // ISO time of the block's last activity (Rex's updated_at)
+}
+
+/**
+ * One working directory of a repository the effort works in: the main checkout, a Git worktree, a jj workspace, or a
+ * folder an agent works in that Git does not list. Inferred from Git and the blocks; nothing is configured.
+ */
+export interface Checkout {
+  path: string;
+  main: string; // the repository's main checkout
+  kind: "main" | "worktree" | "jj" | "folder";
+  branch: string | null; // null when detached or unknown (jj, folder)
+  head: string | null; // the commit checked out
+  base: string | null; // what a burst made it from (a branch or ref); null when Effort did not make it
+  base_commit: string | null;
+  parent: string | null; // the checkout it was made from, when Effort made it
+  made_by: string | null; // the burst that made it
+  writer: string | null; // block name: the orchestrator, or the first block not started as shared
+  helpers: string[]; // the other blocks working there
+  writers: number; // blocks that may commit there; more than one is a problem
+  blocks: string[]; // ids of every block working there
+  changes: number | null; // uncommitted paths; null when unknown
+  pr: { repo: string; n: number; state: string; url: string } | null; // its branch's open PR, else its latest
+  orphan: boolean; // a worktree with no block and no PR
+  missing: boolean; // the folder is gone
 }
 
 export interface InboxItem {
@@ -147,6 +175,8 @@ export interface EffortHome {
   blocks: Block[];
   inbox: InboxItem[];
   prs: PR[];
+  /** Every checkout of the repositories the effort works in (`rex-effort checkouts --json`); absent from an older CLI. */
+  checkouts?: Checkout[];
   tickets: Ticket[];
   workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected

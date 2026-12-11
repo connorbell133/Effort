@@ -13,6 +13,7 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
+import { checkoutLines } from "./checkouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
@@ -414,6 +415,11 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
         subtitle: row.kind === "merge" ? row.text : row.text.slice(0, 160),
       })),
     );
+  if (cmd === "checkouts") {
+    if (json) return asJson(d.checkouts);
+    for (const line of checkoutLines(d.checkouts)) console.log(line);
+    return;
+  }
   if (cmd === "blocks") {
     const asks = new Set(d.asks.map((b: Bag) => b.id)),
       done = new Set(d.done.map((b: Bag) => b.id));
