@@ -3,7 +3,8 @@ import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
-import { invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapCheckout, bootstrapLine, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -427,7 +428,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
-function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
+function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[], boot: BootstrapResult | null = null) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
@@ -439,6 +440,12 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
   if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
+  if (texts.runtime) out.push(texts.runtime);
+  if (boot) {
+    const values = { source: boot.source, files: boot.copied.join(", ") || "nothing", setup: boot.setup || "", code: boot.code ?? "none", tail: boot.tail };
+    if (boot.copied.length) out.push(fill(texts.bootstrap_copied, values));
+    if (boot.setup) out.push(fill(boot.passed ? texts.bootstrap_passed : texts.bootstrap_failed, values));
+  }
   return out.join("\n") + "\n";
 }
 
@@ -481,6 +488,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
   for (const b of blocks) b.holds = st.holds[b.id] || [];
+  const taken = conflicts(blocks, st.holds, "", a.holds || []);
+  if (taken.length) throw Error("--holds: already held: " + taken.join(", ") + ". Holds are exclusive; wait or pick another.");
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -489,7 +498,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
-    sharing: string[] = [];
+    sharing: string[] = [],
+    boot: BootstrapResult | null = null,
+    pristine = "";
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
@@ -523,6 +534,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       (a.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    // The project's bootstrap: ignored files copied from the checkout it was made from, then its setup command.
+    boot = bootstrapCheckout(topLevel(src) || main, path, bootstrapSettings(main));
+    if (boot) {
+      console.error(bootstrapLine(boot));
+      pristine = run("git", "-C", path, "status", "--porcelain", "--ignored");
+    }
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -543,6 +560,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
           report,
           sharing,
           blocks.filter((b) => held(b)),
+          boot,
         ),
     );
     const h = harness(c, p, fallback),
@@ -597,6 +615,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
       ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
@@ -615,9 +634,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
         if (
           !jjOnly(path) &&
           run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit &&
-          !run("git", "-C", path, "status", "--porcelain", "--ignored").trim()
+          run("git", "-C", path, "status", "--porcelain", "--ignored") === pristine
         ) {
-          run("git", "-C", main, "worktree", "remove", path);
+          // Only the bootstrap's own copies and setup output are there: nothing of the agent's is lost.
+          run("git", "-C", main, "worktree", "remove", ...(pristine ? ["--force"] : []), path);
           run("git", "-C", main, "update-ref", "-d", "refs/heads/" + newBranch, baseCommit);
         }
       } catch {
@@ -830,6 +850,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     brief: briefPath,
     report,
     task: saved.task,
+    ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   });
 }
 if (import.meta.main && process.argv[2] === "ticket-brief") {

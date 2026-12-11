@@ -98,6 +98,8 @@ export function archived(cfg: Bag, liveIds?: Set<string>): Bag[] {
 function archive(cfg: Bag, b: Bag, screen: string | null) {
   updateState(cfg, (st) => {
     st.archived[b.id] = archiveEntry(b, st, screen);
+    // A closed block holds nothing: its leased ports and claimed items are free for the next block.
+    delete st.holds[b.id];
   });
 }
 function retire(cfg: Bag, b: Bag, sid: string): string | null {

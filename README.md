@@ -147,12 +147,12 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
-Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. The human owns the merge.
+Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. The human owns the merge. What a checkout runs is held, one block at a time: `rex-effort port` leases a free port, `rex-effort service start NAME -- CMD` runs a server in a block of its own with that port in `$PORT`, and `rex-effort hold` claims a database or file exclusively ([Ports, services and holds](docs/reference.md#ports-services-and-holds)).
 
 | Settings scope | Where it lives |
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |
-| Project name, context folders, profiles, and Linear mappings | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads) |
+| Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
 
 ## Use it from your phone

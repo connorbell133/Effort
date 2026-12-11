@@ -557,7 +557,9 @@ For agents (the orchestrator):
                                                     # only a bare file name or a path a profile's prompt names
     rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT
     rex-effort checkouts [--json]   # every checkout of the effort's repositories and who works in each
-    rex-effort hold BLOCK ITEM… | release BLOCK [ITEM…] | holds
+    rex-effort hold [BLOCK] ITEM… [--wait] | release [BLOCK] [ITEM…] | holds   # BLOCK defaults to $REX_BLOCK
+    rex-effort port [--for BLOCK] [--json]   # lease a free port to a block (held as port:N until it is retired)
+    rex-effort service start NAME [--dir DIR] -- CMD   # a service block running CMD with a leased port in $PORT
     rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
     rex-effort note "text"     # dated note in the handoff; note --clear N removes one
 
@@ -588,6 +590,42 @@ skills it is just the last sentence.
 The block's state records what it runs with: `agent`, `kind`, `model` and `model_source` (`override` from
 `--model`, `profile`, or `default`: the harness's own), and `skills`, each with its name, how it was named (`spec`),
 its real path, the folder it was found in (`source`, `scope`) and its `delivery`. A switch keeps that skill set.
+
+### Ports, services and holds
+
+What a checkout runs is held, so two blocks never fight over it:
+
+- **Holds are exclusive.** `hold [BLOCK] ITEM…` claims items (`db:x`, a file, `port:N`) for a block, all or none: it
+  is refused, naming the holder, while another live block holds one of them (for `port:N`, also while another block
+  listens on N); `--wait` waits until they are free instead. BLOCK is the first word when it names a block exactly
+  (name, Rex block id or its last 6+ characters) and items follow, or `--for BLOCK`; otherwise the caller's own block
+  (`$REX_BLOCK`) holds every word, so an agent runs `rex-effort hold db:x` for itself. `burst --holds` is refused the
+  same way. A block that is gone holds nothing, and `retire` (and `archive`) drops a closed block's holds.
+- **`port [--for BLOCK]`** leases a free TCP port in `port_range` (default 4100–4999) to a block, the caller's by
+  default: one no block listens on or holds, no other effort on this machine has leased, and nothing on this machine
+  is listening on. It is recorded as the block's hold `port:N` and released when the block is retired. Each call
+  leases another one.
+- **`service start NAME -- CMD`** starts a service block named NAME in the caller's checkout (the current directory,
+  or `--dir`), detached into its folder (`role_folders.service`), running CMD under `sh` with a leased port in
+  `PORT` and `REX_EFFORT_PORT`. Quote `'$PORT'` so your own shell leaves it to the service's. The port is the
+  service block's hold, its state records the command, port and parent (the caller), and `retire NAME` stops it and
+  frees the port.
+
+### Checkout bootstrap
+
+A new worktree has none of the repository's ignored files (`.env`) or installed dependencies. A project's
+`bootstrap` setting (project settings live outside the repository: [Project settings](#project-settings-and-dedicated-leads))
+brings it to where it runs: `burst --repo` copies the files matching `bootstrap.copy` (globs relative to the
+checkout it was made from, never `..` or absolute; `node_modules`, `.git` and `.jj` are skipped; a file the new
+checkout already has is kept) and then runs `bootstrap.setup` with `sh` in the new checkout (10 minutes at most).
+`burst` prints what was copied and whether setup passed (`bootstrap: copied .env from …; setup `pnpm install` passed`), records it in the
+block's state (`bootstrap`) and its `burst` action, and tells the agent in its brief (`texts.bootstrap_copied`,
+`bootstrap_passed`, `bootstrap_failed` with the end of the setup's output). A failed setup does not stop the burst.
+Every path that makes a checkout uses the one function, `bootstrapCheckout` in `checkoutRuntime.ts`.
+
+```sh
+rex-effort -e EFFORT project-config --update '{"bootstrap.copy":"[\".env\",\"apps/*/.env\"]","bootstrap.setup":"pnpm install"}'
+```
 
 ### Switch an agent harness
 
@@ -654,7 +692,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
@@ -805,6 +843,8 @@ worktrees; an offline legacy effort without saved ownership remains unknown.
 | `burst.profiles` | `{}`; reusable burst profile overrides, with the existing profile fields. Orchestrator and project-lead profiles are unsupported. |
 | `burst.default` | Inherits the global/built-in burst default. |
 | `linear_projects` | `[]`; relevant Linear project mappings, each `{ "id": "project-id", "name": "optional label" }`. No credentials. |
+| `bootstrap.copy` | none; globs, relative to the checkout a new worktree is made from, of ignored files to copy into it (`[".env", "apps/*/.env"]`). [Checkout bootstrap](#checkout-bootstrap) |
+| `bootstrap.setup` | none; a shell command run in a new worktree after the copy (`pnpm install`); whether it passed is reported. |
 | `texts.project_context` (global/effort burst wording) | Formats shared project context with `{context}` in launches, burst briefs and handoffs. |
 
 Read with `rex-effort -e EFFORT project-config --json`. Update atomically with:
@@ -995,6 +1035,7 @@ To reproduce native storage verification with isolated synthetic credentials, ru
 | `nudge_max`, `nudge_after` | how often and after how long the engine (serve, or a Board) tells an idle, unfinished burst what is left, see Finishing |
 | `pr_poll_seconds` | default `45`: serve asks GitHub for the open PRs this often (the full list every 10 minutes); without serve, Boards and the CLI reuse an answer this young (kept in `~/.local/state/rex-effort/.pr-cache`); `0` always asks. When `gh` fails, an older answer is used and `portfolio` lists its age as a problem. Was `pr_cache_seconds`, still read |
 | `board_window` | default `false`: `rex-effort new` also opens a Board window. Serve is the engine either way; `open` adds one any time |
+| `port_range` | default `[4100, 4999]`: the ports `rex-effort port` and `service start` lease from ([Ports, services and holds](#ports-services-and-holds)) |
 | `dictation_vocabulary` | default `[]`: words the Mac app's dictation should write as spelled here (`["kubectl", "DEMO-123"]`), added to the glossary it builds from the effort (see Dictation) |
 | `auto_detach` | default `true`: a new block Effort started itself (a burst or recorder, recorded in state) in a window of its own is detached into its folder once by the engine (watched for 10 minutes while its agent starts); `burst` detaches by itself. Agents and servers someone else starts in the session stay where they are |
 | `agent_cmd` | agent command for `new` without `--agent`, and for a burst whose profile names no agent, e.g. `"claude --model opus"` (`new --agent` saves it) |

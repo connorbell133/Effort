@@ -1,5 +1,6 @@
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
+import { exactBlock, hold, holdTarget, leasePort, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
 import {
   api,
@@ -138,6 +139,38 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
         })
         .join("\n") || "nothing held"
     );
+  if (cmd === "service") {
+    const r = await startService(cfg, a.name, a.command, a.dir ? resolve(a.dir) : process.cwd());
+    return a.json ? JSON.stringify(r) : r.label + " " + r.block + " on port " + r.port;
+  }
+  if (cmd === "port") {
+    const b = findBlock(bl, successor(st, a.for_block || self()));
+    const port = await leasePort(cfg, bl, b.id);
+    return a.json ? JSON.stringify({ block: b.id, name: b.name, port }) : String(port);
+  }
+  if (cmd === "hold" || cmd === "release") {
+    const words: string[] = a.items;
+    const target =
+      cmd === "hold"
+        ? holdTarget(bl, words, process.env.REX_BLOCK, a.for_block)
+        : a.for_block
+          ? { spec: a.for_block, items: words }
+          : words.length && exactBlock(bl, words[0]!)
+            ? { spec: words[0]!, items: words.slice(1) }
+            : { spec: self(), items: words };
+    const b = findBlock(bl, successor(st, target.spec));
+    const holds =
+      cmd === "hold"
+        ? await hold(cfg, () => (a.wait ? rawBlocks(sid, cfg) : bl), b.id, target.items, a.wait)
+        : updateState(cfg, (s) => {
+            const old: string[] = s.holds[b.id] ?? [];
+            const left = old.filter((k) => target.items.length && !target.items.includes(k));
+            if (left.length) s.holds[b.id] = left;
+            else delete s.holds[b.id];
+            return left;
+          });
+    return b.name + " holds " + (holds.join(" ") || "nothing declared");
+  }
   const b = findBlock(bl, successor(st, a.name));
   if (cmd === "capture")
     return rex("capture", "-b", b.id, "--trim", "--unwrap")
@@ -179,10 +212,9 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     }
     return "sent to " + b.name;
   }
-  const holds = updateState(cfg, (s) => {
-    const old: string[] = s.holds[b.id] ?? [];
-    return (s.holds[b.id] =
-      cmd === "hold" ? [...new Set([...old, ...a.items])] : old.filter((k) => a.items.length && !a.items.includes(k)));
-  });
-  return b.name + " holds " + (holds.join(" ") || "nothing declared");
+  throw Error("unknown command: " + cmd);
+}
+function self() {
+  if (!process.env.REX_BLOCK) throw Error("name the block (--for BLOCK), or run it in an agent's block ($REX_BLOCK)");
+  return process.env.REX_BLOCK;
 }

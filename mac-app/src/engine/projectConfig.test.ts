@@ -252,3 +252,40 @@ for (const hasProductRecord of [false, true]) {
     assert.deepEqual(readFileSync(nestedFile), original);
   });
 }
+
+test("a project's checkout bootstrap is validated, saved and found from any checkout of its repository", () => {
+  const home = mkdtempSync(join(tmpdir(), "effort-project-bootstrap-"));
+  try {
+    mkdirSync(join(home, "efforts"));
+    const repo = join(home, "repo");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    execFileSync("git", ["-C", repo, "worktree", "add", "-q", "-b", "side", join(home, "side")]);
+    writeFileSync(join(home, "efforts", "one.json"), JSON.stringify({ session: "one", project: { host: "local", root: repo } }));
+    const module = new URL("./projectConfig.ts", import.meta.url).href;
+    const core = new URL("./core.ts", import.meta.url).href;
+    const program = `import assert from 'node:assert/strict';
+      import {projectConfig,projectConfigUpdate,bootstrapSettings} from ${JSON.stringify(module)};
+      import {loadConfig} from ${JSON.stringify(core)};
+      const a = loadConfig("one");
+      assert.equal(bootstrapSettings(${JSON.stringify(repo)}), null);
+      assert.equal(projectConfig(a).bootstrap, undefined);
+      assert.throws(()=>projectConfigUpdate(a,{'bootstrap.copy':'["../secrets"]'}),/inside the checkout/);
+      assert.throws(()=>projectConfigUpdate(a,{'bootstrap.setup':'3'}),/shell command/);
+      assert.throws(()=>projectConfigUpdate(a,{'bootstrap':'{"run":"x"}'}),/copy and setup/);
+      const saved = projectConfigUpdate(a,{'bootstrap.copy':'[".env","apps/*/.env"]','bootstrap.setup':'pnpm install'});
+      assert.deepEqual(saved.bootstrap,{copy:['.env','apps/*/.env'],setup:'pnpm install'});
+      assert.deepEqual(bootstrapSettings(${JSON.stringify(join(home, "side"))}),saved.bootstrap);
+      assert.equal(bootstrapSettings(${JSON.stringify(home)}), null);
+      projectConfigUpdate(a,{'bootstrap.setup':null,'bootstrap.copy':null});
+      assert.equal(bootstrapSettings(${JSON.stringify(repo)}), null);
+    `;
+    execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") },
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
