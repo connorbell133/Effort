@@ -715,10 +715,20 @@ export interface EffortActions {
   /** Adds a connection or changes its address (url), or removes it (null); the list after it. */
   hostSet?(name: string, url: string | null): Promise<import("./hostIds.ts").HostStatus[]>;
   /**
-   * Opens the Team lead for the checkout at `path` (absolute, on `host`): what the desktop's folder picker does for
-   * this machine, for a host whose folders it cannot show.
+   * Adds the project whose checkout is at `path` (absolute, on `host`) and opens its Team lead.
    */
   addProject?(host: Host, path: string, agent?: "claude" | "codex"): Promise<NewEffort>;
+  /** One level of a host's folders (path none: its home folder), for choosing a project's checkout there. */
+  folders?(path?: string | null, host?: Host): Promise<FolderList>;
+}
+
+/** The folders in `path` on one host; `repo` marks a checkout (git or jj). `parent` is null at the root. */
+export interface FolderList {
+  path: string;
+  parent: string | null;
+  home: string;
+  repo: boolean;
+  folders: { name: string; path: string; repo: boolean }[];
 }
 
 /** The keys the chat's terminal peek can press: enough to work a picker, nothing that types text. */

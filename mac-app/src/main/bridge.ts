@@ -1,12 +1,11 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
 import { desktopSetupMethods } from "../shared/setup.ts";
 import { setAppPath } from "./appPath.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";
 import { cli } from "./cli.ts";
-import { handlers, launchProjectLead, setOpenPath } from "./handlers.ts";
+import { handlers, setOpenPath } from "./handlers.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 import { registerTerminalBridge } from "./terminalBridge.ts";
 
@@ -24,28 +23,10 @@ export function registerBridge() {
   });
   app.on("will-quit", bridge.stop);
   const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
-  const selectedFolders = new WeakMap<Electron.WebContents, string>();
   ipcMain.handle("desktop:openRexApp", async (event) => {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
       throw Error("Opening Rex requires the trusted desktop main frame");
     await cli("/usr/bin/open", "-a", "Rex");
-  });
-  ipcMain.handle("desktop:addProject", async (event, retry?: boolean, agent?: string) => {
-    if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
-      throw Error("Adding a project requires the trusted desktop main frame");
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win) throw Error("The project picker has no app window");
-    let folder = selectedFolders.get(event.sender);
-    if (retry !== true) {
-      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-        title: "Add project", buttonLabel: "Add project", properties: ["openDirectory"],
-      });
-      if (canceled || !filePaths[0]) return null;
-      folder = filePaths[0];
-      selectedFolders.set(event.sender, folder);
-    }
-    if (!folder) throw Error("Choose the project folder again.");
-    return launchProjectLead("project-lead", `--repo=${folder}`, ...recoveryAgentArgs(agent), "--json");
   });
   for (const [name, handler] of Object.entries(bridge.handlers) as [string, (...a: unknown[]) => Promise<unknown>][])
     ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {

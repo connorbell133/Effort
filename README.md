@@ -181,7 +181,7 @@ One Effort can show projects from several machines. Each host runs Rex, its own 
 1. On each host, run `rex-effort serve --http` and `tailscale serve`, and note the HTTPS URL.
 2. In the app, open **Settings → Connections**, choose **Add connection**, give the host a short name such as `studio`, and paste its URL.
 
-The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, open the sidebar’s project dropdown, choose **Add project on studio…**, and enter the checkout’s path on that host.
+The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, open the sidebar’s project dropdown, choose **Add project…**, pick the host, then pick the checkout from that host’s folders.
 
 | Setting | What it does |
 | --- | --- |
@@ -190,7 +190,7 @@ The host’s projects, efforts, and sessions join the sidebar under its name, wi
 
 An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
 
-What stays on this machine: the native terminal view, **Open in Rex**, the folder picker, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
+What stays on this machine: the native terminal view, **Open in Rex**, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 
 ## Harness and model support
 

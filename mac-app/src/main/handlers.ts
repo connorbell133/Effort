@@ -13,6 +13,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { appPath } from "./appPath.ts";
+import { listFolders } from "./folders.ts";
 import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args.ts";
 import { TERMINAL_KEYS } from "../shared/effort.ts";
 import type {
@@ -455,6 +456,7 @@ export const handlers = {
     await cli("rex-effort", ...effortArgs(effort, "prompt", ...(text === null ? ["--unset"] : [`--set=${text}`]), "--", name));
   },
   which,
+  folders: (path?: string | null) => listFolders(path),
   burstCheck: async (effort: string, req: Omit<BurstRequest, "task">): Promise<SkillCheck> =>
     JSON.parse(await cli("rex-effort", ...burstCheckArgs(effort, req))),
   burst: async (effort: string, req: BurstRequest): Promise<string> => {
@@ -557,7 +559,7 @@ export function httpHandlers<T extends Pick<typeof handlers, "setupStatus" | "po
   };
 }
 
-/** A project's Team lead for a checkout on this host, named by its path: what the desktop's folder picker also runs. */
+/** A project's Team lead for a checkout on this host, named by its path. */
 export async function addLocalProject(path: string, agent?: string): Promise<NewEffort> {
   if (!(await stat(path).then((s) => s.isDirectory(), () => false))) throw new Error(`${path} is not a directory on this host`);
   return launchProjectLead("project-lead", `--repo=${path}`, ...recoveryAgentArgs(agent), "--json");

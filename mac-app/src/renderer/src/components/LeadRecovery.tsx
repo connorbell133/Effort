@@ -7,7 +7,7 @@ import { projectLeadRoute, type SidebarProject } from "./Sidebar.logic";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 
-type Request = ({ kind: "add" } | { kind: "project"; project: SidebarProject } | { kind: "lead"; effort: string; host: string }) & { agent?: RecoveryAgent };
+type Request = ({ kind: "add"; host: string; path: string } | { kind: "project"; project: SidebarProject } | { kind: "lead"; effort: string; host: string }) & { agent?: RecoveryAgent };
 type Pending = { request: Request; failure: LeadFailure };
 type Controls = { open(request: Request, retry?: boolean): Promise<boolean>; opening: string | null;
   pending: Pending | null; dismiss(): void };
@@ -29,10 +29,10 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       let route;
       if (request.kind === "project") route = await openPickerProject(request.project, api, "item-press", request.agent);
       else {
-        const made = request.kind === "add" ? await window.desktopBridge!.addProject!(retry, request.agent) :
+        const made = request.kind === "add" ? await api.addProject!(request.host, request.path, request.agent) :
           await api.openProjectLead!(request.effort, request.host, request.agent);
         if (!made) return false;
-        route = await projectLeadRoute(made, request.kind === "lead" ? request.host : "local", api.board);
+        route = await projectLeadRoute(made, request.host, api.board);
       }
       if (!route) return false;
       void refreshEfforts();
@@ -66,7 +66,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
 
 /** The other host a request is for; undefined on this machine, where Rex and Terminal can be opened. */
 const requestHost = (request: Request) => {
-  const host = request.kind === "lead" ? request.host : request.kind === "project" ? request.project.host : "local";
+  const host = request.kind === "project" ? request.project.host : request.host;
   return host === "local" ? undefined : host;
 };
 

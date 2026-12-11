@@ -98,7 +98,7 @@ export const homeFromHost = (home: EffortHome, host: string): EffortHome => name
 const HOST_ARG: Record<string, number> = {
   projectConfig: 1, projectConfigUpdate: 2, openProjectLead: 1, addProject: 0,
   // Routing only (the engine's handler takes no such argument): which host's harnesses, models, setup.
-  newTargets: 0, profileModels: 1, setupStatus: 1, which: 1,
+  newTargets: 0, profileModels: 1, setupStatus: 1, which: 1, folders: 1,
 };
 
 /** The host a call is for: the one its host argument, first argument or any block id names; "local" otherwise. */

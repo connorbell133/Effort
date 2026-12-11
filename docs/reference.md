@@ -740,8 +740,8 @@ parallelogram for real efforts, lightning for bursts and a terminal for plain se
 Burst rows also show their registered harness as a small muted mark before status, replacing secondary profile text
 when known. The row tooltip and accessible name identify it; the chat's model picker keeps full harness/model detail.
 
-**Add project…** opens a local checkout with `rex-effort project-lead --repo /absolute/checkout --json`; **Add project on HOST…** in the same
-project dropdown does it on a connected host, from the checkout's path there. To open
+**Add project…** asks for the host (this machine or a connection), then shows that host's folders to choose the
+checkout from; the host runs `rex-effort project-lead --repo /absolute/checkout --json`. To open
 the current lead from a saved effort, use `rex-effort -e EFFORT project-lead --host local --json`. Both commands
 serialize creation and reuse the registered Rex block, including when several callers open the project together.
 If its session or block has disappeared, or the effort was archived, Effort creates a replacement with its own
@@ -859,10 +859,10 @@ host's efforts is stored on the client except its last portfolio.
   at a host still sees everything that host is connected to.
 - **What follows the client.** `file` (an uploaded image, asked for by path alone) is read on this machine, then on
   whichever host has it. `dictate` transcribes on the machine that serves the page and reads only its glossary from
-  the effort's host. `poll` with no effort asks every host. `addProject(host, path, agent?)` opens the Team lead
-  for a checkout by its absolute path on that host. `newTargets`, `profileModels`, `which` and `setupStatus` take
+  the effort's host. `poll` with no effort asks every host. `folders(path?, host?)` lists one level of a
+  host's folders and `addProject(host, path, agent?)` adds the project whose checkout is at that path there. `newTargets`, `profileModels`, `which` and `setupStatus` take
   an optional host, for a screen about an effort on it.
-- **Local only.** The native terminal, **Open in Rex**, the folder picker and setup commands act on the machine
+- **Local only.** The native terminal, **Open in Rex** and setup commands act on the machine
   running the desktop app; for a block on another host the terminal view is the screen capture with navigation
   keys. A new named effort (`/new`) is made on this machine.
 
