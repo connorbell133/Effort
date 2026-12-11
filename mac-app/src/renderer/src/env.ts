@@ -8,7 +8,6 @@ declare global {
       updates?: import("../../shared/appUpdate").DesktopUpdates;
       terminal?: NativeTerminal;
       openRexApp?(): Promise<void>;
-      addProject?(retry?: boolean, agent?: "claude" | "codex"): Promise<NewEffort | null>;
       /** The dock badge: Needs you across efforts; 0 clears it. */
       setBadgeCount(count: number): Promise<void>;
       /** A native notification; null once shown, else why not (macOS has not allowed the app). */

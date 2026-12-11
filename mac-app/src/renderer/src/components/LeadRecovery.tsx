@@ -7,7 +7,7 @@ import { projectLeadRoute, type SidebarProject } from "./Sidebar.logic";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 
-type Request = ({ kind: "add" } | { kind: "project"; project: SidebarProject } | { kind: "lead"; effort: string; host: string }) & { agent?: RecoveryAgent };
+type Request = ({ kind: "add"; host: string; path: string } | { kind: "project"; project: SidebarProject } | { kind: "lead"; effort: string; host: string }) & { agent?: RecoveryAgent };
 type Pending = { request: Request; failure: LeadFailure };
 type Controls = { open(request: Request, retry?: boolean): Promise<boolean>; opening: string | null;
   pending: Pending | null; dismiss(): void };
@@ -29,10 +29,10 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       let route;
       if (request.kind === "project") route = await openPickerProject(request.project, api, "item-press", request.agent);
       else {
-        const made = request.kind === "add" ? await window.desktopBridge!.addProject!(retry, request.agent) :
+        const made = request.kind === "add" ? await api.addProject!(request.host, request.path, request.agent) :
           await api.openProjectLead!(request.effort, request.host, request.agent);
         if (!made) return false;
-        route = await projectLeadRoute(made, request.kind === "lead" ? request.host : "local", api.board);
+        route = await projectLeadRoute(made, request.host, api.board);
       }
       if (!route) return false;
       void refreshEfforts();
@@ -64,6 +64,12 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   </Context.Provider>;
 }
 
+/** The other host a request is for; undefined on this machine, where Rex and Terminal can be opened. */
+const requestHost = (request: Request) => {
+  const host = request.kind === "project" ? request.project.host : request.host;
+  return host === "local" ? undefined : host;
+};
+
 function description(failure: LeadFailure) {
   return failure.code === "harness_missing" && failure.installAgent
     ? `The configured agent (${failure.installAgent}) is unavailable. Set it up, then retry, or choose another installed agent.`
@@ -82,7 +88,7 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
     if (!offerAlternatives || !api.which) return;
     let current = true;
     const agents: RecoveryAgent[] = ["codex", "claude"];
-    void api.which(agents).then(found => {
+    void api.which(agents, requestHost(pending.request)).then(found => {
       if (current) setAvailable(agents.filter(agent => agent !== pending.failure.agent && !!found[agent]?.path && found[agent]?.version != null));
     }).catch(() => {});
     return () => { current = false; };
@@ -93,12 +99,13 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   const settings = code !== "lead_starting" && !inspect;
   const agent = pending.failure.agent;
   const installer = pending.failure.installAgent;
-  const terminal = installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
+  const here = !requestHost(pending.request); // Rex and Terminal open on this machine: no help for another host
+  const terminal = !here ? null : installer ? { id: installer + "-install", label: installer === "codex" ? "Set up Codex" : "Set up Claude" } :
     code === "harness_sign_in" && (agent === "codex" || agent === "claude") ?
     { id: agent + "-login", label: agent === "codex" ? "Sign in to Codex" : "Sign in to Claude" } :
     code === "codex_daemon" && agent === "codex" ? { id: "codex-daemon", label: "Start Codex daemon" } : null;
   return <>
-    {inspect && window.desktopBridge?.openRexApp &&
+    {inspect && here && window.desktopBridge?.openRexApp &&
       <Button variant="outline" onClick={() => { void window.desktopBridge!.openRexApp!().catch(() => setNotice("Open Rex from Applications and select the session named above.")); }}>Open Rex</Button>}
     {terminal && window.desktopBridge && <Button variant="outline" onClick={() => {
       void api.openSetupTerminal(terminal.id).then(() => setNotice("Press Enter in Terminal to run the command, then retry here."),

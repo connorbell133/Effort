@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { BlockModels, HarnessModel } from "../shared/effort";
+import type { BlockModels, HarnessModel } from "../shared/effort.ts";
 import { CLAUDE_MODELS } from "./harnessModels.ts";
 
 // What a chat block's model picker offers and shows, read per harness: its models and levels, and what the block runs

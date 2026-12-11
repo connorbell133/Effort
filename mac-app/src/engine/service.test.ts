@@ -18,6 +18,13 @@ test("serve plist preserves executable and path arguments containing spaces and 
   const xml = plist(["/some &/rex-effort", "serve", "--daemon"], "/x:/y", "/w", "/log");
   assert.match(xml, /<string>\/some &amp;\/rex-effort<\/string>/);
   assert.match(xml, /<key>KeepAlive<\/key>\s*<true\/>/);
+  assert.match(xml, /<key>Label<\/key><string>com\.rex-effort\.serve<\/string>/);
+});
+
+test("the HTTP bridge has its own launchd agent beside the engine's", () => {
+  const xml = plist(["/node", "/x/rex-effort", "serve", "--http"], "/x:/y", "/w", "/log", false, "com.rex-effort.bridge");
+  assert.match(xml, /<key>Label<\/key><string>com\.rex-effort\.bridge<\/string>/);
+  assert.match(xml, /<string>serve<\/string><string>--http<\/string>/);
 });
 
 test("a claimed nudge, pending CI or an ask suppresses another nudge; an identical new signal still notifies", () => {

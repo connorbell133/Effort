@@ -1,4 +1,4 @@
-import type { SettingRow } from "./effort";
+import type { SettingRow } from "./effort.ts";
 
 export type Source = "project" | "effort" | "global" | "built-in";
 

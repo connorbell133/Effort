@@ -4,7 +4,11 @@
 
 import type { DictationModels, DictationState } from "./dictation.ts";
 
-/** "local" for this Mac, otherwise a name from `rex hosts`. */
+/**
+ * "local" for this machine, otherwise the name of a connection to another host's Effort (burst.json `hosts`). An effort
+ * or block on another host carries that name after its id ("main@studio", shared/hostIds.ts), so a bridge call
+ * reaches the host its ids name.
+ */
 export type Host = string;
 
 /** `rex-effort portfolio --json`: one per effort on the host, then one per live Rex session without an effort config. */
@@ -383,7 +387,8 @@ export interface SettingRow {
   problem: string; // "" = fine
 }
 
-export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean };
+/** hosts: a connection to another host opened, closed or was edited (with portfolio: its rows changed with it). */
+export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean; hosts?: boolean };
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
@@ -397,7 +402,8 @@ export interface Found {
 
 export interface Bridge extends EffortActions {
   openSetupTerminal(id: string): Promise<void>;
-  setupStatus(explicit?: boolean): Promise<import("./setup").SetupSnapshot>;
+  /** host: another host's setup, for Settings → Connections; its own by default. */
+  setupStatus(explicit?: boolean, host?: Host): Promise<import("./setup").SetupSnapshot>;
   saveLinearKey(key: string): Promise<void>;
   removeLinearKey(): Promise<void>;
   /**
@@ -449,9 +455,9 @@ export interface Bridge extends EffortActions {
   /** `switch --check`: what the switch would run with and which launched skills the target harness cannot use. */
   switchCheck?(effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck>;
   /** The model catalog for a profile editor, independent of running blocks. */
-  profileModels?(kind: HarnessKind): Promise<HarnessModel[]>;
+  profileModels?(kind: HarnessKind, host?: Host): Promise<HarnessModel[]>;
   /** The ready harnesses a new effort's orchestrator can run, one per kind, with their models (no effort's settings). */
-  newTargets?(): Promise<SwitchTarget[]>;
+  newTargets?(host?: Host): Promise<SwitchTarget[]>;
   /** The model favourites, "kind/model id" (burst.json model_favorites: the same on every device). */
   favorites?(): Promise<string[]>;
   /** Stars (on) or unstars one; the list after it. */
@@ -676,7 +682,7 @@ export interface EffortActions {
   promptSet?(effort: string, name: string, text: string | null): Promise<void>;
   /** Each command's path on the app's PATH (null: not found) and the first line of its `--version` (null: it failed or
    * did not answer in time): an agent harness's status. */
-  which?(commands: string[]): Promise<Record<string, Found>>;
+  which?(commands: string[], host?: Host): Promise<Record<string, Found>>;
   /** Starts a burst; resolves to "folder/name block-id" as the CLI prints it. */
   burst?(effort: string, req: BurstRequest): Promise<string>;
   /** `burst --check`: the harness, model and skills the burst would start with, judged; starts nothing. */
@@ -699,8 +705,34 @@ export interface EffortActions {
   addNote?(effort: string, text: string): Promise<Note[]>;
   /** `rex-effort new`: makes the session, its Orchestrator and Board windows, and the effort config. */
   newEffort?(req: NewEffortRequest): Promise<NewEffort>;
-  /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
+  /** Explicitly create or open the dedicated lead for a real member effort, on the host it is on. */
   openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex"): Promise<NewEffort>;
+  /**
+   * The connections to other hosts (burst.json `hosts`) and each one's state. A host runs its own engine and bridge
+   * (`rex-effort serve --http`); its efforts join the portfolio. Optional: an older bridge has none.
+   */
+  hosts?(): Promise<import("./hostIds.ts").HostStatus[]>;
+  /**
+   * Adds a connection or changes its address (url), or removes it (null); the list after it. `password` is the
+   * host's bridge password: a string saves it (checked with the host first when it answers), null forgets it, none
+   * keeps what is saved.
+   */
+  hostSet?(name: string, url: string | null, password?: string | null): Promise<import("./hostIds.ts").HostStatus[]>;
+  /**
+   * Adds the project whose checkout is at `path` (absolute, on `host`) and opens its Team lead.
+   */
+  addProject?(host: Host, path: string, agent?: "claude" | "codex"): Promise<NewEffort>;
+  /** One level of a host's folders (path none: its home folder), for choosing a project's checkout there. */
+  folders?(path?: string | null, host?: Host): Promise<FolderList>;
+}
+
+/** The folders in `path` on one host; `repo` marks a checkout (git or jj). `parent` is null at the root. */
+export interface FolderList {
+  path: string;
+  parent: string | null;
+  home: string;
+  repo: boolean;
+  folders: { name: string; path: string; repo: boolean }[];
 }
 
 /** The keys the chat's terminal peek can press: enough to work a picker, nothing that types text. */

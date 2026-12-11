@@ -13,6 +13,7 @@ const names = [
   "prompt", "promptSet", "which", "burst", "sweep", "retire",
   "doctor", "closeBlock", "archived", "closeEffort", "init", "handoff",
   "notes", "addNote", "newEffort", "openProjectLead", "poll", "dictate", "dictation", "dictationModels",
+  "hosts", "hostSet", "addProject", "folders",
 ] as const satisfies readonly BridgeMethod[];
 
 /** Only these request channels cross the bridge. Subscriptions use their transport’s event stream. */

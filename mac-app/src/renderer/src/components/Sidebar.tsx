@@ -51,6 +51,10 @@ import {
   type AgentSort,
 } from "./Sidebar.logic";
 import { UpkeepDialog, type Upkeep } from "./dashboard/DashboardActions";
+import type { HostStatus } from "../../../shared/hostIds";
+import { useHosts } from "../hooks/useHosts";
+import { cn } from "../lib/utils";
+import { AddProjectDialog } from "./sidebar/AddProjectDialog";
 import { CloseBlocksDialog, type CloseRequest } from "./sidebar/CloseBlocksDialog";
 import type { RowAction } from "./sidebar/SidebarRowMenu";
 import { Button } from "./ui/button";
@@ -120,6 +124,14 @@ function useAgentsView() {
 
 const effortKey = (e: Pick<EffortSummary, "host" | "name">) => `${e.host}:${e.name}`;
 export const hostLabel = (host: string) => (host === "local" ? "This Mac" : host);
+
+const connectionLive = (state: HostStatus["state"] | undefined) => state === "up" || state === "outdated";
+/** A project's host, as its connection stands: green while it answers, amber for a password, grey when it does not. */
+function HostDot({ state }: { state: HostStatus["state"] | undefined }) {
+  const label = connectionLive(state) ? "Connected" : state === "locked" ? "Password needed" : state === "connecting" ? "Connecting" : "Not reachable";
+  return <span role="img" aria-label={label} title={label}
+    className={cn("size-1.5 shrink-0 rounded-full", connectionLive(state) ? "bg-success" : state === "locked" ? "bg-warning" : "bg-muted-foreground/50")} />;
+}
 
 function EffortFolderRows({
   effort,
@@ -193,7 +205,7 @@ function EffortFolderRows({
           onClick={() => {
             setMaking(true);
             api
-              .init!(effort.session)
+              .init!(effort.name)
               // The portfolio now lists the session as an effort.
               .then(refreshEfforts, (e) => alert(String(e))).finally(() => setMaking(false));
           }}
@@ -466,7 +478,7 @@ export default function Sidebar() {
               onClick: () => {
                 setMaking(e.session);
                 api
-                  .init!(e.session)
+                  .init!(e.name)
                   .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: String(err) }))
                   .finally(() => setMaking(null));
               },
@@ -495,6 +507,8 @@ export default function Sidebar() {
   const { projects, ungrouped } = projectGroups(current);
   const routeScope = sidebarScopeForRoute(efforts ?? [], params.host, params.effort, params.projectKey);
   const selectedProject = projects.find((p) => p.key === selectedScope);
+  const connections = useHosts();
+  const connectionStates = new Map((connections.value ?? []).map((h) => [h.name, h.state]));
   const selectedLabel = selectedProject?.name ?? (selectedScope === "*sessions" ? "Other sessions" : selectedScope === "*archived" ? "Archived" : "Choose project");
   useEffect(() => {
     if (routeScope) setSelectedScope(routeScope);
@@ -527,8 +541,9 @@ export default function Sidebar() {
   const openLead = (project: SidebarProject, reason = "item-press") => {
     if (reason === "item-press") void openProject({ kind: "project", project });
   };
-  const addProject = async () => {
-    if (await openProject({ kind: "add" })) setSearchQuery("");
+  const [adding, setAdding] = useState(false);
+  const addProject = async (host: string, path: string) => {
+    if (await openProject({ kind: "add", host, path })) setSearchQuery("");
   };
 
   const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {
@@ -636,6 +651,7 @@ export default function Sidebar() {
   return (
     <>
       <SidebarChromeHeader isElectron={isElectron} />
+      <AddProjectDialog open={adding} onOpenChange={setAdding} onChoose={(host, path) => void addProject(host, path)} />
       <SidebarContent
         className="min-h-full"
         fixedHeader={
@@ -643,7 +659,7 @@ export default function Sidebar() {
             <Select value={selectedScope} onValueChange={(key, details) => {
               if (!key) return;
               if (key === ADD_PROJECT) {
-                if (details.reason === "item-press") void addProject();
+                if (details.reason === "item-press") setAdding(true);
                 return;
               }
               setSelectedScope(key);
@@ -653,17 +669,25 @@ export default function Sidebar() {
             }}>
               <SelectTrigger variant="ghost" aria-label="Project" data-sidebar-row={selectedProject ? `project:${selectedProject.key}` : undefined}
                 className="h-8 w-full min-w-0 px-2 text-sm text-sidebar-foreground">
-                <SelectValue>{selectedLabel}</SelectValue>
+                <SelectValue>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {selectedProject && selectedProject.host !== "local" ? <HostDot state={connectionStates.get(selectedProject.host)} /> : null}
+                    <span className="min-w-0 truncate">{selectedLabel}</span>
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup alignItemWithTrigger={false} className="max-w-(--anchor-width)">
                 {projects.map((p) => <SelectItem key={p.key} value={p.key}>
                   <span className="block truncate">{p.name}</span>
                   {projects.filter((other) => other.name === p.name).length > 1 || p.host !== "local"
-                    ? <span className="block truncate text-xs text-muted-foreground">{hostLabel(p.host)} · {projectLocation(p)}</span> : null}
+                    ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      {p.host !== "local" ? <HostDot state={connectionStates.get(p.host)} /> : null}
+                      <span className="min-w-0 truncate"><span className={connectionLive(connectionStates.get(p.host)) ? "text-success-foreground" : undefined}>{hostLabel(p.host)}</span> · {projectLocation(p)}</span>
+                    </span> : null}
                 </SelectItem>)}
                 {ungrouped.length > 0 ? <SelectItem value="*sessions">Other sessions</SelectItem> : null}
                 {archivedEfforts.length > 0 ? <SelectItem value="*archived">Archived</SelectItem> : null}
-                {window.desktopBridge?.addProject ? <>
+                {api.addProject && api.folders ? <>
                   {projects.length > 0 || ungrouped.length > 0 || archivedEfforts.length > 0 ? <SelectSeparator /> : null}
                   <SelectItem value={ADD_PROJECT} disabled={openingLead !== null}>
                     <span className="flex items-center gap-2"><PlusIcon aria-hidden />Add project…</span>

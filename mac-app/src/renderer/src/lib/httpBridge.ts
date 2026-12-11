@@ -16,6 +16,8 @@ export async function httpBridge(): Promise<Bridge | null> {
         body: JSON.stringify(args),
       });
       const out = await res.json();
+      // The host's password changed, or this browser was signed out: the page itself is the sign-in page now.
+      if (res.status === 401 && out?.auth) location.reload();
       if (!res.ok) throw new Error(out?.error ?? `${name}: HTTP ${res.status}`);
       return out;
     };
