@@ -654,7 +654,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done` and `proof post` say: `pr_body`, the refusals, `done_left`, `left_summary`, `nothing_left`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
@@ -712,6 +712,27 @@ Inbox. The nudge texts are yours (`nudges`), and so are the checks: a finish mod
 entry, for example `"check_commands": {"preview": "gh pr checks $REX_EFFORT_PR | grep -q 'preview.*pass'"}` with
 `"checks": {"green": ["pr", "green", "preview", "report"]}`. A check name that is neither built in nor in
 `check_commands` never passes. A PR from a block's own branch shows on the Board even without a ticket id in its title.
+
+A burst finishes through rex-effort, not raw `git` / `gh` (the starter's finish texts, nudges and prompts say so). Each
+command runs in the burst's block and reads what the burst recorded: its checkout, branch, base, report and checks.
+
+- `rex-effort pr [--draft] [--title T] [--body B]` pushes the branch the burst was started on (`git push -u origin`)
+  and opens its PR on the base the burst was made from (a branch; `HEAD` or a commit means the repository's default),
+  titled with the block's ticket or name (put in front of `--title` when missing). With a PR already open it pushes
+  and, given `--title`, retitles it. It refuses a helper (a block burst `--shared`), a checkout that is on another
+  branch than the burst's, a burst whose branch is `main`, `master` or its own base, and a merged PR. It says how many
+  uncommitted paths are not in the PR. The body is `texts.finish_commands.pr_body` (`{task}`, `{name}`, `{base}`).
+- `rex-effort checks [--wait] [--json]` shows the PR's checks (`gh pr checks`), the last 25 lines of each failing job's
+  log, then each of the burst's finish checks as the engine judges it (`report`, `pr`, `green`, `proof` and its
+  `check_commands`), the effort's `merge_ready` gates that are commands, and what is left. `--wait` waits while the
+  PR's check rollup is pending. It exits 1 while something is left.
+- `rex-effort done` with no argument records the burst's report as its DONE, but only once nothing is left: otherwise it
+  prints what is (missing report, no PR, failing checks, stale proof, a failing check command), records nothing and
+  exits 1. `done TEXT` records TEXT as before, and a block no burst briefed records `finished`.
+- `rex-effort proof post FILE|URL [--pr N]` posts proof on the PR of this checkout's branch (or #N) in the format the
+  proof check reads: `Proof of <head SHA>` as the first line, then the URL or the text file's contents, which must
+  hold `proof_marker` (default `user-attachments/assets`, GitHub's upload URLs). It refuses when the checkout's commit
+  is not the PR's head (push first), a binary file (upload it to GitHub and post the URL), and proof without the marker.
 
 BLOCK is a block label, a block id, or its last 6+ characters.
 

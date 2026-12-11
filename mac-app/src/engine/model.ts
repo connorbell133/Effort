@@ -152,7 +152,7 @@ export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actio
   return bl;
 }
 const checked = new Map<string, { at: number; result: [boolean, string] }>();
-function runCheck(command: string, cwd: string, env: Record<string, string>): [boolean, string] {
+export function runCheck(command: string, cwd: string, env: Record<string, string>): [boolean, string] {
   const key = JSON.stringify([command, cwd, env]);
   const cached = checked.get(key);
   if (cached && Date.now() - cached.at < 30_000) return cached.result;

@@ -75,7 +75,19 @@ async function execute(cmd: string, raw: string[], effort: string) {
         throw err;
     }
   }
+  if (cmd === "done" && !a.text.length) {
+    const r = await (await import("./finish.ts")).doneDefault(cfg);
+    if (r.text && !r.recorded) process.exitCode = 1;
+    if (r.text) return console.log(r.text);
+  }
   if (cmd === "done" || cmd === "ask") return console.log(signal(cfg, cmd, a.text.join(" ")));
+  if (cmd === "pr") return console.log((await import("./finish.ts")).openPr(cfg, a));
+  if (cmd === "proof") return console.log((await import("./finish.ts")).postProof(cfg, a));
+  if (cmd === "checks") {
+    const r = await (await import("./finish.ts")).checksReport(cfg, a);
+    if (r.left) process.exitCode = 1;
+    return console.log(r.text);
+  }
   if (cmd === "note") return console.log(note(cfg, a));
   if (cmd === "config") return console.log(config(cfg, a));
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
