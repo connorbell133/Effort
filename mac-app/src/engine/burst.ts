@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { DamagedFile, defaults, effortHome, readObject, root, type Bag } from "./core.ts";
+import { DamagedFile, defaults, effortHome, readConfig, root, type Bag } from "./core.ts";
 import { selectSkills, type Skill } from "./skills.ts";
 
 const starterDir = join(root, "starter");
@@ -39,6 +39,14 @@ export function merge(a: Bag, b: Bag): Bag {
   return out;
 }
 
+/** The user's burst.json. Damaged, it reads as its last good copy, or as no changes to the built-in defaults. */
+export function readUser(path = join(effortHome, "burst.json")): Bag {
+  return readConfig(path, (user) => {
+    // A section of the built-in defaults replaced by null, a list or a string leaves nothing to run a burst from.
+    for (const k of Object.keys(starter))
+      if (object(starter[k]) && own(user, k) && !object(user[k])) throw new DamagedFile(path, `"${k}" must be an object`);
+  }, {});
+}
 export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag {
   const home = dirname(path);
   if (!existsSync(path)) {
@@ -60,10 +68,7 @@ export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag 
   if (project?.conflicts.length) throw Error("Project configuration conflict: " + project.conflicts.map(c => c.key + " (" + c.efforts.join(", ") + ")").join("; ") + ". Set an explicit project override with project-config --update.");
   const mine = structuredClone(cfg.burst || {});
   if (project) { delete mine.profiles; delete mine.default; }
-  const user = readObject(path);
-  // A section of the built-in defaults replaced by null, a list or a string leaves nothing to run a burst from.
-  for (const k of Object.keys(starter))
-    if (object(starter[k]) && own(user, k) && !object(user[k])) throw new DamagedFile(path, `"${k}" must be an object`);
+  const user = readUser(path);
   const conf = merge(merge(merge(starter, user), mine), project?.burst ?? {});
   // Project profiles cannot inherit a different orchestrator harness from each member effort.
   if (project) for (const profile of Object.values<Bag>(conf.profiles)) profile.agent ??= "claude";
@@ -350,8 +355,8 @@ export function problems(c: Bag): Bag {
 }
 export function settings(cfg: Bag): Bag[] {
   const c = loadBurst(cfg),
-    raw = cfg._path ? readObject(cfg._path) : {},
-    glob = flat(readObject(join(effortHome, "burst.json"))),
+    raw = cfg._path ? readConfig(cfg._path) : {},
+    glob = flat(readUser()),
     mine = flat(cfg.burst || {}),
     bad = problems(c),
     project = flat(c._project);
@@ -404,7 +409,7 @@ export function settings(cfg: Bag): Bag[] {
 }
 export function profiles(cfg: Bag): Bag[] {
   const c = loadBurst(cfg),
-    glob = readObject(join(effortHome, "burst.json")),
+    glob = readUser(),
     mine = cfg.burst || {},
     fallback = cfg.agent_cmd || "claude";
   return Object.entries<Bag>(c.profiles).map(([n, raw]) => {

@@ -15,6 +15,7 @@ import {
   keptStates,
   loadState,
   readState,
+  staleConfigs,
   rawBlocks,
   record,
   recordRollouts,
@@ -483,6 +484,8 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     out.push(
       `${gone.length} burst${gone.length === 1 ? "" : "s"} in state with no block (${gone.map((k) => st.spawned[k].name).join(", ")}): rex-effort sweep --yes`,
     );
+  for (const [path, why] of staleConfigs())
+    out.unshift(`config ${path} is damaged (${why}): the Board runs on its last good copy; bursts, switches and reopens that read it are refused until it is fixed`);
   const { damage, source } = readState(cfg);
   if (damage)
     out.unshift(`state file ${cfg.state} is damaged (${damage}): running on ${source === "backup" ? "its last good copy" : source === "file" ? "the rest of it" : "an empty state"} until the next change rewrites it`);

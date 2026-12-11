@@ -23,6 +23,8 @@ import {
   putTranscript,
   rawBlocks,
   readObject,
+  requireLive,
+  requireLiveFor,
   record,
   rex,
   root,
@@ -379,6 +381,8 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const journal = join(effortHome, "project-leads", digest + ".json");
     await reconcileCreation(journal, project.key, live);
     const configs = configFiles().map(file => loadConfig(file));
+    // A lead is found by what the configs say today: a last good copy may name a session that has moved on.
+    requireLive(join(effortHome, "efforts"), join(effortHome, "burst.json"), join(effortHome, "projects"));
     const leads = ownedLeads(configs, project.key);
     const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
     const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
@@ -445,6 +449,7 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
 export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
+  requireLiveFor(cfg);
   const release = await acquireLock(cfg.state + ".burst.lock", false, {
     wait: Number(cfg.lock_wait) > 0 ? Number(cfg.lock_wait) : undefined,
     waiting: (owner) => console.error("rex-effort: waiting for another burst in this effort to finish starting: " + owner),

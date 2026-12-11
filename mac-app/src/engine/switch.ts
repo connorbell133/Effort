@@ -6,6 +6,7 @@ import {
   api,
   findBlock,
   loadState,
+  requireLiveFor,
   putTranscript,
   rawBlocks,
   record,
@@ -161,6 +162,7 @@ export async function switchHarness(
   interrupt = false,
   without: string[] = [],
 ) {
+  requireLiveFor(cfg);
   const unlock = await acquireLock(cfg.state + ".switch.lock", true);
   if (!unlock) throw Error("another harness switch is in progress");
   try {

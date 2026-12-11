@@ -7,6 +7,7 @@ import {
   effortHome,
   loadConfigs,
   rawBlocks,
+  readConfig,
   readObject,
   sessionId,
   withLock,
@@ -53,7 +54,10 @@ export function projectFiles(): string[] {
 function stored(): Bag[] {
   const cache = resolution.getStore();
   if (cache?.records) return cache.records;
-  const records = projectFiles().map(f => readObject(f));
+  // A damaged project file reads as its last good copy; with none, its project is unknown until it is fixed.
+  const records = projectFiles().flatMap(f => {
+    try { return [readConfig(f)]; } catch (e) { console.error("rex-effort: " + (e as Error).message); return []; }
+  });
   if (cache) cache.records = records;
   return records;
 }
@@ -119,7 +123,7 @@ export function jjDiffProject(cfg: Bag, blocks: Bag[], cwd: string) {
     const owner = projectIdentity(cfg, blocks);
     if (owner?.host !== "local" || projectIdentity({ project: { host: "local", root: cwd } })?.key !== owner.key) return null;
     const path = pathOf(owner.key);
-    return { projectKey: owner.key, enabled: existsSync(path) && readObject(path).jj_enabled === true };
+    return { projectKey: owner.key, enabled: existsSync(path) && readConfig(path).jj_enabled === true };
   });
 }
 
@@ -159,7 +163,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   const cache = resolution.getStore();
   const cacheKey = identity.key + ":" + includeLegacyFields;
   if (cache?.configs.has(cacheKey)) return structuredClone(cache.configs.get(cacheKey)!);
-  const saved = existsSync(pathOf(identity.key)) ? readObject(pathOf(identity.key)) : {};
+  const saved = existsSync(pathOf(identity.key)) ? readConfig(pathOf(identity.key)) : {};
   if (Object.keys(saved).length) validate(saved);
   const result: ProjectConfig = {
     ...identity,

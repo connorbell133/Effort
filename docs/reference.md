@@ -1005,17 +1005,20 @@ To reproduce native storage verification with isolated synthetic credentials, ru
 
 ### Damaged files and stuck locks
 
-Every state and config file is written in full beside the old one, synced, and moved into place, and the file it
-replaces is kept as `<file>.bak`. So a crash or a power cut leaves the old or the new file.
+Every state and config file is written in full beside the old one, synced, and moved into place, so a crash or a
+power cut leaves the old or the new file. The state file it replaces is kept as `state.json.bak`.
 
 - **`state.json`** that cannot be read (cut short, empty, not an object, a key of the wrong type) does not stop the
   effort. It is read from `state.json.bak`, one write behind, or as an empty state when there is no backup. The next
   change copies the damaged file to `state.json.damaged-<time>` (the last five are kept), rewrites the state and logs
   `state_recovered`. `doctor` says so for a day.
-- **A config** (`efforts/<name>.json`, `burst.json`, `projects/*.json`) is yours, so it is never replaced: the error
-  names the file, what is wrong, and `<file>.bak` when a last good copy exists. Another effort's unreadable config does
-  not stop this effort: `doctor` lists it. Opening a project's team lead and `new` still stop, because the unreadable
-  effort may be the one that owns the name.
+- **A config** (`efforts/<name>.json`, `burst.json`, `projects/*.json`) is yours, so it is never rewritten for you.
+  Each time one is read cleanly, a copy is kept in the state folder (`.last-good/`). When the file is damaged, everything that
+  only reads (the Board, serve, the app, `portfolio`, nudges) runs on that copy, or on the built-in defaults for a
+  `burst.json` that has none, and `doctor` names the file and what is wrong with it. What acts on a config does not
+  run on a copy: `burst`, `switch`, `reopen`, opening a project's team lead and `config set` stop with the file's
+  path until it is fixed. Another effort's damaged config never stops this effort. A config damaged before it was
+  ever read has no copy: its own effort stops with the path, and other efforts list it in `doctor`.
 - **Locks** are kernel locks: they end with the process that holds them, so nothing is ever stale after a crash, and
   there is no lock file to delete. A holder that is alive but stuck is named instead of waited on for ever: state
   and config writers give up after 60 seconds, a burst after `lock_wait`, each with the holder's pid and command.

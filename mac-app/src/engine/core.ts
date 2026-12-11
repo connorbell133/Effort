@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   copyFileSync,
@@ -122,7 +122,8 @@ export class DamagedFile extends Error {
   why: string;
   constructor(path: string, why: string) {
     why = why.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 160);
-    super(`${path}: ${why}` + (existsSync(path + ".bak") ? `; the last good copy is ${path}.bak` : ""));
+    const good = [lastGood(path), path + ".bak"].find((f) => existsSync(f));
+    super(`${path}: ${why}` + (good ? `; the last good copy is ${good}` : ""));
     this.path = path;
     this.why = why;
   }
@@ -141,6 +142,63 @@ export function readObject(path: string): Bag {
   if (!object(data)) throw new DamagedFile(path, "expected a JSON object");
   return data;
 }
+/** Where the last clean read of a config file is kept: in the state folder, so the folders a person edits hold only their files. */
+export const lastGood = (path: string) =>
+  join(stateDir, ".last-good", createHash("sha256").update(resolve(path)).digest("hex").slice(0, 12) + "-" + basename(path));
+const stale = new Map<string, string>();
+/** Config files this process is reading from their last good copy, with what is wrong with each. */
+export const staleConfigs = (): [string, string][] => [...stale];
+/**
+ * A config file a person edits. Each clean read is kept as lastGood(PATH). When the file is damaged, a reader
+ * (Board, serve, the app) gets that copy, or EMPTY when there is none yet, and staleConfigs lists the file; whatever
+ * acts on the config calls requireLive first. CHECK throws DamagedFile for content that parses but cannot be used.
+ */
+export function readConfig(path: string, check?: (data: Bag) => void, empty?: Bag): Bag {
+  const good = lastGood(path);
+  try {
+    const data = readObject(path);
+    check?.(data);
+    stale.delete(path);
+    try {
+      const at = statSync(path).mtimeMs;
+      if ((statSync(good, { throwIfNoEntry: false })?.mtimeMs ?? -1) <= at) {
+        mkdirSync(dirname(good), { recursive: true, mode: 0o700 });
+        const tmp = good + "." + randomUUID();
+        try {
+          copyFileSync(path, tmp);
+          renameSync(tmp, good);
+        } finally {
+          rmSync(tmp, { force: true });
+        }
+      }
+    } catch {
+      /* Without a writable state folder there is no last good copy. */
+    }
+    return data;
+  } catch (e) {
+    if (!(e instanceof DamagedFile)) throw e;
+    let data: Bag;
+    try {
+      data = readObject(good);
+      check?.(data);
+    } catch {
+      if (!empty) throw e;
+      data = structuredClone(empty);
+    }
+    if (stale.get(path) !== e.why) console.error("rex-effort: " + e.message + ". Reading that copy until the file is fixed.");
+    stale.set(path, e.why);
+    return data;
+  }
+}
+/** Refuses to act when one of these config files, or a config in one of these folders, is read from its last good copy. */
+export function requireLive(...paths: string[]) {
+  for (const [path, why] of stale)
+    if (paths.some((p) => path === p || path.startsWith(p + "/")))
+      throw new DamagedFile(path, why + ". Nothing is started or changed from a damaged config: fix the file" );
+}
+/** What a burst, switch or reopen in this effort reads: its own config, burst.json and the project files. */
+export const requireLiveFor = (cfg: Bag) =>
+  requireLive(cfg._path || "", join(effortHome, "burst.json"), join(effortHome, "projects"));
 function syncDir(dir: string) {
   try {
     const fd = openSync(dir, "r");
@@ -175,7 +233,7 @@ function keepBackup(path: string) {
   }
 }
 /** Replaces PATH in one step with data that is already on disk, so a crash or power loss leaves the old or the new file. */
-export function writeJson(path: string, data: unknown) {
+export function writeJson(path: string, data: unknown, backup = false) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), "." + basename(path) + "." + randomUUID());
   try {
@@ -186,7 +244,7 @@ export function writeJson(path: string, data: unknown) {
     } finally {
       closeSync(fd);
     }
-    keepBackup(path);
+    if (backup) keepBackup(path);
     renameSync(tmp, path);
     syncDir(dirname(path));
   } finally {
@@ -226,13 +284,13 @@ export function loadConfig(spec = ""): Bag {
     if (!spec || /^(session|block):/.test(spec)) label = sessionLabel(sessionId(spec));
     path = configFiles().find((f) => {
       try {
-        return readObject(f).session === label;
+        return readConfig(f).session === label;
       } catch {
         return false; // doctor reports another effort's unreadable config
       }
     });
   }
-  const raw = path ? readObject(path) : {};
+  const raw = path ? readConfig(path) : {};
   if ("orchestrators" in raw) {
     raw.orchestrator ??= raw.orchestrators?.[0] ?? null;
     delete raw.orchestrators;
@@ -469,7 +527,7 @@ export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
     const before = damage ? "" : JSON.stringify(st);
     const result = fn(st);
     if (result instanceof Promise) throw new Error("state updates must be synchronous");
-    if (JSON.stringify(st) !== before) writeJson(cfg.state, st);
+    if (JSON.stringify(st) !== before) writeJson(cfg.state, st, true);
     if (damage) {
       console.error(`rex-effort: ${cfg.state} was damaged (${damage}); recovered from ${source === "backup" ? "its last good copy" : source === "file" ? "the rest of the file" : "nothing: the state starts empty"}. The damaged file is kept at ${kept}`);
       try {

@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
-import { loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
+import { loadState, rawBlocks, requireLiveFor, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
 import { bundle, harness, kind, loadBurst, resumeCommand } from "./burst.ts";
 import { move, selection, settle } from "./switch.ts";
 import { supervisorCommand } from "./supervisor.ts";
@@ -50,6 +50,7 @@ export async function reopen(cfg: Bag, spec: string) {
     name: string = sp.name || gone.name || cfg.orchestrator || "Orchestrator",
     path: string | undefined = sp.dir || gone.cwd || cfg.project?.root || cfg.checkout;
   if (!path) throw Error(`no checkout is recorded for ${name}`);
+  requireLiveFor(cfg);
   const c = loadBurst(cfg),
     harnessName: string = sp.agent || cfg.agent_cmd || (conversation.kind === "codex" ? "codex" : "claude");
   const chosen = selection(cfg, c, { name, role: sp.name ? "agent" : "orchestrator", cwd: path, spawn: sp }, harnessName, sp.model ?? undefined),

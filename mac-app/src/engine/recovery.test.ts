@@ -7,9 +7,9 @@ const dir = mkdtempSync("/tmp/rex-recovery-");
 process.env.REX_EFFORT_HOME = join(dir, "home");
 process.env.REX_EFFORT_STATE = join(dir, "state");
 const core = await import("./core.ts"),
-  { loadBurst } = await import("./burst.ts"),
+  { loadBurst, readUser } = await import("./burst.ts"),
   { doctor } = await import("./model.ts");
-const { acquireLock, actions, keptStates, loadConfig, loadConfigs, loadState, lockOwner, readJson, readState, updateState, withLock, writeJson } = core;
+const { acquireLock, actions, keptStates, loadConfig, loadConfigs, loadState, lockOwner, readState, requireLive, requireLiveFor, staleConfigs, updateState, withLock, writeJson } = core;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const efforts = join(dir, "home", "efforts");
@@ -91,7 +91,7 @@ test("a backup is never replaced by a damaged file, and recoveries keep only the
   updateState(cfg, (st) => st.notes.push("newer"));
   for (let i = 0; i < 7; i++) {
     writeFileSync(cfg.state, "damage " + i);
-    writeJson(cfg.state + ".other", {}); // unrelated writes leave this backup alone
+    writeJson(cfg.state + ".other", {}, true); // unrelated writes leave this backup alone
     assert.equal(readState(cfg).source, "backup");
     assert.ok(loadState(cfg).notes.includes("good"));
     updateState(cfg, (st) => st.notes.push("r" + i));
@@ -107,34 +107,70 @@ test("a backup is never replaced by a damaged file, and recoveries keep only the
   assert.deepEqual([existsSync(orphan), existsSync(young)], [false, true]);
 });
 
-test("an unreadable config names its file and backup, and never hides another effort", () => {
-  const a = effort("alpha");
-  effort("beta");
+test("a damaged config is read from its last good copy by readers and refused by whatever acts on it", () => {
+  const a = effort("alpha"),
+    path = join(efforts, "beta.json");
+  writeFileSync(path, JSON.stringify({ session: "BETA", interval: 7 }));
+  assert.equal(loadConfig("beta").interval, 7);
   for (const [kind, text] of Object.entries(damaged)) {
-    writeFileSync(join(efforts, "beta.json"), text);
+    writeFileSync(path, text);
+    const b = loadConfig("beta");
+    assert.deepEqual([b.session, b.interval, loadConfig("BETA").name], ["BETA", 7, "beta"], kind);
+    assert.deepEqual(staleConfigs().map(([f]) => f), [path], kind);
+    assert.match(doctor(a, new Set(["ALPHA", "BETA"]), [], false).join("\n"), /config .*beta\.json is damaged .*last good copy/, kind);
+    // Its neighbour is untouched: it reads, and it may act.
     assert.equal(loadConfig("ALPHA").name, "alpha", kind);
-    assert.ok(loadConfigs().some((c) => c.name === "alpha") && !loadConfigs().some((c) => c.name === "beta"), kind);
-    assert.throws(() => loadConfig("beta"), (e: Error) => e instanceof core.DamagedFile && e.message.startsWith(join(efforts, "beta.json") + ": "), kind);
-    assert.match(doctor(a, new Set(["ALPHA"]), [], true).join("\n"), /effort config unreadable.*beta\.json/, kind);
+    requireLiveFor(a);
+    assert.throws(() => requireLiveFor(b), (e: Error) => e instanceof core.DamagedFile && e.message.startsWith(path + ": ") && e.message.includes(core.lastGood(path)), kind);
+    assert.throws(() => requireLive(efforts), core.DamagedFile, kind);
+    assert.equal(readFileSync(path, "utf8"), text, kind);
   }
-  writeJson(join(efforts, "beta.json"), { session: "BETA" });
-  writeJson(join(efforts, "beta.json"), { session: "BETA", interval: 5 });
-  writeFileSync(join(efforts, "beta.json"), "{");
-  assert.throws(() => loadConfig("beta"), /last good copy is .*beta\.json\.bak/);
-  assert.equal(readJson(join(efforts, "beta.json.bak")).session, "BETA");
-  writeFileSync(join(efforts, "beta.json"), "﻿" + JSON.stringify({ session: "BETA" }));
-  assert.equal(loadConfig("beta").session, "BETA");
+  // Fixed by hand: the edit is read, nothing is stale, and it becomes the next last good copy.
+  writeFileSync(path, "\ufeff" + JSON.stringify({ session: "BETA", interval: 9 }));
+  assert.equal(loadConfig("beta").interval, 9);
+  assert.deepEqual(staleConfigs(), []);
+  requireLiveFor(loadConfig("beta"));
+  writeFileSync(path, "{");
+  assert.equal(loadConfig("beta").interval, 9);
+  rmSync(path);
+  rmSync(core.lastGood(path));
+  assert.deepEqual(staleConfigs().length, 1);
+  writeFileSync(path, JSON.stringify({ session: "BETA" }));
+  loadConfig("beta");
 });
 
-test("a damaged burst.json fails with its path instead of a parser message or a missing section", () => {
-  const path = join(dir, "home", "burst.json");
-  assert.ok(Object.keys(loadBurst({}).profiles).length);
-  for (const text of ["", "{", "null", "[]", '{"profiles":null}', '{"finish":[]}', '{"texts":"x"}'])  {
+test("a config damaged before it was ever read names its file, and never hides another effort", () => {
+  const a = effort("alpha"),
+    path = join(efforts, "gamma.json");
+  writeFileSync(path, '{"session": "GAM');
+  assert.throws(() => loadConfig("gamma"), (e: Error) => e instanceof core.DamagedFile && e.message.startsWith(path + ": not valid JSON"));
+  assert.equal(loadConfig("ALPHA").name, "alpha");
+  assert.ok(loadConfigs().some((c) => c.name === "alpha") && !loadConfigs().some((c) => c.name === "gamma"));
+  assert.match(doctor(a, new Set(["ALPHA", "BETA"]), [], true).join("\n"), /effort config unreadable.*gamma\.json/);
+  rmSync(path);
+});
+
+test("a damaged burst.json reads as its last good copy, or as the built-in defaults, and stops a burst", () => {
+  const path = join(dir, "home", "burst.json"),
+    a = effort("alpha");
+  const texts = ["", "{", "null", "[]", '{"profiles":null}', '{"finish":[]}', '{"texts":"x"}'];
+  for (const text of texts) {
     writeFileSync(path, text);
-    assert.throws(() => loadBurst({}), (e: Error) => e.message.startsWith(path + ": "), text);
+    assert.ok(Object.keys(loadBurst({}).profiles).length, text);
+    assert.throws(() => requireLiveFor(a), (e: Error) => e.message.startsWith(path + ": "), text);
   }
   writeFileSync(path, '{"default":null,"worktrees":"~/w"}');
   assert.equal(loadBurst({}).worktrees, "~/w");
+  requireLiveFor(a);
+  for (const text of texts) {
+    writeFileSync(path, text);
+    assert.equal(loadBurst({}).worktrees, "~/w", text);
+    assert.equal(readUser(path).worktrees, "~/w", text);
+    assert.throws(() => requireLiveFor(a), /the last good copy is .*-burst\.json/, text);
+  }
+  writeFileSync(path, "{}");
+  assert.equal(loadBurst({}).worktrees === "~/w", false);
+  assert.deepEqual(staleConfigs(), []);
 });
 
 test("a stuck lock holder is named after a bounded wait instead of blocking for ever", async () => {
