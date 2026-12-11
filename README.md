@@ -170,7 +170,15 @@ rex-effort serve --install          # the engine: nudges agents and collects sta
 rex-effort serve --http --install   # the bridge: browsers and other hosts
 ```
 
-**Keep access private.** The bridge has host/origin checks but no separate app login. Tailnet access rules control who can reach it, and reachable clients can issue commands on the host. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
+**Keep access private.** Without a password, tailnet access rules alone control who can reach the bridge, and reachable clients can issue commands on the host. To ask for a password as well:
+
+```sh
+rex-effort serve --password show    # prints the host’s bridge password, making one if there is none
+rex-effort serve --password reset   # a new one: every browser and connection signs in again
+rex-effort serve --password off     # back to no password
+```
+
+A browser then gets a sign-in page first, and a connection from another Effort carries the password. It takes effect at once, with no restart. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
 
 This setup uses a macOS host.
 
@@ -179,14 +187,18 @@ This setup uses a macOS host.
 One Effort can show projects from several machines. Each host runs Rex, its own engine, and its own bridge, as in [Use it from your phone](#use-it-from-your-phone). Your app is one more client of each: agents, checkouts, transcripts, and settings stay on the host they belong to.
 
 1. On each host, run `rex-effort serve --http` and `tailscale serve`, and note the HTTPS URL.
-2. In the app, open **Settings → Connections**, choose **Add connection**, give the host a short name such as `studio`, and paste its URL.
+2. In the app, open **Settings → Connections**, choose **Add connection**, give the host a short name such as `studio`, and paste its URL. If the host has a bridge password, enter it too.
 
 The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, open the sidebar’s project dropdown, choose **Add project…**, pick the host, then pick the checkout from that host’s folders.
 
 | Setting | What it does |
 | --- | --- |
 | `hosts` | Connections to other hosts, name → bridge URL, in `~/.rex-effort/burst.json`: `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. Starter: none. [Reference](docs/reference.md#remote-hosts) |
+| `bridgeNames` | Names besides localhost and `*.ts.net` this host’s bridge answers at, such as `["effort.example.com", "*.pods.example.com"]`, for a host behind your own HTTPS proxy on another private network. Answered only while the host has a bridge password. Starter: none |
 | `REX_EFFORT_HTTP_PORT` | The bridge’s port on `127.0.0.1`. Default `5199` |
+| `REX_EFFORT_BRIDGE_PASSWORD` | The bridge password from the environment, for a container that is given it; it comes before the one `serve --password` keeps |
+
+**Outside a tailnet.** A host on another private network (a VPN, a cloud network) works the same way with three things of your own: an HTTPS proxy in front of `127.0.0.1:5199` that keeps the request’s Host, that name in the host’s `bridgeNames`, and a bridge password. A connection’s address outside the tailnet must be `https`. Connections’ passwords are kept in `~/.rex-effort/host-passwords.json`, readable by you only, never in `burst.json`.
 
 An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
 

@@ -841,6 +841,7 @@ function install(remove: boolean, http: boolean) {
 }
 
 export async function serveCommand(args: string[]) {
+  if (args.includes("--password")) return (await import("../main/headless.ts")).passwordCommand(args[args.indexOf("--password") + 1]);
   if (args.includes("--install") || args.includes("--uninstall")) return install(args.includes("--uninstall"), args.includes("--http"));
   mkdirSync(stateDir, { recursive: true });
   delete process.env.REX_BLOCK;

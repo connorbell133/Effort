@@ -4,13 +4,24 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { loadBurst } from "../engine/burst.ts";
 import { appVersion } from "./appPath.ts";
+import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
 import { cli } from "./cli.ts";
 import { STATE_DIR } from "./effortPaths.ts";
 import { addLocalProject, dictateWith, handlers, httpHandlers, noteEvent, stopHandlers } from "./handlers.ts";
-import { routeHosts } from "./hosts.ts";
+import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";
 import * as rex from "./rexConnection.ts";
 
+const password = watchedPassword();
+/** burst.json `bridgeNames`, read at most every two seconds. */
+const names = (() => {
+  let at = 0;
+  let value: string[] = [];
+  return () => {
+    if (Date.now() - at > 2000) (at = Date.now()), (value = bridgeNames(loadBurst({}).bridgeNames));
+    return value;
+  };
+})();
 export const bridgePort = () => Number(process.env.REX_EFFORT_HTTP_PORT) || 5199;
 
 /** Starts the engine link and the connections to other hosts. `handlers` answer for every host; `subscribe` too. */
@@ -26,6 +37,7 @@ export function startBridge() {
     dictate: dictateWith,
     version: appVersion(),
     stateDir: STATE_DIR,
+    passwords: hostPasswords(),
   });
   router.subscribe(noteEvent);
   rex.start();
@@ -40,6 +52,7 @@ export function startBridge() {
       return serveBridge(httpHandlers(router.handlers), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
         info: { version: appVersion() },
         own: { handlers: httpHandlers(router.own), subscribe: rex.subscribe },
+        auth: () => ({ password: password(), names: names() }),
       }).listen(port, "127.0.0.1");
     },
     stop() {

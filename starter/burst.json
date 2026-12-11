@@ -117,6 +117,7 @@
   "model_favorites": [],
   "dictation_model": "whisper",
   "hosts": {},
+  "bridgeNames": [],
   "default": "backend",
   "profiles": {
     "ui": {

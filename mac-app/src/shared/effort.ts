@@ -712,8 +712,12 @@ export interface EffortActions {
    * (`rex-effort serve --http`); its efforts join the portfolio. Optional: an older bridge has none.
    */
   hosts?(): Promise<import("./hostIds.ts").HostStatus[]>;
-  /** Adds a connection or changes its address (url), or removes it (null); the list after it. */
-  hostSet?(name: string, url: string | null): Promise<import("./hostIds.ts").HostStatus[]>;
+  /**
+   * Adds a connection or changes its address (url), or removes it (null); the list after it. `password` is the
+   * host's bridge password: a string saves it (checked with the host first when it answers), null forgets it, none
+   * keeps what is saved.
+   */
+  hostSet?(name: string, url: string | null, password?: string | null): Promise<import("./hostIds.ts").HostStatus[]>;
   /**
    * Adds the project whose checkout is at `path` (absolute, on `host`) and opens its Team lead.
    */

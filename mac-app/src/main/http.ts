@@ -6,16 +6,21 @@ import { promisify } from "node:util";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
 import { MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
 import type { BridgeEvent } from "../shared/effort.ts";
+import { authorized, passwordMatches, SESSION_COOKIE, sessionToken, signInPage } from "./bridgeAuth.ts";
 
 /** The bridge's methods, by name: the same table IPC registers. */
 export type Handlers = Record<string, (...args: any[]) => Promise<unknown>>;
 /** What a handler answers for "nothing loaded yet; a change event follows": 202 with a null body. */
 export const PENDING = Symbol("pending");
 
-/** localhost, or a tailnet name: anything else is a page on another site reaching us through DNS rebinding. */
-export function allowedHost(host: string | undefined): boolean {
+/**
+ * localhost, a tailnet name, or one of `names` (burst.json `bridgeNames`; `*.example.com` is every name under it):
+ * anything else is a page on another site reaching us through DNS rebinding.
+ */
+export function allowedHost(host: string | undefined, names: readonly string[] = []): boolean {
   const name = (host ?? "").replace(/:\d+$/, "").toLowerCase();
-  return ["localhost", "127.0.0.1", "[::1]"].includes(name) || name.endsWith(".ts.net");
+  return ["localhost", "127.0.0.1", "[::1]"].includes(name) || name.endsWith(".ts.net")
+    || names.some((n) => (n.startsWith("*.") ? name.endsWith(n.slice(1)) && name.length > n.length - 1 : name === n));
 }
 
 /**
@@ -23,11 +28,12 @@ export function allowedHost(host: string | undefined): boolean {
  * `devUrl` = ELECTRON_RENDERER_URL, or a tailnet name through `tailscale serve`). Anything else is another site's
  * page making a cross-origin request (CSRF), including any other dev server on this Mac.
  */
-export function allowedOrigin(origin: string | undefined, devUrl = process.env.ELECTRON_RENDERER_URL, host?: string): boolean {
+export function allowedOrigin(origin: string | undefined, devUrl = process.env.ELECTRON_RENDERER_URL, host?: string, names: readonly string[] = []): boolean {
   if (origin === undefined) return true; // not a browser, or a same-origin GET
   try {
     const u = new URL(origin);
-    if (u.protocol === "https:") return u.hostname.endsWith(".ts.net");
+    // One of this bridge's own names (`names`), behind a proxy that keeps the Host: the page it serves itself.
+    if (u.protocol === "https:") return u.hostname.endsWith(".ts.net") || (!!host && u.host === host.toLowerCase() && allowedHost(host, names));
     // The built app this server serves itself, opened at http://localhost:PORT: same origin as the request's Host.
     if (u.protocol === "http:" && host && u.host === host.toLowerCase() && allowedHost(host)) return true;
     if (u.protocol !== "http:" || !devUrl || !["localhost", "127.0.0.1"].includes(u.hostname)) return false;
@@ -104,8 +110,14 @@ export async function staticFile(root: string, path: string): Promise<string | n
  * GET /bridge lists the methods, POST /bridge/NAME takes the arguments as a JSON array and answers the result,
  * GET /bridge/events streams changes as Server-Sent Events. Any other GET serves the built renderer from `root`
  * (out/renderer), so a browser loads a small, compressed app instead of the Vite dev server. Listens on 127.0.0.1
- * only; no auth beyond these checks, which the static files get too: the Host (DNS rebinding), the Origin when sent, and a JSON content type on POST, which a page on another site can
- * only send after a CORS preflight that fails (we send no CORS headers): so it cannot type into blocks (CSRF).
+ * only. Every request is checked, the static files too: the Host (DNS rebinding), the Origin when sent, and a JSON
+ * content type on POST, which a page on another site can only send after a CORS preflight that fails (we send no
+ * CORS headers): so it cannot type into blocks (CSRF).
+ *
+ * `auth` is this host's bridge password and extra names (bridgeAuth.ts). With a password, /bridge answers only a
+ * request that carries it (Authorization: Bearer, another Effort) or a signed-in browser's cookie, set by POST
+ * /bridge/login; a page request without it gets the sign-in page. A name outside localhost and the tailnet is
+ * answered only when a password is set.
  *
  * GET /bridge/info answers `info` (the Effort version) and the methods, for another Effort connecting to this host.
  * Such a client marks its requests (the x-effort-via header) and is answered from `own`: this host alone, where
@@ -116,8 +128,15 @@ export function serveBridge(
   subscribeAll: (cb: (c: BridgeEvent) => void) => () => void,
   maxBody = MAX_BODY_BYTES,
   root?: string,
-  host: { info?: Record<string, unknown>; own?: { handlers: Handlers; subscribe: (cb: (c: BridgeEvent) => void) => () => void } } = {},
+  host: {
+    info?: Record<string, unknown>;
+    own?: { handlers: Handlers; subscribe: (cb: (c: BridgeEvent) => void) => () => void };
+    auth?: () => { password: string | null; names: readonly string[] };
+    pingMs?: number;
+  } = {},
 ): Server {
+  let failed = 0; // wrong passwords in a row
+  let lockedUntil = 0;
   return createServer(async (req, res) => {
     const forwarded = host.own && req.headers["x-effort-via"] !== undefined;
     const handlers = forwarded ? host.own!.handlers : all;
@@ -130,24 +149,62 @@ export function serveBridge(
       res.writeHead(status, headers);
       res.end(out);
     };
-    if (!allowedHost(req.headers.host)) return send(403, { error: "host not allowed" });
-    if (!allowedOrigin(req.headers.origin, undefined, req.headers.host)) return send(403, { error: "origin not allowed" });
-    const path = (req.url ?? "").split("?")[0];
+    const { password, names } = host.auth?.() ?? { password: null, names: [] };
+    if (!allowedHost(req.headers.host, names)) return send(403, { error: "host not allowed" });
+    if (!password && !allowedHost(req.headers.host))
+      return send(403, { error: "This name is answered only with a bridge password: run `rex-effort serve --password show` on the host." });
+    if (!allowedOrigin(req.headers.origin, undefined, req.headers.host, names)) return send(403, { error: "origin not allowed" });
+    const path = (req.url ?? "").split("?")[0]!;
+    const api = path === "/bridge" || path.startsWith("/bridge/");
+    const signedIn = !password || authorized(req.headers, password);
+    if (req.method === "GET" && path === "/bridge/info")
+      return send(200, { ...host.info, auth: !!password, methods: signedIn ? Object.keys(handlers) : [] });
+    if (req.method === "POST" && (path === "/bridge/login" || path === "/bridge/logout")) {
+      if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(415, { error: "content-type must be application/json" });
+      const cookie = (value: string, age: number) =>
+        `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${(req.headers.origin ?? "").startsWith("https:") ? "; Secure" : ""}`;
+      if (path === "/bridge/logout") return res.setHeader("set-cookie", cookie("", 0)), send(200, null);
+      if (!password) return send(200, null);
+      if (Date.now() < lockedUntil) return send(429, { error: "Too many wrong passwords. Try again in a minute." });
+      let given: unknown;
+      try {
+        [given] = await body(req, 4096);
+      } catch {
+        return send(400, { error: "the password, as a JSON array of one string" });
+      }
+      if (!passwordMatches(given, password)) {
+        if (++failed >= 10) (failed = 0), (lockedUntil = Date.now() + 60_000);
+        return send(401, { error: "That password was not accepted." });
+      }
+      failed = 0;
+      res.setHeader("set-cookie", cookie(sessionToken(password), 60 * 60 * 24 * 365));
+      return send(200, null);
+    }
+    if (api && !signedIn) return send(401, { error: "This host asks for its bridge password.", auth: true });
     if (req.method === "GET" && path === "/bridge") return send(200, Object.keys(handlers));
-    if (req.method === "GET" && path === "/bridge/info") return send(200, { ...host.info, methods: Object.keys(handlers) });
     if (req.method === "GET" && path === "/bridge/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": hi\n\n");
       const off = subscribe((c) => res.write(`data: ${JSON.stringify(c)}\n\n`));
-      const ping = setInterval(() => res.write(": ping\n\n"), 25_000); // proxies close idle streams
+      const ping = setInterval(() => {
+        // A password set or changed since: the stream ends, and its client signs in again.
+        if ((host.auth?.().password ?? null) !== password) return res.end();
+        res.write(": ping\n\n"); // proxies close idle streams
+      }, host.pingMs ?? 25_000);
       req.on("close", () => {
         off();
         clearInterval(ping);
       });
       return;
     }
-    if (root && (req.method === "GET" || req.method === "HEAD") && path !== "/bridge" && !path.startsWith("/bridge/"))
+    if (root && (req.method === "GET" || req.method === "HEAD") && !api) {
+      // The app's page, not its assets: until signed in, the sign-in page stands in for it.
+      if (!signedIn && !extname(path)) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+        return res.end(req.method === "HEAD" ? undefined : signInPage());
+      }
       return serveStatic(res, root, path, enc, req.method === "HEAD");
+    }
     const name = path.startsWith("/bridge/") ? path.slice("/bridge/".length) : "";
     const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
     if (req.method !== "POST" || !handler) return send(404, { error: `no ${req.method} ${path}` });

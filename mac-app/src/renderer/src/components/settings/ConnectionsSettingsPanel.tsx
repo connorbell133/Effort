@@ -23,11 +23,12 @@ const STATE: Record<HostStatus["state"], { label: string; color: string }> = {
   outdated: { label: "Connected, another version", color: "text-warning-foreground" },
   connecting: { label: "Connecting…", color: "" },
   down: { label: "Not reachable", color: "text-destructive" },
+  locked: { label: "Password needed", color: "text-warning-foreground" },
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
 
-/** Add a connection, or change the address of `target`. */
+/** Add a connection, or change the address or password of `target`. */
 function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
   open: boolean;
   target: HostStatus | null;
@@ -37,6 +38,8 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
 }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  const [password, setPassword] = useState("");
+  const [forget, setForget] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [seen, setSeen] = useState<string | null | undefined>(undefined);
@@ -46,6 +49,8 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
     setSeen(key);
     setName(target?.name ?? "");
     setUrl(target?.url ?? "");
+    setPassword("");
+    setForget(false);
     setError("");
   }
   const taken = !target && hosts.some((h) => h.name === name);
@@ -54,7 +59,8 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
     setBusy(true);
     setError("");
     try {
-      onList(await api.hostSet!(name, url.trim()));
+      // A typed password is saved; none typed keeps what is saved, unless it is to be forgotten.
+      onList(await api.hostSet!(name, url.trim(), ...(password.trim() ? [password.trim()] : forget ? [null] : [])));
       void refreshEfforts();
       onOpenChange(false);
     } catch (e) {
@@ -67,9 +73,9 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-h-[80dvh] sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{target ? `Change the address of ${target.name}` : "Add a connection"}</DialogTitle>
+          <DialogTitle>{target ? `Edit ${target.name}` : "Add a connection"}</DialogTitle>
           <DialogDescription>
-            On the host, run <code className="whitespace-nowrap">rex-effort serve --http</code> and expose it to your tailnet with <code>tailscale serve</code>. Anyone who can reach the address can act on that host: there is no separate sign-in.
+            On the host, run <code className="whitespace-nowrap">rex-effort serve --http</code> and expose it to your tailnet with <code>tailscale serve</code>. Without a password on the host, anyone who can reach the address can act on it.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -84,6 +90,15 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
                 <Input id="host-url" value={url} onChange={(e) => setUrl(e.target.value)} disabled={busy} placeholder="https://studio.your-tailnet.ts.net:8445" autoComplete="off" spellCheck={false} />
               </div>
             </div>
+            <div>
+              <label htmlFor="host-password" className="mb-1.5 block text-xs font-medium text-foreground">Password <span className="font-normal text-muted-foreground">(if the host has one)</span></label>
+              <Input id="host-password" type="password" value={password} onChange={(e) => { setPassword(e.target.value); setForget(false); }} disabled={busy || forget}
+                placeholder={target?.password && !forget ? "Saved. Type a new one to change it." : "The host's bridge password"} autoComplete="off" aria-describedby="host-password-hint" />
+              <p id="host-password-hint" className="mt-1.5 text-xs text-muted-foreground">
+                On the host, <code className="whitespace-nowrap">rex-effort serve --password show</code> prints it, setting one if there is none. An address outside your tailnet needs one.
+                {target?.password ? <> <button type="button" className="underline" onClick={() => { setForget(!forget); setPassword(""); }}>{forget ? "Keep the saved password" : "Forget the saved password"}</button></> : null}
+              </p>
+            </div>
             <p id="host-name-hint" className={cn("text-xs text-muted-foreground", (badName || taken) && "text-destructive")}>
               {badName ? 'A name is lowercase letters, digits and -, and not "local".'
                 : taken ? `${name} is already a connection. Change its address from its row.`
@@ -92,7 +107,7 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
             {error ? <Alert variant="error"><AlertDescription className="whitespace-pre-wrap break-words">{error}</AlertDescription></Alert> : null}
             <Button type="submit" variant="outline" className="w-full" disabled={busy || !validHostName(name) || taken || !url.trim()}>
               {target ? null : <PlusIcon className="size-3.5" />}
-              {busy ? "Connecting…" : target ? "Change address" : "Add connection"}
+              {busy ? "Connecting…" : target ? "Save" : "Add connection"}
             </Button>
           </form>
         </DialogPanel>
@@ -124,7 +139,7 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
   return (
     <EnvironmentRow
       label={host.name}
-      dimmed={host.state === "down"}
+      dimmed={host.state === "down" || host.state === "locked"}
       subtitle={<span className="flex min-w-0 items-center gap-1">
         <span className={cn("shrink-0", color)}>{label}</span>
         <span aria-hidden className="shrink-0">·</span>
@@ -160,7 +175,7 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
           </MenuItem>
           <MenuItem onClick={() => onEdit(host)}>
             <PencilIcon />
-            Change address…
+            Edit connection…
           </MenuItem>
           <MenuSeparator />
           <MenuItem variant="destructive" onClick={() => void remove()}>Remove from this Effort</MenuItem>

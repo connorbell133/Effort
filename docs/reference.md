@@ -93,6 +93,7 @@ answering its trust dialog does.
     rex-effort serve --install # a launchd agent keeps the engine (serve --daemon) running with the Mac app closed
     rex-effort serve --http    # the bridge over HTTP with no Mac app, for browsers and other hosts (Remote hosts);
                                # with --install, its own launchd agent
+    rex-effort serve --password show   # this host's bridge password (made if there is none); reset, off
     rex-effort init            # starter config for the current session → ~/.rex-effort/efforts/<name>.json
     rex-effort open            # Board window running the cockpit (⌥⌘S also reopens it; q needs two presses); optional:
                                # serve is the engine, a Board acts only while no serve runs
@@ -651,6 +652,7 @@ you chose that folder when you started it.
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
+| `bridgeNames` | names besides localhost and `*.ts.net` this host's bridge answers at (`["effort.example.com", "*.pods.example.com"]`), only while it has a bridge password ([Remote hosts](#remote-hosts)). Global only. Starter: none |
 | `hosts` | connections to other hosts, name → bridge URL (`{"studio": "https://studio.example.ts.net:8445"}`): their efforts join the app's sidebar ([Remote hosts](#remote-hosts)). Global only. Starter: none |
 | `model_favorites` | the Mac app's model favourites, `"kind/model id"` (`["claude/opus"]`): starred in the model picker, shown first there and in the new-effort dialog. Starter: none |
 | `profiles` | name → `agent`, `model`, `effort`, `prompt`, `skills`, `plugin`, `tools`, `until`, `place`, `dir` (the folder it runs in when the burst names none; made if missing), `shared`, `proof` (adds the proof check and makes current proof a merge gate). Starter: `ui`, `backend`, `researcher`, `recorder` (standing, lean, in `~/.rex-effort/proofs`). No starter profile names a skill or requires proof: how you prove a change is yours to add, as `skills` and `proof` on `ui` and `skills` on `recorder` |
@@ -837,8 +839,8 @@ host's efforts is stored on the client except its last portfolio.
 
 - **Connections** are the global `hosts` setting (burst.json, name → bridge URL), edited in **Settings →
   Connections** or with `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. A
-  name is lowercase letters, digits and `-`, never `local`. An address is http(s) to a `*.ts.net` name or to
-  localhost (an SSH tunnel), with no path: the only Hosts a bridge answers. A bad entry is listed in Connections and
+  name is lowercase letters, digits and `-`, never `local`. An address is `https` to any name, or `http` to a `*.ts.net` name or
+  localhost (an SSH tunnel), with no path. A bad entry is listed in Connections and
   skipped.
 - **Ids carry the host.** A host's engine only knows its own ids and reports itself as `local`. The app adds
   `@name` to every effort name and block id a host answers (`main@studio`, `block:ab12@studio`), rewrites `host` and
@@ -866,8 +868,26 @@ host's efforts is stored on the client except its last portfolio.
   running the desktop app; for a block on another host the terminal view is the screen capture with navigation
   keys. A new named effort (`/new`) is made on this machine.
 
-Access is the tailnet's: a bridge has no sign-in of its own, so a connection can do on a host whatever its own
-browser page can.
+**Access.** With no bridge password, access is the tailnet's: whoever can reach a bridge can do on that host
+whatever its own browser page can. `rex-effort serve --password show | reset | off` keeps a random password in
+`~/.rex-effort/bridge-password` (mode 600); `REX_EFFORT_BRIDGE_PASSWORD` comes before it. It is read again when the
+file changes, so no restart is needed. With one set (`mac-app/src/main/bridgeAuth.ts`, `http.ts`):
+
+- Every `/bridge` path but `GET /bridge/info` answers 401 unless the request carries `Authorization: Bearer
+  PASSWORD` (another Effort) or the session cookie. `info` says `auth: true` and lists no methods until then.
+- `POST /bridge/login` with `["PASSWORD"]` sets the cookie (`effort_session`: HttpOnly, SameSite=Strict, Secure
+  over https, derived from the password, so a new password signs every browser out). Ten wrong passwords in a row
+  refuse sign-in for a minute. `POST /bridge/logout` clears it.
+- A page request without the cookie gets a sign-in page in place of the app; assets are served as they are.
+- A connection keeps its host's password in `~/.rex-effort/host-passwords.json` (mode 600), never in `burst.json`.
+  `hostSet(name, url, password?)` checks it with the host before saving when the host answers. A connection whose
+  host asks for a password it has not got, or refuses the saved one, is **locked** ("Password needed" in
+  Connections): its rows stay listed as not live and its calls fail with that reason.
+
+**Other names.** A bridge answers at localhost and `*.ts.net`. The global `bridgeNames` setting adds names
+(`effort.example.com`, or `*.pods.example.com` for every name under it) for a host behind your own HTTPS proxy,
+which must keep the request's Host. They are answered only while a password is set, and a page served at one of
+them may call the bridge from that same origin.
 
 ## Inbox and completion reports
 

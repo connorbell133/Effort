@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import type { BridgeEvent, EffortSummary } from "../shared/effort.ts";
 import * as fixtures from "../shared/fixtures.ts";
 import type { HostStatus } from "../shared/hostIds.ts";
-import { checkHostUrl, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
+import { checkHostUrl, hostPasswords, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
 import { type Handlers, PENDING, serveBridge } from "./http.ts";
 
 const until = async (ok: () => unknown, what: string, ms = 5000) => {
@@ -21,12 +21,13 @@ const until = async (ok: () => unknown, what: string, ms = 5000) => {
 const row = (name: string): EffortSummary => ({ ...fixtures.portfolio[0]!, name, session: name, host: "local", orchestrator: "block:lead1", projectKey: JSON.stringify(["local", `/src/${name}`]) });
 
 /** A host: its own handlers behind a real bridge on a free port, and a way to push its events. */
-async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean } = {}) {
+async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean; password?: () => string | null } = {}) {
   const subs = new Set<(e: BridgeEvent) => void>();
   const subscribe = (cb: (e: BridgeEvent) => void) => (subs.add(cb), () => subs.delete(cb));
   const server = serveBridge(handlers, subscribe, undefined, undefined, {
     ...(opts.info === false ? {} : { info: { version: opts.version ?? "1.0.0" } }),
     ...(opts.own ? { own: { handlers: opts.own, subscribe } } : {}),
+    ...(opts.password ? { auth: () => ({ password: opts.password!(), names: [] }) } : {}),
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => (server.closeAllConnections(), server.close()));
@@ -34,7 +35,7 @@ async function host(t: TestContext, handlers: Handlers, opts: { version?: string
 }
 
 /** This machine's router over `local`, with `hosts` as burst.json has them. */
-function router(t: TestContext, local: Handlers, hosts: Record<string, string>, extra: { stateDir?: string } = {}) {
+function router(t: TestContext, local: Handlers, hosts: Record<string, string>, extra: { stateDir?: string; passwords?: Record<string, string> } = {}) {
   const events: BridgeEvent[] = [];
   const localSubs = new Set<(e: BridgeEvent) => void>();
   const saved: Record<string, string>[] = [];
@@ -51,7 +52,8 @@ function router(t: TestContext, local: Handlers, hosts: Record<string, string>, 
     dictate: async (from, effort, block) => ({ text: `${effort} ${block} ${(await from.board(effort))?.name}` }),
     version: "1.0.0",
     retryMs: [20],
-    ...extra,
+    ...(extra.stateDir ? { stateDir: extra.stateDir } : {}),
+    ...(extra.passwords ? { passwords: { read: () => ({ ...extra.passwords }), save: async (all) => { for (const k of Object.keys(extra.passwords!)) delete extra.passwords![k]; Object.assign(extra.passwords!, all); } } } : {}),
   });
   r.subscribe((e) => events.push(e));
   t.after(r.stop);
@@ -60,13 +62,14 @@ function router(t: TestContext, local: Handlers, hosts: Record<string, string>, 
   return { ...r, events, saved, status, up, emitLocal: (e: BridgeEvent) => localSubs.forEach((cb) => cb(e)) };
 }
 
-test("a connection's address is a tailnet name or this machine, with nothing after it", () => {
+test("a connection's address is https, or http on the tailnet or this machine, with nothing after it", () => {
   assert.equal(checkHostUrl("https://studio.example-tailnet.ts.net:8445/"), "https://studio.example-tailnet.ts.net:8445");
   assert.equal(checkHostUrl(" http://127.0.0.1:5199 "), "http://127.0.0.1:5199");
-  for (const bad of ["studio", "https://evil.com", "ftp://x.ts.net", "https://x.ts.net/bridge", "https://u:p@x.ts.net", "https://x.ts.net?a=1", 5, null])
+  assert.equal(checkHostUrl("https://effort.example.com"), "https://effort.example.com");
+  for (const bad of ["studio", "http://effort.example.com", "http://10.0.0.5:5199", "ftp://x.ts.net", "https://x.ts.net/bridge", "https://u:p@x.ts.net", "https://x.ts.net?a=1", 5, null])
     assert.throws(() => checkHostUrl(bad), /address|not a URL/, String(bad));
   const problems: string[] = [];
-  assert.deepEqual(parseHosts({ studio: "https://s.x.ts.net", local: "https://l.x.ts.net", Bad: "https://b.x.ts.net", mini: "https://evil.com" }, problems), [{ name: "studio", url: "https://s.x.ts.net" }]);
+  assert.deepEqual(parseHosts({ studio: "https://s.x.ts.net", local: "https://l.x.ts.net", Bad: "https://b.x.ts.net", mini: "http://evil.com" }, problems), [{ name: "studio", url: "https://s.x.ts.net" }]);
   assert.equal(problems.length, 3);
   assert.match(problems.join("\n"), /burst\.json hosts: local is not a name/);
   assert.deepEqual(parseHosts(undefined), []);
@@ -202,7 +205,7 @@ test("connections are added and removed in settings, and a settings change on th
   assert.deepEqual(await r.handlers.hosts(), []);
 
   await assert.rejects(() => r.handlers.hostSet("local", studio.url), /not "local"/);
-  await assert.rejects(() => r.handlers.hostSet("studio", "https://evil.com"), /tailnet name/);
+  await assert.rejects(() => r.handlers.hostSet("studio", "http://elsewhere.example.com"), /outside your tailnet .* is https/);
   assert.deepEqual(((await r.handlers.hostSet("studio", studio.url)) as HostStatus[]).map((h) => h.name), ["studio"]);
   assert.deepEqual(r.saved.at(-1), { studio: studio.url });
   await r.up("studio");
@@ -233,4 +236,58 @@ test("a problem in burst.json's hosts is listed, not thrown", async (t) => {
   const [problem] = (await r.handlers.hosts()) as HostStatus[];
   assert.equal(problem!.state, "down");
   assert.match(problem!.error!, /Bad is not a name/);
+});
+
+test("a host with a password is locked until the connection has it, and a wrong one is not saved", async (t) => {
+  let password: string | null = "s3cret";
+  const studio = await host(t, { portfolio: async () => [row("main")], board: async (e) => ({ name: e }) }, { password: () => password });
+  const passwords: Record<string, string> = {};
+  const r = router(t, { board: async () => null }, { studio: studio.url }, { passwords });
+
+  await until(async () => (await r.status("studio"))?.state === "locked", "studio locked");
+  assert.match((await r.status("studio"))!.error!, /asks for its bridge password/);
+  assert.equal((await r.status("studio"))!.password, false);
+  await assert.rejects(() => r.handlers.board("main@studio"), /asks for its bridge password/);
+
+  // Saving checks with the host first: nothing wrong is kept, and none given is said.
+  await assert.rejects(() => r.handlers.hostSet("studio", studio.url, "wrong"), /studio did not accept that password/);
+  await assert.rejects(() => r.handlers.hostSet("lab", studio.url), /lab asks for its bridge password/);
+  await assert.rejects(() => r.handlers.hostSet("studio", studio.url, ""), /bridge password, or none/);
+  assert.deepEqual(passwords, {});
+  assert.deepEqual(r.saved, []);
+
+  await r.handlers.hostSet("studio", studio.url, " s3cret ");
+  assert.deepEqual(passwords, { studio: "s3cret" });
+  await r.up("studio");
+  assert.equal((await r.status("studio"))!.password, true);
+  assert.deepEqual(await r.handlers.board("main@studio"), { name: "main@studio" });
+  assert.doesNotMatch(JSON.stringify(await r.handlers.hosts()), /s3cret/); // never the password itself
+
+  // The host's password changes: the connection says so, and the new one brings it back.
+  password = "another";
+  await assert.rejects(() => r.handlers.board("main@studio"), /did not accept the saved password/); // the open connection learns it from a call
+  await until(async () => (await r.status("studio"))?.state === "locked", "studio locked again");
+  assert.match((await r.status("studio"))!.error!, /did not accept the saved password/);
+  assert.equal(((await r.handlers.portfolio()) as EffortSummary[])[0]!.live, false);
+  await r.handlers.hostSet("studio", studio.url, "another");
+  await r.up("studio");
+
+  // A host with no password takes none, and removing a connection forgets its password.
+  password = null;
+  await assert.rejects(() => r.handlers.hostSet("studio", studio.url, "another"), /has no bridge password set/);
+  await r.handlers.hostSet("studio", studio.url, null);
+  assert.deepEqual(passwords, {});
+  await r.up("studio");
+  passwords.studio = "left";
+  await r.handlers.hostSet("studio", null);
+  assert.deepEqual(passwords, {});
+});
+
+test("connections' passwords are kept in a file only its owner reads", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "host-passwords-"));
+  const store = hostPasswords(join(dir, "host-passwords.json"));
+  assert.deepEqual(store.read(), {});
+  await store.save({ studio: "s3cret" });
+  assert.deepEqual(store.read(), { studio: "s3cret" });
+  assert.equal(statSync(join(dir, "host-passwords.json")).mode & 0o777, 0o600);
 });

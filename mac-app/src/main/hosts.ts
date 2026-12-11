@@ -2,6 +2,7 @@
 // process is one more client of it. A connection keeps the host's portfolio and event stream; the router sends each
 // bridge call to the host its ids name (shared/hostIds.ts) and answers the portfolio of every host as one list.
 // Nothing of a host's efforts is stored here except its last portfolio, shown while it is not reachable.
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { BridgeEvent, EffortSummary, NewEffort } from "../shared/effort.ts";
@@ -10,6 +11,7 @@ import {
 } from "../shared/hostIds.ts";
 import { allowedHost, type Handlers, PENDING } from "./http.ts";
 import type { GlossarySource } from "./handlers.ts";
+import { effortHome } from "./effortPaths.ts";
 
 /** Marks a request as another Effort's, not a browser's: the bridge answers it for its own host only (no chains, no loops). */
 export const VIA_HEADER = "x-effort-via";
@@ -33,8 +35,51 @@ export function checkHostUrl(url: unknown): string {
   }
   if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash || !["", "/"].includes(u.pathname))
     throw new Error("A connection's address is http(s) with no path, as `tailscale serve status` prints it.");
-  if (!allowedHost(u.host)) throw new Error("A connection's address is a tailnet name (….ts.net) or localhost: an Effort bridge answers no other.");
+  if (u.protocol !== "https:" && !allowedHost(u.host)) throw new Error("A connection's address outside your tailnet (….ts.net) and localhost is https: the host's password travels with every request.");
   return u.origin;
+}
+
+/**
+ * Before a connection is saved: a host that answers and asks for a password must accept the one given. A host that
+ * does not answer is saved as it is (it may be asleep); its row says so.
+ */
+async function checkPassword(name: string, url: string, password: string | undefined, get: typeof fetch) {
+  const headers = { [VIA_HEADER]: "1", ...(password !== undefined ? { authorization: `Bearer ${password}` } : {}) };
+  let info: { auth?: boolean; methods?: string[] } | null;
+  try {
+    const res = await get(`${url}/bridge/info`, { headers, signal: AbortSignal.timeout(8000) });
+    if (res.status === 403) throw new Locked(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "");
+    info = res.ok ? ((await res.json()) as typeof info) : null;
+  } catch (e) {
+    if (e instanceof Locked) throw new Error(`${name} refused this address: ${e.message}`);
+    return;
+  }
+  if (!info?.auth) {
+    if (password !== undefined) throw new Error(`${name} has no bridge password set, so none is saved. To set one, run \`rex-effort serve --password show\` on it.`);
+    return;
+  }
+  if (password === undefined) throw new Error(`${name} asks for its bridge password. On it, \`rex-effort serve --password show\` prints it.`);
+  if (Array.isArray(info.methods) && info.methods.length === 0) throw new Error(`${name} did not accept that password.`);
+}
+
+/** Connections' passwords in one file only its owner can read, beside burst.json (never in it: settings are shown). */
+export function hostPasswords(file = join(effortHome(), "host-passwords.json")): NonNullable<RouterOptions["passwords"]> {
+  return {
+    read() {
+      try {
+        const all = JSON.parse(readFileSync(file, "utf8")) as unknown;
+        return all && typeof all === "object" && !Array.isArray(all)
+          ? Object.fromEntries(Object.entries(all).filter((e): e is [string, string] => typeof e[1] === "string")) : {};
+      } catch {
+        return {};
+      }
+    },
+    async save(all) {
+      await mkdir(join(file, ".."), { recursive: true });
+      await writeFile(`${file}.tmp`, JSON.stringify(all, null, 2) + "\n", { mode: 0o600 });
+      await rename(`${file}.tmp`, file);
+    },
+  };
 }
 
 /** burst.json `hosts` (name → URL) as connections; an entry that is not one is left out and named in `problems`. */
@@ -65,7 +110,12 @@ interface ConnectionOptions {
   stateDir?: string; // where the last portfolio is kept; none: not kept
   fetch?: typeof fetch;
   retryMs?: readonly number[];
+  /** The host's bridge password, when one is saved for this connection. */
+  password?: string;
 }
+
+/** The host refused the password, or asks for one this connection has not got. */
+class Locked extends Error {}
 
 export class HostConnection {
   readonly name: string;
@@ -91,7 +141,14 @@ export class HostConnection {
   }
 
   get status(): HostStatus {
-    return { name: this.name, url: this.url, state: this.state, version: this.version, error: this.error, efforts: this.rows?.length ?? 0, at: this.at };
+    return { name: this.name, url: this.url, state: this.state, version: this.version, error: this.error, efforts: this.rows?.length ?? 0, at: this.at, password: this.opts.password !== undefined };
+  }
+  get password() {
+    return this.opts.password;
+  }
+  /** What every request to the host carries: that it comes from another Effort, and the password when there is one. */
+  private get headers(): Record<string, string> {
+    return { [VIA_HEADER]: "1", ...(this.opts.password !== undefined ? { authorization: `Bearer ${this.opts.password}` } : {}) };
   }
 
   /** The host's portfolio as last read; while it is not reachable, the same rows with no session live. */
@@ -142,11 +199,14 @@ export class HostConnection {
     const stream = (this.stream = new AbortController());
     let silent: NodeJS.Timeout | undefined;
     try {
-      const headers = { [VIA_HEADER]: "1" };
+      const headers = this.headers;
       const info = await this.fetch(`${this.url}/bridge/info`, { headers, signal: AbortSignal.any([stream.signal, AbortSignal.timeout(QUICK_MS)]) });
       if (info.ok) {
-        const { version, methods } = (await info.json()) as { version?: string; methods?: string[] };
+        const { version, methods, auth } = (await info.json()) as { version?: string; methods?: string[]; auth?: boolean };
         this.version = typeof version === "string" ? version : null;
+        // A host that asks for a password lists no methods until the request carries the right one.
+        if (auth && Array.isArray(methods) && methods.length === 0)
+          throw new Locked(this.opts.password === undefined ? `${this.name} asks for its bridge password. Add it under Edit connection.` : `${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
         this.methods = Array.isArray(methods) ? new Set(methods) : null;
       } else {
         // A bridge from before /bridge/info: its method list is all it says about itself.
@@ -156,6 +216,7 @@ export class HostConnection {
         this.version = null;
       }
       const res = await this.fetch(`${this.url}/bridge/events`, { headers: { ...headers, accept: "text/event-stream" }, signal: stream.signal });
+      if (res.status === 401) throw new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
       if (!res.ok || !res.body) throw new Error(`its event stream answered HTTP ${res.status}`);
       this.attempt = 0;
       this.set(this.version === this.opts.version ? "up" : "outdated", this.version === this.opts.version ? null
@@ -184,7 +245,9 @@ export class HostConnection {
       if (this.stopped) return;
       const cause = (e as { cause?: { code?: string; message?: string } }).cause;
       const reason = stream.signal.aborted && stream.signal.reason instanceof Error ? stream.signal.reason.message : cause?.code || cause?.message || (e as Error).message;
-      this.set("down", `${this.name} is not reachable: ${reason}`);
+      const locked = e instanceof Locked ? e : stream.signal.reason instanceof Locked ? stream.signal.reason : null;
+      if (locked) this.set("locked", locked.message);
+      else this.set("down", `${this.name} is not reachable: ${reason}`);
       const wait = this.opts.retryMs ?? RETRY_MS;
       this.timer = setTimeout(() => void this.connect(), wait[Math.min(this.attempt++, wait.length - 1)]);
     }
@@ -250,13 +313,18 @@ export class HostConnection {
     try {
       res = await this.fetch(`${this.url}/bridge/${method}`, {
         method: "POST",
-        headers: { "content-type": "application/json", [VIA_HEADER]: "1" },
+        headers: { "content-type": "application/json", ...this.headers },
         body: JSON.stringify(args),
         signal: AbortSignal.timeout(QUICK.has(method) ? QUICK_MS : SLOW_MS),
       });
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause;
       throw new Error(`${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`);
+    }
+    if (res.status === 401) {
+      // Its password changed under an open connection: say so now, and let the connection find out the rest.
+      this.stream?.abort(new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`));
+      throw new Error(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
     }
     if (res.status === 202) return null;
     const out = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -266,7 +334,7 @@ export class HostConnection {
 
   /** One bridge call on the host: `args` and the answer are named for this app. */
   async call(method: string, args: readonly unknown[]): Promise<unknown> {
-    if (this.state === "down") throw new Error(this.error ?? `${this.name} is not reachable`);
+    if (this.state === "down" || this.state === "locked") throw new Error(this.error ?? `${this.name} is not reachable`);
     return resultFromHost(method, await this.request(method, argsToHost(method, args, this.name)), this.name);
   }
 }
@@ -278,6 +346,8 @@ export interface RouterOptions {
   hosts: () => unknown;
   /** Writes burst.json `hosts`. */
   saveHosts: (hosts: Record<string, string>) => Promise<void>;
+  /** The hosts' bridge passwords, by connection name; none: no connection has one. */
+  passwords?: { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
   /** A project lead for a checkout on this host. */
   addProject: (path: string, agent?: string) => Promise<NewEffort>;
   /** Speech to text on this machine, its glossary read from the effort's own host. */
@@ -309,16 +379,17 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     } catch (e) {
       problems.push((e as Error).message);
     }
+    const passwords = opts.passwords?.read() ?? {};
     let changed = false;
     for (const [name, c] of connections)
-      if (!wanted.some((w) => w.name === name && w.url === c.url)) {
+      if (!wanted.some((w) => w.name === name && w.url === c.url && passwords[name] === c.password)) {
         c.stop();
         connections.delete(name);
         changed = true;
       }
     for (const config of wanted)
       if (!connections.has(config.name)) {
-        const c = new HostConnection(config, { emit, version: opts.version, stateDir: opts.stateDir, fetch: opts.fetch, retryMs: opts.retryMs });
+        const c = new HostConnection(config, { emit, version: opts.version, stateDir: opts.stateDir, fetch: opts.fetch, retryMs: opts.retryMs, password: passwords[config.name] });
         connections.set(config.name, c);
         void c.start();
         changed = true;
@@ -366,7 +437,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     },
     poll: async (effort?: unknown) => {
       if (typeof effort === "string") return route("poll")(effort);
-      await Promise.all([local.poll!(), ...[...connections.values()].map((c) => (c.status.state === "down" ? null : c.call("poll", []).catch(() => null)))]);
+      await Promise.all([local.poll!(), ...[...connections.values()].map((c) => (["down", "locked"].includes(c.status.state) ? null : c.call("poll", []).catch(() => null)))]);
     },
     // An upload's image is asked for by path alone: this host's first, then whichever host has it.
     file: async (path: unknown) => {
@@ -374,7 +445,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
         return await local.file!(path);
       } catch (first) {
         for (const c of connections.values()) {
-          if (c.status.state === "down") continue;
+          if (["down", "locked"].includes(c.status.state)) continue;
           try {
             return await c.call("file", [path]);
           } catch {
@@ -395,11 +466,22 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
       ...[...connections.values()].map((c) => c.status),
       ...problems.map((error): HostStatus => ({ name: "", url: "", state: "down", version: null, error, efforts: 0, at: null })),
     ],
-    hostSet: async (name: unknown, url: unknown): Promise<HostStatus[]> => {
+    hostSet: async (name: unknown, url: unknown, password?: unknown): Promise<HostStatus[]> => {
       if (!validHostName(name)) throw new Error('A connection\'s name: lowercase letters, digits and -, and not "local".');
+      if (password != null && (typeof password !== "string" || !password.trim())) throw new Error("A connection's password is the host's bridge password, or none.");
       const next: Record<string, string> = Object.fromEntries(parseHosts(opts.hosts()).map((h) => [h.name, h.url]));
-      if (url === null || url === undefined) delete next[name];
-      else next[name] = checkHostUrl(url);
+      const passwords = { ...opts.passwords?.read() };
+      if (url === null || url === undefined) {
+        delete next[name];
+        delete passwords[name];
+      } else {
+        next[name] = checkHostUrl(url);
+        if (typeof password === "string") passwords[name] = password.trim();
+        else if (password === null) delete passwords[name];
+        if (password !== undefined && !opts.passwords) throw new Error("This Effort keeps no passwords for connections.");
+        await checkPassword(name, next[name]!, passwords[name], opts.fetch ?? fetch);
+      }
+      if (opts.passwords) await opts.passwords.save(passwords);
       await opts.saveHosts(next);
       sync();
       return handlers.hosts();

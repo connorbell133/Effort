@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { appPath } from "./appPath.ts";
+import { createPassword, passwordFile, readPassword, removePassword } from "./bridgeAuth.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";
 
 /** The built renderer: a checkout's `pnpm build`, or the packaged app's beside its Resources. */
@@ -31,9 +32,28 @@ export async function httpCommand() {
   });
   server.once("listening", () => {
     console.error(`Effort bridge on http://127.0.0.1:${port}; expose it with: tailscale serve --bg --https=8445 http://127.0.0.1:${port}`);
+    console.error(readPassword() ? "It asks for its password (`rex-effort serve --password show`)." : "No password: anyone who can reach it can act on this host. `rex-effort serve --password show` sets one.");
     if (!root) console.error("No built interface to serve to browsers (other Efforts need none): run `pnpm --dir mac-app build`.");
   });
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   await new Promise(() => {}); // until killed
+}
+
+/** `rex-effort serve --password show|reset|off`: this host's bridge password, for browsers and other Efforts. */
+export function passwordCommand(action = "show") {
+  const file = passwordFile();
+  const fromEnv = !!process.env.REX_EFFORT_BRIDGE_PASSWORD?.trim();
+  if (!["show", "reset", "off"].includes(action)) throw new Error("serve --password: show, reset or off");
+  if (fromEnv && action !== "show") throw new Error("The password comes from REX_EFFORT_BRIDGE_PASSWORD: change it where that is set.");
+  if (action === "off") {
+    removePassword(file);
+    console.error("No bridge password now: anyone who can reach this host's bridge can act on it. Names in bridgeNames are no longer answered.");
+    return;
+  }
+  const existing = action === "show" ? readPassword(file) : null;
+  const password = existing ?? createPassword(file);
+  console.log(password);
+  console.error(existing ? (fromEnv ? "From REX_EFFORT_BRIDGE_PASSWORD." : `Kept in ${file}.`)
+    : `${action === "reset" ? "A new password: every browser and connection signs in again." : "A password is set now: browsers and connections sign in with it."} Kept in ${file}.`);
 }
