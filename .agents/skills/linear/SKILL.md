@@ -41,11 +41,9 @@ Always read the real list first with `list_issue_statuses` for team `EFT`. The i
 | Done | Completed | Merged. |
 | Canceled / Duplicate | | Won't do / duplicate of another issue. |
 
-If a status above does not exist yet, use the closest one: Backlog for Idea, Exploring and Shaped; Todo for Ready;
-In Progress for Building, Agent review and Proof; In Review for Merge review.
-
-GitHub moves issues when a PR names the issue: draft PR to Building, PR ready to Merge review, merged to Done.
-Agent review and Proof have no GitHub signal, so move them yourself when those steps start.
+GitHub moves issues when a PR names the issue: a draft PR to Building, an opened or ready PR to Merge review, and a
+merged PR to Done. So open the PR as a draft and mark it ready only when review and proof are done. Agent review and
+Proof have no GitHub signal, so move them yourself when those steps start.
 Never set Done by hand for code work: merging does that. The human owns the merge.
 
 ## Labels
@@ -79,7 +77,8 @@ Medium is planned work and Low is nice to have. No priority means not triaged.
 
 ## Writing an issue
 
-Before creating, search with `list_issues` (team `EFT`, `query`) to avoid duplicates. Write for a person first:
+Before creating, search with `list_issues` (team `EFT`, `query`) to avoid duplicates. The team's default template,
+"Effort issue", has this shape. Write for a person first:
 
 ```
 Title: the outcome, in the user's words ("See every checkout in the project and who is working in each")
@@ -125,6 +124,12 @@ Put it in a project and milestone unless it is deliberately standalone, as a bug
 4. When the reviewer starts, move the issue to Agent review. When proof starts, move it to Proof. Comment the
    report path and proof link with `save_comment`.
 5. Put decisions and their reasons in an issue comment, not only in the chat, so a future teammate finds them.
+
+## Views
+
+The team has shared views for the questions agents ask most. Read one with `list_issues` and `customView`:
+"Ready for agents" (what can be burst now), "Blocked", "In flight", "Waiting on me", "Needs grooming", "Ideas",
+"Bugs", "Agent-filed", "Releases" and "Shipped this week".
 
 ## Filing what you find
 
