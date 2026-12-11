@@ -151,3 +151,19 @@ test("an answer in the action log wins over the same request on screen; an unreq
     ["11", "", "recorded", "Rec", "https://log"],
   ]);
 });
+
+test("a logged request answered only by a printed marker shows the marker's result, not in progress", () => {
+  const rc = recorderConf({ recorder: { setup: "self" } })!;
+  const log = [{ action: "record", pr: "a/b#11", block: "b", name: "Rec" }];
+  const blocked = "❯ RECORD #11 /wt AB-4\nrex-effort: command not found\nRECORDER BLOCKED #11 no server\n❯ \n";
+  assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => blocked, [], log), [
+    ["11", "", "blocked", "Rec", "RECORDER BLOCKED #11 no server"],
+  ]);
+  const recorded = "› RECORD #11 /wt AB-4\nRECORDED #11 https://rec\n";
+  assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => recorded, [], log), [
+    ["11", "", "recorded", "Rec", "https://rec"],
+  ]);
+  // A retake typed after an earlier printed result: the newest request on screen decides.
+  const retake = "› RECORD #11 /wt AB-4\nRECORDED #11 https://old\n› RECORD #11 /wt AB-4\nworking\n";
+  assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => retake, [], log), [["11", "", "in progress", "Rec", ""]]);
+});

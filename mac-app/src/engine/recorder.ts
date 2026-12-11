@@ -199,17 +199,21 @@ export function history(
   const tickets = (key: string) => prs.find((p) => prKey(p) === key)?.tickets.join(",") ?? "";
   const answers = log.filter((x) => ["recorded", "record_blocked"].includes(x.action));
   const used = new Set<Bag>();
+  // The newest logged request per PR number and recorder, which a printed marker on its screen may answer.
+  const latest = new Map<string, string[]>();
   log.forEach((a, i) => {
     if (a.action !== "record") return;
     const answer = answers.find((x) => !used.has(x) && log.indexOf(x) > i && x.pr === a.pr && x.block === a.block);
     if (answer) used.add(answer);
-    rows.push([
+    const row = [
       num(a.pr),
       tickets(a.pr),
       answer?.action === "recorded" ? "recorded" : answer ? "blocked" : "in progress",
       a.name,
       answer?.url || answer?.text?.slice(0, 80) || "",
-    ]);
+    ];
+    rows.push(row);
+    latest.set(row[0] + " " + a.name, row);
   });
   // An answer to a request the log does not have (typed by hand).
   for (const x of answers.filter((x) => !used.has(x)))
@@ -227,15 +231,20 @@ export function history(
       "^" + PROMPT + escaped(rc.request.split(/\s+/)[0]) + " #(\\d+)[ \\t]+(\\S+)[ \\t]*([^\\n(]*)",
       "gm",
     );
+    // The screen's last result for a logged request: a recorder that printed its marker instead of answering.
+    const printed = new Map<string, [string, string]>();
     for (const match of screen.matchAll(pattern)) {
       const n = match[1]!;
-      if (logged.has(n + " " + r.name)) continue;
       const tail = screen.slice(match.index + match[0].length);
       // The next typed message ends this request; an empty input prompt does not.
       const next = tail.search(new RegExp("^" + PROMPT + "\\S", "m")),
         body = next < 0 ? tail : tail.slice(0, next);
       const done = body.match(new RegExp(escaped(rc.done) + " #" + n + "\\s+(\\S+)"));
       const blocked = body.match(new RegExp(escaped(rc.blocked) + "[^\\n]*"));
+      if (logged.has(n + " " + r.name)) {
+        printed.set(n + " " + r.name, done ? ["recorded", done[1]!] : blocked ? ["blocked", blocked[0].slice(0, 80)] : ["", ""]);
+        continue;
+      }
       rows.push([
         n,
         match[3]!.trim(),
@@ -243,6 +252,10 @@ export function history(
         r.name,
         done?.[1] || blocked?.[0].slice(0, 80) || "",
       ]);
+    }
+    for (const [key, [status, detail]] of printed) {
+      const row = latest.get(key);
+      if (status && row?.[2] === "in progress") [row[2], row[4]] = [status, detail];
     }
   }
   for (const p of prs) {
