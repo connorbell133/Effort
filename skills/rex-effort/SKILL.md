@@ -257,6 +257,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
     the output names them. `fork NEW --base BRANCH` brings the work back, with the old fork's parent to merge into.
     A worktree with submodules only goes with `abandon NAME --force`: push commits made inside the submodules first.
 - In a shared checkout, use supervised Git and leave paths another block is editing alone. The Claude plugin refuses overlapping edits and the orchestrator and both blocks get a notice.
+- In a non-colocated Jujutsu workspace, use the same checkout commands. A fork starts from a snapshot and runs the project’s checkout bootstrap. A checkpoint saves the caller’s area and lists what it left in place. Catch-up rebases, merge-back squashes, and abandon bookmarks the change before forgetting the workspace. Restoring an abandoned bookmark keeps the original parent and includes the recovered work in merge-back.
 - **Checkout policy** (burst.json `checkout_policy`, per project or per effort; your first message says which is in effect):
   `automatic` (default): a burst that changes code gets a new worktree and branch from the latest remote default branch
   (fetched first; `--base REF` to start elsewhere), read-only profiles join a checkout as helpers. `ask`: a burst that names
