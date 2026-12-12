@@ -293,18 +293,19 @@ export function touchedCommand(a: Bag, input: string): string {
   const verdict = updateState({ state: reg.state, name: reg.effort }, (st) => {
     const claims: Record<string, EditClaim> = st.editClaims ??= {};
     const claim = claims[key];
+    const myBlocks = new Set(blockChain(st, ctx.id));
     if (!a.check) {
       if (!failed) addTouches(reg.state, [
         { at: new Date().toISOString(), block: ctx.id, name: ctx.member.name, checkout: reg.checkout, path: rel, via: "edit" },
       ]);
-      if (claim?.block === ctx.id && claim.tool === tool) delete claims[key];
+      if (claim && myBlocks.has(claim.block) && claim.tool === tool) delete claims[key];
       return null;
     }
     const now = Date.now();
-    const owner = claim && now - claim.at < 15 * 60_000 && reg.members[claim.block] && claim.block !== ctx.id
-      ? reg.members[claim.block].name
-      : null;
-    let editing = owner;
+    const owner = claim && now - claim.at < 15 * 60_000 && !myBlocks.has(claim.block)
+      ? blockChain(st, claim.block).at(-1)
+      : undefined;
+    let editing = owner ? reg.members[owner]?.name ?? null : null;
     if (!editing && ctx.others.length) {
       const dirty = git(reg.checkout, "--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=all", "--", rel);
       if (dirty) {
@@ -315,8 +316,8 @@ export function touchedCommand(a: Bag, input: string): string {
           // An unborn checkout can already have uncommitted edits.
         }
         const previous = readTouches(reg.state).findLast((t) =>
-          t.checkout === reg.checkout && t.path === rel && t.block !== ctx.id && Date.parse(t.at) >= since);
-        if (previous) editing = previous.name;
+          t.checkout === reg.checkout && t.path === rel && Date.parse(t.at) >= since);
+        if (previous && !myBlocks.has(previous.block)) editing = previous.name;
       }
     }
     if (editing) {

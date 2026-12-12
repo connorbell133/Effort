@@ -206,6 +206,47 @@ test("an edit reservation stops an overlapping edit and notifies both blocks", (
   }
 });
 
+for (const scenario of ["clean handoff", "successor identity"]) {
+  test("edit ownership follows a " + scenario, () => {
+    const tmp = mkdtempSync(join(scratch, "edit-owner-"));
+    const repo = repoIn(tmp);
+    const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+    const first = { role: "writer" as const, name: "first", owns: [] };
+    const second = { role: "helper" as const, name: "second", owns: [] };
+    syncGuard(cfg, repo, { A: first, B: second });
+    const file = join(repo, "shared.txt");
+    const runHook = (block: string, id: string, check: boolean) => {
+      process.env.REX_BLOCK = block;
+      return touchedCommand({ check }, JSON.stringify({
+        tool_use_id: id,
+        hook_event_name: check ? "PreToolUse" : "PostToolUse",
+        tool_input: { file_path: file },
+      }));
+    };
+    const old = process.env.REX_BLOCK;
+    try {
+      assert.equal(runHook("A", "a1", true), "");
+      writeFileSync(file, "first agent's changes");
+      runHook("A", "a1", false);
+      if (scenario === "clean handoff") {
+        rmSync(file);
+        assert.equal(runHook("B", "b1", true), "");
+        writeFileSync(file, "second agent's changes");
+        runHook("B", "b1", false);
+        assert.equal(runHook("B", "b2", true), "");
+      } else {
+        updateState(cfg, (st) => { st.predecessors.A2 = "A"; });
+        syncGuard(cfg, repo, { A2: first, B: second });
+        assert.equal(runHook("A2", "a2", true), "");
+        assert.match(runHook("B", "b1", true), /permissionDecision.*deny/);
+      }
+    } finally {
+      if (old === undefined) delete process.env.REX_BLOCK;
+      else process.env.REX_BLOCK = old;
+    }
+  });
+}
+
 const members = (dir: string) => JSON.parse(readFileSync(join(dir, "policy.json"), "utf8")).members;
 
 test("keepCheckouts drops blocks that left a checkout, rewrites its guard, and removes it when nothing is left to guard", () => {
