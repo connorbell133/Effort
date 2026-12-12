@@ -1,5 +1,6 @@
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
+import { hold, holdTarget, leasePort, releaseTarget, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
 import {
   api,
@@ -21,6 +22,7 @@ import {
   writeJson,
   type Bag,
 } from "./core.ts";
+import { keyArgs, readonlyRefusal, sendGuard } from "./blockControl.ts";
 import { fill, loadBurst, starter } from "./burst.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
@@ -125,11 +127,22 @@ export function finishTexts(cfg: Bag, path?: string): Bag {
   }
 }
 
-/** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
-export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
+/** The effort's block this command runs in ($REX_BLOCK, across switches and reopens): its id and name. */
+export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg)): { id: string; name: string; rec: Bag | null } {
+  if (!process.env.REX_BLOCK) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
   const { id, rec } = callerBurst(cfg, texts);
   const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);
+  return { id, name, rec };
+}
+
+/** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
+export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
+  const { id, name, rec } = callerBlock(cfg, kind, texts);
+  if (kind === "done" && rec?.readonly) {
+    const refusal = readonlyRefusal(cfg, loadState(cfg), id, loadBurst(cfg).texts);
+    if (refusal) throw Error(refusal);
+  }
   record(cfg, kind, { by: id, block: id, name, text: text.trim() || "finished" });
   return fill(texts.recorded, { kind, name });
 }
@@ -156,6 +169,31 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
         })
         .join("\n") || "nothing held"
     );
+  if (cmd === "service") {
+    const r = await startService(cfg, a.name, a.command, a.dir ? resolve(a.dir) : process.cwd());
+    return a.json ? JSON.stringify(r) : r.label + " " + r.block + " on port " + r.port;
+  }
+  if (cmd === "port") {
+    const b = findBlock(bl, successor(st, a.for_block || self()));
+    const port = await leasePort(cfg, bl, b.id);
+    return a.json ? JSON.stringify({ block: b.id, name: b.name, port }) : String(port);
+  }
+  if (cmd === "hold" || cmd === "release") {
+    const words: string[] = a.items;
+    const target = (cmd === "hold" ? holdTarget : releaseTarget)(bl, words, process.env.REX_BLOCK, a.for_block);
+    const b = findBlock(bl, successor(st, target.spec));
+    const holds =
+      cmd === "hold"
+        ? await hold(cfg, () => (a.wait ? rawBlocks(sid, cfg) : bl), b.id, target.items, a.wait)
+        : updateState(cfg, (s) => {
+            const old: string[] = s.holds[b.id] ?? [];
+            const left = old.filter((k) => target.items.length && !target.items.includes(k));
+            if (left.length) s.holds[b.id] = left;
+            else delete s.holds[b.id];
+            return left;
+          });
+    return b.name + " holds " + (holds.join(" ") || "nothing declared");
+  }
   const b = findBlock(bl, successor(st, a.name));
   if (cmd === "capture")
     return rex("capture", "-b", b.id, "--trim", "--unwrap")
@@ -163,7 +201,14 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
       .split(/\r?\n/)
       .slice(-a.n)
       .join("\n");
+  if (cmd === "key") {
+    const keys = keyArgs(a.keys);
+    rex("send-key", "-b", b.id, ...keys);
+    record(cfg, "key", { block: b.id, name: b.name, keys });
+    return "pressed " + keys.join(" ") + " in " + b.name;
+  }
   if (cmd === "send") {
+    await sendGuard(b, cfg.typing_marker, a);
     sendText(b.id, a.text, b.app);
     let actor: { cfg: Bag; block: string } | undefined;
     try {
@@ -197,10 +242,9 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     }
     return "sent to " + b.name;
   }
-  const holds = updateState(cfg, (s) => {
-    const old: string[] = s.holds[b.id] ?? [];
-    return (s.holds[b.id] =
-      cmd === "hold" ? [...new Set([...old, ...a.items])] : old.filter((k) => a.items.length && !a.items.includes(k)));
-  });
-  return b.name + " holds " + (holds.join(" ") || "nothing declared");
+  throw Error("unknown command: " + cmd);
+}
+function self() {
+  if (!process.env.REX_BLOCK) throw Error("name the block (--for BLOCK), or run it in an agent's block ($REX_BLOCK)");
+  return process.env.REX_BLOCK;
 }

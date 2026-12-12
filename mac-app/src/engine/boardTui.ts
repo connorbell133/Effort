@@ -8,12 +8,13 @@ import { promisify, stripVTControlCharacters } from "node:util";
 import { api, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, updateState, type Bag } from "./core.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
-import { collect, held, patchBlocks, roles } from "./model.ts";
-import { covers, history, idle, requestProof, viaOrchestrator } from "./recorder.ts";
+import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
+import { agentText, mapLanes, mapRows, originText, tipParts, treePrefix, TROUBLE_LABEL } from "../shared/checkoutMap.ts";
+import { covers, history, idle, recorderLog, requestRecording } from "./recorder.ts";
 import { checks } from "./gitinfo.ts";
 import { briefs } from "./tickets.ts";
 
-type Page = "Inbox" | "Status" | "PR" | "Parent" | "Settings" | "Recorders";
+type Page = "Inbox" | "Status" | "Checkouts" | "PR" | "Parent" | "Settings" | "Recorders";
 type Row = { kind: string; key: string; text: string; obj: Bag };
 const row = (kind: string, key: string, text: string, obj: Bag): Row => ({ kind, key, text, obj });
 const label = (p: Bag) => p.repo + "#" + p.n;
@@ -84,6 +85,32 @@ export function boardRows(d: Bag, page: "Inbox" | "Status", old = false): Row[] 
   ];
 }
 
+/**
+ * The Checkouts page: the checkout map as rows (shared/checkoutMap.ts). A lane, then one row per agent at its tip (Enter
+ * jumps to it, as on Status); a fold of finished lanes opens with Enter.
+ */
+export function checkoutRows(d: Bag, expanded: ReadonlySet<string> = new Set()): Row[] {
+  const lanes = mapLanes([mapSource(d)]);
+  const byKey = new Map(lanes.map((l) => [l.key, l]));
+  const blocks = new Map((d.blocks as Bag[]).map((b) => [b.id, b]));
+  const rows = mapRows(lanes, { expanded });
+  return rows.flatMap((r, i) => {
+    const prefix = treePrefix(r);
+    if (r.kind === "fold")
+      return [row("fold", r.key, `${prefix}… ${r.count} finished (Enter ${r.open ? "folds" : "shows"} them)`, { parentKey: r.parentKey, open: r.open })];
+    const l = r.lane;
+    // Under the lane: the lines that carry on past it, and its own down to its first child.
+    const under =
+      (r.depth ? r.rails.slice(1).map((on) => (on ? "│  " : "   ")).join("") + (r.last ? "   " : "│  ") : "") +
+      ((rows[i + 1]?.depth ?? 0) > r.depth ? "│   " : "    ");
+    const text = [l.name, originText(l, byKey), tipParts(l).join(", "), ...l.trouble.map((t) => TROUBLE_LABEL[t].toUpperCase())].join("  ");
+    return [
+      row("checkout", l.key, prefix + text + (l.finished ? "  (finished)" : ""), l),
+      ...l.agents.map((a) => row("block", a.id, under + agentText(a), blocks.get(a.id) ?? { id: a.id, name: a.name })),
+    ];
+  });
+}
+
 function jump(sid: string, b: Bag) {
   if (b.placed) {
     api(sid, "session.focus_block", { block_id: b.id });
@@ -140,9 +167,10 @@ function theme(name: string) {
 }
 
 const help: Record<Page, string> = {
-  Inbox: "↑↓ choose  Enter open  e reply  d dismiss  m merge page  2 status  q quit",
+  Inbox: "↑↓ choose  Enter open  e reply  d dismiss  m merge page  2 status  3 checkouts  q quit",
   Status:
-    "↑↓ choose  Enter open  v preview  a older PRs  k kick off  b burst  c config  S settings  Q recorders  s detach  x retire",
+    "↑↓ choose  Enter open  v preview  a older PRs  k kick off  b burst  c config  S settings  Q recorders  s detach  x retire  3 checkouts",
+  Checkouts: "↑↓ choose  Enter jump to agent / show finished  j jump  1 inbox  2 status  q quit",
   PR: "Esc back  m merge page  v proof  b design files  R record  j block",
   Parent: "Esc back  ↑↓ choose  Enter PR details",
   Settings: "Esc back  ↑↓ choose  c edit  g edit globally  p problems",
@@ -163,6 +191,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     preview = false,
     onlyProblems = false,
     modal: Bag | null = null;
+  const unfolded = new Set<string>();
   const stack: { page: Page; modal: Bag | null; selection: number; key: string }[] = [];
   let settingRows: Bag[] = [],
     entries: Row[] = [],
@@ -272,6 +301,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
         entries = boardRows(d, page, old);
         if (page === "Status" && preview) entries = entries.filter((r) => r.kind !== "pr");
       }
+      if (page === "Checkouts") entries = checkoutRows(d, unfolded);
       if (page === "Parent")
         entries = (modal?.children || []).map((c: Bag) =>
           row(
@@ -377,7 +407,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     draw();
   }
   function switchPage(next: Page, obj: Bag | null = null) {
-    if (next !== "Status" && next !== "Inbox") stack.push({ page, modal, selection, key: selectedKey });
+    if (next !== "Status" && next !== "Inbox" && next !== "Checkouts") stack.push({ page, modal, selection, key: selectedKey });
     else stack.length = 0;
     page = next;
     modal = obj;
@@ -425,7 +455,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
               badge = next;
             }
             if (page === "Recorders" && d.recorder)
-              historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs);
+              historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs, recorderLog(cfg));
             if (page === "PR" && modal) modal = d.prs.find((p: Bag) => label(p) === label(modal!)) || modal;
             if (!watch) listen();
             status = d.prs_stale || "Updated " + new Date().toLocaleTimeString();
@@ -582,12 +612,16 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     const r = current(),
       b = block(),
       p = pr();
-    if (text === "1" || text === "2") {
-      switchPage(text === "1" ? "Inbox" : "Status");
+    if (text === "1" || text === "2" || text === "3") {
+      switchPage(text === "1" ? "Inbox" : text === "2" ? "Status" : "Checkouts");
       return;
     }
     if (key.name === "return") {
-      if (r?.kind === "parent") switchPage("Parent", r.obj);
+      if (r?.kind === "fold") {
+        if (r.obj.open) unfolded.delete(r.obj.parentKey);
+        else unfolded.add(r.obj.parentKey);
+        draw();
+      } else if (r?.kind === "parent") switchPage("Parent", r.obj);
       else if (r?.kind === "pr") await showPr(r.obj);
       else if (b) jump(d.sid, b);
       return;
@@ -652,7 +686,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     }
     if (text === "Q") {
       if (!d.recorder) throw Error("No recorder configured for this effort");
-      historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs);
+      historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs, recorderLog(cfg));
       switchPage("Recorders");
     }
     if (page === "Recorders" && text === "A") {
@@ -664,17 +698,14 @@ export async function tuiCommand(initial: Bag): Promise<void> {
       if (url && /^https?:\/\//.test(url)) rex("open", url);
     }
     if (text === "R" && p) {
-      const rc = d.recorder,
-        free = idle(d.recorders),
-        target = free.find((b) => b.id === selectedRecorder) || free[0];
-      if (!rc || !covers(rc, p) || !p.worktree || !target)
-        throw Error("Recording needs a matching idle recorder and a local worktree");
-      if (rc.setup === "self") message(updateState(cfg, (st) => requestProof(rc, p, target, st)));
-      else {
-        const o = orch();
-        sendText(o.id, viaOrchestrator(rc, p, target), o.app);
-        message("Recording requested through " + o.name);
-      }
+      if (!d.recorder) throw Error("No recorder configured for this effort");
+      const named = d.recorders.find((b: Bag) => b.id === selectedRecorder);
+      message(
+        requestRecording(cfg, d, p, {
+          recorder: named && idle([named]).length ? named.id : undefined,
+          direct: d.recorder.setup === "self",
+        }),
+      );
       await refresh();
     }
     draw();

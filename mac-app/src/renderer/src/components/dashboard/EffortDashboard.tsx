@@ -57,6 +57,8 @@ import { HeaderActions } from "./DashboardActions";
 import { useProfiles } from "~/hooks/useProfiles";
 import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
+import { CheckoutMapSection } from "./CheckoutMap";
+import { CheckoutChip } from "../CheckoutChip";
 import { agentRows, effortKpis, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
 import { type Stage, type WorkParent, workTree } from "~/lib/effortWork";
 
@@ -341,8 +343,9 @@ function BlocksSection({ home }: { home: EffortHome }) {
               <p className={cn("truncate text-xs", b.unfinished ? "text-warning-foreground" : "text-foreground/80")} title={now}>
                 {now || "—"}
               </p>
-              {b.ticket || holds.length ? (
+              {b.ticket || holds.length || b.checkout ? (
                 <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <CheckoutChip block={b} checkouts={home.checkouts} />
                   {b.ticket ? (
                     <span className="inline-flex min-w-0 items-center gap-1 truncate">
                       <TicketIcon className="size-3 shrink-0" />
@@ -648,6 +651,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
             <InboxSection home={home} />
             <InboxSection home={home} reports />
             <BlocksSection home={home} />
+            <CheckoutMapSection home={home} />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               {/* A new effort starts on the first page. */}
               <WorkSection key={`${home.host}/${home.name}`} home={home} />

@@ -88,20 +88,24 @@ Ask only about a blocker and create the effort as soon as the goal and first use
 
 Label the original human request separately from scope, milestones, acceptance evidence, and constraints you add
 as Team Lead. Quote the human only when their wording is available and label paraphrases or inferences. Include
-your explicit source host, effort name, and full Rex block ID from `rex-effort -e SOURCE board --json`. Run
-`rex-effort new CHILD --repo CHECKOUT --json`, then run `rex-effort -e CHILD config` with the returned child
-name and save `briefs/team-lead-kickoff.md` beside the resolved `state` file. Immediately resolve the child's full
-orchestrator block ID from `rex-effort -e CHILD board --json` and send the absolute kickoff path and explicit source identity
-with `rex-effort -e CHILD send CHILD_BLOCK_ID "…"`. Keep the handoff pending until the child replies with its goal
-and first action. The child's first turn may start before the file is written.
+your explicit source host, effort name, and full Rex block ID from `rex-effort -e SOURCE board --json`. Write the
+kickoff to a file and run `rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json` in your own block. The
+kickoff (a file, or the text itself; one word is a file name, so a mistyped one is refused, not used as the text) is written to `briefs/team-lead-kickoff.md` beside the child's `state` file before
+its orchestrator starts, its source effort and block (yours; `--from BLOCK` names another block of your effort) are
+recorded in the child's state, and the child's first message names the kickoff path (`texts.new_orchestrator_kickoff`).
+There is no race: nothing has to be sent after launch. Keep the handoff pending until the child replies with its goal
+and first action.
 
-As the child, read any supplied absolute kickoff path first. Otherwise use any explicit kickoff text. With neither,
-run `rex-effort -e "SESSION_LABEL" config` before asking for the objective. Once the result has `_path`, check
-for `briefs/team-lead-kickoff.md` beside the resolved `state` file. Reply to the identified source with the goal
-and first action using `rex-effort -e SOURCE send SOURCE_BLOCK_ID "…"`. Preserve attribution in acknowledgments,
+As the child, read any supplied absolute kickoff path first; `rex-effort kickoff` prints this effort's kickoff and its
+source at any time (`--json` for `{path, text, source, at, acked}`). Otherwise use any explicit kickoff text. With
+neither, run `rex-effort -e "SESSION_LABEL" kickoff` and `config` before asking for the objective. Reply with the goal
+and first action using `rex-effort kickoff --ack "GOAL; FIRST ACTION"`: it is sent to the recorded source block
+(`texts.kickoff_ack`, a recorded `send` in both efforts) and noted in the child's state. A kickoff with no recorded
+source (written by hand, or `new` run outside an effort) is answered with `rex-effort -e SOURCE send SOURCE_BLOCK_ID "…"`
+to the explicitly identified source. Preserve attribution in acknowledgments,
 worker briefs, and reports. Attribute parent coordination to the parent even when it arrives with the user role.
 Honor newer human steering and work already under way. If the delegated kickoff is missing or unreadable,
-including while the config is being created, request it from the explicit source if available and wait for the handoff.
+request it from the explicit source if available and wait for the handoff.
 Use only your own kickoff or handoff and explicitly supplied source details to recover the assignment.
 A manual effort without an objective waits for the human.
 
@@ -173,7 +177,17 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   in notes. Brief workers with scope, dependencies, acceptance evidence and the requested finish mode. Wait for dependencies
   before starting work that relies on their results.
 - Inspect reports, diffs and verification evidence before accepting results. Delegate substantive reviews and any fixes,
-  including integration fixes, to bursts; a DONE notice alone is not acceptance. Never merge a PR.
+  including integration fixes, to bursts; a DONE notice alone is not acceptance. Record your judgement: `rex-effort accept
+  BLOCK ["what you checked"]`, or `rex-effort reject BLOCK "what is missing"`, which sends the block what is missing.
+  The command only records the verdict; deciding is yours. Never merge a PR.
+- Work that must build on another block's result: `rex-effort burst "task" --after BLOCK` queues it. It starts once you
+  `accept` BLOCK, in BLOCK's checkout and on its branch (BLOCK hands that checkout over and becomes a helper there).
+  Sent BLOCK more work after accepting it? Accept it again once it is done; until then nothing starts after it.
+  Nothing starts while BLOCK is still working either: the burst stays queued and the engine starts it once BLOCK stops.
+  Several bursts after one block start one after another, each once the previous is accepted. `rex-effort queue` lists
+  the queue; `queue move NAME N`, `queue cancel NAME`, `queue start NAME` (now). Changed your mind about a burst that has
+  not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the
+  same burst (brief, profile, skills, level, holds). The engine starts queued bursts; with no engine, `accept` starts them itself.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
   an isolated checkout, or report the blocker and decision needed. Do not silently take over the worker's task.
 - New efforts, harness switches and regenerated handoffs carry this role from `burst.texts.orchestrator`; it is guidance,
@@ -199,11 +213,65 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them.
-- One writer per checkout: `--dir` refuses a checkout another block works in; use `--repo`, or `--shared` for a block that
-  must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
+- A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
+  checkout holds changes it made. Revert only your own edits, file by file (never checkout, restore, reset or stash), and
+  put them in the report for a writer; a change that is not yours goes in `rex-effort ask`.
+- Writers split a checkout by file area. `--in CHECKOUT` (a path, or a block working there) or `--dir` into a checkout
+  another block works in is refused unless the new block joins as a helper (`--as helper` or `--shared`: edits, never
+  commits, switches branch, stashes or resets) or gets an area no writer there has (`--owns src/api`, repeatable;
+  the orchestrator writes all of its checkout until given an area). Else use `--repo` for a worktree of its own.
+  `rex-effort writer CHECKOUT BLOCK [--owns AREA]` moves or splits the writer role (overlapping writers become
+  helpers); tell the blocks concerned. Git hooks only that worktree uses refuse a helper's commit, a writer's commit
+  outside its area and a stash, and report a branch switch, a reset, or a writer's merge or rebase to you (`CHECKOUT name: …`); Claude edits outside
+  an area are refused. `CHANGED TWICE` means two blocks changed one uncommitted file: decide who keeps it.
+  In a block: `rex-effort changed` lists the paths you changed (what rex-effort saw, your area, your commits) for
+  your report. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
-  `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
-- List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`.
+  `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). `rex-effort board` ends with
+  the same checkouts as a map (a fork under its parent, the rest under the main checkout; ● working, ▲ needs you,
+  ○ idle, ✓ done, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Holds are exclusive: `rex-effort hold ITEM…` claims a thing (`db:x`, a file) for your own block (`$REX_BLOCK`; `hold BLOCK ITEM…` or `--for` for another) and is refused while another block holds it (`--wait` waits); `burst --holds db:x` claims at start. Need a server? `rex-effort port` leases a free port (held as `port:N`), and `rex-effort service start NAME -- CMD` runs CMD in a service block in your checkout with that port in `$PORT` (CMD is one shell line: quote it whole, `-- 'npm start --port $PORT'`); `rex-effort retire NAME` stops it and frees the port. A block's holds are released when it is retired. A new worktree (`burst --repo`, a fork, a new effort's own checkout) gets the project's checkout bootstrap (`bootstrap.copy` files such as `.env`, then `bootstrap.setup`); `burst` and the brief say what was copied and whether setup passed.
+- Checkouts change only through rex-effort, so it knows each one's parent and base. **Never run `git worktree add` /
+  `remove`, or switch branches (`git checkout BRANCH`, `git switch`) in a checkout yourself.** A checkout made outside
+  Effort still shows in `checkouts`, marked `not made by Effort`, but has no parent or base to merge back to.
+  - `rex-effort fork NAME [--from CHECKOUT | --base REF]` makes a new worktree and branch from a known commit; `burst
+    --fork[=FROM] "task"` makes the fork and starts the burst in it (finish mode `report`: no PR for a fork). CHECKOUT
+    is a path, a fork's name or a block working there; default yours. A parent with uncommitted changes and a working
+    writer: its writer is asked to checkpoint, and the fork waits `fork_checkpoint_seconds`, then starts from the last
+    commit and lists the files left out (in the output and the fork's brief). An idle or absent writer: refused, with
+    the choice `--from-last-commit` or a checkpoint first (`--ask-writer` asks anyway). Helpers in the parent are told.
+    A fork's name is free again once it merged back and is gone. `--fork` takes FROM only with `=`, and not `--base`.
+  - `rex-effort checkpoint "what this state is"` commits your checkout as a safe point to fork from. When a message
+    asks you for one, run it at your next safe point (it builds, nothing half-done) and carry on. Writers only;
+    refused while a merge is in progress (resolve and commit it first).
+  - `rex-effort merge-back NAME` merges a fork's branch into its parent's branch locally (never a PR). Conflicts are
+    listed first and nothing changes; `--resolve fork` (the fork's agent resolves) or `--resolve parent` (the
+    parent's writer resolves) starts the merge, then run merge-back again. The fork's worktree and branch go once
+    nothing would be lost; every agent in the parent is told which paths changed. When you open the PR for a checkout,
+    list its `merged_forks` (`checkouts --json`). Merge-backs into one parent run one at a time. A fork made from a
+    fork that merged back first merges into that fork's parent.
+  - `rex-effort catch-up [CHECKOUT]` merges what its base gained (a fork: its parent's branch; a burst: the branch it
+    was made from) and says how far it moved.
+  - `rex-effort abandon NAME [--force]` removes a fork's or burst's worktree and keeps its branch (uncommitted work
+    committed to it first); refused while a block works there or a merge is in progress. Ignored files (`.env.local`,
+    a local database) are not kept: they go with the worktree, here and when merge-back or sweep removes a fork, and
+    the output names them. `fork NEW --base BRANCH` brings the work back, with the old fork's parent to merge into.
+    A worktree with submodules only goes with `abandon NAME --force`: push commits made inside the submodules first.
+- **Checkout policy** (burst.json `checkout_policy`, per project or per effort; your first message says which is in effect):
+  `automatic` (default): a burst that changes code gets a new worktree and branch from the latest remote default branch
+  (fetched first; `--base REF` to start elsewhere), read-only profiles join a checkout as helpers. `ask`: a burst that names
+  no checkout is refused with its proposed layout: tell the human in plain words which checkout each block works in, who
+  writes and who only reads, and what it starts from, wait for their yes, then run it again with `--approved` (never add
+  `--approved` yourself without it). `manual`: every burst names its checkout (`--repo` or `--dir`). In every mode no burst
+  writes in a protected checkout (default: each repository's main checkout, its submodules included) and `max_checkouts` caps the worktrees bursts
+  make. A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
+  checkout, `writer` or `helper`, base commit and who else is there.
+- A new effort (`rex-effort new NAME --repo CHECKOUT`) under the automatic policy starts its orchestrator in a worktree of
+  its own, branch named after the effort, from the latest remote default branch (`--base REF` for another; `--in-place` to
+  start in CHECKOUT itself). The project's main checkout is left untouched, and the effort still belongs to its project.
+- List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
+  someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
+  Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
+  Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.
 - To answer "how does X work in block Y": capture the block and read its brief/report first. Send it a focused question if
   more investigation is needed, or start a researcher burst; do not take over substantive investigation inline.
@@ -215,13 +283,18 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 - Need the human? Run `rex-effort ask "<one-sentence question>"` in your block, then end your turn. It lands in the user's Inbox (Mac + Rex iOS) and stands until a reply comes or you work again. Don't use it for status updates.
 - Finished? Write your report, then run `rex-effort done <report path or one line>`. The app's default Active Inbox includes read and unread notifications. An outlined Mark read/Mark unread button in a separate action footer changes read status only; separate Archive/Restore buttons change archive state only. Read status and View report remain in the metadata row. Compact filters select All/Unread/Read, Active/Archived/All, and All types/Completion/Question/Merge. Viewing a linked report in its owning block's File tab, or opening its conversation, still marks its completion read without archiving; repeated report/file-chip opens still select File. Opening Inbox or changing filters marks nothing read. Read and archive preferences persist independently on that device; existing read state is never migrated to archive. Completion read state retains per-block visit semantics, and sidebar completion counts include all unread reports regardless of archive state. The Inbox tab counts every nonarchived notification, regardless of read/type filters. Reading or archiving a question/merge notification never answers it or handles its PR; those decisions remain actionable until resolved. Archive preferences include host/effort, event generation (completion time, question signal/activity time or PR head/update time) and notification content, so new events revive. Legacy rows without reliable generation stay visible with Archive unavailable; completion read controls require a block identity. Notification archives are separate from archived blocks/efforts and never delete reports. Unmet finish checks alone are not a human ask. Both reach the orchestrator once (`DONE name: …`), so it need not poll `capture`. They are records in the effort's action log, not lines on your screen: a wrapped or scrolled line loses nothing. (A printed `NEEDS YOU:` / `DONE:` line is still read as a fallback, for agents that do not run the commands.)
 - Finishing a burst: commit, then `rex-effort pr` (never raw `git push` / `gh pr create`: it pushes your own branch, puts
-  your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits,
-  `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
+  your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
-- Proof video: send a recorder `RECORD #<pr> <worktree> <tickets>`; it answers `RECORDED #<pr> <url>` or `RECORDER BLOCKED ...`.
+- Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
+  `RECORD #<pr> <worktree> <tickets>` and records the request, exactly as the Board's `R` and auto-record do. As a
+  recorder, answer with `rex-effort recorded 12 <url>` or `rex-effort record-blocked 12 "<why>"` (the number without `#`) in your block:
+  they are recorded in the action log like `done` / `ask`. A printed `RECORDED #<pr> <url>` / `RECORDER BLOCKED ...`
+  line is still read off the screen as a fallback.
   Recorders boot the PR's worktree themselves (own isolated server per PR, repo untouched) when config `recorder.setup` is `self` (default);
-  with `orchestrator`, the orchestrator points a shared dev server at the worktree before sending RECORD. New recorder: `rex-effort recorder-add` (a burst of the `recorder` profile).
+  with `orchestrator`, the Board asks the orchestrator (`texts.record_via_orchestrator`) to point the shared dev server at
+  the worktree and then run `rex-effort record PR --recorder NAME`, which holds the recorder (`proof:owner/repo#N`) until it
+  answers (with the command or its printed marker) and refuses a second PR meanwhile. New recorder: `rex-effort recorder-add` (a burst of the `recorder` profile).
 - **Never merge a PR** (CLI, API or script). Merge is the user's only gate; ready = open, not draft, CI green, approved, proof current.
 - Don't close or relabel other blocks; finished agent blocks are retired from the Board (archives scrollback first).
   Every block rex-effort closes stays in the effort's archive (`rex-effort archived`): its transcript, saved screen,
@@ -230,32 +303,48 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 ## Commands
 | | |
 |---|---|
-| `rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L]` | new session + config + Orchestrator, a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
-| `rex-effort burst "task" [-p PROFILE] [--name N] --repo\|--dir … [--brief F] [--parent BLOCK]` | new agent block from a profile, briefed and detached; its parent is the block that ran it (none for the orchestrator) |
+| `rex-effort new NAME --repo PATH [--base REF \| --in-place] [--agent HARNESS] [--model M] [--effort-level L] [--kickoff FILE\|TEXT [--from BLOCK]]` | new session + config + Orchestrator (with `--kickoff`, its kickoff and source in its state before it starts), a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
+| `rex-effort burst "task" [-p PROFILE] [--name N] --repo\|--dir … [--base REF] [--brief F] [--parent BLOCK] [--approved] [--check]` | new agent block from a profile, briefed and detached; its parent is the block that ran it (none for the orchestrator). `--check` starts nothing and prints its layout; `--approved` records the human's approval under the ask Checkout policy |
 | `rex-effort profiles` | burst profiles, harnesses and finish modes (`--json` for the Mac app, as `settings`, `sweep`, `retire`) |
-| `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold`, `release`) |
+| `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold [BLOCK] ITEM… [--wait]`, `release`, `port`, `service start NAME -- CMD`) |
 | `rex-effort init` / `open` | adopt the current session / add a Board window (optional: a viewer while serve runs) |
 | `rex-effort serve --install` | keep the engine running with the Mac app closed (a launchd agent); `doctor` says when nothing acts for an effort |
 | `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
-| `rex-effort blocks` / `capture` / `send` | list / read / type into blocks |
-| `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
-| `rex-effort pr [--draft] [--force] [--title T]` | in a burst's block: push the branch it was started on and open (or update) its PR on its recorded base, titled with its name or ticket; refused for a helper or the wrong branch; `--force` (`--force-with-lease`) after an amend or rebase of pushed commits |
+| `rex-effort blocks` / `capture` / `send` | list / read / type into blocks (`send` refuses over unsent typed text: `--queue`, `--force`) |
+| `rex-effort wait BLOCK [--until idle\|done\|ask] [--timeout S]` | block until the block is idle, done or asks; exit 124 on timeout |
+| `rex-effort key BLOCK KEY…` | press keys in a block (enter, esc, up, down, tab, y, n, …) to answer a dialog |
+| `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, the path of its report so far, branch and what is left; it keeps BLOCK's holds |
+| `rex-effort burst … --brief -` | read the brief from stdin (empty stdin and no prompt: refused) |
+| `rex-effort tickets [PARENT] [--json]` | the effort's tickets or PARENT's subtickets: status, PRs, and the burst on each |
+| `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans; for a shared one each writer's area, files changed twice and outside an area |
+| `rex-effort writer CHECKOUT BLOCK [--owns AREA]` | make BLOCK a writer there (in AREA, default all of it); writers it overlaps become helpers |
+| `rex-effort changed [BLOCK] [--json]` | the paths a block changed (default: the calling block), and how rex-effort knows |
+| `rex-effort pr [--draft] [--force] [--title T]` | in a burst's block: push the branch it was started on and open (or update) its PR on its recorded base, titled with its name or ticket; refused for a helper or the wrong branch |
 | `rex-effort checks [--wait]` | in a burst's block: its PR's checks with failing jobs' log tails, then exactly what the engine judges left |
 | `rex-effort proof post FILE\|URL [--pr N]` | post proof of the PR's head commit, from a checkout at that commit, in the format the proof check reads (`proof_marker` must be in it) |
+| `rex-effort accept BLOCK [note]` / `reject BLOCK "what is missing"` | record the orchestrator's verdict on a block's work (`blocks` shows `ACC` / `REJ`); a rejection is sent to the block; accepting starts what was queued after it |
+| `rex-effort burst "task" --after BLOCK` / `queue [cancel\|move\|start\|defer]` | queue a burst to start in BLOCK's checkout once BLOCK is accepted / list, reorder, cancel or start queued bursts, or defer a burst that has not started |
+| `rex-effort fork NAME [--from CHECKOUT \| --base REF]` / `burst --fork[=FROM]` | a new worktree and branch from a known commit of a checkout (its parent) |
+| `rex-effort checkpoint "what"` / `catch-up [CHECKOUT]` | commit your checkout as a safe point / merge what its base gained |
+| `rex-effort merge-back NAME [--resolve fork\|parent]` / `abandon NAME` | merge a fork into its parent locally (never a PR) / remove its worktree, keep its branch |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |
+| `rex-effort kickoff [--ack "goal; first action"]` | this effort's kickoff and its source; `--ack` replies to the source block |
+| `rex-effort record PR [--recorder NAME]` | ask a recorder for proof of a PR (the Board's `R`) |
+| `rex-effort recorded PR URL` / `record-blocked PR "why"` | a recorder's answer, recorded in the action log |
 | `rex-effort reopen NAME` | an agent whose block or session is gone resumes its recorded conversation in a new block (name or any block ID it ran in) |
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
-| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch when nothing is lost, and update the checkouts |
+| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost (a pinned checkout stays, detached at the base), free the holds of blocks that are gone, and update the checkouts |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
 
-`burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done` and `ask` record each action in the effort's action log
-(`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it.
+`burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done`, `ask`, `accept`, `reject` and `queue` record each action in the effort's action log
+(`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it
+(not yet `accept`, `reject` and `queue`).
 In chat, **From** opens the recorded sender and **To** opens the recipient. Each link names the conversation and effort. Older incoming sends without a recorded sender show **Sender unknown**.
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.
 

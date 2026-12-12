@@ -1,0 +1,477 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:net";
+import { promisify } from "node:util";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Bag } from "./core.ts";
+
+const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
+process.env.REX_EFFORT_HOME = join(scratch, "config");
+process.env.REX_EFFORT_STATE = join(scratch, "state");
+const { defaults, loadConfig, loadState, root, updateState } = await import("./core.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
+const { autoAct, detachMemo } = await import("./acting.ts");
+const { address } = await import("./supervisor.ts");
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(ok(), "timed out");
+};
+const { assemble } = await import("./checkouts.ts");
+test.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const entry = (name: string, after: string, over: Bag = {}): Bag => ({
+  name,
+  after,
+  after_name: after,
+  args: { prompt: "do " + name },
+  at: "2026-01-01T00:00:00Z",
+  by: null,
+  status: "queued",
+  ...over,
+});
+const state = (): Bag => ({
+  spawned: { "block:a": { name: "A", dir: "/w/repo-a", branch: "a", at: "1" } },
+  archived: {},
+  predecessors: {},
+  verdicts: {},
+  queue: [entry("B", "block:a"), entry("C", "block:a"), entry("D", "B")],
+});
+
+test("a queued burst is due once the block it waits for is accepted, first in line only", () => {
+  const st = state();
+  assert.deepEqual(dueQueued(st), []);
+  st.verdicts["block:a"] = { verdict: "rejected" };
+  assert.deepEqual(dueQueued(st), []);
+  st.verdicts["block:a"] = { verdict: "accepted" };
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+  // While B starts, C keeps waiting behind it.
+  st.queue[0].status = "starting";
+  assert.deepEqual(dueQueued(st), []);
+});
+
+test("a queued name resolves to the block it became; a block id follows switches", () => {
+  const st = state();
+  assert.equal(afterId(st, "B"), null);
+  st.spawned["block:b"] = { name: "B", at: "2026-01-02T00:00:00Z" };
+  assert.equal(afterId(st, "B"), "block:b");
+  st.predecessors["block:a2"] = "block:a";
+  st.spawned["block:a2"] = st.spawned["block:a"];
+  assert.equal(afterId(st, "block:a"), "block:a2");
+});
+
+test("a queued name is no block yet, even when an older closed block had that name", () => {
+  // `queue defer` queues a burst under the name of the block it closed: what waits for it must not see the old block.
+  const st = state();
+  st.archived["block:b-old"] = { name: "B", cwd: "/w/gone", closed_at: "2025-12-02T00:00:00Z" };
+  st.verdicts["block:b-old"] = { verdict: "accepted" };
+  st.verdicts["block:a"] = { verdict: "accepted" };
+  assert.equal(afterId(st, "B"), null);
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+  st.queue[0].status = "starting";
+  assert.deepEqual(dueQueued(st), []);
+  // The block it starts as, made after it was queued, is what waits for it now.
+  st.spawned["block:b"] = { name: "B", at: "2026-02-01T00:00:00Z" };
+  assert.equal(afterId(st, "B"), "block:b");
+});
+
+test("--after a block that handed its checkout over waits for the burst that writes there now", () => {
+  const st = state();
+  st.spawned["block:a"].handed_to = "B";
+  st.spawned["block:b"] = { name: "B", dir: "/w/repo-a", at: "2", handed_to: "D" };
+  st.queue = [entry("D", "B")];
+  // A queued successor: wait for it by name.
+  assert.deepEqual(resolveAfter(st, [], "block:a"), ["D", "D"]);
+  st.queue = [];
+  st.spawned["block:d"] = { name: "D", dir: "/w/repo-a", at: "3" };
+  assert.deepEqual(resolveAfter(st, [], "block:a"), ["block:d", "D"]);
+  assert.deepEqual(resolveAfter(st, [{ id: "block:a", name: "A", role: "agent" }], "A"), ["block:d", "D"]);
+  assert.throws(() => resolveAfter(st, [], "nobody"));
+});
+
+test("cancel hands a burst's followers to what it waited for; move reorders the line", () => {
+  const st = state();
+  assert.equal(cancelQueued(st, "b").name, "B");
+  assert.deepEqual(st.queue.map((e: Bag) => [e.name, e.after]), [["C", "block:a"], ["D", "block:a"]]);
+  assert.throws(() => cancelQueued(st, "nope"), /no queued burst named nope/);
+  moveQueued(st, "D", 1);
+  assert.deepEqual(st.queue.map((e: Bag) => e.name), ["D", "C"]);
+  moveQueued(st, "D", 9);
+  assert.deepEqual(st.queue.map((e: Bag) => e.name), ["C", "D"]);
+  assert.throws(() => moveQueued(st, "C", 0), /position/);
+  st.verdicts["block:a"] = { verdict: "accepted" };
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["C"]);
+});
+
+test("each queued burst shows on the checkout it will start in, through the bursts it follows", () => {
+  const st = state();
+  const rows = queueRows(st, [{ id: "block:a", top: "/w/repo-a", checkout: "/w/repo-a" }]);
+  assert.deepEqual(rows.map((r) => [r.position, r.name, r.checkout]), [[1, "B", "/w/repo-a"], [2, "C", "/w/repo-a"], [3, "D", "/w/repo-a"]]);
+  const offline = queueRows(st, []);
+  assert.equal(offline[0]!.checkout, "/w/repo-a");
+  const checkouts: Bag[] = [{ path: "/w/repo-a" }, { path: "/w/other" }];
+  attachQueued(checkouts, rows);
+  assert.deepEqual(checkouts.map((c) => c.queued), [["B", "C", "D"], []]);
+  assert.match(queueLines(rows)[0]!, /B\s+queued\s+after block:a/);
+});
+
+test("a block that handed its checkout to a queued burst is no longer its writer", () => {
+  const blocks = [
+    { id: "a", name: "A", role: "agent", top: "/w/x", spawn: { dir: "/w/x", branch: "x", handed_to: "B" } },
+    { id: "b", name: "B", role: "agent", top: "/w/x", spawn: { dir: "/w/x" } },
+  ];
+  const [row] = assemble({
+    trees: new Map([["/w/x", [{ path: "/w/x", head: "1", branch: "x" }]]]),
+    changes: new Map(),
+    blocks,
+    prs: [],
+    repos: new Map(),
+    exists: () => true,
+  });
+  assert.equal(row!.writer, "B");
+  assert.equal(row!.writers, 1);
+  assert.deepEqual(row!.helpers, ["A"]);
+});
+
+test("the engine marks a due burst starting once, and a failed start is kept with its error", () => {
+  const cfg: Bag = { ...defaults, name: "q", session: "q", _path: join(scratch, "q.json"), state: join(scratch, "q/state.json") };
+  updateState(cfg, (st) => Object.assign(st, state(), { verdicts: { "block:a": { verdict: "accepted" } } }));
+  const started: string[] = [];
+  assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), ["B"]);
+  assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), []);
+  assert.deepEqual(started, ["B"]);
+  assert.equal(loadState(cfg).queue[0].status, "starting");
+  updateState(cfg, (st) => (st.queue[0].status = "queued"));
+  autoQueue(cfg, () => {
+    throw Error("no Rex");
+  });
+  const failed = loadState(cfg).queue[0];
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /no Rex/);
+});
+
+test("queue cancel and move work from the CLI without Rex", () => {
+  const dir = join(scratch, "cli");
+  mkdirSync(join(dir, "efforts"), { recursive: true });
+  symlinkSync(process.execPath, join(dir, "node"));
+  const state = join(dir, "e", "state.json");
+  mkdirSync(join(dir, "e"));
+  writeFileSync(join(dir, "efforts", "e.json"), JSON.stringify({ session: "e", state }));
+  writeFileSync(state, JSON.stringify({ queue: [entry("B", "block:a"), entry("C", "block:a")] }));
+  const env = { PATH: dir, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
+  const cli = (...args: string[]) => execFileSync(join(root, "bin/rex-effort"), ["-e", "e", ...args], { env, encoding: "utf8" }).trim();
+  assert.match(cli("queue", "move", "C", "1"), /^1 C /);
+  assert.equal(cli("queue", "cancel", "B"), "cancelled B");
+  assert.deepEqual(JSON.parse(cli("queue", "--json")).map((r: Bag) => r.name), ["C"]);
+  assert.match(readFileSync(join(dir, "e", "actions.jsonl"), "utf8"), /queue_cancel/);
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+/** A `rex` on PATH that logs its calls and lists the blocks in `live`. */
+function fakeRex(bin: string, live: string, calls: string) {
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "rex"), `#!${process.execPath}
+    const fs = require("node:fs"), args = process.argv.slice(2);
+    fs.appendFileSync(${JSON.stringify(calls)}, args.join(" ") + "\\n");
+    if (args[0] === "do") console.log(JSON.stringify({ blocks: JSON.parse(fs.readFileSync(${JSON.stringify(live)}, "utf8")) }));
+    else if (args[0] === "capture") console.log("screen");`);
+  chmodSync(join(bin, "rex"), 0o700);
+  process.env.PATH = bin + ":" + process.env.PATH;
+}
+const block = (id: string, name: string, cwd: string, state = "idle") => ({
+  block: { block_id: id, creator_name: "com.superlogical.terminal", label: "q/" + name, placement: "detached" },
+  status: { records: [{ app: "claude", state }] },
+  process: { foreground: { cwd, name: "claude" } },
+});
+
+test("an acceptance stops counting once the block is sent new work or says DONE again", () => {
+  const st = state();
+  st.verdicts["block:a"] = { verdict: "accepted", at: "2026-03-01T00:00:00Z" };
+  const before = { action: "send", block: "block:a", at: "2026-02-01T00:00:00Z" };
+  assert.deepEqual(dueQueued(st, () => [before]).map((e) => e.name), ["B"]);
+  assert.deepEqual(dueQueued(st, () => [before, { action: "send", block: "block:a", at: "2026-03-02T00:00:00Z" }]), []);
+  assert.deepEqual(dueQueued(st, () => [{ action: "done", by: "block:a", at: "2026-03-02T00:00:00Z" }]), []);
+  // A send to another block, or one it made itself, leaves the acceptance standing.
+  assert.deepEqual(dueQueued(st, () => [{ action: "send", block: "block:x", by: "block:a", at: "2026-03-02T00:00:00Z" }]).map((e) => e.name), ["B"]);
+  // The action log maps an old id one switch forward; a send before the second switch still counts.
+  Object.assign(st.predecessors, { "block:a2": "block:a", "block:a3": "block:a2" });
+  st.verdicts = { "block:a3": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } };
+  assert.deepEqual(dueQueued(st, () => [{ action: "send", block: "block:a2", at: "2026-03-02T00:00:00Z" }]), []);
+});
+
+test("a queued burst waits while the accepted block is working, and starts once it stops without a new accept", async () => {
+  const dir = join(scratch, "busy"),
+    live = join(dir, "blocks.json"),
+    calls = join(dir, "calls");
+  fakeRex(join(dir, "bin"), live, calls);
+  // Sent new work from the app or the Board, which the action log does not see: A is working in its checkout again.
+  writeFileSync(live, JSON.stringify([block("block:a", "A", dir, "working")]));
+  writeFileSync(calls, "");
+  const cfg: Bag = { ...defaults, name: "busy", session: "session:busy", _path: join(dir, "busy.json"), state: join(dir, "s/state.json") };
+  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } } }));
+  updateState(cfg, (s) => (s.spawned["block:a"].dir = dir));
+  await assert.rejects(startQueued(cfg, "B"), /A is working: B stays queued/);
+  assert.equal(loadState(cfg).queue[0].status, "queued");
+  assert.doesNotMatch(readFileSync(calls, "utf8"), /window new|block new/);
+  // The engine leaves it alone while A works (no process per tick), and starts it once A stops.
+  const started: string[] = [];
+  assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name), ["block:a"]), []);
+  assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), ["B"]);
+});
+
+test("the engine's tick starts due bursts, and one whose block turned out to be working goes back to queued", async () => {
+  const dir = join(scratch, "tick"),
+    live = join(dir, "blocks.json"),
+    path = join(dir, "tick.json");
+  fakeRex(join(dir, "bin"), live, join(dir, "calls"));
+  writeFileSync(live, JSON.stringify([block("block:a", "A", dir, "working")]));
+  writeFileSync(path, JSON.stringify({ session: "session:tick", state: join(dir, "s/state.json") }));
+  const cfg = loadConfig(path);
+  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } } }));
+  const tick = (aState: string) => autoAct(cfg, { agent_blocks: [], blocks: [{ id: "block:a", state: aState }], conf: {} }, detachMemo(), false);
+  tick("working");
+  assert.equal(loadState(cfg).queue[0].status, "queued");
+  // The engine saw A idle; the process it started finds A working: nothing starts and the burst is queued again.
+  tick("idle");
+  assert.equal(loadState(cfg).queue[0].status, "starting");
+  await until(() => loadState(cfg).queue[0].status !== "starting");
+  assert.equal(loadState(cfg).queue[0].status, "queued");
+});
+
+test("accept starts the first burst queued after a block in its checkout, and the next one waits for that burst", async () => {
+  const dir = join(scratch, "e2e"),
+    repo = join(dir, "repo"),
+    bid = "block:" + randomUUID(),
+    statePath = join(dir, "e", "state.json");
+  mkdirSync(join(dir, "efforts"), { recursive: true });
+  mkdirSync(join(dir, "e"));
+  symlinkSync(process.execPath, join(dir, "node"));
+  execFileSync("git", ["init", "-q", "-b", "feature-a", repo]);
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
+  writeFileSync(
+    join(dir, "efforts", "e.json"),
+    JSON.stringify({
+      session: "session:e2e",
+      state: statePath,
+      burst: {
+        checkout_policy: { protected: [] },
+        agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+        profiles: { fixture: { agent: "fixture", place: "dir" } },
+        default: "fixture",
+      },
+    }),
+  );
+  writeFileSync(statePath, JSON.stringify({ spawned: { "block:a": { name: "A", dir: repo, branch: "feature-a", report: "/r/A.md", at: "1" } } }));
+  writeFileSync(
+    join(dir, "rex"),
+    `#!${process.execPath}
+    const args = process.argv.slice(2);
+    let result = {};
+    if (args[0] === "do") result = { blocks: ${JSON.stringify([block("block:a", "A", repo)])}, view: { windows: [] } };
+    else if (args[0] === "window") result = { block_ids: [${JSON.stringify(bid)}] };
+    else if (args.includes("process")) result = { foreground: { name: "fake-harness" } };
+    else if (args.includes("format")) result = { content: "" };
+    console.log(JSON.stringify(result));`,
+  );
+  chmodSync(join(dir, "rex"), 0o700);
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    const cli = async (args: string[], env: Bag = {}) =>
+      (await promisify(execFile)(join(root, "bin/rex-effort"), ["-e", "e", ...args], { env: { PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, ...env } })).stdout.trim();
+    const saved = (): Bag => JSON.parse(readFileSync(statePath, "utf8"));
+    assert.match(await cli(["burst", "do b", "--after", "A", "--name", "B", "--effort-level", "high", "--holds", "db:x"]), /^queued B after A/);
+    assert.match(await cli(["burst", "do c", "--after", "A", "--name", "C"]), /^queued C after A/);
+    await assert.rejects(cli(["accept", "A"], { REX_BLOCK: "block:a" }), /a block does not judge its own work/);
+    assert.equal(await cli(["accept", "A", "checked"]), "accepted A: checked; starting B");
+    // The burst saves before the queue records its handoff; wait for the completed operation.
+    await until(() => !!saved().spawned[bid] && !saved().queue.some((e: Bag) => e.name === "B"));
+    const st = saved(),
+      b = st.spawned[bid];
+    assert.deepEqual([b.name, b.dir, b.after, b.branch, b.level], ["B", git(repo, "rev-parse", "--show-toplevel"), "A", "feature-a", "high"]);
+    assert.deepEqual(st.holds[bid], ["db:x"]);
+    assert.match(readFileSync(b.brief, "utf8"), /# Task\n\ndo b\n[\s\S]*A.*feature-a/);
+    assert.equal(st.spawned["block:a"].handed_to, "B");
+    assert.deepEqual(st.queue.map((e: Bag) => [e.name, e.after, e.status]), [["C", "B", "queued"]]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("--after takes no place of its own", () => {
+  const cfg: Bag = { ...defaults, name: "f", session: "f", _path: join(scratch, "f.json"), state: join(scratch, "f/state.json") };
+  for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["branch", "--branch"], ["shared", "--shared"]])
+    assert.throws(() => queueBurst(cfg, { after: "A", [k!]: "x" }, null), new RegExp(flag + " does not go with --after"));
+});
+
+test("a harness switch carries the acceptance to the block's new id", async () => {
+  const { move } = await import("./switch.ts");
+  const st: Bag = { ...state(), holds: {}, waited: {}, nudged: {}, answered: {}, done_seen: {}, pushed: {} };
+  st.verdicts["block:a"] = { verdict: "accepted", at: "2026-03-01T00:00:00Z" };
+  move(st, "block:a", "block:a2");
+  assert.equal(afterId(st, "block:a"), "block:a2");
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+});
+
+test("a burst stuck starting shows as failed after 10 minutes, and a manual start waits for a fresh one", async () => {
+  const st = state();
+  const old = new Date(Date.now() - 11 * 60_000).toISOString();
+  st.queue[0] = { ...st.queue[0], status: "starting", started_at: new Date().toISOString() };
+  st.queue[1] = { ...st.queue[1], status: "starting", started_at: old };
+  const rows = queueRows(st, []);
+  assert.deepEqual(rows.map((r) => r.status), ["starting", "failed", "queued"]);
+  assert.match(rows[1]!.error, /did not start/);
+  const cfg: Bag = { ...defaults, name: "s", session: "s", _path: join(scratch, "s.json"), state: join(scratch, "s/state.json") };
+  updateState(cfg, (s) => Object.assign(s, st));
+  await assert.rejects(startQueued(cfg, "B"), /B is starting/);
+  assert.equal(loadState(cfg).queue[0].status, "starting");
+});
+
+test("queue defer closes only an untouched burst, keeps what git would lose, and re-points what waited for it", async () => {
+  const dir = join(scratch, "defer"),
+    repo = join(dir, "repo"),
+    bin = join(dir, "bin"),
+    live = join(dir, "blocks.json"),
+    calls = join(dir, "calls");
+  fakeRex(bin, live, calls);
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  writeFileSync(join(repo, ".gitignore"), "notes\n");
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+  const cfg: Bag = { ...defaults, name: "d", session: "session:d", _path: join(dir, "d.json"), state: join(dir, "d/state.json"), archive: join(dir, "archive") };
+  const base = git(repo, "rev-parse", "HEAD");
+  const setup = (name: string) => {
+    const wt = join(dir, name);
+    git(repo, "worktree", "add", "-q", "-b", name, wt);
+    writeFileSync(live, JSON.stringify([block("block:" + name, name, wt), block("block:w", "W", repo)]));
+    writeFileSync(calls, "");
+    updateState(cfg, (s) => {
+      for (const k of Object.keys(s)) delete s[k];
+      Object.assign(s, {
+        spawned: {
+          ["block:" + name]: { name, dir: wt, branch: name, base_commit: base, task: "do " + name, skills_extra: ["./extra"], level: "high", at: "1" },
+          "block:w": { name: "W", dir: repo, at: "1" },
+        },
+        holds: { ["block:" + name]: ["db:x", "port:1"] },
+        queue: [entry("Y", "block:" + name, { after_name: name })],
+      });
+    });
+    return wt;
+  };
+  const closed = () => readFileSync(calls, "utf8").includes("block close");
+  const branchGone = (name: string) => !git(repo, "branch", "--list", name);
+
+  // A wrong OTHER closes nothing; nor does waiting for what waits for it.
+  let wt = setup("x1");
+  await assert.rejects(deferBurst(cfg, "x1", "nobody"));
+  await assert.rejects(deferBurst(cfg, "x1", "Y"), /x1 cannot wait for Y: Y waits for x1/);
+  assert.equal(closed(), false);
+  // Commits or changes of its own: it has started.
+  writeFileSync(join(wt, "f"), "x");
+  await assert.rejects(deferBurst(cfg, "x1", "W"), /uncommitted changes/);
+  git(wt, "add", "f");
+  git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "work");
+  await assert.rejects(deferBurst(cfg, "x1", "W"), /commits of its own/);
+  assert.equal(closed(), false);
+  assert.equal(existsSync(wt), true);
+
+  // An untouched burst: closed, worktree and branch gone, queued again; Y now waits for the queued x2.
+  wt = setup("x2");
+  assert.match(await deferBurst(cfg, "x2", "W"), /^closed x2 and queued it after W$/);
+  assert.equal(closed(), true);
+  assert.equal(existsSync(wt), false);
+  assert.equal(branchGone("x2"), true);
+  assert.deepEqual(loadState(cfg).queue.map((e: Bag) => [e.name, e.after]), [["Y", "x2"], ["x2", "block:w"]]);
+  // It is the same burst: the skills, level and holds it was started with come along.
+  assert.deepEqual(loadState(cfg).queue[1].args, { prompt: "do x2", task: "do x2", level: "high", skill: ["./extra"], holds: "db:x,port:1" });
+
+  // Ignored files git status does not list: the block is closed and queued, its worktree and branch kept.
+  wt = setup("x3");
+  writeFileSync(join(wt, "notes"), "mine");
+  assert.match(await deferBurst(cfg, "x3", "W"), /kept its worktree .*x3/);
+  assert.equal(readFileSync(join(wt, "notes"), "utf8"), "mine");
+  assert.equal(branchGone("x3"), false);
+
+  // Another block works in its worktree (a --shared helper, or OTHER itself): the worktree stays.
+  wt = setup("x4");
+  writeFileSync(live, JSON.stringify([block("block:x4", "x4", wt), block("block:h", "H", wt, "working"), block("block:w", "W", repo)]));
+  assert.match(await deferBurst(cfg, "x4", "W"), /^closed x4 and queued it after W; kept its worktree .*x4 and branch x4: H still works in it$/);
+  assert.equal(existsSync(wt), true);
+  wt = setup("x5");
+  writeFileSync(live, JSON.stringify([block("block:x5", "x5", wt), block("block:w", "W", wt)]));
+  assert.match(await deferBurst(cfg, "x5", "W"), /W still works in it$/);
+  assert.equal(existsSync(wt), true);
+
+  // Commits on its branch while the worktree sits elsewhere: the worktree goes, the branch and its commits stay.
+  wt = setup("x6");
+  git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "work");
+  git(wt, "checkout", "-q", "--detach", base);
+  await deferBurst(cfg, "x6", "W");
+  assert.equal(existsSync(wt), false);
+  assert.equal(branchGone("x6"), false);
+});
+
+test("--after refuses the flags that name another checkout or part, before anything is read", () => {
+  const cfg = { ...defaults, name: "flags", session: "flags", _path: "/x", state: join(scratch, "flags/state.json") };
+  for (const [a, flag] of [[{ in: "/w" }, "--in"], [{ fork: true }, "--fork"], [{ replace: "A" }, "--replace"], [{ dir: "/w" }, "--dir"], [{ shared: true }, "--shared"]] as const)
+    assert.throws(() => queueBurst(cfg, { after: "A", prompt: "x", ...a }, null), new RegExp(flag + " does not go with --after"));
+  assert.throws(() => queueBurst(cfg, { after: "A", prompt: "x", as: "helper" }, null), /--as helper does not go with --after/);
+});
+
+test("a queued burst keeps its area, the human's approval and a brief read from stdin until it starts", () => {
+  const dir = join(scratch, "carry"),
+    live = join(dir, "blocks.json");
+  fakeRex(join(dir, "bin"), live, join(dir, "calls"));
+  writeFileSync(live, JSON.stringify([block("block:a", "A", dir)]));
+  const cfg: Bag = { ...defaults, name: "carry", session: "session:carry", _path: join(dir, "carry.json"), state: join(dir, "s/state.json") };
+  updateState(cfg, (s) => Object.assign(s, state(), { queue: [] }));
+  const e = queueBurst(cfg, { after: "A", name: "N", brief: "-", owns: ["src/api"], approved: true, holds: "db:x", shared: false }, null, undefined, "# From stdin\n");
+  assert.deepEqual([e.args.owns, e.args.approved, e.args.holds, e.args.shared], [["src/api"], true, "db:x", undefined]);
+  assert.equal(e.args.brief, join(dir, "s/briefs/N.queued.md"));
+  assert.equal(readFileSync(e.args.brief, "utf8"), "# From stdin\n");
+});
+
+test("queue defer removes a worktree that holds only its bootstrap's copies, and frees a pinned checkout instead of removing it", async () => {
+  assert.equal(deferKeeps([], null), false);
+  assert.equal(deferKeeps(["notes"], null), true);
+  assert.equal(deferKeeps([".env"], { copied: [".env"], setup: null }), false);
+  assert.equal(deferKeeps([".env", "notes"], { copied: [".env"], setup: null }), true);
+  assert.equal(deferKeeps([".env", "node_modules/"], { copied: [".env"], setup: "pnpm install" }), true, "a setup's output is not told from the block's");
+
+  const dir = join(scratch, "defer2"),
+    repo = join(dir, "repo"),
+    live = join(dir, "blocks.json"),
+    calls = join(dir, "calls");
+  fakeRex(join(dir, "bin"), live, calls);
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  writeFileSync(join(repo, ".gitignore"), ".env\n");
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+  const cfg: Bag = { ...defaults, name: "d2", session: "session:d2", _path: join(dir, "d2.json"), state: join(dir, "d2/state.json"), archive: join(dir, "archive") };
+  const base = git(repo, "rev-parse", "HEAD");
+  const setup = (name: string, over: Bag) => {
+    const wt = join(dir, name);
+    git(repo, "worktree", "add", "-q", "-b", name, wt);
+    writeFileSync(join(wt, ".env"), "KEY=1\n");
+    writeFileSync(live, JSON.stringify([block("block:" + name, name, wt), block("block:w", "W", repo)]));
+    updateState(cfg, (s) => {
+      for (const k of Object.keys(s)) delete s[k];
+      Object.assign(s, { spawned: { ["block:" + name]: { name, dir: wt, branch: name, base_commit: base, task: "do " + name, at: "1", ...over }, "block:w": { name: "W", dir: repo, at: "1" } }, queue: [] });
+    });
+    return wt;
+  };
+  // Bootstrapped with a copy only: nothing of the block's own is there, so the worktree and branch go.
+  let wt = setup("b1", { bootstrap: { copied: [".env"], setup: null } });
+  assert.match(await deferBurst(cfg, "b1", "W"), /^closed b1 and queued it after W$/);
+  assert.equal(existsSync(wt), false);
+  assert.equal(git(repo, "branch", "--list", "b1"), "");
+  // A pinned checkout is freed: it stays, detached, and only the burst's branch goes.
+  wt = setup("p1", { pinned: true });
+  assert.match(await deferBurst(cfg, "p1", "W"), /^closed p1 and queued it after W/);
+  assert.equal(existsSync(join(wt, ".env")), true);
+  assert.equal(git(wt, "branch", "--show-current"), "");
+  assert.equal(git(repo, "branch", "--list", "p1"), "");
+});

@@ -36,9 +36,10 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 ## What you get
 
-- Delegate with reusable profiles and give code changes separate Git worktrees.
+- Delegate with reusable profiles and give code changes separate Git worktrees. Fork a checkout from a known commit, merge the fork back into its parent locally, catch a checkout up with its base, or abandon one and keep its branch (`rex-effort fork`, `merge-back`, `catch-up`, `abandon`; [Checkouts](docs/reference.md#checkouts)).
 - Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in the project dashboard to compare a local workspace’s last recorded `@` with its parents.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks.
+- See every checkout on the effort dashboard's checkout map: one line per checkout (a fork under the checkout it came from), its branch, uncommitted changes, PR and checks, the agents working there, and what is wrong (missing, two writers, orphan). Each block shows its checkout, branch, and whether it is the writer or a helper there.
 - Follow a running effort from an authorized browser on your private network.
 
 ## Quickstart
@@ -104,7 +105,7 @@ rex-effort -e first-effort burst "Read the README and setup files. Report a setu
   --profile researcher --dir "$project" --agent "$harness" --until report --check
 ```
 
-Inspect the harness, model, checkout, and `unavailable` list. Remove `--check` and repeat only the burst command to start the worker. Follow it on the dashboard or with `rex-effort -e first-effort board --json`.
+Inspect the harness, model, checkout, and `unavailable` list. Remove `--check` and repeat only the burst command to start the worker. Follow it on the dashboard or with `rex-effort -e first-effort board --json`, or wait for it with `rex-effort -e first-effort wait BURST-1 --until done`. The `researcher` profile is read-only (`readonly: true`): its `rex-effort done` is refused while the checkout holds changes it made.
 
 ## Install Effort skills
 
@@ -147,13 +148,24 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
-Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. A burst finishes through Effort: `rex-effort pr` opens its pull request, `rex-effort checks` shows what is failing and left, `rex-effort proof post` posts proof, and `rex-effort done` records it only once its checks pass. [Finishing](docs/reference.md#finishing). The human owns the merge.
+Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. A burst finishes through Effort: `rex-effort pr` opens its pull request, `rex-effort checks` shows what is failing and left, `rex-effort proof post` posts proof, and `rex-effort done` records it only once its checks pass. [Finishing](docs/reference.md#finishing). Each worker gets a worktree of its own, or shares a checkout: then writers split it by file area (`burst --in CHECKOUT --owns src/api`) and helpers edit without committing, with Git hooks for that checkout alone refusing what each may not do ([Shared checkouts](docs/reference.md#shared-checkouts)). The human owns the merge. What a checkout runs is held, one block at a time: `rex-effort port` leases a free port, `rex-effort service start NAME -- CMD` runs a server in a block of its own with that port in `$PORT`, and `rex-effort hold` claims a database or file exclusively ([Ports, services and holds](docs/reference.md#ports-services-and-holds)). The orchestrator records its verdict on each result with `rex-effort accept` or `reject` (a rejection goes back to the worker with what is missing), and `burst --after BLOCK` queues work that starts in that block's checkout once it is accepted. [Accept, reject and queued bursts](docs/reference.md#accept-reject-and-queued-bursts).
+
+One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference.md#kickoff), [Recorders](docs/reference.md#use)
 
 | Settings scope | Where it lives |
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |
-| Project name, context folders, profiles, and Linear mappings | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads) |
+| Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
+
+**Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
+
+| Setting | What it does |
+| --- | --- |
+| `checkout_policy.mode` | `automatic` (starter), `ask` (a burst that names no checkout waits for your approval of its proposed layout; the orchestrator shows it to you), or `manual` (every burst names its checkout) |
+| `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once. Starter: `0`, no cap |
+| `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
+| `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference.md#checkout-policy) |
 
 ## Use it from your phone
 

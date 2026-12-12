@@ -27,6 +27,9 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import type { MapSource } from "../shared/checkoutMap.ts";
+import { attachQueued, queueRows } from "./queue.ts";
+import { keepCheckouts, readTouches } from "./sharedCheckouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
 
@@ -77,6 +80,7 @@ function annotateState(bl: Bag[], st: Bag) {
     b.chain = blockChain(st, b.id);
     b.conversation = st.transcripts[b.id]?.session_id ?? null;
     b.holds = st.holds[b.id] || [];
+    b.verdict = st.verdicts?.[b.id] ?? null;
   }
 }
 export function seen(value: unknown, sig?: Bag | null): boolean {
@@ -132,7 +136,8 @@ export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actio
     if (sig) {
       const idx = log.indexOf(sig);
       if (
-        (idx >= 0 && log.slice(idx + 1).some((a) => a.action === "send" && a.block === b.id)) ||
+        // A message to the block, or a rejection delivered to it, answers its signal.
+        (idx >= 0 && log.slice(idx + 1).some((a) => ["send", "reject"].includes(a.action) && a.block === b.id)) ||
         (sig.via && sig.action === "ask" && b.screen_ask !== sig.text)
       )
         sig = null;
@@ -369,7 +374,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   }
   const free = rc?.auto && rc.setup === "self" ? idle(recorders) : [];
   const sent = rc
-    ? todo.slice(0, free.length).map((p, i) => [free[i].name, requestProof(rc, p, free[i], st, true)])
+    ? todo.slice(0, free.length).map((p, i) => [free[i].name, requestProof(rc, p, free[i], st, true, loadBurst(cfg).texts)])
     : [];
   const queued = rc?.auto && rc.setup === "self" ? todo.slice(free.length).map((p) => p.n) : [];
   annotateState(bl, st);
@@ -385,11 +390,18 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
-  const checkoutRows = await checkoutsOf(bl, allprs);
+  const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const dirty = new Map<string, string[]>();
+  const checkoutRows = await checkoutsOf(bl, allprs, { forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
+  if (opts.writeSignals) keepCheckouts(cfg, checkoutRows, bl, dirty);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
+  const queue = queueRows(st, bl);
+  attachQueued(checkoutRows, queue);
   for (const b of bl)
     b.shared =
-      agentBlocks.includes(b) && b.top ? agentBlocks.filter((o) => o !== b && o.top === b.top).map((o) => o.name) : [];
+      agentBlocks.includes(b) && b.top && !b.spawn?.handed_to
+        ? agentBlocks.filter((o) => o !== b && o.top === b.top && !o.spawn?.handed_to).map((o) => o.name)
+        : [];
   signals(cfg, agentBlocks, st, opts.writeSignals);
   const conf = loadBurst(cfg),
     project = conf._projectKey ? projectConfig(cfg) : null,
@@ -404,6 +416,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     at: new Date().toISOString(),
     blocks: bl,
     checkouts: checkoutRows,
+    queue,
     agent_blocks: agentBlocks,
     recorders,
     prs: allprs,
@@ -443,6 +456,8 @@ export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), wr
     b.top = b.cwd === o?.cwd ? o?.top : topLevel(b.cwd);
   }
   annotateState(bl, st);
+  d.queue = queueRows(st, bl);
+  if (d.checkouts) attachQueued(d.checkouts, d.queue);
   for (const p of d.prs) if (p.block) p.block = byid.get(p.block.id) || null;
   d.blocks = bl;
   d.agent_blocks = agents(bl);
@@ -485,7 +500,8 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     out.push(
       `${gone.length} burst${gone.length === 1 ? "" : "s"} in state with no block (${gone.map((k) => st.spawned[k].name).join(", ")}): rex-effort sweep --yes`,
     );
-  const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k]);
+  // service:NAME is a port leased for a service still starting; sweep frees one left by a killed start.
+  const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k] && !k.startsWith("service:"));
   if (lost) out.push(`holds for a block that is gone (${lost.slice(-8)}): rex-effort sweep --yes`);
   for (const path of others ? configFiles() : []) {
     if (path === cfg._path) continue;
@@ -544,6 +560,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
         `- brief ${tick}${b.spawn.brief}${tick}; report ${tick}${b.spawn.report}${tick} (${b.spawn.report && existsSync(b.spawn.report) ? "exists" : "not written yet"})`,
       );
     if (b.done) out.push("- DONE: " + b.done);
+    if (b.verdict) out.push(`- ${b.verdict.verdict} ${stamp(new Date(b.verdict.at))}${b.verdict.text ? ": " + b.verdict.text : ""}`);
     if (asks.has(b.id)) out.push("- ASK: " + b.question);
     if (held(b)) out.push("- holds " + held(b));
     if (b.checkout_role) out.push(`- ${b.checkout_role} in ${tick}${b.checkout}${tick}`);
@@ -556,6 +573,10 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
       (p: Bag) =>
         `- ${p.repo}#${p.n} ${p.tickets.join(",")} ${p.title} (ci ${p.ci || "-"}, review ${p.review || "-"}, block ${p.block?.name || "-"})`,
     );
+  const queued = (d.queue ?? []).map(
+    (q: Bag) => `${q.position}. ${q.name} after ${q.after_name} (${q.status}${q.error ? ": " + q.error : ""}) in ${tick}${q.checkout || "-"}${tick}: ${q.task || "-"}`,
+  );
+  if (queued.length) out.push("", "## Queued bursts", "", ...queued);
   out.push(
     "",
     "## Open PRs",
@@ -593,6 +614,17 @@ const ci: Record<string, string> = {
   EXPECTED: "pending",
 };
 const chat = (p: Bag) => p.block?.id ?? p.from ?? null;
+/** The checkout map's part of one collected effort (shared/checkoutMap.ts), for `board` and the terminal Board. */
+export function mapSource(d: Bag): MapSource {
+  const ready = new Set<Bag>(d.merge);
+  return {
+    effort: d.session,
+    checkouts: d.checkouts ?? [],
+    blocks: d.blocks,
+    prs: d.prs.map((p: Bag) => ({ url: p.url, state: String(p.state).toLowerCase(), ci: ci[p.ci] ?? null, merge_ready: ready.has(p) })),
+    asks: d.asks.map((b: Bag) => b.id),
+  };
+}
 function prJson(p: Bag, ready: Set<Bag>): Bag {
   return {
     repo: p.repo,
@@ -642,6 +674,7 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
     branch: sp.branch ?? null,
     checkout: b.checkout ?? null,
     checkout_role: b.checkout_role ?? null,
+    verdict: b.verdict ?? null,
     harness: sp.kind || (app?.startsWith("claude") ? "claude" : app) || null,
     since: b.since || null,
   };
@@ -672,10 +705,12 @@ export function inbox(d: Bag): Bag[] {
       block: b.id,
       title: "DONE " + b.name,
       text: b.done,
+      // A DONE after a rejection: what was missing then, to judge against.
+      ...(b.verdict ? { verdict: b.verdict } : {}),
     })),
   ];
 }
-async function ticketRows(d: Bag): Promise<Bag[]> {
+export async function ticketRows(d: Bag): Promise<Bag[]> {
   const urls = new Map<string, string[]>();
   for (const p of d.prs) if (p.via) for (const t of p.tickets) urls.set(t, [...(urls.get(t) || []), p.url]);
   const rows: Bag[] = [];
@@ -730,6 +765,7 @@ export async function home(cfg: Bag, d: Bag): Promise<Bag> {
     inbox: inbox(d),
     prs: d.prs.map((p: Bag) => prJson(p, ready)),
     checkouts: d.checkouts ?? [],
+    queue: d.queue ?? [],
     tickets,
     workSources: d.workSources,
     at: d.at,

@@ -2,6 +2,8 @@ import { imageMime, isImageName } from "./attachments.ts";
 import type { Bridge } from "./effort";
 import { sampleProfiles, sampleSettings, writeSetting } from "./fixtureConfig.ts";
 import * as fixtures from "./fixtures.ts";
+import { availableActions } from "./checkoutActions.ts";
+import commands from "../engine/commands.json" with { type: "json" };
 
 // In a plain browser there is no preload: serve fixtures, and let send() append to them so the composer works.
 const listeners = new Set<Parameters<Bridge["onChange"]>[0]>();
@@ -105,6 +107,9 @@ export const fixtureBridge: Bridge = {
   sweep: async () => [],
   retire: async () => [],
   doctor: async () => ["merge_ready names lint, but no check command defines it"],
+  // What the shipped CLI has (commands.json): sample data offers no command the CLI lacks, and runs none.
+  checkoutActions: async () => availableActions(Object.keys(commands)),
+  checkoutAction: async () => { throw Error("Sample checkouts cannot change."); },
   // Closing moves the block from its board to the archive, as `retire BLOCK` does.
   async closeBlock(effort, blockId) {
     const home = fixtures.board(effort);

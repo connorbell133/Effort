@@ -100,7 +100,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Bag } from "./core.ts";
-import { boardRows } from "./boardTui.ts";
+import { boardRows, checkoutRows } from "./boardTui.ts";
 
 test("the terminal Board keeps merge, ask and done rows actionable and filters older PRs", () => {
   const p = { repo: "a/b", n: 1, tickets: [], state: "OPEN", recent: true },
@@ -125,6 +125,24 @@ test("the terminal Board keeps merge, ask and done rows actionable and filters o
     boardRows(d, "Status", true).map((r) => r.key),
     ["b", "a/b#1", "a/b#2"],
   );
+});
+
+test("the terminal Board's Checkouts page: lanes, an agent row under each to jump to, finished lanes folded", () => {
+  const co = (path: string, over: Bag = {}) => ({ path, main: "/r", kind: path === "/r" ? "main" : "worktree", branch: null, head: null, base: null,
+    base_commit: null, parent: null, made_by: null, writer: null, helpers: [], writers: 0, blocks: [], changes: 0, pr: null, orphan: false, missing: false, ...over });
+  const w = { id: "b:w", name: "worker", role: "agent", state: "working" };
+  const d = {
+    session: "fx",
+    checkouts: [co("/r", { branch: "main" }), co("/w/a", { branch: "a", base: "main", made_by: "worker", writer: "worker", writers: 1, blocks: ["b:w"] }),
+      co("/w/old", { branch: "old", pr: { repo: "o/r", n: 2, state: "merged", url: "u2" } })],
+    blocks: [w], prs: [], asks: [], merge: [],
+  };
+  const rows = checkoutRows(d);
+  assert.deepEqual(rows.map((r) => r.kind), ["checkout", "checkout", "block", "fold"]);
+  assert.equal(rows[2]!.obj, w);
+  assert.match(rows[2]!.text, /● worker working/);
+  assert.equal(rows[2]!.text, "│      ● worker working"); // the main checkout's line carries on to the fold below
+  assert.deepEqual(checkoutRows(d, new Set(["local:/r"])).map((r) => r.kind), ["checkout", "checkout", "block", "checkout", "fold"]);
 });
 
 function fixture() {

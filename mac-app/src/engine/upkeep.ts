@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
   api,
@@ -13,10 +13,16 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
+import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
-import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
-import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
+import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
+import { freePinned, policyOf } from "./checkoutPolicy.ts";
+import { removeGuards } from "./sharedCheckouts.ts";
+import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
+import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
+import { verdictMark } from "./verdicts.ts";
+import { ignoredIn, ignoredNote, sweepForks } from "./forks.ts";
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
   mkdirSync(cfg.archive, { recursive: true });
@@ -98,8 +104,11 @@ export function archived(cfg: Bag, liveIds?: Set<string>): Bag[] {
 function archive(cfg: Bag, b: Bag, screen: string | null) {
   updateState(cfg, (st) => {
     st.archived[b.id] = archiveEntry(b, st, screen);
+    // A closed block holds nothing: its leased ports and claimed items are free for the next block.
+    delete st.holds[b.id];
   });
 }
+export { retire as retireBlock };
 function retire(cfg: Bag, b: Bag, sid: string): string | null {
   const screen = saveScreen(cfg, b);
   let window: string | null = null;
@@ -148,17 +157,26 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
     out.push(
       `${did}file ${gone.length} burst${gone.length === 1 ? "" : "s"} whose block is already gone: ${gone.map((k) => st.spawned[k].name || k.slice(-8)).join(", ")}`,
     );
+  const guarded = Object.keys(st.checkout_policy ?? {});
+  if (guarded.length) out.push(did + "put back the Git hooks of " + guarded.join(", ") + " (its checkout guard)");
   if (d.sid) out.push(did + "write the final handoff", did + "kill the Rex session " + cfg.session);
   else out.push(did + "mark it archived (its Rex session is already gone)");
   if (!dry) {
     if (d.sid) await handoffText(cfg, d);
     for (const b of keep) archive(cfg, b, saveScreen(cfg, b));
+    removeGuards(cfg);
     updateState(cfg, (cur) => {
+      delete cur.checkout_policy;
       for (const id of gone) if (!cur.archived[id] && cur.spawned[id]) cur.archived[id] = archiveEntry({ id }, cur);
       cur.closed = new Date().toISOString();
     });
   }
   return out;
+}
+/** Whether `cwd` is `path` or a folder in it. */
+export function inside(path: string, cwd: string) {
+  const rel = relative(path, cwd);
+  return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/");
 }
 export function sweepable(inPr: boolean, dirty: string, users: string[]): string | null {
   if (users.length) return [...new Set(users)].join(", ") + " still works in it";
@@ -189,6 +207,7 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   const dirs = [...d.blocks.map((b: Bag) => b.cwd), ...(Object.values(st.spawned) as Bag[]).map((s) => s.dir)];
   const mains = new Set(dirs.filter((cwd) => !jjOnly(cwd)).map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
+  let pins: Set<string> | undefined; // read only when a checkout is about to go
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
@@ -216,11 +235,7 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         continue;
       }
       const users = live
-        .filter((b) => {
-          if (!b.cwd) return false;
-          const rel = relative(path, b.cwd);
-          return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/");
-        })
+        .filter((b) => b.cwd && inside(path, b.cwd))
         .map((b) => b.name);
       const git = (...args: string[]) => run("git", "-C", path, ...args).trim();
       const tip = git("rev-parse", "HEAD");
@@ -237,13 +252,26 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         got.kept.push({ path, reason: why });
         continue;
       }
+      const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
+      // As a burst reads them: a pin may name a folder inside its checkout.
+      pins ??= new Set(policyOf(loadBurst(cfg)).pinned.map((d) => topLevel(real(d)) ?? real(d)));
+      if (pins.has(real(path))) {
+        // A pinned checkout stays, free for the next burst.
+        const why = `pinned: ${did}detach it at the base and delete branch ${br} (#${pr.n} merged)`;
+        if (!dry) freePinned(path, br, tip);
+        out.push("kept " + path + ": " + why);
+        got.kept.push({ path, reason: why });
+        continue;
+      }
+      // Ignored files (a bootstrap's .env, build output) go with the worktree: said, as merge-back and abandon say it.
+      const ignored = ignoredIn(path);
       if (!dry) {
         run("git", "-C", main, "worktree", "remove", path);
         // The expected old value protects commits added after the checks.
         run("git", "-C", main, "update-ref", "-d", "refs/heads/" + br, tip);
       }
-      out.push(`${did}remove ${path} and branch ${br} (#${pr.n} merged)`);
-      got.removed.push({ path, branch: br, pr: pr.n });
+      out.push(`${did}remove ${path} and branch ${br} (#${pr.n} merged)` + ignoredNote(ignored));
+      got.removed.push({ path, branch: br, pr: pr.n, ...(ignored.length ? { ignored } : {}) });
     }
     if (!dry) {
       let head = "";
@@ -256,7 +284,8 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       }
       if (head && branch(main) === head) {
         try {
-          run("git", "-C", main, "pull", "-q", "--ff-only");
+          // Upkeep, not the caller's own change: a shared checkout's guard would refuse a helper's pull halfway.
+          run("env", "-u", "REX_BLOCK", "git", "-C", main, "pull", "-q", "--ff-only");
           out.push(main + ": " + head + " is up to date");
         } catch (e) {
           out.push(main + ": pull failed: " + String(e).slice(-120));
@@ -264,25 +293,32 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       } else out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
     }
   }
+  // Forks merged back whose worktree stayed (a block still worked there): removed once nothing would be lost.
+  out.push(...sweepForks(cfg, live, dry, skip, got));
   const ids = new Set(live.map((b) => b.id)),
-    stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name));
-  if (stale.length && !dry)
+    stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name)),
+    // Holds of a block that is neither live nor a burst: an ad hoc holder that closed, or a killed service start.
+    orphans = Object.keys(st.holds).filter((k) => !ids.has(k) && !st.spawned[k]);
+  if ((stale.length || orphans.length) && !dry)
     updateState(cfg, (cur) => {
       for (const id of stale) {
         if (!cur.spawned[id]) continue;
         cur.archived[id] ??= archiveEntry({ id }, cur);
         for (const key of ["spawned", "holds", "nudged", "transcripts"]) delete cur[key][id];
       }
+      for (const id of orphans) if (!cur.spawned[id]) delete cur.holds[id];
     });
   got.forgotten = stale.map((block) => ({ block, name: st.spawned[block].name || block.slice(-8) }));
   if (stale.length)
     out.push(
       `${did}forget ${stale.length} finished burst${stale.length === 1 ? "" : "s"}: ${got.forgotten.map((s: Bag) => s.name).join(", ")}`,
     );
+  if (orphans.length)
+    out.push(`${did}free the holds of ${orphans.length} block${orphans.length === 1 ? "" : "s"} that ${orphans.length === 1 ? "is" : "are"} gone`);
   return out;
 }
 
-function boardText(d: Bag) {
+export function boardText(d: Bag) {
   const color = (s: string, c: string) => (c ? `\x1b[${c}m${s}\x1b[0m` : s);
   const title = (s: string, c: string) => "\n" + color("▌ " + s, "1;" + c);
   const out = [
@@ -317,6 +353,10 @@ function boardText(d: Bag) {
         color(b.state.slice(0, 8).padEnd(8), b.state === "working" ? "1;38;2;255;79;216" : "") +
         color(age.padStart(6), !Number.isFinite(min) || min < 15 ? "2" : min < 120 ? "33" : "31"),
     );
+  }
+  if (d.checkouts?.length) {
+    out.push(title("CHECKOUTS", "92"));
+    for (const line of mapLines(mapLanes([mapSource(d)]))) out.push("  " + line);
   }
   return out.join("\n");
 }
@@ -412,9 +452,16 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
       inbox(d).map((row) => ({
         id: row.kind === "merge" ? row.id : row.block,
         title: row.title,
-        subtitle: row.kind === "merge" ? row.text : row.text.slice(0, 160),
+        subtitle: row.kind === "merge" ? row.text : (row.verdict ? `${row.text} (${row.verdict.verdict} before: ${row.verdict.text || "-"})` : row.text).slice(0, 160),
       })),
     );
+  if (cmd === "tickets") {
+    const { ticketLines, ticketTable } = await import("./blockControl.ts");
+    const rows = ticketTable(await ticketRows(d), d.blocks, values.parent);
+    if (json) return asJson(rows);
+    console.log(ticketLines(rows).join("\n") || (values.parent ? "no subtickets of " + values.parent : "no tickets"));
+    return;
+  }
   if (cmd === "checkouts") {
     if (json) return asJson(d.checkouts);
     for (const line of checkoutLines(d.checkouts)) console.log(line);
@@ -425,7 +472,8 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
       done = new Set(d.done.map((b: Bag) => b.id));
     for (const b of d.blocks.filter((b: Bag) => b.role !== "cockpit")) {
       const p = b.prs[0],
-        mark = asks.has(b.id) ? "ASK" : done.has(b.id) ? "DONE" : b.unfinished ? "LEFT" : "-";
+        judged = verdictMark(b),
+        mark = asks.has(b.id) ? "ASK" : done.has(b.id) && !judged ? "DONE" : judged || (b.unfinished ? "LEFT" : "-");
       const what = b.tickets.join(",") || b.task || "-",
         extra = [held(b), b.shared.length ? "shared" : ""].filter(Boolean).join(" ") || "-";
       const pr = p ? p.repo.split("/")[1] + "#" + p.n : "-";
@@ -438,7 +486,7 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
           what.slice(0, 28).padEnd(28),
           pr.padEnd(14),
           extra.slice(0, 30).padEnd(30),
-          (mark === "DONE" ? b.done : mark === "LEFT" ? b.unfinished : b.now).slice(0, 90),
+          (mark === "DONE" ? b.done : mark === "LEFT" ? b.unfinished : judged ? b.verdict.text || b.done || b.now : b.now).slice(0, 90),
         ].join(" "),
       );
     }

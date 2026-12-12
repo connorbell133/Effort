@@ -14,7 +14,7 @@ import {
   sessionLabel,
   type Bag,
 } from "./core.ts";
-import { blockCommand, config, note, signal } from "./localCommands.ts";
+import { blockCommand, callerBlock, config, note, signal } from "./localCommands.ts";
 
 export async function main(argv: string[]) {
   let effort = "";
@@ -53,6 +53,15 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
     return;
   }
+  if (cmd === "touched") {
+    try {
+      const out = (await import("./sharedCheckouts.ts")).touchedCommand(a, readFileSync(0, "utf8"));
+      if (out) console.log(out);
+    } catch {
+      /* A tool hook must never stop the harness. */
+    }
+    return;
+  }
   if (cmd === "live") return (await import("../main/readCli.ts")).readMain(a.args);
   if (cmd === "serve") return (await import("./serve.ts")).serveCommand(raw);
   if (cmd === "init")
@@ -88,7 +97,21 @@ async function execute(cmd: string, raw: string[], effort: string) {
     return console.log(r.text);
   }
   if (cmd === "note") return console.log(note(cfg, a));
+  if (cmd === "recorded" || cmd === "record-blocked") {
+    const { recorderAnswer } = await import("./recorder.ts");
+    const kind = cmd === "recorded" ? "recorded" : "record_blocked";
+    return console.log(recorderAnswer(cfg, kind, a.pr, cmd === "recorded" ? a.url : a.text.join(" "), callerBlock(cfg, cmd)));
+  }
+  if (cmd === "kickoff") {
+    if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+    const k = await import("./kickoff.ts");
+    if (a.ack === undefined) return console.log(k.showKickoff(cfg, a.json));
+    const { loadBurst } = await import("./burst.ts");
+    return console.log(await k.ackKickoff(cfg, a.ack, loadBurst(cfg).texts));
+  }
   if (cmd === "config") return console.log(config(cfg, a));
+  if (cmd === "writer") return console.log((await import("./sharedCheckouts.ts")).writerCommand(cfg, a));
+  if (cmd === "changed") return console.log((await import("./sharedCheckouts.ts")).changedCommand(cfg, a));
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
   let caller: ReturnType<typeof scope> = null;
   if (cfg.session && !(cmd === "project-lead" && (a.inspect || a.provider)) && !["settings", "profiles", "prompt"].includes(cmd)) {
@@ -100,6 +123,8 @@ async function execute(cmd: string, raw: string[], effort: string) {
   }
   if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
+  if (["fork", "checkpoint", "merge-back", "catch-up", "abandon"].includes(cmd))
+    return (await import("./forks.ts")).forkCommand(cmd, a, cfg);
   if (cmd === "tui") return (await import("./boardTui.ts")).tuiCommand(cfg);
   if (cmd === "reopen") {
     const r = await (await import("./reopen.ts")).reopen(cfg, a.agent);
@@ -120,7 +145,16 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
     return console.log(moved.join("\n") || "nothing to detach");
   }
-  if (["hold", "release", "holds", "capture", "place", "send"].includes(cmd))
+  if (cmd === "wait") return console.log(await (await import("./blockControl.ts")).waitFor(cfg, a.name, a.until, a.timeout));
+  if (cmd === "accept" || cmd === "reject")
+    return console.log((await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
+  if (cmd === "queue") return console.log(await (await import("./queue.ts")).queueCommand(cfg, a));
+  if (cmd === "record") {
+    const { findPr, requestRecording } = await import("./recorder.ts");
+    const d = await (await import("./model.ts")).collect(cfg);
+    return console.log(requestRecording(cfg, d, findPr(d.prs, a.pr), { recorder: a.recorder, direct: true }));
+  }
+  if (["hold", "release", "holds", "capture", "place", "send", "key", "port", "service"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
 }

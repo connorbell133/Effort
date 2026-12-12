@@ -1,6 +1,4 @@
-import { linearCredential } from "../node/linearCredential.ts";
 import { mock as credentialMock } from "node:test";
-credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
@@ -12,8 +10,13 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-model-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
-const { defaults, loadState, updateState } = await import("./core.ts");
-const { collect, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
+// Imported only now: a static import would read the state directory before it is set above, and sweep's PR cache
+// would be the real one (~/.local/state/rex-effort/.pr-cache).
+const { linearCredential } = await import("../node/linearCredential.ts");
+credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
+const { defaults, loadState, updateState, stateDir } = await import("./core.ts");
+assert.equal(stateDir, join(scratch, "state"));
+const { collect, doctor, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
@@ -156,11 +159,95 @@ test("archive flags unchecked live jj edits and sweep leaves the surrounding Git
   assert.deepEqual(await sweep(fixture, board, false), []);
 });
 
+test("sweep keeps a pinned checkout, named by a folder inside it: detached at the base, its merged branch deleted", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { chmodSync, existsSync, realpathSync } = await import("node:fs");
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "sweep-pin-"))),
+    repo = join(tmp, "app"), pin = join(tmp, "pin"), bin = join(tmp, "bin");
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  const env = { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL };
+  try {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(tmp, "origin.git")]);
+    execFileSync("git", ["clone", "-q", join(tmp, "origin.git"), repo], { stdio: "pipe" });
+    git(repo, "commit", "--allow-empty", "-qm", "one");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    git(repo, "worktree", "add", "-q", "-b", "feat", pin);
+    mkdirSync(join(pin, "pkg"));
+    const tip = git(pin, "rev-parse", "HEAD");
+    // GitHub's own name for the repository, never reached: sweep's fetch fails at once and is reported.
+    git(repo, "remote", "set-url", "origin", "https://github.com/owner/r.git");
+    process.env.GIT_ALLOW_PROTOCOL = "file";
+    mkdirSync(bin);
+    const node = { id: "P1", number: 7, url: "https://github.com/owner/r/pull/7", title: "feat", headRefName: "feat", state: "MERGED", isDraft: false, closedAt: null, updatedAt: "2026-12-09T01:00:00Z", headRefOid: tip, repository: { nameWithOwner: "owner/r" } };
+    writeFileSync(
+      join(bin, "gh"),
+      `#!${process.execPath}
+const open=process.argv.some(a=>a.startsWith('query=')&&a.includes('reviewDecision'))
+console.log(JSON.stringify([{data:{search:{nodes:open?[]:[${JSON.stringify(node)}]}}}]))`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    process.env.PATH = bin + ":" + env.PATH;
+    const fixture = { ...cfg, state: join(scratch, "sweep-pin/state.json"), burst: { checkout_policy: { pinned: [join(pin, "pkg")] } } };
+    const got: Bag = {};
+    await sweep(fixture, { sid: null, retire: [], blocks: [{ id: "lead", name: "Lead", cwd: repo }] }, false, new Set(), got);
+    assert.deepEqual(got.removed, []);
+    assert.match(got.kept[0].reason, /^pinned: detach it at the base and delete branch feat \(#7 merged\)/);
+    assert.ok(existsSync(pin));
+    assert.equal(git(pin, "branch", "--show-current"), "");
+    assert.equal(git(pin, "rev-parse", "HEAD"), tip);
+    assert.throws(() => git(repo, "show-ref", "-q", "--verify", "refs/heads/feat"));
+  } finally {
+    Object.assign(process.env, env);
+    if (env.GIT_ALLOW_PROTOCOL === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("sweep protects checked-out blocks, dirty worktrees, and unpublished commits", () => {
   assert.match(sweepable(true, "", ["busy", "busy"])!, /^busy still works/);
   assert.match(sweepable(true, "?? a", [])!, /uncommitted/);
   assert.match(sweepable(false, "", [])!, /not in the merged PR/);
   assert.equal(sweepable(true, "", []), null);
+});
+
+test("sweep pulls a shared main checkout even when the orchestrator running it is a helper there", async () => {
+  const { installGuard } = await import("./ownership.ts");
+  const { execFileSync } = await import("node:child_process");
+  const { realpathSync } = await import("node:fs");
+  const tmp = realpathSync(mkdtempSync(join(scratch, "sweep-")));
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
+  const up = join(tmp, "up"), main = join(tmp, "main");
+  execFileSync("git", ["init", "-q", "-b", "main", up]);
+  writeFileSync(join(up, "f"), "1");
+  git(up, "add", "-A");
+  git(up, "commit", "-qm", "init");
+  execFileSync("git", ["clone", "-q", up, main]);
+  writeFileSync(join(up, "f"), "2");
+  writeFileSync(join(up, "g"), "new");
+  git(up, "add", "-A");
+  git(up, "commit", "-qm", "upstream");
+  installGuard({
+    stateDir: join(tmp, "state"),
+    checkout: main,
+    effort: "t",
+    state: join(tmp, "state", "state.json"),
+    texts: { ...defaults.texts },
+    members: { O: { name: "Lead", role: "helper", owns: [] }, A: { name: "wa", role: "writer", owns: [] } },
+  });
+  const fixture = { ...cfg, state: join(tmp, "effort/state.json") };
+  const was = process.env.REX_BLOCK;
+  process.env.REX_BLOCK = "O";
+  try {
+    const out = await sweep(fixture, { sid: null, retire: [], blocks: [{ id: "O", name: "Lead", cwd: main }] }, false);
+    assert.ok(out.some((l) => l.includes("is up to date")), out.join("\n"));
+  } finally {
+    if (was === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = was;
+  }
+  assert.equal(git(main, "rev-parse", "HEAD"), git(up, "rev-parse", "HEAD"));
+  assert.equal(git(main, "status", "--porcelain"), "", "nothing of upstream is left staged");
 });
 
 test("portfolio activity projects working and completion candidates from collected blocks", () => {
@@ -357,4 +444,40 @@ test("legacy Team Lead recovery survives a running sibling with the same short n
   const bound = { project_lead: { session: "session:legacy", block: sibling.id } };
   assert.equal(roles(project, [{ ...sibling }], bound)[0]!.role, "orchestrator");
   assert.equal(roles(project, [{ ...original, app: "codex" }])[0]!.role, "orchestrator");
+});
+
+test("mapSource and the board's CHECKOUTS section: the checkout map from one collect", async () => {
+  const { mapSource } = await import("./model.ts");
+  const { boardText } = await import("./upkeep.ts");
+  const pr = { url: "u1", state: "OPEN", ci: "SUCCESS", repo: "o/r", n: 1, tickets: [] };
+  const d: Bag = {
+    session: "fx", at: new Date().toISOString(), merge: [pr], asks: [{ id: "b:w", name: "worker", question: "ok?" }], progress: [], agent_blocks: [],
+    blocks: [{ id: "b:w", name: "worker", role: "agent", state: "idle" }], prs: [pr],
+    checkouts: [{ path: "/r", main: "/r", kind: "main", branch: "main", head: null, base: null, base_commit: null, parent: null, made_by: null,
+      writer: "worker", helpers: [], writers: 1, blocks: ["b:w"], changes: 2, pr: { repo: "o/r", n: 1, state: "open", url: "u1" }, orphan: false, missing: false }],
+  };
+  assert.deepEqual(mapSource(d).prs, [{ url: "u1", state: "open", ci: "pass", merge_ready: true }]);
+  assert.deepEqual(mapSource(d).asks, ["b:w"]);
+  const text = boardText(d).replace(/\x1b\[[0-9;]*m/g, "");
+  assert.match(text, /CHECKOUTS\n  r  main checkout  main, 2 uncommitted, #1 open · checks pass · ready  ▲ worker needs you/);
+  assert.doesNotMatch(boardText({ ...d, checkouts: [] }), /CHECKOUTS/);
+});
+
+test("a service still starting is no lost hold, and sweep frees the holds of blocks that are gone", async () => {
+  const fixture: Bag = { ...cfg, state: join(scratch, "holds/state.json"), _path: undefined };
+  const live = { id: "block:live", name: "live", role: "agent", cwd: "" };
+  updateState(fixture, (st) => {
+    st.holds = { "service:web": ["port:4100"], "block:live": ["db:y"] };
+  });
+  const problems = () => doctor(fixture, new Set([fixture.session]), [live], false).filter((l) => l.includes("holds for a block"));
+  assert.deepEqual(problems(), [], "a service:NAME placeholder belongs to a start in progress");
+  // A start killed before it cleaned up, and an ad hoc holder that closed: neither is a burst sweep forgets.
+  updateState(fixture, (st) => void (st.holds["block:gone"] = ["db:x"]));
+  assert.equal(problems().length, 1);
+  const board = { sid: null, retire: [], blocks: [live] };
+  assert.deepEqual(await sweep(fixture, board, true), ["would free the holds of 2 blocks that are gone"]);
+  assert.deepEqual(loadState(fixture).holds["block:gone"], ["db:x"], "a dry run changes nothing");
+  await sweep(fixture, board, false);
+  assert.deepEqual(loadState(fixture).holds, { "block:live": ["db:y"] });
+  assert.deepEqual(problems(), []);
 });

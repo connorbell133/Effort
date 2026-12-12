@@ -6,6 +6,8 @@ type Arg = {
   flags?: string[];
   count?: string | number;
   boolean?: boolean;
+  /** A flag whose value is optional: bare it is true, `--flag=VALUE` gives the value. */
+  optional?: boolean;
   repeat?: boolean;
   type?: string;
   choices?: string[];
@@ -29,7 +31,9 @@ export function help(cmd?: string) {
     " " +
     def.args
       .map((a) =>
-        a.flags ? "[" + a.flags.at(-1) + (a.boolean ? "" : " " + a.key.toUpperCase()) + "]" : a.key.toUpperCase(),
+        a.flags
+          ? "[" + a.flags.at(-1) + (a.boolean ? "" : a.optional ? "[=" + a.key.toUpperCase() + "]" : " " + a.key.toUpperCase()) + "]"
+          : a.key.toUpperCase(),
       )
       .join(" ") +
     "\n\n" +
@@ -71,9 +75,13 @@ export function parse(cmd: string, raw: string[]): Bag {
     if (a.boolean) {
       if (eq >= 0) throw Error(flag + " does not take a value");
       out[a.key] = true;
+    } else if (a.optional && eq < 0) {
+      out[a.key] = true;
     } else {
       const val = eq < 0 ? raw[++i] : s.slice(eq + 1);
-      if (val === undefined || (eq < 0 && /^--?[^0-9]/.test(val))) throw Error(flag + " requires a value");
+      // A dash-led word is the next option, not a value; dash-led text with a space in it (a markdown list) is a value.
+      if (val === undefined || (eq < 0 && /^--?[^0-9\s]\S*$/.test(val))) throw Error(flag + " requires a value");
+      if (a.optional && !val) throw Error(flag + "= needs a value");
       assign(a, val);
     }
   }

@@ -37,7 +37,9 @@ const block = (b: Partial<Block> & Pick<Block, "id" | "name" | "role" | "state">
 
 const demo: EffortHome = {
   name: "Demo", session: "Demo", host: "local", orchestrator: id, at: at("12:00"), prs: [pr], tickets: [], inbox: [],
-  blocks: [block({id, name: "Orchestrator", role: "orchestrator", state: "idle", prs: [pr], transcript: "/demo/chat.jsonl"})],
+  blocks: [block({id, name: "Orchestrator", role: "orchestrator", state: "idle", prs: [pr], transcript: "/demo/chat.jsonl", checkout: "/demo", checkout_role: "writer"})],
+  checkouts: [{path: "/demo", main: "/demo", kind: "main", branch: "main", head: null, base: null, base_commit: null, parent: null,
+    made_by: null, writer: "Orchestrator", helpers: [], writers: 1, blocks: [id], changes: 0, pr: null, orphan: false, missing: false}],
 };
 export function board(effort: string): EffortHome {
   if (effort === demo.name) return demo;

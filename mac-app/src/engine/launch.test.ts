@@ -4,7 +4,7 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,6 +102,196 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
   }
 });
 
+test("a burst into another worktree of a repository records the branch its new worktree was made from", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-base-")));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    repo = join(dir, "repo"),
+    side = join(dir, "side");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const commit = (cwd: string) => git(cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "c");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "trunk");
+    commit(repo);
+    // The burst's --repo is a second worktree on its own branch; git makes the new worktree from the main checkout.
+    git(repo, "worktree", "add", "-qb", "feat", side);
+    commit(side);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: join(dir, "state.json"),
+        burst: {
+          worktrees: join(dir, "trees"),
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture" } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+      { mode: 0o700 },
+    );
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Do the task",repo:${JSON.stringify(side)},name:"tester"},loadConfig(${JSON.stringify(config)}),true);`;
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+    });
+    const sp = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    assert.equal(sp.base_commit, git(repo, "rev-parse", "HEAD"));
+    assert.equal(sp.base, "trunk");
+    assert.equal(sp.parent_checkout, repo);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("burst: a dash branch is refused, a symlinked worktrees folder is recorded resolved, and --fork is checked and undone when the start fails", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-fork-")));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    repo = join(dir, "repo");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(repo);
+    mkdirSync(join(dir, "real"));
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    git(repo, "init", "-q", "-b", "trunk");
+    git(repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "c");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: join(dir, "state.json"),
+        burst: {
+          worktrees: join(dir, "link"),
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture" } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") { if(process.env.NO_WINDOW) process.exit(1); result={block_ids:[${JSON.stringify(bid)}]}; }
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+      { mode: 0o700 },
+    );
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const burst = (a: Bag, env: Bag = {}) =>
+      promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "-e", `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",${JSON.stringify({ prompt: "Do the task", base: "HEAD", ...a })},loadConfig(${JSON.stringify(config)}),true);`],
+        { cwd: repo, env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "", ...env } },
+      );
+    const state = () => JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
+
+    await assert.rejects(burst({ repo, name: "dash", branch: "-M" }), /can't start with '-'/);
+    assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "trunk");
+
+    await burst({ repo, name: "tester" });
+    assert.equal(state().spawned[bid].dir, join(dir, "real", "repo-tester"));
+
+    await assert.rejects(burst({ fork: true, base: "origin/main" }), /--base does not go with --fork/);
+    await assert.rejects(burst({ from_last_commit: true }), /go with --fork/);
+    await assert.rejects(burst({ ask_writer: true }), /go with --fork/);
+
+    await assert.rejects(burst({ fork: true, name: "forky" }, { NO_WINDOW: "1" }));
+    assert.equal(state().forks?.forky, undefined);
+    assert.ok(!existsSync(join(dir, "real", "repo-forky")));
+    assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "tester\ntrunk");
+
+    await burst({ fork: true, name: "forky" });
+    const st = state(),
+      sp = st.spawned[bid];
+    assert.deepEqual([sp.fork, sp.base, sp.parent_checkout, sp.until, sp.dir], ["forky", "trunk", repo, "report", join(dir, "real", "repo-forky")]);
+    assert.equal(st.forks.forky.block, bid);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a burst into a pinned checkout works on its own branch, and a failed start puts the checkout back", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-pin-")));
+  const repo = join(dir, "app"), pin = join(dir, "pin"), bin = join(dir, "bin"), config = join(dir, "effort.json"), seen = join(dir, "seen");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  try {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(dir, "origin.git")]);
+    execFileSync("git", ["clone", "-q", join(dir, "origin.git"), repo], { stdio: "pipe" });
+    git(repo, "commit", "--allow-empty", "-qm", "one");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    git(repo, "worktree", "add", "-q", "-b", "left", pin);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: "session:fixture",
+        state: join(dir, "state.json"),
+        burst: {
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture", place: "worktree" } },
+          default: "fixture",
+          worktrees: join(dir, "worktrees"),
+          checkout_policy: { pinned: [pin] },
+        },
+      }),
+    );
+    mkdirSync(bin);
+    // The window is where the block would start: note the pin's branch there, then fail the start.
+    writeFileSync(
+      join(bin, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      if(args[0]==="window"){
+        const at=args[args.indexOf("-c")+1];
+        require("node:fs").writeFileSync(${JSON.stringify(seen)},at+" "+require("node:child_process").execFileSync("git",["-C",at,"branch","--show-current"],{encoding:"utf8"}));
+        process.exit(1);
+      }
+      console.log(JSON.stringify(args[0]==="do"?{blocks:[],view:{windows:[]}}:{sessions:[]}));`,
+    );
+    chmodSync(join(bin, "rex"), 0o700);
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Fix it",name:"Fix"},loadConfig(${JSON.stringify(config)}),true);`;
+    await assert.rejects(
+      promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+        cwd: repo,
+        env: { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+      }),
+      /rex: exit 1/,
+    );
+    assert.equal(readFileSync(seen, "utf8").trim(), pin + " fix");
+    assert.equal(git(pin, "branch", "--show-current"), "left");
+    assert.throws(() => git(repo, "show-ref", "-q", "--verify", "refs/heads/fix"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Mac burst check and launch use the selected orchestrator and the profile's place", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-place-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -159,6 +349,11 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
     /launch directory .*repo-explicit\nhas repo skill false/);
   assert.equal(check({ profile: "read" }).checkout, checkout);
   assert.throws(() => launch("read"), launchedAt(checkout));
+  // --in names a checkout by a block working there; a second writer needs an area no writer has.
+  const joinLead = (...more: string[]) => run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--", "task"]);
+  assert.throws(() => joinLead("--owns", "docs"), /already the checkout of Lead, and Lead writes the whole checkout/);
+  assert.throws(() => joinLead("--as", "helper"), launchedAt(checkout));
+  assert.throws(() => joinLead("--owns", "../x", "--as", "writer"), /an area stays inside the checkout/);
   assert.equal(check({ profile: "folder" }).checkout, join(checkout, "relative-folder"));
   assert.equal(existsSync(join(checkout, "relative-folder")), false);
   assert.throws(() => launch("folder"), launchedAt(join(checkout, "relative-folder")));
@@ -171,7 +366,7 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   writeFileSync(join(second, ".jj/repo"), "../../jj/.jj/repo");
   orchestrator(join(jj, "nested"));
   const writer = (dir: string) => run(burstArgs("target", { profile: "fixed", dir, name: "Writer", task: "task" }));
-  assert.throws(() => writer(jj), /One writer per checkout.*another jj workspace/);
+  assert.throws(() => writer(jj), /already the checkout of Lead.*another jj workspace/);
   assert.throws(() => writer(second), launchedAt(second));
   assert.throws(() => check({ profile: "tree" }), /Use --dir/);
   assert.throws(() => launch("tree"), /Use --dir/);
@@ -222,7 +417,8 @@ for (const [agent, custom] of [
       } else {
         assert.match(prompt, /If an absolute kickoff path is supplied, read it first/);
         assert.match(prompt, /rex-effort -e "Fixture Effort" config/);
-        assert.match(prompt, /_path.*briefs\/team-lead-kickoff\.md beside the resolved state file/);
+        assert.match(prompt, /rex-effort -e "Fixture Effort" kickoff prints this effort's kickoff/);
+        assert.match(prompt, /kickoff --ack "GOAL; FIRST ACTION" \(it reaches the source block/);
         assert.match(prompt, /delegated kickoff.*wait for the explicit handoff/);
         assert.match(prompt, /manual effort without an objective, wait for the human/);
       }
@@ -352,7 +548,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.equal(seen.filter((m) => m.method === "turn/start").length, 1);
   const firstTurn = seen.find((m) => m.method === "turn/start")!.params.input[0].text;
   assert.match(firstTurn, /dedicated project lead/);
-  assert.match(firstTurn, /rex-effort -e CHILD config.*returned child effort name.*briefs\/team-lead-kickoff\.md beside the resolved state file/);
+  assert.match(firstTurn, /rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json.*in the child's state before its orchestrator starts/);
   assert.match(firstTurn, /Keep the handoff pending until the child replies with the goal and its first action/);
   assert.match(firstTurn, /linear-fixture/);
   assert.match(firstTurn, /gpt-project/);
@@ -615,3 +811,374 @@ test("folder inspection works before Rex and a changed owner cannot launch or ad
   await assert.rejects(run("--project-key=" + before.key), (e: {stderr: string}) => JSON.parse(e.stderr).code === "folder_unavailable");
   assert.equal(existsSync(join(env.REX_EFFORT_HOME,"efforts")), false);
 });
+
+test("a repo burst runs its setup outside the burst lock, then checks its name and holds again before it saves", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-burst-race-")));
+  const sid = "session:race",
+    bid = "block:" + randomUUID(),
+    repo = join(dir, "repo"),
+    state = join(dir, "state.json");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    const env = { ...process.env, PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    mkdirSync(join(dir, "efforts"));
+    writeFileSync(join(dir, "efforts", "race.json"), JSON.stringify({
+      session: sid, state, project: { host: "local", root: repo },
+      burst: { worktrees: join(dir, "trees"), agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+        profiles: { fixture: { agent: "fixture" } }, default: "fixture" },
+    }));
+    // The setup fails while another burst could not take the lock, and, once, makes a block named Late appear.
+    // In Fourth's checkout, Other claims db:z meanwhile.
+    // It writes into the worktree, so a refused burst has more than an empty worktree to remove.
+    writeFileSync(join(dir, "setup.sh"), `touch ${JSON.stringify(join(dir, "late"))}; echo installed > setup.out
+      perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 7' ${JSON.stringify(state + ".burst.lock")} || exit
+      case "$PWD" in *repo-fourth) ${JSON.stringify(process.execPath)} -e 'const fs = require("node:fs"), s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        s.holds["block:other"] = [...s.holds["block:other"], "db:z"]; fs.writeFileSync(process.argv[1], JSON.stringify(s))' ${JSON.stringify(state)};; esac`);
+    // Rex: block Other is live, and it claims db:x while Third's window is being made.
+    writeFileSync(join(dir, "rex"), `#!${process.execPath}
+      const fs = require("node:fs"), a = process.argv.slice(2), D = ${JSON.stringify(dir)};
+      const block = (id, label) => ({ block: { creator_name: "com.superlogical.terminal", block_id: id, label }, process: { foreground: { cwd: D } } });
+      let r = {};
+      if (a[0] === "do") r = { blocks: [block("block:other", "Other"), ...(fs.existsSync(D + "/late") ? [block("block:late", "Late")] : [])], view: { windows: [] } };
+      else if (a[0] === "window") {
+        if (a[2] === "Third") {
+          const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
+          s.holds["block:other"] = ["db:x"];
+          fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
+        }
+        r = { block_ids: [${JSON.stringify(bid)}] };
+      } else if (a.includes("process")) r = { foreground: { name: "fake-harness" } };
+      else if (a.includes("format")) r = { content: "" };
+      fs.appendFileSync(D + "/calls", JSON.stringify(a) + "\\n");
+      console.log(JSON.stringify(r));`, { mode: 0o700 });
+    const program = `import {launchCommand} from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
+      import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+      import {projectConfigUpdate} from ${JSON.stringify(new URL("./projectConfig.ts", import.meta.url).href)};
+      projectConfigUpdate(loadConfig("race"), {"bootstrap.setup": ${JSON.stringify("sh " + join(dir, "setup.sh"))}});
+      const burst = (name, holds) => launchCommand("burst", {prompt: "Do it", repo: ${JSON.stringify(repo)}, name, holds}, loadConfig("race"), true).then(() => "ok", (e) => e.message);
+      console.log(JSON.stringify([await burst("Late"), await burst("First"), await burst("Third", "db:x"), await burst("Fourth", "db:z")]));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env });
+    const [late, first, third, fourth] = JSON.parse(stdout.trim().split("\n").at(-1)!);
+    // A block of the same name started while Late's setup ran: Late is refused and its worktree removed.
+    assert.match(late, /a block named Late already exists/);
+    assert.equal(existsSync(join(dir, "trees", "repo-late")), false);
+    assert.equal(first, "ok");
+    const st = JSON.parse(readFileSync(state, "utf8"));
+    assert.equal(st.spawned[bid].bootstrap.passed, true, "setup ran while the burst lock was free");
+    assert.match(readFileSync(st.spawned[bid].brief, "utf8"), /checkout setup `sh .*setup\.sh` ran here and passed/, "the brief says what the bootstrap did");
+    // Other claimed db:x while Third was starting: Third is refused rather than holding it as well.
+    assert.match(third, /already held: db:x \(held by Other\)/);
+    assert.equal(existsSync(join(dir, "trees", "repo-third")), false);
+    const calls = readFileSync(join(dir, "calls"), "utf8");
+    assert.ok(calls.includes(JSON.stringify(["block", "close", "-s", sid, bid])));
+    // Other claimed db:z while Fourth's setup ran: Fourth is refused before its agent starts.
+    assert.match(fourth, /--holds: already held: db:z \(held by Other\)/);
+    assert.ok(!calls.includes('"window","new","Fourth"'), "no agent started for Fourth");
+    assert.equal(existsSync(join(dir, "trees", "repo-fourth")), false);
+    assert.deepEqual(JSON.parse(readFileSync(state, "utf8")).holds, { "block:other": ["db:x", "db:z"] });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("burst flags from every workstream meet in one launch: a bad area makes no worktree, manual policy takes --in as the choice, the part is recorded", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-flags-")));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    repo = join(dir, "repo"),
+    side = join(dir, "side");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const commit = (cwd: string) => git(cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "c");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "trunk");
+    commit(repo);
+    git(repo, "worktree", "add", "-qb", "feat", side);
+    const settings = (mode: string) =>
+      writeFileSync(
+        config,
+        JSON.stringify({
+          session: sid,
+          state: join(dir, "state.json"),
+          burst: {
+            worktrees: join(dir, "trees"),
+            agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+            profiles: { fixture: { agent: "fixture" } },
+            default: "fixture",
+            checkout_policy: { mode },
+          },
+        }),
+      );
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+      { mode: 0o700 },
+    );
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const burst = (a: Bag) =>
+      promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "-e", `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",${JSON.stringify({ prompt: "Do the task", name: "tester", ...a })},loadConfig(${JSON.stringify(config)}),true);`],
+        { env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "" }, cwd: repo },
+      );
+    settings("automatic");
+    // --owns is read before the worktree is made: a bad area leaves no worktree and no branch behind.
+    await assert.rejects(burst({ repo: side, owns: ["../elsewhere"] }), /an area stays inside the checkout/);
+    assert.equal(existsSync(join(dir, "trees")) ? readdirSync(join(dir, "trees")).length : 0, 0);
+    assert.equal(git(repo, "branch", "--list", "tester"), "");
+    // Two ways to name the checkout, from two workstreams' flags.
+    await assert.rejects(burst({ in: side, repo: side }), /give one of --in, --dir or --repo/);
+    await assert.rejects(burst({ fork: true, in: side }), /give --fork, or --in, not both/);
+    settings("manual");
+    await assert.rejects(burst({}), /Checkout policy manual refuses this burst: it names no checkout/);
+    // --in with a part is the explicit choice manual asks for; the block is the writer of its area there.
+    await burst({ in: side, as: "writer", owns: ["src/api", "docs/"] });
+    const st = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")),
+      sp = st.spawned[bid];
+    assert.deepEqual([sp.dir, sp.checkout_role, sp.owns], [side, "writer", ["src/api", "docs"]]);
+    assert.deepEqual(st.checkout_policy[side][bid], { name: "tester", role: "writer", owns: ["src/api", "docs"] });
+    assert.equal(sp.base_commit, undefined, "it made no worktree");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("burst --replace, --brief -, a read-only done and the send guard act where the commands run", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-replace-")));
+  const sid = "session:fixture",
+    old = "block:" + randomUUID(),
+    next = "block:" + randomUUID(),
+    repo = join(dir, "repo"),
+    config = join(dir, "effort.json"),
+    statePath = join(dir, "state.json"),
+    log = join(dir, "rex-calls"),
+    brief = join(dir, "briefs", "A.md"),
+    report = join(dir, "reports", "A.md");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(next, true), resolve));
+  try {
+    for (const d of [join(repo, "scratch"), join(dir, "briefs"), join(dir, "reports")]) mkdirSync(d, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "start");
+    writeFileSync(join(repo, "scratch", "old.md"), "there before the block\n");
+    const { readonlyBaseline } = await import("./blockControl.ts");
+    const baseline = readonlyBaseline(repo);
+    writeFileSync(brief, "# Fix login\n\nDo it.\n\n---\n## rex-effort conventions (added by burst)\nfooter\n");
+    writeFileSync(report, "first report line\n");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: statePath,
+        burst: {
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture", place: "dir", readonly: true } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        spawned: {
+          [old]: { name: "A", dir: repo, brief, report, profile: "fixture", readonly: baseline },
+          "block:e": { name: "E", dir, profile: "fixture" },
+        },
+        holds: { [old]: ["db:x"] },
+      }),
+    );
+    const row = (id: string, label: string, cwd: string) => ({
+      block: { creator_name: "com.superlogical.terminal", block_id: id, label },
+      status: { records: [{ app: "claude", state: "idle" }] },
+      process: { foreground: { cwd, name: "fake-harness" } },
+    });
+    writeFileSync(join(dir, "snapshot.json"), JSON.stringify({ blocks: [row(old, "A", repo), row("block:e", "E", dir)], view: { windows: [] } }));
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const fs=require("node:fs"),args=process.argv.slice(2);
+      fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
+      if(args[0]==="do") return process.stdout.write(fs.readFileSync(${JSON.stringify(join(dir, "snapshot.json"))}));
+      if(args.includes("--format=vt")) return console.log("❯ half a sentence");
+      for(const [verb,flag] of [["window","no-window"],["block","no-close"]])
+        if(args[0]===verb&&args[1]!=="capture"&&fs.existsSync(${JSON.stringify(dir)}+"/"+flag)){console.error(flag);process.exit(1)}
+      let result={};
+      if(args[0]==="window") result={block_ids:[${JSON.stringify(next)}]};
+      else if(args[0]==="session") result={sessions:[]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      else if(args.includes("format")) result={content:""};
+      console.log(JSON.stringify(result));`,
+    );
+    chmodSync(join(dir, "rex"), 0o700);
+    const url = (f: string) => JSON.stringify(new URL(f, import.meta.url).href);
+    const invoke = (body: string, block = "") => {
+      const run = promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "-e", `import {loadConfig} from ${url("./core.ts")}; const cfg=loadConfig(${JSON.stringify(config)}); ${body}`],
+        { env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: block, REX_SESSION: "" } },
+      );
+      run.child.stdin!.end(); // an empty stdin, as a failed producer leaves it
+      return run;
+    };
+    const burst = (a: Bag, block = "") =>
+      invoke(`import {launchCommand} from ${url("./launch.ts")}; await launchCommand("burst",${JSON.stringify(a)},cfg,true);`, block);
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l) as string[]) : []);
+    const closed = () => calls().filter((c) => c[1] === "close").length;
+    const state = () => JSON.parse(readFileSync(statePath, "utf8"));
+
+    // --brief - with nothing on stdin starts nothing.
+    await assert.rejects(burst({ brief: "-", name: "N", dir }), /--brief -: nothing on stdin/);
+
+    // A read-only block's done sees a new file in a folder that was untracked before it started.
+    writeFileSync(join(repo, "scratch", "mine.md"), "written by the read-only block\n");
+    const done = `import {signal} from ${url("./localCommands.ts")}; console.log(signal(cfg,"done","rep"));`;
+    await assert.rejects(invoke(done, old), /A is read-only[\s\S]*scratch\/mine\.md/);
+    rmSync(join(repo, "scratch", "mine.md"));
+    assert.match((await invoke(done, old)).stdout, /done recorded for A/);
+
+    // send refuses a prompt that holds unsent text.
+    await assert.rejects(
+      invoke(`import {blockCommand} from ${url("./localCommands.ts")}; await blockCommand("send",cfg,{name:"E",text:"hi"});`),
+      /E has unsent text/,
+    );
+
+    // A block that replaces itself would close the block this command runs in, before any successor exists.
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }, old), /A can't replace itself/);
+    assert.equal(closed(), 0);
+
+    // A name already taken fails before the old block is retired.
+    await assert.rejects(burst({ replace: "A", name: "E", prompt: "carry on" }), /a block named E already exists/);
+    assert.equal(closed(), 0);
+    assert.equal(state().archived?.[old], undefined);
+
+    // The old block could not be closed (another replace of it won): nothing was retired here, so no reopen advice.
+    writeFileSync(join(dir, "no-close"), "");
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }), (e: Error) => /no-close/.test(e.message) && !/reopen/.test(e.message));
+    rmSync(join(dir, "no-close"));
+    assert.equal(state().archived?.[old], undefined);
+
+    // A successor that fails to start: the advice names the retired block's id, which reopen always resolves.
+    writeFileSync(join(dir, "no-window"), "");
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }), (e: Error) => e.message.includes("rex-effort reopen " + old + " "));
+    assert.equal(closed(), 2);
+    rmSync(join(dir, "no-window"));
+
+    // Retirement frees the old holds even when starting its successor failed. Model reopening the
+    // old block and claiming them again before the independent successful replacement below.
+    assert.equal(state().holds[old], undefined);
+    const reopened = state();
+    reopened.holds[old] = ["db:x"];
+    delete reopened.archived[old];
+    writeFileSync(statePath, JSON.stringify(reopened));
+    // The successor: retires the old block, keeps its holds, records a read-only baseline, and is pointed at the report.
+    await burst({ replace: "A", prompt: "carry on" });
+    assert.equal(closed(), 3);
+    const st = state(),
+      sp = st.spawned[next];
+    assert.equal(sp.replaces, old);
+    assert.deepEqual(st.holds[next], ["db:x"]);
+    assert.deepEqual(sp.readonly, { dirty: ["scratch/old.md"] });
+    const text = readFileSync(sp.brief, "utf8");
+    assert.match(text, /Do it\./);
+    assert.ok(text.includes(report), "names the report");
+    assert.ok(!text.includes("first report line"), "does not copy the report");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("burst --repo of a worktree records the main checkout it really started from, and the real path it made", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-burst-"));
+  const bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    fake = join(dir, "rex"),
+    main = join(dir, "app"),
+    wt = join(dir, "wt-a");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(main);
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "one");
+    git(main, "worktree", "add", "-q", "-b", "a", wt);
+    git(wt, "commit", "-q", "--allow-empty", "-m", "two");
+    // The worktrees folder is reached through a symlink; git lists the worktree by its real path.
+    mkdirSync(join(dir, "real"));
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: "session:fixture",
+        state: join(dir, "state.json"),
+        orchestrators: ["Lead"],
+        burst: {
+          worktrees: join(dir, "link"),
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture" } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      fake,
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[{block:{creator_name:"com.superlogical.terminal",block_id:"block:lead",label:"Lead"},status:{records:[{app:"codex"}]},process:{foreground:{cwd:${JSON.stringify(wt)}}}}],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+    );
+    chmodSync(fake, 0o700);
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    // base "HEAD" is what the command line passes when no --base is given.
+    const gitDir = execFileSync("/bin/sh", ["-c", "dirname \"$(command -v git)\""], { encoding: "utf8" }).trim();
+    const burst = async (args: Record<string, unknown>) => {
+      const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",${JSON.stringify({ prompt: "fork it", holds: "", ...args })},loadConfig(${JSON.stringify(config)}),true);`;
+      await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+        env: { ...process.env, PATH: dir + ":" + gitDir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+      });
+      return JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    };
+    const sp = await burst({ name: "b", repo: wt, base: "HEAD" });
+    // What the record says it came from is where its commit came from.
+    assert.equal(sp.base_commit, git(main, "rev-parse", "HEAD"));
+    assert.notEqual(sp.base_commit, git(wt, "rev-parse", "HEAD"));
+    assert.deepEqual([sp.base, sp.parent_checkout], ["main", realpathSync(main)]);
+    assert.equal(git(sp.dir, "rev-parse", "HEAD"), sp.base_commit);
+    // The path git lists the worktree by, so the checkout finds the burst that made it.
+    assert.equal(sp.dir, join(realpathSync(dir), "real", "app-b"));
+    assert.match(git(main, "worktree", "list", "--porcelain"), new RegExp("^worktree " + sp.dir + "$", "m"));
+    // Placed by the orchestrator, which sits in wt-a: its HEAD is a fork of wt-a; a named base is not.
+    const fork = await burst({ name: "c", from_orchestrator: true, base: "HEAD" });
+    assert.deepEqual([fork.base, fork.base_commit, fork.parent_checkout], ["a", git(wt, "rev-parse", "HEAD"), realpathSync(wt)]);
+    const named = await burst({ name: "d", from_orchestrator: true, base: "main" });
+    assert.deepEqual([named.base, named.base_commit, named.parent_checkout], ["main", git(main, "rev-parse", "HEAD"), realpathSync(main)]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

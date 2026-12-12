@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble, blockCheckout, checkoutLines, checkoutsOf, countChanges, parseWorktrees } from "./checkouts.ts";
+import { assemble, blockCheckout, checkoutLines, changedPaths, checkoutsOf, parseWorktrees } from "./checkouts.ts";
 
 test("worktree porcelain parses branches, detached heads, bare and prunable entries", () => {
   const out = [
@@ -22,8 +22,8 @@ test("worktree porcelain parses branches, detached heads, bare and prunable entr
 });
 
 test("status counts one path per record, and a rename once", () => {
-  assert.equal(countChanges(""), 0);
-  assert.equal(countChanges(" M a.ts\0?? b.ts\0R  new.ts\0old.ts\0"), 3);
+  assert.deepEqual(changedPaths(""), []);
+  assert.deepEqual(changedPaths(" M a.ts\0?? b.ts\0R  new.ts\0old.ts\0"), ["a.ts", "b.ts", "new.ts"]);
 });
 
 test("the writer is the orchestrator or the first unshared block; the rest are helpers; orphans and PRs show", () => {
@@ -83,6 +83,30 @@ test("two unshared blocks in one checkout are flagged, and a checkout Git does n
   assert.match(checkoutLines(rows).join(), /MISSING.*TWO WRITERS/);
 });
 
+test("a helper started --dir in a worktree later does not take over what made it", () => {
+  const maker = { dir: "/r/wt", branch: "wt", name: "impl", base: "main", base_commit: "abc", parent_checkout: "/r/main" };
+  const helper = { dir: "/r/wt", branch: "wt", name: "help", base: null, parent_checkout: null, shared: true };
+  const rows = (order: unknown[]) =>
+    assemble({
+      trees: new Map([["/r/main", [{ path: "/r/main", head: "1", branch: "main" }, { path: "/r/wt", head: "2", branch: "wt" }]]]),
+      changes: new Map(),
+      blocks: order as never,
+      prs: [],
+      repos: new Map([["/r/main", "o/r"]]),
+      exists: () => true,
+    }).find((c) => c.path === "/r/wt")!;
+  const w = { id: "w", name: "impl", role: "agent", top: "/r/wt", spawn: maker };
+  const h = { id: "h", name: "help", role: "agent", top: "/r/wt", spawn: helper };
+  for (const order of [[w, h], [h, w]]) {
+    const c = rows(order);
+    assert.equal(c.made_by, "impl");
+    assert.equal(c.base, "main");
+    assert.equal(c.parent, "/r/main");
+  }
+  // A --dir burst alone (into another effort's worktree, or one made by hand) made nothing: abandon must not name it.
+  assert.deepEqual([rows([h]).made_by, rows([h]).base], [null, null]);
+});
+
 test("a real repository lists its worktrees with their uncommitted changes", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-checkouts-")));
   const git = (cwd: string, ...args: string[]) =>
@@ -96,12 +120,101 @@ test("a real repository lists its worktrees with their uncommitted changes", asy
     git(main, "commit", "-q", "-m", "a");
     git(main, "worktree", "add", "-q", "-b", "side", join(root, "side"));
     writeFileSync(join(root, "side", "b.txt"), "b");
-    const rows = await checkoutsOf([{ id: "x", name: "worker", role: "agent", cwd: join(root, "side"), spawn: {} }], []);
+    mkdirSync(join(root, "side", "coverage"));
+    for (const f of ["x", "y", "z"]) writeFileSync(join(root, "side", "coverage", f), f);
+    const blocks = () => [{ id: "x", name: "worker", role: "agent", cwd: join(root, "side"), spawn: {} }];
+    let dirty = new Map<string, string[]>();
+    const rows = await checkoutsOf(blocks(), [], { dirty });
     const by = Object.fromEntries(rows.map((r) => [r.path, r]));
     assert.deepEqual([by[main].kind, by[main].branch, by[main].changes, by[main].writer], ["main", "main", 0, null]);
     const side = by[join(root, "side")];
-    assert.deepEqual([side.kind, side.branch, side.changes, side.writer, side.orphan], ["worktree", "side", 1, "worker", false]);
+    assert.deepEqual([side.kind, side.branch, side.changes, side.writer, side.orphan], ["worktree", "side", 2, "worker", false]);
+    assert.deepEqual(dirty.get(join(root, "side")), ["b.txt", "coverage/"], "an untracked folder counts once");
+    // A checkout with a policy lists every untracked file, for collisions and the timeline; its count stays the same.
+    dirty = new Map();
+    const policy = { [join(root, "side")]: { x: { name: "worker", role: "writer" as const, owns: ["src"] } } };
+    const shared = await checkoutsOf(blocks(), [], { dirty, policy });
+    assert.equal(shared.find((r) => r.path === join(root, "side"))!.changes, 2);
+    assert.deepEqual(dirty.get(join(root, "side"))!.sort(), ["b.txt", "coverage/x", "coverage/y", "coverage/z"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the burst that made a worktree names it, not a later shared burst into it; a fork is no orphan", () => {
+  const rows = assemble({
+    trees: new Map([["/r", [{ path: "/r", head: "1", branch: "main" }, { path: "/w", head: "2", branch: "w" }, { path: "/f", head: "3", branch: "f" }]]]),
+    changes: new Map(),
+    blocks: [
+      { id: "h", name: "helper", role: "agent", top: "/w", spawn: { dir: "/w", branch: "w", name: "helper", shared: true } },
+      { id: "w", name: "writer", role: "agent", top: "/w", spawn: { dir: "/w", branch: "w", name: "writer", base: "main", base_commit: "1", parent_checkout: "/r" } },
+    ],
+    prs: [],
+    repos: new Map(),
+    forks: { f: { name: "f", path: "/f", parent: "/w", base: "w", base_commit: "2" }, old: { name: "old", parent: "/w", branch: "old", removed: "t", merged: { into: "w", commit: "9", at: "t", files: 3 } } },
+    exists: () => true,
+  });
+  const [, w, f] = rows;
+  assert.equal(w!.made_by, "writer");
+  assert.equal(w!.base, "main");
+  assert.deepEqual(w!.merged_forks.map((m: any) => m.name), ["old"]);
+  assert.equal(f!.fork, "f");
+  assert.equal(f!.parent, "/w");
+  assert.equal(f!.orphan, false);
+});
+
+test("an effort's own checkout says what it was made from, like a burst's", () => {
+  const rows = assemble({
+    trees: new Map([["/r/main", [{ path: "/r/main", head: "1", branch: "main" }, { path: "/w/main-pay", head: "2", branch: "pay" }]]]),
+    changes: new Map(),
+    blocks: [{ id: "o", name: "Orchestrator", role: "orchestrator", top: "/w/main-pay", spawn: {} }],
+    prs: [],
+    repos: new Map([["/r/main", null]]),
+    exists: () => true,
+    made: [{ path: "/w/main-pay", branch: "pay", base: "origin/main", base_commit: "abc", parent_checkout: "/r/main", name: "Orchestrator" }],
+  });
+  const own = rows.find((r) => r.path === "/w/main-pay")!;
+  assert.equal(own.base, "origin/main");
+  assert.equal(own.base_commit, "abc");
+  assert.equal(own.parent, "/r/main");
+  assert.equal(own.made_by, "Orchestrator");
+  assert.equal(own.writer, "Orchestrator");
+});
+
+test("the effort's own checkout is marked own; a burst's worktree and a fork are not", () => {
+  const rows = assemble({
+    trees: new Map([["/r/main", [{ path: "/r/main", branch: "main", head: "a" }, { path: "/w/own", branch: "pay", head: "b" }, { path: "/w/side", branch: "side", head: "c" }]]]),
+    changes: new Map(),
+    blocks: [],
+    prs: [],
+    repos: new Map(),
+    forks: { side: { name: "side", path: "/w/side", branch: "side", base: "pay", base_commit: "b", parent: "/w/own" } },
+    made: [{ path: "/w/own", branch: "pay", base: "origin/main", base_commit: "abc", parent_checkout: "/r/main", name: "Orchestrator" }],
+    exists: () => true,
+  });
+  const at = (p: string) => rows.find((r) => r.path === p)!;
+  assert.equal(at("/w/own").own, true);
+  assert.deepEqual([at("/w/side").own, at("/w/side").fork, at("/w/side").parent], [undefined, "side", "/w/own"]);
+  assert.equal(at("/r/main").own, undefined);
+});
+
+test("checkouts: writers of separate areas are no TWO WRITERS; overlapping areas and unnamed second writers are", () => {
+  const row = (policy: object | undefined) => {
+    const rows = assemble({
+      trees: new Map([["/r/main", [{ path: "/r/main", branch: "main", head: "a" }, { path: "/w/x", branch: "x", head: "b" }]]]),
+      changes: new Map(),
+      blocks: [
+        { id: "A", name: "api", role: "agent", top: "/w/x", spawn: {} },
+        { id: "D", name: "docs", role: "agent", top: "/w/x", spawn: {} },
+      ],
+      prs: [],
+      repos: new Map(),
+      policy: policy ? { "/w/x": policy as any } : undefined,
+      exists: () => true,
+    });
+    return checkoutLines(rows.filter((r) => r.path === "/w/x")).join("\n");
+  };
+  assert.doesNotMatch(row({ A: { name: "api", role: "writer", owns: ["src"] }, D: { name: "docs", role: "writer", owns: ["docs"] } }), /TWO WRITERS/);
+  assert.match(row({ A: { name: "api", role: "writer", owns: ["src"] }, D: { name: "docs", role: "writer", owns: ["src/api"] } }), /TWO WRITERS/);
+  assert.match(row(undefined), /TWO WRITERS/);
 });

@@ -74,6 +74,29 @@ export interface ReopenResult {
   reopened: boolean;
 }
 
+/** `rex-effort accept BLOCK` / `reject BLOCK "what is missing"`: the orchestrator's judgement, recorded. */
+export interface Verdict {
+  verdict: "accepted" | "rejected";
+  text: string; // accept: an optional note; reject: what is missing
+  at: string; // ISO time recorded
+  done: string | null; // the DONE it judged (its signal time), when there was one
+  by: string | null; // block id of whoever recorded it
+}
+
+/** `rex-effort queue --json`, the effort home's `queue`: a burst queued with `burst --after BLOCK`, in queue order. */
+export interface QueuedBurst {
+  position: number; // 1 first
+  name: string; // the block name it starts as
+  after: string; // block id it waits for, or the name of a queued burst it follows
+  after_name: string;
+  status: "queued" | "starting" | "failed";
+  error: string | null;
+  task: string;
+  profile: string | null;
+  checkout: string | null; // where it will start: the checkout of the block it waits for
+  at: string;
+}
+
 export interface Block {
   id: string; // Rex block id
   predecessor?: string; // the direct-command block this agent replaced
@@ -112,6 +135,10 @@ export interface Block {
    * from an older CLI. A helper may edit but must not commit, switch branch, stash or reset. */
   checkout?: string | null;
   checkout_role?: "writer" | "helper" | null;
+  /** The orchestrator's last verdict on its work (`rex-effort accept` / `reject`); absent from an older CLI. */
+  verdict?: Verdict | null;
+  /** A writer's file area in a shared checkout (`burst --owns`, `rex-effort writer`); absent: the whole checkout. */
+  owns?: string[];
   harness: string | null; // the agent harness it runs: its burst's harness kind, else Rex's status: "claude", "codex", "opencode", …; null for a shell
   since: string | null; // ISO time of the block's last activity (Rex's updated_at)
 }
@@ -130,6 +157,14 @@ export interface Checkout {
   base_commit: string | null;
   parent: string | null; // the checkout it was made from, when Effort made it
   made_by: string | null; // the burst that made it
+  /** Effort made it (a burst --repo or a fork); false for the main checkout and one made outside Effort. */
+  by_effort?: boolean;
+  /** The fork's name when `rex-effort fork` (or `burst --fork`) made it: what `merge-back` and `abandon` take. */
+  fork?: string | null;
+  /** The effort's own checkout, made for its orchestrator when the effort started: no burst's name removes it. */
+  own?: boolean;
+  /** Forks merged back into this checkout's branch with `rex-effort merge-back`, oldest first: list them in its PR. */
+  merged_forks?: { name: string; branch: string; into: string; commit: string; at: string; files: number }[];
   writer: string | null; // block name: the orchestrator, or the first block not started as shared
   helpers: string[]; // the other blocks working there
   writers: number; // blocks that may commit there; more than one is a problem
@@ -138,6 +173,14 @@ export interface Checkout {
   pr: { repo: string; n: number; state: string; url: string } | null; // its branch's open PR, else its latest
   orphan: boolean; // a worktree with no block and no PR
   missing: boolean; // the folder is gone
+  queued?: string[]; // names of the bursts queued to start here (`burst --after`); absent from an older CLI
+  /** Checkout policy (absent from an older CLI): each writer's file area by block name; [] is the whole checkout. */
+  areas?: Record<string, string[]>;
+  overlap?: boolean; // writers whose areas overlap: two blocks may commit the same file
+  /** Uncommitted files two blocks changed, as far as rex-effort saw (harness edits, the engine's timeline). */
+  collisions?: { path: string; blocks: string[] }[];
+  /** Files a block with an area changed outside it. */
+  outside?: { path: string; block: string; owns: string[] }[];
 }
 
 export interface InboxItem {
@@ -148,6 +191,8 @@ export interface InboxItem {
   block: string | null; // block id
   title: string;
   text: string;
+  /** done: the block's earlier verdict, when it says DONE again after one (what was missing then). */
+  verdict?: Verdict;
 }
 
 export interface Ticket {
@@ -177,6 +222,8 @@ export interface EffortHome {
   prs: PR[];
   /** Every checkout of the repositories the effort works in (`rex-effort checkouts --json`); absent from an older CLI. */
   checkouts?: Checkout[];
+  /** Bursts queued with `burst --after`, in order; absent from an older CLI. */
+  queue?: QueuedBurst[];
   tickets: Ticket[];
   workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected
@@ -602,6 +649,8 @@ export interface ProjectConfig {
   burst: { default?: string; profiles?: Record<string, Record<string, unknown>> };
   linear_projects: { id: string; name?: string }[];
   conflicts: { key: string; efforts: string[] }[];
+  /** What a new checkout gets: `copy` globs (ignored files such as .env) from the checkout it is made from, then `setup` run in it. */
+  bootstrap?: { copy?: string[]; setup?: string };
 }
 
 /** `rex-effort -e NAME profiles --json`: the burst profiles as this effort resolves them (built-in < global < effort). */
@@ -618,6 +667,7 @@ export interface Profile {
   place: "worktree" | "dir";
   dir: string | null;
   shared: boolean;
+  readonly?: boolean; // `done` is refused while it has changed its checkout
   skills: string[];
   prompt: string | null; // the prompt file's name (ui.md) or path; its text: EffortActions.prompt
   /** Where each field's value comes from; fields not listed are built-in. */
@@ -680,6 +730,23 @@ export interface SkillCheck {
   unavailable: string[]; // names of skills the harness cannot use: the run is refused unless they are left out
   discoverable: SkillOffer[];
   from?: "launch" | "profile" | "none"; // switch: the block's launched skills, or (an old block) its profile's current ones
+  layout?: BurstLayout | null; // burst --check: where it would work under the Checkout policy
+}
+
+/** `burst --check`: the checkout a burst would work in, its part there, and whether the Checkout policy refuses it. */
+export interface BurstLayout {
+  policy?: "automatic" | "ask" | "manual";
+  checkout?: string; // a new worktree's path before it exists
+  new?: boolean;
+  role?: "writer" | "helper";
+  branch?: string | null;
+  base?: string | null;
+  base_commit?: string | null;
+  others?: string[]; // blocks already working there
+  pinned?: boolean;
+  approved?: boolean;
+  refused: string | null; // the reason and what is allowed, or null
+  error?: string;
 }
 
 /** `rex-effort -e NAME handoff --json`: what an orchestrator needs after losing context, as markdown. */
@@ -744,6 +811,13 @@ export interface EffortActions {
   sweep?(effort: string, dry: boolean, skip?: string[]): Promise<string[]>;
   retire?(effort: string, dry: boolean): Promise<string[]>;
   doctor?(effort: string): Promise<string[]>;
+  /** The checkout commands (shared/checkoutActions.ts) the effort's CLI has: what the checkout map's lanes offer. */
+  checkoutActions?(effort: string): Promise<string[]>;
+  /**
+   * Runs a checkout command on the checkout at `path`, as `rex-effort -e EFFORT ACTION …` would: the effort's own
+   * checkouts give its arguments; `name` is a new fork's. Resolves to what the CLI printed; rejects with its refusal.
+   */
+  checkoutAction?(effort: string, action: string, path: string, name?: string): Promise<string>;
   /** `retire BLOCK`: closes exactly that block (any but the orchestrator) and archives it; the lines it printed. */
   closeBlock?(effort: string, blockId: string): Promise<string[]>;
   /**
@@ -832,7 +906,9 @@ export type EffortAction = { effort: string; at: string; by: string | null; cut?
       task?: string | null;
     }
   | { action: "send"; block: string; name: string; text: string; source?: { host: Host; effort: string; block: string } }
-  | { action: "retire"; block: string; name: string; screen?: string | null }
+  | { action: "retire"; block: string; name: string; screen?: string | null; replaced?: boolean }
+  /** `rex-effort key`: keys pressed in a block, e.g. to answer a dialog. */
+  | { action: "key"; block: string; name: string; keys: string[] }
   | {
       action: "sweep";
       retired: { block: string; name: string }[];

@@ -1,9 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { acquireLock, api, rex, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { acquireLock, actions, api, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { typing } from "./blockControl.ts";
 import { fill } from "./burst.ts";
 import { seen, unmet } from "./model.ts";
 import { idle, requestProof } from "./recorder.ts";
+import { autoQueue } from "./queue.ts";
 
 // Every Board entry point yields to serve, including a one-shot board while serve is still loading its first snapshot.
 export async function holdEngine(cfg: Bag, who: "serve" | "board", existing: (() => void) | null = null) {
@@ -96,17 +98,49 @@ export function dueNudges(cfg: Bag, blocks: Bag[], st: Bag, conf: Bag, now = Dat
   return out;
 }
 
-function typing(id: string, marker: string): boolean {
-  const prefix = new RegExp("^(?:" + marker + ")");
-  const line = rex("block", "capture", "-b", id, "--format=vt", "--trim")
-    .trimEnd()
-    .split(/\r?\n/)
-    .slice(-12)
-    .filter((s) => prefix.test(s))
-    .at(-1);
-  return !!line && new RegExp("^(?:" + marker + ") ?(?!\\x1b)\\S").test(line);
+/**
+ * What a shared checkout raises, once each: a file two blocks changed and a change outside a block's area (to the
+ * orchestrator and the blocks concerned), and what the guard saw but Git could not refuse (to the orchestrator).
+ */
+export function dueCheckoutNotices(d: Bag, st: Bag, texts: Bag, log: Bag[], now = Date.now()): [string, string[], string][] {
+  const out: [string, string[], string][] = [];
+  for (const c of d.checkouts ?? []) {
+    for (const x of c.collisions ?? []) {
+      const key = "COLLIDE:" + c.path + ":" + x.path + ":" + x.blocks.join(",");
+      if (!st.pushed[key]) out.push([key, x.blocks, fill(texts.collision, { checkout: c.path, path: x.path, blocks: x.blocks.join(" and ") })]);
+    }
+    for (const x of c.outside ?? []) {
+      const key = "OUTSIDE:" + c.path + ":" + x.path + ":" + x.block;
+      if (!st.pushed[key])
+        out.push([key, [x.block], fill(texts.outside, { checkout: c.path, path: x.path, block: x.block, owns: x.owns.join(", ") })]);
+    }
+  }
+  for (const a of log) {
+    if (a.action !== "guard" || a.refused || now - Date.parse(a.at) > 3_600_000) continue;
+    const key = "GUARD:" + a.at + ":" + a.block;
+    if (!st.pushed[key]) out.push([key, [], fill(texts.notice_guard, { name: a.name, text: a.text })]);
+  }
+  return out;
 }
 
+export function autoCheckouts(cfg: Bag, d: Bag) {
+  const orch = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
+  updateState(cfg, (st: Bag) => {
+    const due = dueCheckoutNotices(d, st, d.conf.texts, actions(cfg, 200));
+    // While the human types into the orchestrator, wait: a notice marked sent must have reached it.
+    if (!due.length || (orch && cfg.notify_orchestrator && typing(orch.id, cfg.typing_marker))) return;
+    for (const [key, names, msg] of due) {
+      const to = [...(orch && cfg.notify_orchestrator ? [orch] : []), ...d.agent_blocks.filter((b: Bag) => names.includes(b.name) && b !== orch)];
+      try {
+        for (const b of to) sendText(b.id, msg, b.app);
+      } catch (error) {
+        console.error(String(error));
+        continue;
+      }
+      st.pushed[key] = new Date().toISOString();
+    }
+  });
+}
 export function autoNotify(cfg: Bag, d: Bag) {
   const orch = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
   if (!orch || !cfg.notify_orchestrator) return;
@@ -126,6 +160,15 @@ export function autoNotify(cfg: Bag, d: Bag) {
   });
 }
 
+/** Start the queued bursts whose block was accepted (`burst --after`) and is not working. */
+export function startDue(cfg: Bag, blocks: Bag[]) {
+  try {
+    autoQueue(cfg, undefined, blocks.filter((b) => b.state === "working").map((b) => b.id));
+  } catch (error) {
+    console.error("rex-effort: queued bursts: " + error);
+  }
+}
+
 export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
   const rc = d.recorder;
   if (full && rc?.auto && rc.setup === "self" && d.todo.length) {
@@ -141,7 +184,7 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
           continue;
         }
         try {
-          d.sent.push([r.name, requestProof(rc, p, r, st)]);
+          d.sent.push([r.name, requestProof(rc, p, r, st, false, d.conf?.texts, cfg)]);
         } catch (error) {
           console.error(String(error));
         }
@@ -161,6 +204,8 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
     }
   });
   autoNotify(cfg, d);
+  autoCheckouts(cfg, d);
+  startDue(cfg, d.blocks);
   for (const b of dueDetach(cfg, d.blocks, memo)) {
     try {
       api(d.sid, "session.set_block_label", { block_id: b.id, label: b.folder + "/" + b.name });

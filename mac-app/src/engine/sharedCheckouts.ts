@@ -1,0 +1,299 @@
+// A checkout several blocks share: the file edits rex-effort sees, the commands that change who writes where
+// (`writer`), list what a block changed (`changed`), and record an edit (`touched`, a Claude Code hook).
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { loadBurst } from "./burst.ts";
+import { changedPaths } from "./checkouts.ts";
+import { findBlock, loadState, rawBlocks, record, sessionId, successor, updateState, withLock, type Bag } from "./core.ts";
+import { blockChain } from "../shared/blockChain.ts";
+import { editCheck, tell } from "./guard.ts";
+import { jjOnly, topLevel } from "./gitinfo.ts";
+import { roles } from "./model.ts";
+import {
+  clashes,
+  describeArea,
+  guardDir,
+  inArea,
+  installGuard,
+  needsGuard,
+  parseOwns,
+  policyFor,
+  removeGuard,
+  type Policy,
+} from "./ownership.ts";
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 8 << 20 });
+
+// ---- What rex-effort sees blocks change: touches.jsonl next to the effort's state. ----
+
+export const touchesPath = (state: string) => join(dirname(state), "touches.jsonl");
+
+export function addTouches(state: string, rows: Bag[]) {
+  if (!rows.length) return;
+  const path = touchesPath(state);
+  withLock(path + ".lock", () => {
+    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= 512 * 1024)
+      renameSync(path, join(dirname(path), "touches.1.jsonl"));
+    appendFileSync(path, rows.map((r) => JSON.stringify(r) + "\n").join(""), { mode: 0o600 });
+  });
+}
+
+export function readTouches(state: string): Bag[] {
+  const rows: Bag[] = [];
+  for (const name of ["touches.1.jsonl", "touches.jsonl"]) {
+    let text = "";
+    try {
+      text = readFileSync(join(dirname(state), name), "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split("\n"))
+      try {
+        if (line) rows.push(JSON.parse(line));
+      } catch {
+        /* a torn line */
+      }
+  }
+  return rows;
+}
+
+/**
+ * The engine's view of a shared checkout over time: uncommitted paths whose modification time moved since the last
+ * look are put down to the block there that Rex says was working, when exactly one was. Paths a harness hook
+ * already recorded in the last two minutes are left to that record. Pure: returns the touches and the new snapshot.
+ */
+export function timeline(
+  checkout: string,
+  before: Record<string, number> | undefined,
+  now: Record<string, number>,
+  working: Bag[],
+  recent: Bag[],
+  at = new Date(),
+): Bag[] {
+  if (!before || working.length !== 1) return [];
+  const w = working[0]!;
+  const hooked = new Set(recent.filter((t) => t.checkout === checkout && t.via === "edit" && at.getTime() - Date.parse(t.at) < 120_000).map((t) => t.path));
+  return Object.keys(now)
+    .filter((p) => now[p] !== before[p] && !hooked.has(p))
+    .sort()
+    .map((p) => ({ at: at.toISOString(), block: w.id, name: w.name, checkout, path: p, via: "timeline" }));
+}
+
+const mtimes = (checkout: string, paths: string[]) =>
+  Object.fromEntries(paths.map((p) => [p, statSync(join(checkout, p), { throwIfNoEntry: false })?.mtimeMs ?? -1]));
+
+/**
+ * After a look at the checkouts (the engine's, which may write): keep each shared checkout's policy to the blocks
+ * working there now, rewrite or remove its guard to match, and add what the timeline shows.
+ */
+export function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty: Map<string, string[]>) {
+  const st = loadState(cfg);
+  const saved: Record<string, Policy> = st.checkout_policy ?? {};
+  if (!Object.keys(saved).length) return;
+  const touches = readTouches(cfg.state);
+  const found: Bag[] = [];
+  const changed: Record<string, Policy | null> = {};
+  const observed: Record<string, Record<string, number>> = {};
+  for (const [path, old] of Object.entries(saved)) {
+    const row = rows.find((r) => r.path === path);
+    if (!row) {
+      // The checkout itself is gone (merged back, abandoned, swept): so are its parts and its guard.
+      if (!existsSync(path)) changed[path] = null;
+      continue;
+    }
+    const here = blocks.filter((b) => row.blocks.includes(b.id));
+    const pol = policyFor(old, here);
+    if (JSON.stringify(pol) !== JSON.stringify(old)) changed[path] = Object.keys(pol).length ? pol : null;
+    if (Object.keys(pol).length > 1 && dirty.has(path)) {
+      const now = mtimes(path, dirty.get(path)!);
+      found.push(...timeline(path, st.observed?.[path], now, here.filter((b) => b.state === "working"), touches));
+      observed[path] = now;
+    }
+  }
+  addTouches(cfg.state, found);
+  if (!Object.keys(changed).length && !Object.keys(observed).length) return;
+  updateState(cfg, (s) => {
+    s.checkout_policy ??= {};
+    for (const [path, pol] of Object.entries(changed)) {
+      if (pol) s.checkout_policy[path] = pol;
+      else delete s.checkout_policy[path];
+    }
+    s.observed = { ...(s.observed ?? {}), ...observed };
+  });
+  for (const [path, pol] of Object.entries(changed)) syncGuard(cfg, path, pol);
+}
+
+/** Write the guard a checkout's policy needs, or remove it when nothing is left to guard. */
+export function syncGuard(cfg: Bag, path: string, pol: Policy | null, texts?: Bag) {
+  try {
+    if (pol && needsGuard(pol) && !jjOnly(path))
+      installGuard({ stateDir: dirname(cfg.state), checkout: path, effort: cfg.name, state: cfg.state, texts: texts ?? loadBurst(cfg).texts, members: pol });
+    else removeGuard(guardDir(dirname(cfg.state), path));
+  } catch (e) {
+    console.error("warning: " + path + ": the checkout guard could not be updated: " + (e as Error).message);
+  }
+}
+
+/** Every guard this effort wrote, removed: on archive, each checkout goes back to the hooks it had. */
+export function removeGuards(cfg: Bag): string[] {
+  const root = join(dirname(cfg.state), "guards");
+  let dirs: string[] = [];
+  try {
+    dirs = readdirSync(root).map((d) => join(root, d));
+  } catch {
+    return [];
+  }
+  return dirs.flatMap((d) => {
+    try {
+      const c = removeGuard(d);
+      return c ? [c] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// ---- Commands ----
+
+function checkoutOf(spec: string, bl: Bag[]): string {
+  try {
+    const top = topLevel(realpathSync(spec));
+    if (top) return top;
+  } catch {
+    /* not a path: a block name */
+  }
+  const b = findBlock(bl, spec);
+  const top = topLevel(b.cwd);
+  if (!top) throw Error(b.name + " does not work in a checkout");
+  return top;
+}
+
+/** `rex-effort writer CHECKOUT BLOCK [--owns AREA]...`: BLOCK writes there; writers whose area overlaps become helpers. */
+export function writerCommand(cfg: Bag, a: Bag): string {
+  const sid = sessionId(cfg.session);
+  const st0 = loadState(cfg);
+  const bl = roles(cfg, rawBlocks(sid, cfg), st0);
+  const path = checkoutOf(a.checkout, bl);
+  const b = findBlock(bl, successor(st0, a.name));
+  if (topLevel(b.cwd) !== path) throw Error(b.name + " works in " + (topLevel(b.cwd) || b.cwd) + ", not " + path);
+  const owns = parseOwns(a.owns, path);
+  const here = bl.filter((x) => ["agent", "orchestrator"].includes(x.role) && topLevel(x.cwd) === path);
+  const demoted: string[] = [];
+  const pol = updateState(cfg, (s) => {
+    for (const x of here) x.chain = blockChain(s, x.id);
+    const pol = policyFor(s.checkout_policy?.[path], here, s.spawned);
+    const others = Object.fromEntries(Object.entries(pol).filter(([id]) => id !== b.id));
+    for (const m of clashes(others, owns)) {
+      m.role = "helper";
+      demoted.push(m.name);
+    }
+    pol[b.id] = { name: b.name, role: "writer", owns };
+    for (const [id, m] of Object.entries(pol))
+      if (s.spawned[id]) Object.assign(s.spawned[id], { shared: m.role === "helper", checkout_role: m.role, owns: m.owns });
+    (s.checkout_policy ??= {})[path] = pol;
+    return pol;
+  });
+  syncGuard(cfg, path, pol);
+  record(cfg, "writer", { checkout: path, block: b.id, name: b.name, owns, helpers: demoted });
+  return (
+    b.name + " writes " + describeArea(owns) + " in " + path + (demoted.length ? "; now helpers: " + demoted.join(", ") : "") +
+    ". Tell the blocks whose part changed."
+  );
+}
+
+/**
+ * The paths a block changed, and how rex-effort knows: `edit` (a harness hook saw it), `timeline` (it changed while
+ * this block was the only one working there), `area` (uncommitted, in the block's area), `checkout` (uncommitted, and
+ * no one else works there), `commit` (committed since the block's base, in its area). Pure.
+ */
+export function changedRows(o: {
+  ids: string[];
+  owns: string[];
+  alone: boolean;
+  checkout: string;
+  dirty: string[];
+  touches: Bag[];
+  commits: string[];
+}): { path: string; how: string[]; committed: boolean }[] {
+  const rows = new Map<string, { path: string; how: string[]; committed: boolean }>();
+  const add = (path: string, how: string, committed = false) => {
+    const r = rows.get(path) ?? { path, how: [], committed: false };
+    if (!r.how.includes(how)) r.how.push(how);
+    r.committed ||= committed;
+    rows.set(path, r);
+  };
+  const open = new Set(o.dirty);
+  for (const t of o.touches) if (t.checkout === o.checkout && o.ids.includes(t.block) && open.has(t.path)) add(t.path, t.via || "edit");
+  if (o.owns.length) for (const p of o.dirty) if (inArea(p, o.owns)) add(p, "area");
+  if (o.alone) for (const p of o.dirty) add(p, "checkout");
+  for (const p of o.commits) if (inArea(p, o.owns)) add(p, "commit", true);
+  return [...rows.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+export function changedCommand(cfg: Bag, a: Bag): string {
+  const spec = a.name || process.env.REX_BLOCK;
+  if (!spec) throw Error("give a block name, or run rex-effort changed in the block ($REX_BLOCK is not set)");
+  const sid = sessionId(cfg.session);
+  const st = loadState(cfg);
+  const bl = roles(cfg, rawBlocks(sid, cfg), st);
+  const b = findBlock(bl, successor(st, spec));
+  const path = topLevel(b.cwd);
+  if (!path) throw Error(b.name + " does not work in a Git checkout");
+  const ids = blockChain(st, b.id);
+  const here = bl.filter((x) => ["agent", "orchestrator"].includes(x.role) && topLevel(x.cwd) === path);
+  for (const x of here) x.chain = blockChain(st, x.id);
+  const pol = policyFor(st.checkout_policy?.[path], here, st.spawned);
+  const me = pol[b.id];
+  const sp = st.spawned[b.id] ?? {};
+  let commits: string[] = [];
+  if (me?.role !== "helper" && sp.base_commit && sp.dir && topLevel(sp.dir) === path) {
+    try {
+      commits = git(path, "diff", "--name-only", "-z", sp.base_commit, "HEAD").split("\0").filter(Boolean);
+    } catch {
+      /* the base is gone */
+    }
+  }
+  const rows = changedRows({
+    ids,
+    owns: me?.owns ?? [],
+    alone: here.length <= 1,
+    checkout: path,
+    dirty: changedPaths(git(path, "status", "--porcelain", "-z", "--untracked-files=all")),
+    touches: readTouches(cfg.state),
+    commits,
+  });
+  if (a.json) return JSON.stringify(rows);
+  if (!rows.length) return b.name + ": no changes rex-effort can put down to it in " + path;
+  return rows.map((r) => r.path.padEnd(48) + " " + (r.committed ? "committed" : "uncommitted") + " (" + r.how.join(", ") + ")").join("\n");
+}
+
+/**
+ * `rex-effort touched [--check]`: Claude Code's PreToolUse (--check) and PostToolUse hooks for Edit, Write,
+ * MultiEdit and NotebookEdit. Only a checkout with a guard counts. Before the edit, a file outside the block's area
+ * is refused; after it, the edit is recorded for collisions and `rex-effort changed`. Never fails the harness.
+ */
+export function touchedCommand(a: Bag, input: string): string {
+  const block = process.env.REX_BLOCK;
+  if (!block) return "";
+  const hook = JSON.parse(input || "{}");
+  const ti = hook.tool_input ?? {};
+  const file: string | undefined = ti.file_path ?? ti.notebook_path ?? ti.path;
+  if (!file) return "";
+  const abs = file.startsWith("/") ? file : join(hook.cwd || process.cwd(), file);
+  const hit = editCheck(abs, block);
+  if (!hit) return "";
+  if (a.check) {
+    if (!hit.verdict.refuse) return "";
+    tell(hit.reg, hit.ctx, hit.verdict);
+    return JSON.stringify({
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: hit.verdict.refuse },
+    });
+  }
+  addTouches(hit.reg.state, [
+    { at: new Date().toISOString(), block: hit.ctx.id, name: hit.ctx.member.name, checkout: hit.reg.checkout, path: hit.rel, via: "edit" },
+  ]);
+  return "";
+}
+

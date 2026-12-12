@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../../../shared/effort";
 import { everything, patchHome, patchSummaries } from "../../../shared/effort";
 import * as fixtures from "../../../shared/fixtures";
@@ -117,6 +117,26 @@ export function useEffortHomeState(effort: string | null): Live<EffortHome> {
   return { ...s, retry: () => void store.refresh() };
 }
 export const useEffortHome = (effort: string | null) => useEffortHomeState(effort).value;
+
+/**
+ * Several efforts' boards at once (the checkout map reads a whole project), from the same shared stores as
+ * useEffortHomeState: no second load of a board another screen shows. null where one is not loaded yet.
+ */
+export function useEffortHomes(efforts: readonly string[]): (EffortHome | null)[] {
+  const key = efforts.join("\n");
+  const stores = useMemo(() => efforts.map((e) => boardOf(e)), [key]);
+  const last = useRef<(EffortHome | null)[]>([]);
+  const subscribe = useCallback((cb: () => void) => {
+    const offs = stores.map((s) => s.subscribe(cb));
+    return () => offs.forEach((off) => off());
+  }, [stores]);
+  const get = useCallback(() => {
+    const now = stores.map((s) => s.get().value);
+    if (now.length !== last.current.length || now.some((v, i) => v !== last.current[i])) last.current = now;
+    return last.current;
+  }, [stores]);
+  return useSyncExternalStore(subscribe, get);
+}
 
 /** The one store serve's patches apply to: a board shown, or the portfolio. A patch it can not apply loads again. */
 api.onPatch?.((p) =>

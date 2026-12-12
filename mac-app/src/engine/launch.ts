@@ -3,12 +3,15 @@ import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
-import { invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { blockChain } from "../shared/blockChain.ts";
+import { clashes, describeArea, handOver, installGuard, needsGuard, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
@@ -64,9 +67,12 @@ import { discoverable, recorded, requireAvailable, selectSkills } from "./skills
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
+import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
+import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
+import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
 const cli = join(root, "bin/rex-effort");
@@ -138,19 +144,54 @@ async function newEffort(name: string, a: Bag) {
   if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
     throw Error("an effort named " + name + " exists");
   if (!directory(repo)) throw Error(repo + " is not a directory");
-  const path = realpathSync(repo),
-    project = a.project || projectIdentity({ checkout: path }),
-    c = loadBurst({ project }),
-    context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
-    first = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
-      "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator) + (context ? "\n\n" + context : ""),
+  const checkout = realpathSync(repo),
+    project = a.project || projectIdentity({ checkout }),
+    c = loadBurst({ project });
+  if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
+  // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
+  // It gets the project's bootstrap, as every new checkout does.
+  const own = a.projectLead ? null : await makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s), bootstrapSettings);
+  if (own?.bootstrap) console.error(bootstrapLine(own.bootstrap));
+  // A --repo inside the repository (a package of a monorepo) starts the orchestrator in that folder of its worktree.
+  const path = own ? effortStart(own) : checkout;
+  try {
+    return await startEffort(name, slug, a, c, project, path, own);
+  } catch (e) {
+    // Only while no session was made in it.
+    if (own && !sessions().some((s) => s.label === name)) removeEffortCheckout(own);
+    throw e;
+  }
+}
+async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: Bag | null, path: string, own: OwnCheckout | null) {
+  const context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
+    first0 = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
+      "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator + "\n\n" + policyText(c)) +
+      (own ? "\n\n" + [ownCheckoutText(c, own), ...bootstrapNotes(c.texts, own.bootstrap)].join("\n") : "") + (context ? "\n\n" + context : ""),
     p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
+  let first = first0;
+  // A kickoff is in the child's state before its orchestrator starts, and its first message names it.
+  let kickoff: string | null = null,
+    madeState = "";
+  if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
+  if (a.kickoff !== undefined) {
+    const text = kickoffText(a.kickoff), source = kickoffSource(a.from), state = join(stateDir, slug, "state.json");
+    if (!existsSync(dirname(state))) madeState = dirname(state);
+    kickoff = writeKickoff(state, text, source);
+    first += "\n\n" + kickoffLine(c.texts, kickoff, source, name);
+  }
   const leadKind = a.projectLead && kind(c, p);
   if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
   const receipt = a.journal && { label: name, project, generation: a.generation, agent: a.agent, thread: null as Bag | null };
   if (receipt) writeJson(a.journal, receipt);
-  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex",
-    receipt ? session => { receipt.thread = session; writeJson(a.journal, receipt); } : undefined);
+  const unwrite = () => madeState && rmSync(madeState, { recursive: true, force: true });
+  let thread: Bag | null, cmd: string[];
+  try {
+    [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex",
+      receipt ? session => { receipt.thread = session; writeJson(a.journal, receipt); } : undefined);
+  } catch (error) {
+    unwrite();
+    throw error;
+  }
   let created: Bag;
   try {
     created = JSON.parse(
@@ -177,6 +218,7 @@ async function newEffort(name: string, a: Bag) {
     );
   } catch (error) {
     if (thread) await interruptThread(thread.session_id);
+    unwrite();
     throw error;
   }
   const orchestrator = created.initial_windows?.[0]?.block_ids?.[0] ?? null;
@@ -189,7 +231,7 @@ async function newEffort(name: string, a: Bag) {
     rmSync(a.journal, { force: true });
   } else {
     const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
-      ...(a.agent && { agent_cmd: a.agent }) });
+      ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }) });
     made = loadConfig(path);
     if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
   }
@@ -206,7 +248,7 @@ async function newEffort(name: string, a: Bag) {
     } catch {
       /* outside an effort */
     }
-  record(here, "new", { effort: made.name, session: name, path: config, repo: path });
+  record(here, "new", { effort: made.name, session: name, path: config, repo: own?.parent_checkout ?? path, ...(own && { checkout: path }), ...(kickoff && { kickoff }) });
   const result = { name: basename(config, ".json"), session: name, path: config, host: "local", ...(a.projectLead ? { orchestrator } : {}) };
   if (a.json) json(result);
   else if (!a.quiet) console.log(config);
@@ -427,7 +469,10 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
-function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
+function footer(
+  cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[],
+  boot: BootstrapResult | null = null, follows?: Bag, role: CheckoutRole = "helper", owns: string[] = [],
+) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
@@ -437,35 +482,44 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
     fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
   ];
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
-  if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
+  if (follows) out.push(fill(texts.follows, follows));
+  if (sharing.length)
+    out.push(fill(role === "writer" ? texts.area : texts.shared, { blocks: sharing.join(", "), owns: describeArea(owns) }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
+  if (texts.runtime) out.push(texts.runtime);
+  out.push(...bootstrapNotes(texts, boot));
   return out.join("\n") + "\n";
 }
 
 export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
-  const release = await acquireLock(cfg.state + ".burst.lock");
+  // Pinned checkouts are shared by every effort: one burst at a time may claim one.
+  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock")) : null;
+  const lock = { release: await acquireLock(cfg.state + ".burst.lock") };
   try {
-    return await startBlock(cfg, c, p, a);
+    return await startBlock(cfg, c, p, a, lock);
   } finally {
-    release!();
+    lock.release?.();
+    pins?.();
   }
 }
-async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
+async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }) {
   let { name } = a;
   let snapshot: Bag[] | undefined, session: string | undefined;
   const sidOf = () => session ??= sessionId(cfg.session);
   const readBlocks = () => snapshot ??= roles(cfg, rawBlocks(sidOf(), cfg));
-  const { source: src, useDir } = burstLocation(p, a, readBlocks);
+  let { source: src, useDir } = burstLocation(p, a, readBlocks);
   if (!src) throw Error("Choose a Repo or Directory for this burst.");
   if (!a.dir && !a.repo && p.dir) mkdirSync(src, { recursive: true });
-  const briefText = a.brief ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
+  const briefText = a.brief && a.brief !== "-" ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
   if (!a.brief && !briefText && !a.task) throw Error("give a prompt and/or --brief FILE");
   const text =
     [
       ...(briefText != null ? [briefText.trimEnd()] : []),
       ...(a.task ? [briefText != null ? a.task : "# Task\n\n" + a.task] : []),
+      // A fork's brief says where it came from and what it was started without.
+      ...(a.forkNote ? [a.forkNote] : []),
     ].join("\n\n") + "\n";
   const fallback = cfg.agent_cmd || "claude";
   command(c, p, undefined, fallback);
@@ -473,14 +527,31 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   firstMessage(c, p, "", "", src, "", "", fallback, {}, requireAvailable(selectSkills(c, p, src, fallback)));
   const sid = sidOf(),
     st = loadState(cfg),
-    blocks = readBlocks(),
+    // --replace: the block it replaces is gone by the time its successor starts.
+    blocks = readBlocks().filter((b) => b.id !== a.replaces?.id),
     names = blocks.map((b) => b.name);
+  // Where it works, judged by the Checkout policy before anything is made or named.
+  const layout = planCheckout({
+    c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned,
+    name: name || nextName(structuredClone(st), names),
+    worktrees: expand(c.worktrees), fetch: true, warn: (s) => console.error("warning: " + s),
+  });
+  if (layout.refused) throw Error(layout.refused);
+  const asked = src;
+  ({ src, useDir } = layout);
   name = name || updateState(cfg, (s) => nextName(s, names));
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
   if (names.includes(name)) throw Error("a block named " + name + " already exists");
   const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
+  // It stops only now, once the profile, the skills, the name and the parent checked out.
+  a.replaces?.stop?.();
   for (const b of blocks) b.holds = st.holds[b.id] || [];
+  const refuseHeld = (live: Bag[], holds: Bag) => {
+    const taken = conflicts(live, holds, "", a.holds || []);
+    if (taken.length) throw Error("--holds: already held: " + taken.join(", ") + ". Holds are exclusive; wait or pick another.");
+  };
+  refuseHeld(blocks, st.holds);
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -489,40 +560,82 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
-    sharing: string[] = [];
+    madeFrom = src,
+    pinnedFrom = "",
+    sharing: string[] = [],
+    // burst --fork: the fork was made, and bootstrapped, before this burst.
+    boot: BootstrapResult | null = a.forkBoot ?? null,
+    pristine = "",
+    here: Bag[] = [],
+    key = "",
+    // A replacement takes over its predecessor's part: the writer's (and its area), or a helper's.
+    role: CheckoutRole | undefined = a.as || (p.shared || a.replaces?.shared ? "helper" : undefined),
+    owns: string[] = [];
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
     const top = topLevel(path);
-    sharing = blocks
-      .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top)
-      .map((b) => b.name);
-    if (sharing.length && !p.shared)
-      throw Error(
-        path +
-          " is already the checkout of " +
-          sharing.join(", ") +
-          ". One writer per checkout: " +
-          (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
-          ", or --shared if this block only reads or leaves changes uncommitted.",
-      );
+    key = top || path;
+    owns = parseOwns(a.owns, key);
+    if (!owns.length && a.replaces?.owns?.length && role !== "helper") owns = a.replaces.owns;
+    here = blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top);
+    sharing = here.map((b) => b.name);
+    for (const b of here) b.chain = blockChain(st, b.id);
+    // Writers split a shared checkout by file area; a block that only edits joins as a helper.
+    if (sharing.length && role !== "helper") {
+      // A queued burst takes over the checkout of the accepted block it was queued after: that block hands the
+      // checkout over and is a helper there from now on.
+      const clash = clashes(handOver(policyFor(st.checkout_policy?.[key], here, st.spawned), a.takeover), owns);
+      if (clash.length)
+        throw Error(
+          path +
+            " is already the checkout of " +
+            sharing.join(", ") +
+            ", and " +
+            clash.map((m) => m.name + " writes " + describeArea(m.owns)).join("; ") +
+            (owns.length ? ", which overlaps " + describeArea(owns) : "") +
+            ". Join it with --as helper (edits, no commits), give --owns an area no writer has, " +
+            (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
+            ", or hand the writer role over with rex-effort writer.",
+        );
+    }
+    role ??= "writer";
+    if (layout.pinned) {
+      // Its own branch from the base, never the branch the last block left in the pinned checkout.
+      [newBranch, baseCommit] = [layout.branch!, layout.base_commit!];
+      pinnedFrom = branch(path) || run("git", "-C", path, "rev-parse", "HEAD").trim();
+      run("git", "-C", path, "switch", "-q", "-c", newBranch, baseCommit);
+    }
   } else {
     [main] = repoOf(src);
     if (!main) throw Error(src + " is not a git checkout");
     path = join(expand(c.worktrees), basename(main) + "-" + slug);
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (existsSync(path)) throw Error(path + " exists");
+    owns = parseOwns(a.owns, path); // before anything is made
     newBranch = a.branch || slug;
+    if (newBranch!.startsWith("-")) throw Error("a branch name can't start with '-': " + newBranch);
+    madeFrom = a.from_orchestrator && !a.repo ? src : main;
     baseCommit = run(
       "git",
       "-C",
-      a.from_orchestrator && !a.repo ? src : main,
+      madeFrom,
       "rev-parse",
       "--verify",
       "--end-of-options",
-      (a.base || "HEAD") + "^{commit}",
+      (layout.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    path = realpathSync(path);
+    if (role === "helper") role = "writer"; // a new worktree has no one else to help
+    key = path;
+    // The project's bootstrap: ignored files copied from the checkout it was made from, then its setup command.
+    // It touches only the new worktree, so other bursts go ahead while a long setup runs.
+    lock.release!();
+    lock.release = null;
+    ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
+    if (boot) console.error(bootstrapLine(boot));
+    lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -530,6 +643,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   let thread: Bag | null = null,
     bid = "";
   try {
+    // While the lock was free for the setup, another block may have taken this name or one of the holds.
+    if (main) {
+      const now = rawBlocks(sid, cfg);
+      if (now.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
+      refuseHeld(now, loadState(cfg).holds);
+    }
     for (const f of [briefPath, report]) mkdirSync(dirname(f), { recursive: true });
     writeFileSync(
       briefPath,
@@ -543,6 +662,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
           report,
           sharing,
           blocks.filter((b) => held(b)),
+          boot,
+          a.follows,
+          role,
+          owns,
         ),
     );
     const h = harness(c, p, fallback),
@@ -584,30 +707,79 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       brief: briefPath,
       report,
       task: a.task || text.match(/^#+\s*(.+)/m)?.[1]?.trim() || "",
-      shared: !!sharing.length,
+      shared: role === "helper",
+      checkout_role: role,
+      ...(owns.length ? { owns } : {}),
       profile: p.profile,
       kind: kind(c, p, fallback),
       agent: p.agent || fallback,
       ...modelChoice(c, p, a.model, fallback),
       skills: recorded(chosen),
+      // What the launch was given on top of its profile, so `queue defer` can queue the same burst again.
+      ...(a.skill?.length ? { skills_extra: a.skill } : {}),
       ...(a.without_skill?.length ? { skills_without: a.without_skill } : {}),
+      ...(a.level ? { level: a.level } : {}),
       until: p.until,
       checks: burstChecks(c, p),
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      // The base is the ref the policy chose (origin/main), or the branch of the checkout it was made from; a pinned
+      // checkout's parent is the checkout the burst asked for.
+      ...(baseCommit
+        ? {
+            base: (layout.base && layout.base !== "HEAD" ? layout.base : branch(madeFrom)) || "HEAD",
+            base_commit: baseCommit,
+            parent_checkout: topLevel(layout.pinned ? asked : layout.base && layout.base !== "HEAD" ? main! : madeFrom),
+          }
+        : {}),
+      ...(layout.pinned ? { pinned: true } : {}),
+      ...(a.approved ? { approved: true } : {}),
+      ...(a.replaces ? { replaces: a.replaces.id, ...a.replaces.origin } : {}),
+      ...(a.forkInfo ?? {}),
+      // A read-only profile: what the checkout held when it started, so done can tell what it changed.
+      ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
+      ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
+      ...(a.follows ? { after: a.follows.after } : {}),
       at: new Date().toISOString(),
     };
-    updateState(cfg, (s) => {
+    const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
+    const policy = updateState(cfg, (s) => {
       s.spawned[bid] = saved;
-      if (a.holds?.length) s.holds[bid] = a.holds;
+      // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
+      if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
+      for (const id of a.takeover ?? [])
+        if (s.spawned[id]) Object.assign(s.spawned[id], { handed_to: name, shared: true, checkout_role: "helper", owns: [] });
+      if (!useDir && !owns.length) return null;
+      // The checkout policy: every block working there now and its part, this one included.
+      const pol = handOver(policyFor(s.checkout_policy?.[key], here, s.spawned), a.takeover);
+      pol[bid] = { name, role: role!, owns };
+      (s.checkout_policy ??= {})[key] = pol;
+      return pol;
     });
+    if (policy && needsGuard(policy) && !jjOnly(key)) {
+      try {
+        installGuard({ stateDir: state, checkout: key, effort: cfg.name, state: cfg.state, texts: c.texts, members: policy });
+      } catch (e) {
+        console.error("warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + (e as Error).message);
+      }
+    }
     return { label: fold + "/" + name + " " + bid, bid, saved };
   } catch (e) {
     if (thread) await interruptThread(thread.session_id);
     if (bid) rex("block", "close", "-s", sid, bid);
+    if (pinnedFrom) {
+      // Put an untouched pinned checkout back where it was.
+      try {
+        if (run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit && !run("git", "-C", path, "status", "--porcelain").trim()) {
+          run("git", "-C", path, "checkout", "-q", pinnedFrom);
+          run("git", "-C", path, "update-ref", "-d", "refs/heads/" + newBranch, baseCommit);
+        }
+      } catch {
+        /* Git retains a branch that changed during cleanup. */
+      }
+    }
     if (main && newBranch) {
       // A failed agent may already have edited or committed. Only discard our untouched checkout
       // and delete its ref if it still points at the original commit.
@@ -615,9 +787,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
         if (
           !jjOnly(path) &&
           run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit &&
-          !run("git", "-C", path, "status", "--porcelain", "--ignored").trim()
+          run("git", "-C", path, "status", "--porcelain", "--ignored") === pristine
         ) {
-          run("git", "-C", main, "worktree", "remove", path);
+          // Only the bootstrap's own copies and setup output are there: nothing of the agent's is lost.
+          run("git", "-C", main, "worktree", "remove", ...(pristine ? ["--force"] : []), path);
           run("git", "-C", main, "update-ref", "-d", "refs/heads/" + newBranch, baseCommit);
         }
       } catch {
@@ -645,10 +818,21 @@ async function ticketText(cfg: Bag, id: string) {
   if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
+/** The blocks of every Rex session but this effort's own, as a pinned checkout's other possible writers. */
+const otherBlocks = (cfg: Bag, sid: string) => () =>
+  sessions().filter((s) => s.session_id !== sid).flatMap((s) => rawBlocks(s.session_id, cfg));
+/** `--in CHECKOUT`: a checkout path, or the name of a block working in one. */
+function checkoutNamed(spec: string, blocks: () => Bag[]): string {
+  const path = expand(spec);
+  if (directory(path)) return resolve(path);
+  const b = blocks().find((b) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id.endsWith(spec)));
+  if (!b?.cwd) throw Error("--in " + spec + ": no folder or block of that name");
+  return topLevel(b.cwd) || b.cwd;
+}
 function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
-  if (a.dir && a.repo) throw Error("give --dir or --repo, not both");
-  const path = expand(a.dir || a.repo || p.dir || "");
-  const useDir = a.dir || (!a.repo && (p.dir || p.place === "dir"));
+  if ([a.dir, a.repo, a.in].filter(Boolean).length > 1) throw Error("give one of --in, --dir or --repo");
+  const path = a.in ? checkoutNamed(a.in, blocks) : expand(a.dir || a.repo || p.dir || "");
+  const useDir = a.in || a.dir || (!a.repo && (p.dir || p.place === "dir"));
   let source: string | null;
   if (a.from_orchestrator && !isAbsolute(path)) {
     const guidance = "Choose a Repo or Directory for this burst.";
@@ -769,18 +953,43 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     return;
   }
   const isRecorder = cmd === "recorder-add";
+  // --replace: read the block it replaces; it stops just before its successor starts where it worked, from its profile.
+  if (cmd === "burst") {
+    const clash = burstFlagClash(a);
+    if (clash) throw Error(clash);
+  }
+  const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
   const p = resolveProfile(
     c,
-    a.profile || (isRecorder ? "recorder" : undefined),
+    a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
     a.skill || [],
     { agent: a.agent, model: a.model, effort: a.level, until: a.until, shared: a.shared },
     a.without_skill || [],
   );
   if (a.check) {
-    const fallback = cfg.agent_cmd || "claude",
-      where = burstLocation(p, a, () => roles(cfg, rawBlocks(sessionId(cfg.session), cfg))).source,
+    const fallback = cfg.agent_cmd || "claude";
+    let live: Bag[] | undefined;
+    const blocksNow = () => (live ??= roles(cfg, rawBlocks(sessionId(cfg.session), cfg)));
+    const located = replacing ? { source: replacing.checkout, useDir: true } : burstLocation(p, a, blocksNow),
+      where = located.source,
       list = selectSkills(c, p, where, fallback);
+    let layout: Bag | null = null;
+    // As the burst itself would: with no place named, the directory it is run from.
+    const at = where ?? (a.from_orchestrator ? null : process.cwd());
+    if (at && cfg._path)
+      try {
+        const st = loadState(cfg),
+          blocks = blocksNow();
+        const { useDir: _u, src: _s, ...plan } = planCheckout({
+          c, p, a: replacing ? { ...a, dir: replacing.checkout, replaces: replacing.replaces } : a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
+          name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)), worktrees: expand(c.worktrees), fetch: false,
+        });
+        layout = plan;
+      } catch (e) {
+        layout = { refused: null, error: (e as Error).message };
+      }
     return json({
+      layout,
       agent: p.agent || fallback,
       kind: kind(c, p, fallback),
       ...modelChoice(c, p, a.model, fallback),
@@ -804,20 +1013,87 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (warning) console.error("warning: " + warning);
     for (const k of ignored(c, p, fallback))
       console.error("warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
-    const id = !a.brief && (task || blockName);
+    if (a.brief === "-") {
+      text = readFileSync(0, "utf8");
+      if (!text.trim() && !task) throw Error("--brief -: nothing on stdin");
+    }
+    // A replacement's brief comes first; a --brief FILE is added after it, as a prompt is.
+    else if (replacing && a.brief) text = readFileSync(expand(a.brief), "utf8");
+    const id = !a.brief && !replacing && (task || blockName);
     if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
       text = await ticketText(cfg, id);
       blockName ||= id;
       task = "";
     }
   }
-  const { label, bid, saved } = await spawnBlock(cfg, c, p, {
-    ...a,
-    holds: (a.holds || "").split(",").filter(Boolean),
-    name: blockName,
-    task,
-    ticketText: text,
-  });
+  let forked: Bag | null = null;
+  const forks = a.fork && !isRecorder ? await import("./forks.ts") : null;
+  if (a.after && !isRecorder) {
+    const { queueBurst, autoQueue } = await import("./queue.ts");
+    // A brief read from stdin is kept beside the effort's briefs until the burst starts.
+    const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName : null, undefined, a.brief === "-" ? text : undefined);
+    record(cfg, "queue", { name: entry.name, after: entry.after, text: "after " + entry.after_name });
+    const started = autoQueue(cfg);
+    console.log(
+      started.includes(entry.name)
+        ? "starting " + entry.name + ": " + entry.after_name + " is already accepted"
+        : "queued " + entry.name + " after " + entry.after_name + ": it starts in its checkout once rex-effort accept " + entry.after_name,
+    );
+    return;
+  }
+  if (forks && (a.base ?? "HEAD") !== "HEAD") throw Error("--base does not go with --fork: a fork starts from its parent checkout's last commit");
+  if (!forks && (a.from_last_commit || a.ask_writer)) throw Error("--from-last-commit and --ask-writer go with --fork");
+  if (forks) {
+    // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
+    const live = roles(cfg, rawBlocks(sessionId(cfg.session), cfg)),
+      names = live.map((b) => b.name);
+    blockName ||= updateState(cfg, (s) => nextName(s, names));
+    if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");
+    // The fork is this burst's checkout: the Checkout policy's cap is judged before it is made.
+    const refused = forkRefusal(c, live, loadState(cfg).spawned, blockName, join(expand(c.worktrees), blockName));
+    if (refused) throw Error(refused);
+    forked = await forks.makeFork(cfg, {
+      name: blockName,
+      from: a.fork === true ? undefined : a.fork,
+      branch: a.branch,
+      fromLastCommit: a.from_last_commit,
+      askWriter: a.ask_writer,
+    });
+    if (!a.until) p.until = "report";
+    for (const line of forks.forkLines(forked)) console.log(line);
+  }
+  if (replacing) text = [replacing.brief, text].filter(Boolean).join("\n\n");
+  let started;
+  try {
+    started = await spawnBlock(cfg, c, p, {
+      ...a,
+      ...(forked
+        ? {
+            dir: forked.path,
+            repo: undefined,
+            forkNote: forks!.forkBrief(c, forked),
+            forkInfo: { base: forked.base, base_commit: forked.base_commit, parent_checkout: forked.parent, fork: forked.name },
+            forkBoot: forked.bootstrap ?? null,
+          }
+        : {}),
+      holds: (a.holds || replacing?.holds.join(",") || "").split(",").filter(Boolean),
+      name: blockName || replacing?.name,
+      task,
+      ticketText: text,
+      ...(replacing && { dir: replacing.checkout, brief: undefined, replaces: replacing.replaces }),
+    });
+  } catch (e) {
+    if (forked) forks!.undoFork(cfg, forked);
+    if (replacing?.stopped())
+      // By id: a successor keeps the name, so a block replaced before has several archived blocks of that name.
+      (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.replaces.id} brings it back.`;
+    throw e;
+  }
+  const { label, bid, saved } = started;
+  if (forked)
+    updateState(cfg, (s) => {
+      if (s.forks?.[forked!.name]) s.forks[forked!.name].block = bid;
+    });
   const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
   console.log(label);
   record(cfg, "burst", {
@@ -830,7 +1106,64 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     brief: briefPath,
     report,
     task: saved.task,
+    ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   });
+  return { bid, saved };
+}
+/** The block --replace names, read before anything changes: its brief, report path, branch, holds, what is left, and how to stop it. */
+async function replaced(cfg: Bag, c: Bag, a: Bag) {
+  if (!cfg._path) throw Error("--replace needs an effort");
+  const { collect } = await import("./model.ts");
+  const { retireBlock } = await import("./upkeep.ts");
+  const d = await collect(cfg);
+  const st = loadState(cfg);
+  const old = findBlock(d.blocks.filter((b: Bag) => st.spawned[b.id] || b.role === "agent"), successor(st, a.replace));
+  // Closing the block this command runs in would end the command before the successor exists.
+  if (old.id === successor(st, process.env.REX_BLOCK || ""))
+    throw Error(old.name + " can't replace itself: this command runs in it. Ask the orchestrator to run burst --replace " + old.name + ".");
+  const sp = st.spawned[old.id];
+  if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
+  const checkout = sp.dir || old.cwd;
+  if (!checkout || !directory(checkout)) throw Error(old.name + ": its checkout " + (checkout || "?") + " is gone");
+  const read = (path?: string) => {
+    try {
+      return path ? readFileSync(path, "utf8") : "";
+    } catch {
+      return "";
+    }
+  };
+  const brief = replacementBrief(c.texts, {
+    old: old.name,
+    brief: ownBrief(read(sp.brief)),
+    report: sp.report || "",
+    branch: branch(checkout) || sp.branch || null,
+    checkout,
+    left: (old.left || []).map(([, text]: [string, string]) => text),
+    prs: (old.prs || []).map((p: Bag) => p.url),
+  });
+  let stopped = false;
+  const origin = Object.fromEntries(["base", "base_commit", "parent_checkout"].filter((k) => sp[k] != null).map((k) => [k, sp[k]]));
+  return {
+    name: old.name,
+    profile: sp.profile || undefined,
+    checkout,
+    brief,
+    // What the old block held (a database, a port) its successor holds on in the same checkout.
+    holds: (st.holds[old.id] || []) as string[],
+    stopped: () => stopped,
+    replaces: {
+      id: old.id,
+      shared: !!sp.shared,
+      owns: sp.owns as string[] | undefined,
+      origin,
+      stop: () => {
+        const screen = retireBlock(cfg, old, d.sid);
+        stopped = true; // not when the close failed: another replace of it got there first
+        record(cfg, "retire", { block: old.id, name: old.name, screen, replaced: true });
+        console.error("retired " + old.name + " → " + (screen || "no screen saved"));
+      },
+    },
+  };
 }
 if (import.meta.main && process.argv[2] === "ticket-brief") {
   console.log(JSON.stringify(await brief(process.argv[3]!, process.argv[4], process.argv[5])));

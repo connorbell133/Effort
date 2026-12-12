@@ -19,6 +19,15 @@ test("the bridge's handlers load with no Electron", async () => {
   await assert.rejects(() => handlers.openSetupTerminal("codex-install"), /desktop app/);
 });
 
+test("checkout actions: only the commands this CLI's commands.json has, refused before Rex is asked", async () => {
+  const { handlers } = await import("./handlers.ts");
+  const commands = Object.keys((await import("../engine/commands.json", { with: { type: "json" } })).default);
+  const offered = await handlers.checkoutActions("fixture");
+  for (const id of offered) assert.ok(commands.includes(id), id);
+  await assert.rejects(() => handlers.checkoutAction("fixture", "sweep", "/r"), /not a checkout command/);
+  await assert.rejects(() => handlers.checkoutActions("-e"), /a name, not a path/);
+});
+
 test("the app path and version are read without Electron", async () => {
   const { appPath, appVersion, setAppPath } = await import("./appPath.ts");
   assert.match(appPath(), /mac-app$/);
