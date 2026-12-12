@@ -264,7 +264,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   `--approved` yourself without it). `manual`: every burst names its checkout (`--repo` or `--dir`). In every mode no burst
   writes in a protected checkout (default: each repository's main checkout, its submodules included) and `max_checkouts` caps the worktrees bursts
   make. A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
-  checkout, `writer` or `helper`, base commit and who else is there.
+  checkout, `writer` or `helper`, base commit and who else is there. The dashboard Burst dialog shows the proposed checkout before approval and can queue the burst after another.
 - A new effort (`rex-effort new NAME --repo CHECKOUT`) under the automatic policy starts its orchestrator in a worktree of
   its own, branch named after the effort, from the latest remote default branch (`--base REF` for another; `--in-place` to
   start in CHECKOUT itself). The project's main checkout is left untouched, and the effort still belongs to its project.

@@ -1380,6 +1380,8 @@ repository). The orchestrator's first message adds `texts.checkout_policy` (the 
 
 ## Accept, reject and queued bursts
 
+The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout.
+
 The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
 `accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
 inbox. `rex-effort reject BLOCK "what is missing"` records `rejected`, types `texts.rejected` into the block, answers its
