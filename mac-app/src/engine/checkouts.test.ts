@@ -103,6 +103,8 @@ test("a helper started --dir in a worktree later does not take over what made it
     assert.equal(c.base, "main");
     assert.equal(c.parent, "/r/main");
   }
+  // A --dir burst alone (into another effort's worktree, or one made by hand) made nothing: abandon must not name it.
+  assert.deepEqual([rows([h]).made_by, rows([h]).base], [null, null]);
 });
 
 test("a real repository lists its worktrees with their uncommitted changes", async () => {
