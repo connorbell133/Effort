@@ -1376,7 +1376,7 @@ policy refuses whatever the layout (`ask` without `--approved`, or at the cap wi
 refused before anything is made. Each is the explicit choice `manual` and `ask` want, and so is `--as`. The policy
 judges the part the block will have: `--as helper` (or the helper a `--replace` replaces) is no writer and may join a
 protected checkout; `--as writer` writes even with a shared profile, so a protected checkout refuses it; a replacement
-keeps the part its predecessor had. `burst --fork` makes a checkout, so it counts against `max_checkouts` and is
+keeps the part its predecessor had. With `--replace BLOCK --move-to CHECKOUT`, Effort checks the destination before retiring the old block. The successor gets the old brief and report path, and Effort notifies the blocks in both checkouts. The original checkout remains available. Use `--as`, `--owns` and `--holds` to choose the destination role, area and holds. `burst --fork` makes a checkout, so it counts against `max_checkouts` and is
 refused at the cap before the fork is made. Then the [area](#shared-checkouts) is checked (`--owns` is read before a
 worktree is made), then `--holds` (again after a worktree's setup).
 
@@ -1410,6 +1410,8 @@ stays `queued` and the engine starts it once the block stops. With no engine, ac
 `queue start`. Bursts queued after one block wait in line: the next starts once the previous is accepted. A start that
 fails stays in the queue as `failed` with its error, and holds its line until `queue start` or `queue cancel`; so does
 one still `starting` after 10 minutes. `queue start` refuses a burst that started less than 10 minutes ago.
+`queue defer BLOCK --after OTHER --preserve-work` also accepts a running burst with edits or commits. Effort saves its brief and report, leaves its checkout and branch in place, and queues its successor in OTHER’s checkout after OTHER finishes. The queued brief includes the original checkout path so the successor can recover work deliberately.
+
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
 for BLOCK, and keeps BLOCK's worktree and branch when another block works there or they hold ignored files other than the ones its
 [checkout bootstrap](#checkout-bootstrap) copied in (any ignored file when the bootstrap ran a setup command); a pinned

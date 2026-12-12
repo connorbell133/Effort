@@ -175,6 +175,8 @@ The dashboard Burst dialog previews the Automatic checkout before you approve it
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
 | `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference.md#checkout-policy) |
 
+Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
+
 ## Use it from your phone
 
 Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):
