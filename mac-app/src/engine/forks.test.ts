@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { parse } from "./args.ts";
 import { starter } from "./burst.ts";
 import { assemble, checkoutLines } from "./checkouts.ts";
@@ -23,6 +24,7 @@ import {
   mergeConflicts,
   statusPaths,
   sweepForks,
+  undoFork,
 } from "./forks.ts";
 
 delete process.env.REX_BLOCK;
@@ -327,7 +329,7 @@ test("--resolve parent: the parent's writer resolves and commits, then merge-bac
   commit(repo, "a.txt", "parent\n");
   const r = await mergeBack(cfg, "p", { resolve: "parent" }, await ctx());
   assert.equal(r.state, "resolving in parent");
-  assert.ok(loadState(cfg).forks.p.merging.from);
+  assert.ok(loadState(cfg).forks.p.merging);
   writeFileSync(join(repo, "a.txt"), "both\n");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "resolved");
@@ -605,4 +607,214 @@ test("abandon saves everyone's work whoever asks, and never removes a pinned che
 test("a removal names the ignored files that go with the worktree, the same way everywhere", () => {
   assert.equal(ignoredNote([]), "");
   assert.equal(ignoredNote([".env", "node_modules/"]), "; ignored files go with it: .env, node_modules/");
+});
+
+test("merge-backs of several forks into one parent at once all land, one after the other", async () => {
+  const { repo, cfg, conf, ctx } = setup();
+  const names = ["f1", "f2", "f3", "f4", "f5", "f6"];
+  for (const n of names) commit((await makeFork(cfg, { name: n, from: repo }, await ctx())).path, n + ".txt", n + "\n");
+  const forks = new URL("./forks.ts", import.meta.url).href;
+  const program = `import {context,mergeBack} from ${JSON.stringify(forks)}; const [cfg,conf]=${JSON.stringify([cfg, conf])};
+    await mergeBack(cfg,process.argv[1],{},await context(cfg,conf,[]));`;
+  const env = { ...process.env, REX_BLOCK: "" };
+  const done = await Promise.allSettled(names.map((n) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", program, n], { env })));
+  assert.deepEqual(done.map((d) => (d.status === "rejected" ? String(d.reason.stderr).slice(0, 300) : "")), names.map(() => ""));
+  assert.equal(git(repo, "status", "--porcelain"), "");
+  for (const n of names) assert.equal(git(repo, "show", "HEAD:" + n + ".txt"), n);
+  assert.deepEqual(names.map((n) => !!loadState(cfg).forks[n].removed), names.map(() => true));
+});
+
+test("a branch name that starts with a dash is refused before Git reads it as an option", async () => {
+  const { repo, cfg, ctx } = setup();
+  await assert.rejects(makeFork(cfg, { name: "xM", from: repo, branch: "-M" }, await ctx()), /can't start with '-'/);
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+  assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "main");
+});
+
+test("catch-up fetches a base given as origin/..., for a fork and for a burst, and a branch name with a slash", async () => {
+  const { dir, repo, cfg, ctx } = setup();
+  const remote = join(dir, "remote.git"),
+    other = join(dir, "other");
+  git(dir, "clone", "-q", "--bare", repo, remote);
+  git(repo, "remote", "add", "origin", remote);
+  git(repo, "fetch", "-q", "origin");
+  git(dir, "clone", "-q", remote, other);
+  git(other, "config", "user.email", "t@example.com");
+  git(other, "config", "user.name", "T");
+  const here = process.cwd();
+  process.chdir(repo);
+  let f;
+  try {
+    f = await makeFork(cfg, { name: "om", base: "origin/main" }, await ctx());
+  } finally {
+    process.chdir(here);
+  }
+  commit(other, "remote.txt", "r\n");
+  git(other, "push", "-q", "origin", "main");
+  const r = await catchUp(cfg, "om", {}, await ctx());
+  assert.deepEqual([r.state, r.base, r.behind], ["caught up", "origin/main", 1]);
+  // A burst's record: origin/BASE as given is fetched, and a branch with a slash is looked up on origin too.
+  commit(other, "more.txt", "m\n");
+  git(other, "push", "-q", "origin", "main", "main:feature/x");
+  const spawned = (base: string) => ({ b: { dir: f.path, base, base_commit: f.base_commit } });
+  assert.equal(baseOf(f.path, {}, spawned("origin/main"))?.ref, "origin/main");
+  assert.equal(git(repo, "rev-parse", "origin/main"), git(other, "rev-parse", "HEAD"));
+  git(repo, "fetch", "-q", "origin", "feature/x:refs/remotes/origin/feature/x");
+  commit(other, "last.txt", "l\n");
+  git(other, "push", "-q", "origin", "main:feature/x");
+  assert.equal(baseOf(f.path, {}, spawned("feature/x"))?.ref, "origin/feature/x");
+  assert.equal(git(repo, "rev-parse", "origin/feature/x"), git(other, "rev-parse", "HEAD"));
+});
+
+test("a fork's name is free again once it merged back and is gone; the parent still lists both merges", async () => {
+  const { repo, cfg, ctx } = setup();
+  for (const file of ["one.txt", "two.txt"]) {
+    const f = await makeFork(cfg, { name: "DEMO-1", from: repo }, await ctx());
+    await assert.rejects(makeFork(cfg, { name: "DEMO-1", from: repo }, await ctx()), /already a fork/);
+    commit(f.path, file, "x\n");
+    assert.equal((await mergeBack(cfg, "DEMO-1", {}, await ctx())).removed, true);
+  }
+  const parent = (await ctx()).rows.find((x) => x.path === repo)!;
+  assert.deepEqual(parent.merged_forks.map((m: any) => m.name), ["DEMO-1", "DEMO-1"]);
+});
+
+test("a fork of a fork follows its parent fork where that merged back: catch-up and merge-back go to the grandparent", async () => {
+  const { repo, cfg, ctx } = setup();
+  const a = await makeFork(cfg, { name: "a", from: repo }, await ctx());
+  commit(a.path, "a2.txt", "a\n");
+  const b = await makeFork(cfg, { name: "b", from: "a" }, await ctx());
+  commit(b.path, "b.txt", "b\n");
+  assert.equal(b.parent, a.path);
+  assert.equal((await mergeBack(cfg, "a", {}, await ctx())).removed, true);
+  commit(repo, "later.txt", "l\n");
+  const c = await catchUp(cfg, "b", {}, await ctx());
+  assert.deepEqual([c.state, c.base], ["caught up", "main"]);
+  const r = await mergeBack(cfg, "b", {}, await ctx());
+  assert.deepEqual([r.state, r.into, r.parent, r.paths], ["merged", "main", repo, ["b.txt"]]);
+});
+
+test("burst --fork= with nothing after it is refused, not a burst without a fork", () => {
+  assert.throws(() => parse("burst", ["--fork=", "the task"]), /--fork= needs a value/);
+});
+
+test("undoing a fork removes an untouched one and leaves one that gained a commit or a file", async () => {
+  const { repo, cfg, ctx } = setup();
+  const clean = await makeFork(cfg, { name: "u1", from: repo }, await ctx());
+  undoFork(cfg, clean);
+  assert.ok(!existsSync(clean.path));
+  assert.equal(git(repo, "branch", "--list", "u1"), "");
+  assert.equal(loadState(cfg).forks.u1, undefined);
+  const committed = await makeFork(cfg, { name: "u2", from: repo }, await ctx());
+  commit(committed.path, "c.txt", "c\n");
+  undoFork(cfg, committed);
+  const edited = await makeFork(cfg, { name: "u3", from: repo }, await ctx());
+  writeFileSync(join(edited.path, "new.txt"), "n\n");
+  undoFork(cfg, edited);
+  assert.ok(existsSync(join(committed.path, "c.txt")) && existsSync(join(edited.path, "new.txt")));
+  assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/u*"), "u2\nu3");
+});
+
+test("abandon: never the main checkout; a burst's detached worktree gets a branch; --force over a working block", async () => {
+  const { dir, repo, cfg, ctx } = setup();
+  const wt = join(dir, "burst-wt");
+  git(repo, "worktree", "add", "-q", "--detach", wt);
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  writeFileSync(
+    cfg.state,
+    JSON.stringify({ spawned: { m: { name: "lead", dir: repo, branch: "main", base_commit }, w: { name: "Work Er", dir: wt, branch: "gone", base_commit } } }),
+  );
+  writeFileSync(join(repo, "wip.txt"), "wip\n");
+  await assert.rejects(abandon(cfg, "lead", {}, await ctx()), /never abandoned/);
+  assert.equal(git(repo, "status", "--porcelain"), "?? wip.txt"); // not committed on the way
+  writeFileSync(join(wt, "half.txt"), "half\n");
+  const there = [{ id: "w", name: "Work Er", role: "agent", cwd: wt, state: "working", spawn: {} }];
+  await assert.rejects(abandon(cfg, "Work Er", {}, await ctx(there)), /still works/);
+  const r = await abandon(cfg, "Work Er", { force: true }, await ctx(there));
+  assert.equal(r.branch, "abandoned/work-er");
+  assert.ok(!existsSync(wt));
+  assert.equal(git(repo, "show", "abandoned/work-er:half.txt"), "half");
+});
+
+test("submodules: changes inside one are named, and a worktree Git will not remove stays until --force", async () => {
+  const { dir, repo, cfg, ctx } = setup();
+  const lib = join(dir, "lib");
+  mkdirSync(lib);
+  git(lib, "init", "-q", "-b", "main");
+  git(lib, "config", "user.email", "t@example.com");
+  git(lib, "config", "user.name", "T");
+  commit(lib, "l.txt", "l\n");
+  git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "sub");
+  git(repo, "commit", "-qm", "sub");
+  const f = await makeFork(cfg, { name: "s", from: repo }, await ctx());
+  git(f.path, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+  writeFileSync(join(f.path, "sub", "inside.txt"), "x\n");
+  const here = process.cwd();
+  process.chdir(f.path);
+  try {
+    await assert.rejects(checkpoint(cfg, "state", await ctx()), /only submodule changes \(sub\): commit inside the submodule first/);
+  } finally {
+    process.chdir(here);
+  }
+  await assert.rejects(abandon(cfg, "s", {}, await ctx()), /only submodule changes/);
+  rmSync(join(f.path, "sub", "inside.txt"));
+  commit(f.path, "s.txt", "s\n");
+  assert.match((await mergeBack(cfg, "s", {}, await ctx())).kept, /submodules.*abandon s --force/);
+  await assert.rejects(abandon(cfg, "s", {}, await ctx()), /submodules.*abandon s --force/);
+  assert.ok(existsSync(f.path));
+  assert.equal(loadState(cfg).forks.s.abandoned, undefined);
+  await abandon(cfg, "s", { force: true }, await ctx());
+  assert.ok(!existsSync(f.path));
+});
+
+test("catch-up --allow-conflicts starts the merge and leaves it to resolve", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "k", from: repo }, await ctx());
+  commit(f.path, "a.txt", "fork\n");
+  commit(repo, "a.txt", "parent\n");
+  const head = git(f.path, "rev-parse", "HEAD");
+  assert.deepEqual((await catchUp(cfg, "k", {}, await ctx())).conflicts, ["a.txt"]);
+  assert.equal(git(f.path, "status", "--porcelain"), "");
+  assert.equal((await catchUp(cfg, "k", { allowConflicts: true }, await ctx())).state, "resolving");
+  assert.equal(git(f.path, "rev-parse", "MERGE_HEAD"), git(repo, "rev-parse", "HEAD"));
+  assert.equal(git(f.path, "rev-parse", "HEAD"), head);
+});
+
+test("a writer who never checkpoints: the fork starts from the last commit after the wait and lists what it left out", async () => {
+  const { repo, cfg, conf, ctx } = setup();
+  writeFileSync(join(repo, "a.txt"), "half\n");
+  const blocks = [{ id: "w1", name: "writer", role: "agent", cwd: repo, state: "working", spawn: {} }];
+  const f = await makeFork(cfg, { name: "t", from: repo, pollMs: 5 }, await context(cfg, { ...conf, fork_checkpoint_seconds: 0.05 }, blocks));
+  assert.deepEqual([f.how, f.left_out, f.base_commit], ["timeout", ["a.txt"], git(repo, "rev-parse", "HEAD")]);
+});
+
+test("a retired burst's worktree is still one Effort made", () => {
+  const rows = assemble({
+    trees: new Map([["/r", [{ path: "/r", head: "1", branch: "main" }, { path: "/w", head: "2", branch: "x" }]]]),
+    changes: new Map(),
+    blocks: [],
+    prs: [{ branch: "x", repo: null, n: 3, state: "OPEN", url: "" }],
+    repos: new Map(),
+    exists: () => true,
+    spawned: { gone: { name: "X-1", dir: "/w", branch: "x", base: "main", base_commit: "1", parent_checkout: "/r" } },
+  });
+  assert.deepEqual([rows[1]!.by_effort, rows[1]!.base, rows[1]!.made_by], [true, "main", "X-1"]);
+  assert.doesNotMatch(checkoutLines(rows)[1]!, /not made by Effort/);
+});
+
+test("after an aborted --resolve parent, the merge-back that lands lists only what the fork changed", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "z", from: repo }, await ctx());
+  commit(f.path, "a.txt", "fork\n");
+  commit(repo, "a.txt", "parent\n");
+  assert.equal((await mergeBack(cfg, "z", { resolve: "parent" }, await ctx())).state, "resolving in parent");
+  git(repo, "merge", "--abort");
+  commit(repo, "unrelated1.txt", "1\n");
+  commit(repo, "unrelated2.txt", "2\n");
+  assert.equal((await mergeBack(cfg, "z", { resolve: "fork" }, await ctx())).state, "resolving in fork");
+  writeFileSync(join(f.path, "a.txt"), "both\n");
+  git(f.path, "add", ".");
+  git(f.path, "commit", "-qm", "resolved");
+  const r = await mergeBack(cfg, "z", {}, await ctx());
+  assert.deepEqual([r.state, r.paths], ["merged", ["a.txt"]]);
+  assert.equal(loadState(cfg).forks.z.merged.files, 1);
 });

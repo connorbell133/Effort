@@ -1215,12 +1215,17 @@ now. `--json` on each prints its result, with `backend: "git"`.
   left out, in the output and in a fork burst's brief (`texts.fork_left_out`). An idle or absent writer (or the caller
   being the writer) is refused with the choice: `--from-last-commit`, or a checkpoint first. `--ask-writer` asks and
   waits even when the writer is idle. Each helper in the parent gets `texts.fork_helper_note` once the fork exists.
+  A name is free again once its fork merged back and was removed, or was abandoned (the old record stays in state
+  for `merged_forks`). A branch name that starts with `-` is refused, here and for `burst --branch`.
 - `burst --fork[=FROM] "task"` is `fork` named after the block, then the burst in it: its brief gets
   `texts.fork_brief`, its finish mode is `report` unless `--until` says otherwise (a fork merges back, no PR), and its
   state records `fork`, `base`, `base_commit` and `parent_checkout`. A burst that fails to start removes its untouched fork.
+  FROM needs the `=` (`--fork main` forks your checkout with the task `main`), and `--fork=` with nothing after it is
+  refused. `--base` does not go with `--fork` (use `fork NAME --base REF`); `--from-last-commit` and `--ask-writer`
+  are refused without it.
 - `checkpoint "what this state is"` commits everything in the caller's checkout (`texts.checkpoint_commit`) and
   records it in state (`checkpoints`). A helper is refused, and so is a checkout with a merge in progress (`MERGE_HEAD`
-  or unmerged paths): committing then would commit the conflict markers. The writer of one area of a
+  or unmerged paths): committing then would commit the conflict markers. Changes inside a submodule must be committed inside it first. The writer of one area of a
   [shared checkout](#shared-checkouts) commits the changes in its area only and is given the rest as `left`.
 - `merge-back NAME` merges the fork's branch into its parent's branch in the parent checkout (`--no-ff`,
   `texts.merge_back_commit`). It never touches a PR. It refuses a fork with uncommitted changes and a parent with
@@ -1232,7 +1237,7 @@ now. `--json` on each prints its result, with `backend: "git"`.
   what was kept and leaves the merge record and the agents alone. Once merged, the fork's worktree and branch are removed when no block works
   there, nothing is uncommitted and every commit is merged; otherwise `sweep` removes them later. Every agent in the
   parent is sent `texts.merged_back` with the paths that changed. The parent's checkout row lists `merged_forks`, for
-  the PR of that checkout. A helper in the parent (or, with `--resolve fork`, in the fork) is refused before anything
+  the PR of that checkout. Merge-backs into one parent run one at a time. A helper in the parent (or, with `--resolve fork`, in the fork) is refused before anything
   changes: its writer, or the orchestrator, merges it back.
 - `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: the branch a fork was made from; else the
   base its burst recorded (the branch its parent checkout was on when the burst used the default `--base HEAD`;
@@ -1246,7 +1251,7 @@ now. `--json` on each prints its result, with `backend: "git"`.
   merge is in progress, and always for a pinned checkout ([Checkout policy](#checkout-policy)), which is never
   removed. The commit that saves the work is upkeep, not the caller's own: a shared checkout's guard lets it by.
   Ignored files are not kept: `git worktree remove` deletes them, here and when `merge-back`
-  or `sweep` removes a fork or a merged PR's worktree; the output lists them (`ignored`).
+  or `sweep` removes a fork or a merged PR's worktree; the output lists them (`ignored`). A worktree with submodules is kept until `abandon NAME --force`; push commits made inside them first.
   `fork NEW --base BRANCH` brings the work back.
 
 ### Shared checkouts

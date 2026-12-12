@@ -614,6 +614,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     if (existsSync(path)) throw Error(path + " exists");
     owns = parseOwns(a.owns, path); // before anything is made
     newBranch = a.branch || slug;
+    if (newBranch!.startsWith("-")) throw Error("a branch name can't start with '-': " + newBranch);
     madeFrom = a.from_orchestrator && !a.repo ? src : main;
     baseCommit = run(
       "git",
@@ -625,6 +626,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       (layout.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    path = realpathSync(path);
     if (role === "helper") role = "writer"; // a new worktree has no one else to help
     key = path;
     // The project's bootstrap: ignored files copied from the checkout it was made from, then its setup command.
@@ -1039,6 +1041,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     );
     return;
   }
+  if (forks && (a.base ?? "HEAD") !== "HEAD") throw Error("--base does not go with --fork: a fork starts from its parent checkout's last commit");
+  if (!forks && (a.from_last_commit || a.ask_writer)) throw Error("--from-last-commit and --ask-writer go with --fork");
   if (forks) {
     // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
     const live = roles(cfg, rawBlocks(sessionId(cfg.session), cfg)),

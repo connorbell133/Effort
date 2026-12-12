@@ -392,7 +392,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   }
   const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
   const dirty = new Map<string, string[]>();
-  const checkoutRows = await checkoutsOf(bl, allprs, { forks: st.forks, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
+  const checkoutRows = await checkoutsOf(bl, allprs, { forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
   if (opts.writeSignals) keepCheckouts(cfg, checkoutRows, bl, dirty);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   const queue = queueRows(st, bl);

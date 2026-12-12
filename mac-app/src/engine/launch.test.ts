@@ -4,7 +4,7 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -154,6 +154,81 @@ test("a burst into another worktree of a repository records the branch its new w
     assert.equal(sp.base_commit, git(repo, "rev-parse", "HEAD"));
     assert.equal(sp.base, "trunk");
     assert.equal(sp.parent_checkout, repo);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("burst: a dash branch is refused, a symlinked worktrees folder is recorded resolved, and --fork is checked and undone when the start fails", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-fork-")));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    repo = join(dir, "repo");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(repo);
+    mkdirSync(join(dir, "real"));
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    git(repo, "init", "-q", "-b", "trunk");
+    git(repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "c");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: join(dir, "state.json"),
+        burst: {
+          worktrees: join(dir, "link"),
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture" } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") { if(process.env.NO_WINDOW) process.exit(1); result={block_ids:[${JSON.stringify(bid)}]}; }
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+      { mode: 0o700 },
+    );
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const burst = (a: Bag, env: Bag = {}) =>
+      promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "-e", `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",${JSON.stringify({ prompt: "Do the task", base: "HEAD", ...a })},loadConfig(${JSON.stringify(config)}),true);`],
+        { cwd: repo, env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "", ...env } },
+      );
+    const state = () => JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
+
+    await assert.rejects(burst({ repo, name: "dash", branch: "-M" }), /can't start with '-'/);
+    assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "trunk");
+
+    await burst({ repo, name: "tester" });
+    assert.equal(state().spawned[bid].dir, join(dir, "real", "repo-tester"));
+
+    await assert.rejects(burst({ fork: true, base: "origin/main" }), /--base does not go with --fork/);
+    await assert.rejects(burst({ from_last_commit: true }), /go with --fork/);
+    await assert.rejects(burst({ ask_writer: true }), /go with --fork/);
+
+    await assert.rejects(burst({ fork: true, name: "forky" }, { NO_WINDOW: "1" }));
+    assert.equal(state().forks?.forky, undefined);
+    assert.ok(!existsSync(join(dir, "real", "repo-forky")));
+    assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "tester\ntrunk");
+
+    await burst({ fork: true, name: "forky" });
+    const st = state(),
+      sp = st.spawned[bid];
+    assert.deepEqual([sp.fork, sp.base, sp.parent_checkout, sp.until, sp.dir], ["forky", "trunk", repo, "report", join(dir, "real", "repo-forky")]);
+    assert.equal(st.forks.forky.block, bid);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });

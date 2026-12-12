@@ -73,6 +73,7 @@ export interface CheckoutInput {
   forks?: Bag;
   /** Checkouts made other than by a burst: the effort's own (its config's own_checkout), made for its orchestrator. */
   made?: Bag[];
+  spawned?: Bag;
 }
 
 const WORKERS = new Set(["orchestrator", "agent"]);
@@ -82,6 +83,8 @@ export function assemble(input: CheckoutInput): Bag[] {
   const out: Bag[] = [];
   const seen = new Set<string>();
   const made = new Map<string, Bag>(); // checkout path → the burst record that made it
+  for (const sp of Object.values<Bag>(input.spawned ?? {}))
+    if (sp.dir && sp.branch && sp.base_commit) made.set(sp.dir, sp);
   for (const b of input.blocks) {
     const sp = b.spawn;
     // Only the burst that made the worktree records base_commit; a --dir burst into one only works there.
@@ -208,7 +211,7 @@ export function touchedTwice(touches: Bag[], dirty: Map<string, string[]>): [str
 export async function checkoutsOf(
   blocks: Bag[],
   prs: Bag[],
-  extra: { forks?: Bag; made?: Bag[]; policy?: Record<string, Policy>; touches?: Bag[]; dirty?: Map<string, string[]> } = {},
+  extra: { forks?: Bag; made?: Bag[]; spawned?: Bag; policy?: Record<string, Policy>; touches?: Bag[]; dirty?: Map<string, string[]> } = {},
 ): Promise<Bag[]> {
   const forks = extra.forks ?? {};
   const mains = new Map<string, string | null>();
@@ -262,7 +265,7 @@ export async function checkoutsOf(
       }
     }),
   );
-  return assemble({ trees, changes, dirty, blocks, prs, repos: mains, forks, made: extra.made, policy: extra.policy, touches: extra.touches, committed });
+  return assemble({ trees, changes, dirty, blocks, prs, repos: mains, forks, spawned: extra.spawned, made: extra.made, policy: extra.policy, touches: extra.touches, committed });
 }
 
 /** A block's checkout and its part in it, for the block chips. */
