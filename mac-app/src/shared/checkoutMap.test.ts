@@ -66,7 +66,7 @@ test("trouble: missing, two writers, orphan", () => {
   assert.deepEqual(lanes.find((l) => l.name === "y")!.trouble, ["orphan"]);
 });
 
-test("the same checkout in two efforts is one lane: blocks joined, writers added up", () => {
+test("the same checkout in two efforts is one lane: blocks joined, writers added up, orchestrators counted once", () => {
   const beta: MapSource = {
     effort: "beta",
     checkouts: [co("/r/app", { branch: "main", writer: "Lead", writers: 1, blocks: ["b:x"] }), co("/w/stray", { branch: "stray", orphan: false, blocks: ["b:y"], writers: 1, writer: "y" })],
@@ -78,9 +78,12 @@ test("the same checkout in two efforts is one lane: blocks joined, writers added
   const main = lanes.find((l) => l.checkout.path === "/r/app")!;
   assert.deepEqual(main.efforts, ["alpha", "beta"]);
   assert.deepEqual(main.agents.map((a) => `${a.effort}/${a.name}`), ["alpha/Orchestrator", "beta/Lead"]);
-  assert.deepEqual(main.trouble, ["two-writers"]);
+  assert.deepEqual(main.trouble, [], "each effort's orchestrator in the main checkout is not two writers");
   // an orphan in one effort that another works in is not an orphan
   assert.deepEqual(lanes.find((l) => l.name === "stray")!.trouble, []);
+  // but an unshared agent of the other effort there is a second writer
+  const agent: MapSource = { ...beta, checkouts: [co("/r/app", { writer: "y", writers: 1, blocks: ["b:y"] })] };
+  assert.deepEqual(mapLanes([source(), agent]).find((l) => l.checkout.path === "/r/app")!.trouble, ["two-writers"]);
 });
 
 test("finished lanes fold under their parent until it is expanded", () => {

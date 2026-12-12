@@ -97,7 +97,7 @@ try {
     // Lanes are checkouts: a fork under its parent, the rest under main; both efforts' lanes; the finished one folded.
     const lanes = await map.locator("[data-lane]").evaluateAll((els) => els.map((e) => e.getAttribute("data-lane")));
     assert.deepEqual(lanes, ["/r/app", "/w/copy-fix", "/w/invoice-pdf", "/w/payment-form", "/w/payment-alt", "/w/gone", "/w/stray"]);
-    assert.equal(await map.locator('[data-trouble="two-writers"]').count(), 2); // copy-fix, and main (two orchestrators)
+    assert.equal(await map.locator('[data-trouble="two-writers"]').count(), 1); // copy-fix; two orchestrators in main are not two writers
     assert.equal(await map.locator('[data-trouble="missing"]').count(), 1);
     assert.equal(await map.locator('[data-trouble="orphan"]').count(), 1);
     assert.equal(await map.locator('[data-agent-state="needs-you"]').count(), 1);

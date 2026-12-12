@@ -1035,7 +1035,8 @@ views):
   it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
   Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots: a filled dot working
   (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
-  dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked. A
+  dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
+  (the orchestrators of several efforts in one main checkout count as one writer). A
   checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened.
   A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
   checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none

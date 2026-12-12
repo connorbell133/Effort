@@ -62,7 +62,7 @@ export function agentState(state: string, asks: boolean): AgentState {
 /** The lanes of every source's checkouts: the same checkout in two efforts (the main checkout, often) is one lane. */
 export function mapLanes(sources: MapSource[]): Lane[] {
   const lanes = new Map<string, Lane>();
-  const writers = new Map<string, number>();
+  const writers = new Map<string, [number, number]>(); // lane → [other writers, orchestrators]
   for (const s of sources) {
     const host = s.host ?? "local";
     const blocks = new Map(s.blocks.filter((b) => WORKERS.has(b.role)).map((b) => [b.id, b]));
@@ -86,7 +86,10 @@ export function mapLanes(sources: MapSource[]): Lane[] {
         k.missing ||= c.missing;
       }
       if (!lane.efforts.includes(s.effort) && (c.blocks.length || c.made_by || c.kind === "main")) lane.efforts.push(s.effort);
-      writers.set(key, (writers.get(key) ?? 0) + c.writers);
+      // Every effort's orchestrator writes in its main checkout; only one of them counts, or the flag is always on.
+      const orch = c.blocks.filter((id) => blocks.get(id)?.role === "orchestrator").length;
+      const [w, o] = writers.get(key) ?? [0, 0];
+      writers.set(key, [w + c.writers - orch, o + orch]);
       for (const id of c.blocks) {
         const b = blocks.get(id);
         if (!b || lane.agents.some((a) => a.id === id)) continue;
@@ -98,7 +101,8 @@ export function mapLanes(sources: MapSource[]): Lane[] {
   }
   for (const lane of lanes.values()) {
     const c = lane.checkout;
-    c.writers = writers.get(lane.key) ?? c.writers;
+    const [w, o] = writers.get(lane.key)!;
+    c.writers = w + Math.min(o, 1);
     lane.trouble = [...(c.missing ? ["missing" as const] : []), ...(c.writers > 1 ? ["two-writers" as const] : []), ...(c.orphan ? ["orphan" as const] : [])];
     const ended = !!lane.pr && (lane.pr.state === "merged" || lane.pr.state === "closed");
     lane.finished = c.kind !== "main" && ended && !lane.agents.some((a) => a.state === "working" || a.state === "needs-you") && !c.missing;
