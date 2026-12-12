@@ -2,6 +2,7 @@
 import type { ActivityBlock, Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
 
 import { doneReport, unreadCompletion, type CompletionVisit } from "../lib/blockSeen.logic.ts";
+import { effortAttentionSummary } from "../lib/notifications.logic.ts";
 import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
 
 export type GroupKey = "services" | "shells" | "recorders";
@@ -154,28 +155,19 @@ export function projectGroups(efforts: readonly EffortSummary[]) {
   return { projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key)), ungrouped };
 }
 
-/** The project portfolio already contains these blocks. Reading a completion only filters its row. */
-export function projectActivity(project: SidebarProject, visitedAt: CompletionVisit, query: string) {
-  const rows: { effort: EffortSummary; block: ActivityBlock; report?: InboxItem }[] = [];
-  const seen = new Set<string>();
-  const unavailable: string[] = [];
-  for (const effort of [project.lead, ...project.efforts]) {
-    if (!effort?.live) continue;
-    if (!effort.activity) {
-      unavailable.push(effort.session);
-      continue;
-    }
-    const effortMatches = [project.name, effort.session, effort.name].some(name => name.toLowerCase().includes(query));
-    for (const block of effort.activity) {
-      if (seen.has(block.id) || (!effortMatches && !block.name.toLowerCase().includes(query))) continue;
-      const report = doneReport(effort.inbox ?? [], block.id);
-      if (block.state !== "working" && !unreadCompletion(block, report, visitedAt(block.id, report))) continue;
-      seen.add(block.id);
-      rows.push({ effort, block, report });
-    }
-  }
-  return { rows, unavailable };
+/** Why an effort stays under Active only, or null: it has a problem, needs you, has a block working, or an unread report. */
+export function effortActivity(effort: EffortSummary, visitedAt: CompletionVisit): "problems" | "needs-you" | "working" | "unread" | null {
+  if (effort.archived) return null;
+  if (effort.problems.length) return "problems";
+  const attention = effortAttentionSummary(effort, visitedAt);
+  if (attention.actionable > 0) return "needs-you";
+  if (effort.activity?.some((b) => b.state === "working")) return "working";
+  return attention.unread > 0 ? "unread" : null;
 }
+
+/** The efforts the Active only filter keeps: anything working, needing you or with a problem (and unread reports). */
+export const activeEfforts = (efforts: readonly EffortSummary[], visitedAt: CompletionVisit) =>
+  efforts.filter((e) => effortActivity(e, visitedAt) !== null);
 
 /** Deep links select their host-qualified project, or the shelf that owns an ungrouped/archived session. */
 export function sidebarScopeForRoute(efforts: readonly EffortSummary[], host: string | undefined, name: string | undefined, projectKey?: string) {
