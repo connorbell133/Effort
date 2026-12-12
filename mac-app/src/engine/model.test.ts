@@ -340,6 +340,15 @@ test("handoff uses the effort's configured orchestrator guidance", async () => {
   assert.doesNotMatch(text, /Delegate substantive/);
 });
 
+test("handoff: a block's status agrees with Needs you, and only the effort's PRs are its open PRs", async () => {
+  const orch: Bag = { ...base, id: "orch-1", name: "Lead", role: "orchestrator", state: "done", tickets: [], shared: [], prs: [] };
+  const mine = pr({ n: 4906, via: "burst", block: orch }), other = pr({ n: 4946, via: null, url: "u/4946" });
+  const text = await handoffText(cfg, { blocks: [orch], prs: [mine, other], asks: [orch], merge: [mine], done: [] });
+  assert.match(text, /### Lead \(orchestrator, needs you, placed\)/);
+  assert.match(text, /## Open PRs\n- owner\/test#4906 .*ready to merge\)\n/);
+  assert.match(text, /## Other open PRs in these repos\n\n- owner\/test#4946 /);
+});
+
 test("a missing project lead keeps its own recorded conversation accessible through the archive", () => {
   const lead = { ...cfg, state: join(scratch, "missing-lead.json"), project_lead: "project" };
   const transcript = join(scratch, "lead.jsonl");
@@ -600,6 +609,30 @@ test("finish checks: what is left, a DONE distrusted until met, escalation after
   assert.deepEqual(triage(cfg, [landed], fresh())[1], [landed]);
   landed.prs = [];
   assert.deepEqual(triage(cfg, [landed], fresh())[1], [landed], "no PR: nothing landed, the DONE stays");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an accepted burst is finished: no unfinished checks, no nudge, no screen question; a later ask still counts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-accepted-"));
+  const st = loadState({ state: join(dir, "state.json") });
+  const verdict = { verdict: "accepted", text: "", at: "2026-12-12T11:08:00Z", done: null, by: "orch-1" };
+  // Done with a PR check it can't meet (no remote), and Codex's screen says it is waiting for approval.
+  const b: Bag = { ...base, id: "block:A", name: "BURST-1", state: "done", done: "DONE: local commit", prs: [],
+    spawn: { checks: ["pr"], profile: "backend" }, question: "waiting for approval", sure: true, verdict };
+  st.nudged[b.id] = { n: cfg.nudge_max, at: "x" };
+  const [asks] = triage(cfg, [b], st);
+  assert.deepEqual([asks, b.unfinished, b.left], [[], "", []]);
+  // "Live bursts" counts only bursts still running: not the accepted one.
+  const c = { ...cfg, state: join(dir, "live/state.json") };
+  const running: Bag = { ...base, id: "block:R", name: "R", state: "working", spawn: {} };
+  updateState(c, (cur: Bag) => Object.assign(cur.spawned, { [b.id]: { name: b.name }, [running.id]: { name: "R" } }));
+  assert.equal(summary(c, true, { asks, done: [], merge: [], agent_blocks: [b, running], blocks: [b, running] }).live_bursts, 1);
+
+  const asked: Bag = { ...b, question: "Which origin?", signal: { action: "ask", at: "2026-12-12T11:09:00Z", text: "Which origin?" } };
+  assert.deepEqual(triage(cfg, [asked], st)[0], [asked], "an ask after the acceptance is a real question");
+  const stale: Bag = { ...b, question: "waiting for approval", verdict: { ...verdict, stale_at: "2026-12-12T11:10:00Z" } };
+  triage(cfg, [stale], st);
+  assert.notEqual(stale.unfinished, "", "a stale acceptance: its checks are judged again");
   rmSync(dir, { recursive: true, force: true });
 });
 

@@ -15,7 +15,8 @@ import {
 import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { ActivityBlock, Block, InboxItem } from "../../../../shared/effort";
-import { isBurst } from "~/lib/blocks";
+import { isBurst, rowPr } from "~/lib/blocks";
+import { blockStatus } from "../../../../shared/blockStatus";
 import { blockChip } from "../../../../shared/checkoutMap";
 import { sentAt, useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { sentPending, unreadCompletion } from "~/lib/blockSeen.logic";
@@ -37,35 +38,38 @@ export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; clas
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
-type RowBlock = ActivityBlock & Partial<Pick<Block, "unfinished" | "prs" | "ports" | "harness" | "now" | "task" | "checkout" | "checkout_role" | "branch">>;
+type RowBlock = ActivityBlock & Partial<Pick<Block, "unfinished" | "verdict" | "prs" | "ports" | "harness" | "now" | "task" | "checkout" | "checkout_role" | "branch">>;
 
 type TopStatus = { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string };
 
 /**
- * Rex block state → t3code's run status pill. Idle and unknown states show nothing. `needsYou` (an inbox item, see
- * `needsYou` in Sidebar.logic) wins over the state.
+ * The block's status (shared/blockStatus, the same one every view reads) → t3code's run status pill. `needsYou` is an
+ * actionable inbox item for it (see `needsYou` in Sidebar.logic). Idle shows nothing, and so does finished work you
+ * have read: Done or Accepted, with its report seen.
  */
 export function useBlockTopStatus(block: RowBlock, needsYou = false, report?: InboxItem): TopStatus | null {
   const gt = useGT();
   useSeenVersion();
+  const status = blockStatus(block, { asks: needsYou, reported: !!report });
   // You just sent it something: working, before Rex says so.
   if (sentPending(block.since, sentAt(block.id), Date.now()))
     return { label: gt({ context: "thread status" })`Working`, icon: "working", className: "text-info-foreground" };
-  if (block.unfinished)
-    return { label: gt`Unfinished`, icon: "failed", className: "text-warning-foreground" };
-  if (needsYou) return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
-  switch (block.state) {
+  switch (status) {
+    case "needs-you":
+      return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
     case "working":
       return { label: gt({ context: "thread status" })`Working`, icon: "working", className: "text-info-foreground" };
-    case "blocked":
-    case "asking":
-      return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
+    case "unfinished":
+      return { label: gt`Unfinished`, icon: "failed", className: "text-warning-foreground" };
     case "exited":
       return { label: gt`Exited`, icon: "failed", className: "text-error-foreground" };
-    default:
+    case "done":
+    case "accepted":
       return unreadCompletion(block, report, visitedAt(block.id, report))
         ? { label: gt({ context: "thread status" })`Unread`, icon: "done", className: "text-success-foreground" }
         : null;
+    default:
+      return null;
   }
 }
 
@@ -122,7 +126,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const burst = isBurst(block);
   const harness = burst && block.harness ? harnessName(block.harness) : null;
   const Icon = burst ? ZapIcon : block.role === "agent" || block.role === "orchestrator" ? BotIcon : TerminalIcon;
-  const pr = burst ? block.prs?.[0] : undefined;
+  const pr = burst ? rowPr(block) : undefined;
   const status = pr ? prStatus(pr) : null;
   const prLabel = pr && status ? `PR #${pr.n}, ${status.label}` : null;
   const indent = Math.min(props.depth, MAX_INDENT);

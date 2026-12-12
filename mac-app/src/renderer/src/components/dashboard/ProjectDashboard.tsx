@@ -21,7 +21,7 @@ import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { useLeadRecovery } from "../LeadRecovery";
 import { ProjectSetup } from "./ProjectSetup";
-import { projectMembers } from "./projectDashboard.logic";
+import { needLine, projectMembers, projectNeeds } from "./projectDashboard.logic";
 import { goneReason } from "~/lib/effortState.logic";
 import type { EffortSummary } from "../../../../shared/effort";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
@@ -62,6 +62,7 @@ function ProjectContent({
   useSeenVersion();
   const active = members.filter((e) => !e.archived);
   const attention = projectAttentionSummary(active, visitedAt);
+  const needs = projectNeeds(active);
   const named = members.filter((e) => !e.isProjectLead);
   return (
     <>
@@ -92,9 +93,10 @@ function ProjectContent({
           description="Project dashboard · Attention and outcomes across this project's efforts."
           variant="plain"
         >
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4 px-3 py-3 text-sm sm:px-4">
+          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5 px-3 py-3 text-sm sm:px-4">
             {[
               ["Needs you", attention.actionable],
+              ["Problems", needs.filter((n) => n.problems.length).length],
               ["Unread reports", attention.unread],
               ["Ready to merge", active.reduce((n, e) => n + e.merge_ready, 0)],
               [
@@ -111,32 +113,34 @@ function ProjectContent({
         </SettingsSection>
         <SettingsSection
           title="Needs you"
-          description="Questions and merge decisions across the project. Completion reports stay separate."
+          description="Questions, merge decisions and problems across the project, the Team Lead's too. Completion reports stay separate."
         >
-          {active
-            .filter((e) => attentionCount(e) > 0)
-            .map((e) => (
-              <SettingsRow
-                key={`${e.host}/${e.name}`}
-                title={e.isProjectLead ? "Team lead" : e.session}
-                description={`${attentionCount(e)} need attention · ${e.merge_ready} ready to merge`}
-                control={
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    render={
-                      <Link
-                        to="/$host/$effort"
-                        params={{ host: e.host, effort: e.name }}
-                      />
-                    }
-                  >
-                    Review
-                  </Button>
-                }
-              />
-            ))}
-          {!active.some((e) => attentionCount(e) > 0) && (
+          {needs.map((need) => (
+            <SettingsRow
+              key={`${need.effort.host}/${need.effort.name}`}
+              title={need.effort.isProjectLead ? "Team lead" : need.effort.session}
+              description={
+                <span className={need.problems.length ? "text-warning-foreground" : undefined} title={need.problems.join("\n") || undefined}>
+                  {needLine(need)}
+                </span>
+              }
+              control={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  render={
+                    <Link
+                      to="/$host/$effort"
+                      params={{ host: need.effort.host, effort: need.effort.name }}
+                    />
+                  }
+                >
+                  Review
+                </Button>
+              }
+            />
+          ))}
+          {!needs.length && (
             <p className="px-4 py-3 text-sm text-muted-foreground">
               Nothing needs you.
             </p>

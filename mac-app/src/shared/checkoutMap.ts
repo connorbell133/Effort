@@ -4,18 +4,20 @@
 // agents working there and what is wrong with it. One model for the app's map, `rex-effort board` and the terminal
 // Board. Pure: no DOM, no Node.
 import type { Block, Checkout } from "./effort.ts";
+import { blockStatus, type StatusBlock } from "./blockStatus.ts";
 
 /** One effort's part of the map: its checkouts, its blocks, its PRs (for checks) and the blocks that need the human. */
 export interface MapSource {
   effort: string;
   host?: string; // "local" when absent
   checkouts: Checkout[];
-  blocks: Pick<Block, "id" | "name" | "role" | "state">[];
+  blocks: (Pick<Block, "id" | "name" | "role" | "state"> & Partial<Pick<Block, "unfinished" | "verdict">>)[];
   prs: { url: string; state: string; ci?: string | null; merge_ready?: boolean }[];
   asks: string[]; // ids of blocks that need the human (an open ask)
+  reported?: string[]; // ids of blocks with a DONE report in the inbox
 }
 
-export type AgentState = "working" | "needs-you" | "idle" | "done";
+export type AgentState = "working" | "needs-you" | "unfinished" | "idle" | "done";
 export interface MapAgent {
   id: string;
   name: string;
@@ -52,12 +54,10 @@ export type MapRow =
 const WORKERS = new Set(["orchestrator", "agent"]);
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
-/** needs-you over working over idle; done and exited are done. */
-export function agentState(state: string, asks: boolean): AgentState {
-  if (asks || state === "blocked") return "needs-you";
-  if (state === "working") return "working";
-  if (state === "done" || state === "exited") return "done";
-  return "idle";
+/** The block's one status (shared/blockStatus) as a map dot: accepted and exited read as done. */
+export function agentState(b: StatusBlock, asks: boolean, reported = false): AgentState {
+  const status = blockStatus(b, { asks, reported });
+  return status === "accepted" || status === "exited" ? "done" : status;
 }
 
 /**
@@ -87,6 +87,7 @@ export function mapLanes(sources: MapSource[]): Lane[] {
     const host = s.host ?? "local";
     const blocks = new Map(s.blocks.filter((b) => WORKERS.has(b.role)).map((b) => [b.id, b]));
     const asks = new Set(s.asks);
+    const reported = new Set(s.reported ?? []);
     const prs = new Map(s.prs.map((p) => [p.url, p]));
     for (const c of s.checkouts) {
       const key = `${host}:${c.path}`;
@@ -117,7 +118,7 @@ export function mapLanes(sources: MapSource[]): Lane[] {
       for (const id of c.blocks) {
         const b = blocks.get(id);
         if (!b || lane.agents.some((a) => a.id === id)) continue;
-        lane.agents.push({ id, name: b.name, effort: s.effort, host, state: agentState(b.state, asks.has(id)), role: partIn(c, b.name) });
+        lane.agents.push({ id, name: b.name, effort: s.effort, host, state: agentState(b, asks.has(id), reported.has(id)), role: partIn(c, b.name) });
       }
       const pr = c.pr && (prs.get(c.pr.url) ?? null);
       if (c.pr && (!lane.pr || pr)) lane.pr = { n: c.pr.n, url: c.pr.url, state: c.pr.state, ci: pr?.ci ?? null, merge_ready: !!pr?.merge_ready };
@@ -159,7 +160,7 @@ export function mapLanes(sources: MapSource[]): Lane[] {
 /** Its PR is merged or closed and nobody works there any more. */
 const ended = (lane: Lane) =>
   lane.checkout.kind !== "main" && !!lane.pr && (lane.pr.state === "merged" || lane.pr.state === "closed") &&
-  !lane.agents.some((a) => a.state === "working" || a.state === "needs-you") && !lane.checkout.missing;
+  !lane.agents.some((a) => a.state === "working" || a.state === "needs-you" || a.state === "unfinished") && !lane.checkout.missing;
 /** A folded lane's children are not drawn: a lane is not finished while a lane below it is not. */
 function keepOpen(lanes: ReadonlyMap<string, Lane>) {
   for (const lane of lanes.values())
@@ -242,9 +243,9 @@ export function originText(lane: Lane, lanes: ReadonlyMap<string, Lane>): string
   return c.kind === "jj" ? "jj workspace" : c.kind === "folder" ? "folder" : "worktree";
 }
 
-/** An agent's mark in text, so its state reads without colour: ● working, ▲ needs you, ○ idle, ✓ done; helpers in ( ). */
-export const AGENT_MARK: Record<AgentState, string> = { working: "●", "needs-you": "▲", idle: "○", done: "✓" };
-export const AGENT_LABEL: Record<AgentState, string> = { working: "working", "needs-you": "needs you", idle: "idle", done: "done" };
+/** An agent's mark in text, so its state reads without colour: ● working, ▲ needs you, ! unfinished, ○ idle, ✓ done; helpers in ( ). */
+export const AGENT_MARK: Record<AgentState, string> = { working: "●", "needs-you": "▲", unfinished: "!", idle: "○", done: "✓" };
+export const AGENT_LABEL: Record<AgentState, string> = { working: "working", "needs-you": "needs you", unfinished: "unfinished", idle: "idle", done: "done" };
 export const agentText = (a: MapAgent) => `${AGENT_MARK[a.state]} ${a.role === "helper" ? `(${a.name})` : a.name} ${AGENT_LABEL[a.state]}`;
 
 /** The rows' tree prefix: "├─ ", "└─ " and "│  " as a terminal draws it. */
