@@ -10,6 +10,7 @@ import {
   editVerdict,
   fixedPart,
   guardOf,
+  handOver,
   inArea,
   installGuard,
   needsGuard,
@@ -328,4 +329,22 @@ test("the guard: per-worktree hooks refuse and report for the block running Git,
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("the block a queued burst follows hands its checkout over: a helper there, so the new writer is let in", () => {
+  // burst --after: A wrote the whole checkout and was accepted; B starts there and takes it over.
+  const saved = { A: { name: "a", role: "writer" as const, owns: [] } };
+  const here = [{ id: "A", name: "a", role: "agent", spawn: { checkout_role: "writer" } }];
+  assert.deepEqual(clashes(policyFor(saved, here), []).map((m) => m.name), ["a"], "without the hand-over it is refused");
+  const pol = handOver(policyFor(saved, here), ["A"]);
+  assert.deepEqual(clashes(pol, []), []);
+  assert.deepEqual(pol.A, { name: "a", role: "helper", owns: [] });
+  // The guard that follows refuses A's commits from then on.
+  pol.B = { name: "b", role: "writer", owns: [] };
+  assert.ok(needsGuard(pol));
+  assert.match(commitVerdict({ member: pol.A, others: ["b"], checkout: "/w", texts: { guard_helper_commit: "{name} is a helper" } }, ["f"]).refuse!, /a is a helper/);
+  // With no recorded parts (an older state), handed_to alone makes it a helper; the orchestrator never hands over.
+  assert.equal(policyFor(undefined, [{ id: "A", name: "a", role: "agent", spawn: { handed_to: "b" } }]).A!.role, "helper");
+  assert.equal(policyFor(undefined, [{ id: "O", name: "o", role: "orchestrator", spawn: { handed_to: "b" } }]).O!.role, "writer");
+  assert.deepEqual(handOver({}, ["gone"]), {});
 });
