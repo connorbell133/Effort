@@ -267,20 +267,25 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
     }
   }
   const ids = new Set(live.map((b) => b.id)),
-    stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name));
-  if (stale.length && !dry)
+    stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name)),
+    // Holds of a block that is neither live nor a burst: an ad hoc holder that closed, or a killed service start.
+    orphans = Object.keys(st.holds).filter((k) => !ids.has(k) && !st.spawned[k]);
+  if ((stale.length || orphans.length) && !dry)
     updateState(cfg, (cur) => {
       for (const id of stale) {
         if (!cur.spawned[id]) continue;
         cur.archived[id] ??= archiveEntry({ id }, cur);
         for (const key of ["spawned", "holds", "nudged", "transcripts"]) delete cur[key][id];
       }
+      for (const id of orphans) if (!cur.spawned[id]) delete cur.holds[id];
     });
   got.forgotten = stale.map((block) => ({ block, name: st.spawned[block].name || block.slice(-8) }));
   if (stale.length)
     out.push(
       `${did}forget ${stale.length} finished burst${stale.length === 1 ? "" : "s"}: ${got.forgotten.map((s: Bag) => s.name).join(", ")}`,
     );
+  if (orphans.length)
+    out.push(`${did}free the holds of ${orphans.length} block${orphans.length === 1 ? "" : "s"} that ${orphans.length === 1 ? "is" : "are"} gone`);
   return out;
 }
 

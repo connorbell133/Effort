@@ -485,7 +485,8 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     out.push(
       `${gone.length} burst${gone.length === 1 ? "" : "s"} in state with no block (${gone.map((k) => st.spawned[k].name).join(", ")}): rex-effort sweep --yes`,
     );
-  const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k]);
+  // service:NAME is a port leased for a service still starting; sweep frees one left by a killed start.
+  const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k] && !k.startsWith("service:"));
   if (lost) out.push(`holds for a block that is gone (${lost.slice(-8)}): rex-effort sweep --yes`);
   for (const path of others ? configFiles() : []) {
     if (path === cfg._path) continue;

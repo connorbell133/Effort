@@ -601,7 +601,9 @@ What a checkout runs is held, so two blocks never fight over it:
   (name, Rex block id or its last 6+ characters) and items follow, or `--for BLOCK`; otherwise the caller's own block
   (`$REX_BLOCK`) holds every word, so an agent runs `rex-effort hold db:x` for itself. A first word that is only part
   of one block's name is refused rather than held (`release` alike): name that block exactly, or use `--for`. `burst --holds` is refused the
-  same way, also when another block claims one of them while the burst starts. A block that is gone holds nothing, and `retire` (and `archive`) drops a closed block's holds.
+  same way, also when another block claims one of them while the burst starts. A block that is gone holds nothing,
+  `retire` (and `archive`) drops a closed block's holds, and `sweep --yes` frees the holds of any other block that is
+  gone (an ad hoc holder that closed, or a `service start` killed before its block existed).
 - **`port [--for BLOCK]`** leases a free TCP port in `port_range` (default 4100–4999) to a block, the caller's by
   default: one no block listens on or holds, no other effort on this machine has leased, and nothing on this machine
   is listening on (on 127.0.0.1, ::1, 0.0.0.0 or ::). It is recorded as the block's hold `port:N` and released when the block is retired. Each call
