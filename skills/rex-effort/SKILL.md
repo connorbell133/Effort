@@ -178,6 +178,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   The command only records the verdict; deciding is yours. Never merge a PR.
 - Work that must build on another block's result: `rex-effort burst "task" --after BLOCK` queues it. It starts once you
   `accept` BLOCK, in BLOCK's checkout and on its branch (BLOCK hands that checkout over and becomes a helper there).
+  Sent BLOCK more work after accepting it? Accept it again once it is done; until then nothing starts after it.
   Several bursts after one block start one after another, each once the previous is accepted. `rex-effort queue` lists
   the queue; `queue move NAME N`, `queue cancel NAME`, `queue start NAME` (now). Changed your mind about a burst that has
   not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the

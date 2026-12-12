@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
+  actions,
   engineOf,
   findBlock,
   loadState,
@@ -52,20 +53,30 @@ export function afterId(st: Bag, after: string): string | null {
   return made ? successor(st, made[0]) : null;
 }
 
-/** Entries due to start: queued, the block they wait for accepted, and first in line among those waiting for it. */
-export function dueQueued(st: Bag): QueueEntry[] {
+/** Entries due to start: queued, the block they wait for accepted, and first in line among those waiting for it. An
+ * acceptance stops counting once the block is sent new work or says DONE again after it (read from the action log). */
+export function dueQueued(st: Bag, readLog: () => Bag[] = () => []): QueueEntry[] {
   const out: QueueEntry[] = [];
   const lined = new Set<string>();
+  let log: Bag[] | undefined;
   for (const e of queueOf(st)) {
     const id = afterId(st, e.after);
     const key = id ?? "name:" + e.after;
     if (lined.has(key)) continue;
     lined.add(key);
     if (e.status !== "queued" || !id) continue;
-    if (st.verdicts?.[id]?.verdict === "accepted") out.push(e);
+    const v = st.verdicts?.[id];
+    if (v?.verdict !== "accepted") continue;
+    const since = Date.parse(v.at);
+    if (!(log ??= readLog()).some((a) => Date.parse(a.at) > since && ((a.action === "send" && a.block === id) || (a.action === "done" && a.by === id))))
+      out.push(e);
   }
   return out;
 }
+
+// A burst still `starting` after this long lost the process that was starting it.
+const STARTING_MS = 10 * 60_000;
+const stuck = (e: QueueEntry) => e.status === "starting" && Date.now() - Date.parse(e.started_at ?? "") > STARTING_MS;
 
 export function cancelQueued(st: Bag, name: string): QueueEntry {
   const q = queueOf(st),
@@ -102,8 +113,8 @@ export function queueRows(st: Bag, blocks: Bag[]): Bag[] {
     name: e.name,
     after: afterId(st, e.after) ?? e.after,
     after_name: e.after_name,
-    status: e.status,
-    error: e.error ?? null,
+    status: stuck(e) ? "failed" : e.status,
+    error: e.error ?? (stuck(e) ? "did not start within 10 minutes: rex-effort queue start " + e.name : null),
     task: e.args.prompt || e.args.task || "",
     profile: e.args.profile ?? null,
     checkout: checkout(e),
@@ -158,7 +169,7 @@ export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, str
 }
 
 /** `burst --after BLOCK`: add a queued burst. Its name is fixed now, so later bursts can queue after it. */
-export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: string): QueueEntry {
+export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag): QueueEntry {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
     if (a[k]) throw Error(flag + " does not go with --after: a queued burst starts in that block's checkout, on its branch");
@@ -167,7 +178,7 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
     blocks = liveBlocks(cfg, st);
   const [after, afterName] = resolveAfter(st, blocks, a.after);
   const taken = new Set([...blocks.map((b) => b.name), ...queueOf(st).map((e) => e.name)]);
-  if (replacing) taken.delete(replacing);
+  if (replacing) taken.delete(replacing.name);
   const parent = successor(st, a.parent || process.env.REX_BLOCK || "");
   return updateState(cfg, (s) => {
     const name = a.name || ticket || nextName(s, taken);
@@ -179,6 +190,8 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
     if (args.brief) args.brief = resolve(expand(args.brief));
     if (parent && blocks.some((b) => b.id === parent && b.role === "agent")) args.parent = parent;
     const entry: QueueEntry = { name, after, after_name: afterName, args, at: new Date().toISOString(), by: process.env.REX_BLOCK || null, status: "queued" };
+    // `queue defer`: what waited for the closed block now waits for the burst queued in its place.
+    if (replacing) for (const o of queueOf(s)) if (afterId(s, o.after) === replacing.id) Object.assign(o, { after: name, after_name: name });
     queueOf(s).push(entry);
     return entry;
   });
@@ -190,7 +203,7 @@ const cli = join(root, "bin/rex-effort");
 export function autoQueue(cfg: Bag, start = startDetached): string[] {
   if (!cfg._path) return [];
   const names = updateState(cfg, (st) => {
-    const due = dueQueued(st);
+    const due = dueQueued(st, () => actions(cfg, null));
     for (const e of due) Object.assign(e, { status: "starting", started_at: new Date().toISOString() });
     return due.map((e) => e.name);
   });
@@ -224,11 +237,18 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
   if (!e) throw Error("no queued burst named " + name);
   const prior = queueOf(st).find((o) => o.name === e.after);
   if (prior) throw Error(e.name + " waits for " + prior.name + ", which has not started yet");
+  // The engine marks an entry starting before its own process runs this; anyone else claims it here, so one burst
+  // never starts twice.
+  if (process.env.REX_EFFORT_BY !== "engine")
+    updateState(cfg, (s) => {
+      const q = queueOf(s).find((x) => x.name === e.name);
+      if (q?.status === "starting" && !stuck(q)) throw Error(e.name + " is starting (since " + q.started_at + ")");
+      if (q) Object.assign(q, { status: "starting", started_at: new Date().toISOString() });
+    });
   try {
     const id = afterId(st, e.after);
     if (!id) throw Error("no block " + e.after_name + " to start after");
-    let blocks: Bag[] = [];
-    blocks = liveBlocks(cfg, st);
+    const blocks = liveBlocks(cfg, st);
     const live = blocks.find((b) => b.id === id);
     const dir: string = live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "";
     const checkout = dir && existsSync(dir) ? topLevel(dir) || dir : null;
@@ -272,8 +292,16 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     sp = st.spawned[b.id];
   if (!sp) throw Error(b.name + " was not started by rex-effort burst");
   // Resolve what it will wait for before closing anything, so a wrong OTHER loses no burst.
-  const [waitFor] = resolveAfter(st, blocks, after);
-  if (waitFor === b.id || waitFor.toLowerCase() === b.name.toLowerCase()) throw Error(b.name + " cannot wait for itself");
+  const [waitFor, waitName] = resolveAfter(st, blocks, after);
+  // Follow the queued bursts it would wait for: one that waits for this block would wait forever.
+  for (let w = waitFor, seen = new Set<string>(); ; ) {
+    if (w === b.id || w.toLowerCase() === b.name.toLowerCase() || afterId(st, w) === b.id)
+      throw Error(b.name + " cannot wait for " + (w === waitFor ? "itself" : waitName + ": " + waitName + " waits for " + b.name));
+    const q = queueOf(st).find((e) => e.name === w);
+    if (!q || seen.has(w)) break;
+    seen.add(w);
+    w = q.after;
+  }
   const dir: string = sp.dir || b.cwd;
   const made = !!sp.base_commit && !jjOnly(dir);
   if (made) {
@@ -295,7 +323,9 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
   }
   const { retireBlock } = await import("./upkeep.ts");
   retireBlock(cfg, b, sessionId(cfg.session));
-  if (made) {
+  // `git worktree remove` deletes ignored files too, which status above does not list: keep a worktree that has any.
+  const kept = made && !!run("git", "-C", dir, "status", "--porcelain", "--ignored").trim();
+  if (made && !kept) {
     try {
       const [main] = (await import("./gitinfo.ts")).repoOf(dir);
       run("git", "-C", main!, "worktree", "remove", dir);
@@ -316,9 +346,9 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     task: sp.task,
     without_skill: sp.skills_without,
     base: "HEAD",
-  }, null, b.name);
+  }, null, b);
   record(cfg, "defer", { block: b.id, name: b.name, after: entry.after, text: "queued after " + entry.after_name });
-  return "closed " + b.name + " and queued it after " + entry.after_name;
+  return "closed " + b.name + " and queued it after " + entry.after_name + (kept ? "; kept its worktree " + dir + " and branch " + sp.branch + ": it has ignored files" : "");
 }
 
 export async function queueCommand(cfg: Bag, a: Bag): Promise<string> {
