@@ -16,6 +16,7 @@ type SendIO = {
   recordedLog(block: string): Promise<{ kind: string; session?: string | null } | null>;
   rex(...args: string[]): Promise<unknown>;
   changed(effort: string, block: string): void;
+  sent?(effort: string, block: string): void; // delivered: new work ends the block's acceptance
 };
 
 export function createBlockSender(io: SendIO): Bridge["send"] {
@@ -61,6 +62,10 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
       io.changed(effort, block);
     });
     sending.set(block, done);
-    try { await done; } finally { if (sending.get(block) === done) sending.delete(block); }
+    try {
+      await done;
+      // Delivered: a failure here must not report the send as failed, or it is sent twice.
+      try { io.sent?.(effort, block); } catch (e) { console.warn("Could not mark the acceptance stale:", String(e)); }
+    } finally { if (sending.get(block) === done) sending.delete(block); }
   };
 }

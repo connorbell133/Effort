@@ -4,7 +4,6 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
-  actions,
   engineOf,
   findBlock,
   loadState,
@@ -57,12 +56,11 @@ export function afterId(st: Bag, after: string): string | null {
 }
 
 /** Entries due to start: queued, the block they wait for accepted, and first in line among those waiting for it. An
- * acceptance stops counting once the block is sent new work or says DONE again after it (read from the action log).
+ * acceptance stops counting once the block is sent new work or says DONE again after it (`stale_at`, set by `record`).
  * A burst whose block is `working` waits until it is not: it still writes in the checkout. */
-export function dueQueued(st: Bag, readLog: () => Bag[] = () => [], working: string[] = []): QueueEntry[] {
+export function dueQueued(st: Bag, working: string[] = []): QueueEntry[] {
   const out: QueueEntry[] = [];
   const lined = new Set<string>();
-  let log: Bag[] | undefined;
   for (const e of queueOf(st)) {
     const id = afterId(st, e.after);
     const key = id ?? "name:" + e.after;
@@ -70,10 +68,7 @@ export function dueQueued(st: Bag, readLog: () => Bag[] = () => [], working: str
     lined.add(key);
     if (e.status !== "queued" || !id || working.includes(id) || (e.deferredFrom && !st.archived?.[e.deferredFrom.block])) continue;
     const v = st.verdicts?.[id];
-    if (v?.verdict !== "accepted") continue;
-    const since = Date.parse(v.at);
-    if (!(log ??= readLog()).some((a) => Date.parse(a.at) > since && ((a.action === "send" && successor(st, a.block) === id) || (a.action === "done" && successor(st, a.by) === id))))
-      out.push(e);
+    if (v?.verdict === "accepted" && !v.stale_at) out.push(e);
   }
   return out;
 }
@@ -216,7 +211,7 @@ const cli = join(root, "bin/rex-effort");
 export function autoQueue(cfg: Bag, start = startDetached, working: string[] = []): string[] {
   if (!cfg._path) return [];
   const names = updateState(cfg, (st) => {
-    const due = dueQueued(st, () => actions(cfg, null), working);
+    const due = dueQueued(st, working);
     for (const e of due) Object.assign(e, { status: "starting", started_at: new Date().toISOString() });
     return due.map((e) => e.name);
   });

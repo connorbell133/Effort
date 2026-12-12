@@ -12,7 +12,8 @@ import type { Bag } from "./core.ts";
 const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
-const { defaults, loadConfig, loadState, root, updateState } = await import("./core.ts");
+const { actions, defaults, loadConfig, loadState, record, root, successor, updateState } = await import("./core.ts");
+const { putVerdict } = await import("./verdicts.ts");
 const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
 const { autoAct, detachMemo } = await import("./acting.ts");
 const { address } = await import("./supervisor.ts");
@@ -187,19 +188,30 @@ const block = (id: string, name: string, cwd: string, state = "idle") => ({
   process: { foreground: { cwd, name: "claude" } },
 });
 
-test("an acceptance stops counting once the block is sent new work or says DONE again", () => {
-  const st = state();
-  st.verdicts["block:a"] = { verdict: "accepted", at: "2026-03-01T00:00:00Z" };
-  const before = { action: "send", block: "block:a", at: "2026-02-01T00:00:00Z" };
-  assert.deepEqual(dueQueued(st, () => [before]).map((e) => e.name), ["B"]);
-  assert.deepEqual(dueQueued(st, () => [before, { action: "send", block: "block:a", at: "2026-03-02T00:00:00Z" }]), []);
-  assert.deepEqual(dueQueued(st, () => [{ action: "done", by: "block:a", at: "2026-03-02T00:00:00Z" }]), []);
-  // A send to another block, or one it made itself, leaves the acceptance standing.
-  assert.deepEqual(dueQueued(st, () => [{ action: "send", block: "block:x", by: "block:a", at: "2026-03-02T00:00:00Z" }]).map((e) => e.name), ["B"]);
-  // The action log maps an old id one switch forward; a send before the second switch still counts.
-  Object.assign(st.predecessors, { "block:a2": "block:a", "block:a3": "block:a2" });
-  st.verdicts = { "block:a3": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } };
-  assert.deepEqual(dueQueued(st, () => [{ action: "send", block: "block:a2", at: "2026-03-02T00:00:00Z" }]), []);
+test("an acceptance stops counting once the block is sent new work or says DONE again, past any log rotation", () => {
+  const cfg: Bag = { ...defaults, name: "stale", session: "stale", _path: join(scratch, "stale.json"), state: join(scratch, "stale/state.json") };
+  const accept = () => updateState(cfg, (s) => void putVerdict(s, successor(s, "block:a"), "accepted", "", null, null));
+  updateState(cfg, (s) => void Object.assign(s, state()));
+  accept();
+  assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["B"]);
+  // A send to another block, or one A made itself, leaves the acceptance standing.
+  record(cfg, "send", { block: "block:x", by: "block:a", text: "hi" });
+  assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["B"]);
+  record(cfg, "send", { block: "block:a", text: "more work" });
+  // Rotate the log twice over: the send is gone from it, the acceptance stays stale.
+  for (let i = 0; i < 300; i++) record(cfg, "note", { text: "x".repeat(1000) });
+  assert.ok(!actions(cfg, null).some((a) => a.action === "send" && a.block === "block:a"));
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  accept();
+  assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["B"]);
+  record(cfg, "done", { by: "block:a", block: "block:a", text: "again" });
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  // An old id maps forward across switches.
+  updateState(cfg, (s) => void Object.assign(s.predecessors, { "block:a2": "block:a", "block:a3": "block:a2" }));
+  accept();
+  assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["B"]);
+  record(cfg, "send", { block: "block:a2", text: "more" });
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
 });
 
 test("a queued burst waits while the accepted block is working, and starts once it stops without a new accept", async () => {

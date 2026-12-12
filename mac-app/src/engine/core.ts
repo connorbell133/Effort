@@ -308,7 +308,17 @@ export function record(cfg: Bag, action: string, fields: Bag = {}): string {
       renameSync(path, join(dirname(path), "actions.1.jsonl"));
     appendFileSync(path, line + "\n", { mode: 0o600 });
   });
+  const worked = action === "send" ? fields.block : action === "done" ? item.by : null;
+  if (worked && cfg.state) staleAcceptance(cfg, worked, item.at);
   return line;
+}
+/** New work for a block (a send, or its DONE) ends its acceptance in state, where log rotation cannot undo it.
+ * Engine nudges are not recorded as sends, so they leave an acceptance standing. */
+export function staleAcceptance(cfg: Bag, block: string, at = new Date().toISOString()) {
+  updateState(cfg, (st) => {
+    const v = st.verdicts?.[successor(st, block)];
+    if (v?.verdict === "accepted" && !v.stale_at) v.stale_at = at;
+  });
 }
 export function actions(cfg: Bag, n: number | null = 200): Bag[] {
   const rows: Bag[] = [];
