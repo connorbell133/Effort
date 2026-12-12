@@ -8,6 +8,7 @@ import { loadBurst, problems, starter } from "./burst.ts";
 import {
   effortStart,
   explicitChoice,
+  freePinned,
   layoutText,
   makeEffortCheckout,
   planCheckout,
@@ -182,6 +183,10 @@ test("planCheckout reuses a pinned checkout only when it is free in every sessio
     // Left on a branch with commits the base does not have (an open PR).
     git(pinned, "commit", "--allow-empty", "-qm", "feat-a");
     assert.equal(plan().new, true);
+    // Once that PR merged, sweep frees it for the next burst: detached at the base, its branch deleted.
+    assert.equal(freePinned(pinned, "pinned", git(pinned, "rev-parse", "HEAD")), "origin/main");
+    assert.equal(plan().pinned, true);
+    assert.throws(() => git(f.repo, "show-ref", "-q", "--verify", "refs/heads/pinned"));
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
   }

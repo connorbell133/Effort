@@ -84,6 +84,22 @@ export function remoteDefault(main: string, fetch: boolean): { ref: string; warn
   return { ref: "HEAD", warning: warning || "origin has no default branch fetched: starting from HEAD" };
 }
 
+/**
+ * Free a pinned checkout whose branch's PR merged, for the next burst: detach it at the remote default branch and
+ * delete the branch, if it still points at `tip`. Sweep does this instead of removing the checkout. Returns that ref.
+ */
+export function freePinned(path: string, br: string, tip: string): string {
+  const main = repoOf(path)[0] || path;
+  const base = remoteDefault(main, false).ref;
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", path, ...args], { encoding: "utf8" });
+    if (r.status !== 0) throw Error(r.stderr.trim() || "git " + args[0] + " failed");
+  };
+  git("switch", "-q", "--detach", base);
+  git("update-ref", "-d", "refs/heads/" + br, tip);
+  return base;
+}
+
 /** Where a burst works, as `burst --check` reports it and as the policy judges it. */
 export interface Layout {
   policy: Mode;
