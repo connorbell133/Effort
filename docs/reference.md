@@ -1055,7 +1055,8 @@ it in `<state>/guards/` and point only that worktree at them (`extensions.worktr
 shared config into the main worktree's own (`config.worktree`), as Git's documentation asks, so a bare repository's
 worktrees keep working. A `push-to-checkout` hook is passed through only when the checkout had one. Every hook first runs
 the guard for the block running Git (`$REX_BLOCK`, which Rex sets in each block; a block not in the policy, such as
-your own shell, is never checked), then the hook the checkout had before. What it does:
+your own shell, is never checked), then the hook the checkout had before, without `$REX_BLOCK`: what that hook's
+own Git commands do (lint-staged's backup stash, say) is not the block's doing. What it does:
 
 | What | How |
 |---|---|

@@ -210,6 +210,38 @@ test("the guard lets a writer in a shared checkout rebase onto and merge upstrea
   }
 });
 
+test("the guard runs the checkout's own hooks without the block's identity: a lint-staged backup stash passes", () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
+  try {
+    const repo = join(tmp, "r");
+    const g = (env: Record<string, string>, ...args: string[]) =>
+      spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...gitEnv } });
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "src/a"), "1");
+    g({}, "add", "-A");
+    g({}, "commit", "-qm", "init");
+    // What lint-staged does before it runs: a backup with `git stash create` and `git stash store`.
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), '#!/bin/sh\nset -e\ns=$(git stash create)\n[ -z "$s" ] || git stash store -m backup "$s"\n');
+    chmodSync(join(repo, ".git/hooks/pre-commit"), 0o755);
+    installGuard({
+      stateDir: join(tmp, "state"),
+      checkout: repo,
+      effort: "t",
+      state: join(tmp, "state", "state.json"),
+      texts,
+      members: { W: { name: "w", role: "writer", owns: ["src"] }, D: { name: "d", role: "writer", owns: ["docs"] } },
+    });
+    writeFileSync(join(repo, "src/a"), "2");
+    const r = g({ REX_BLOCK: "W" }, "commit", "-qam", "w's src");
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "src/a"), "3");
+    assert.notEqual(g({ REX_BLOCK: "W" }, "stash").status, 0, "the writer's own stash is still refused");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("the guard in a worktree of a bare repository leaves the other worktrees working", () => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
   try {

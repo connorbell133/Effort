@@ -284,14 +284,15 @@ if [ -n "$REX_BLOCK" ]; then
         printf '%s\\n' "$input" | ${guard} "$@"
         [ $? = ${REFUSED} ] && exit 1
       fi
-      if [ -x "$original/$hook" ]; then printf '%s\\n' "$input" | "$original/$hook" "$@"; exit $?; fi
+      if [ -x "$original/$hook" ]; then printf '%s\\n' "$input" | REX_BLOCK= "$original/$hook" "$@"; exit $?; fi
       exit 0;;
     pre-commit|post-checkout)
       ${guard} "$@" </dev/null
       [ $? = ${REFUSED} ] && exit 1;;
   esac
 fi
-[ -x "$original/$hook" ] && exec "$original/$hook" "$@"
+# The checkout's own hooks (lint-staged's backup stash, say) are not the block's doing: run them unguarded.
+[ -x "$original/$hook" ] && REX_BLOCK= exec "$original/$hook" "$@"
 exit 0
 `;
 }
