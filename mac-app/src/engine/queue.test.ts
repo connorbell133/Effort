@@ -412,6 +412,20 @@ test("queue defer closes only an untouched burst, keeps what git would lose, and
   await deferBurst(cfg, "x6", "W");
   assert.equal(existsSync(wt), false);
   assert.equal(branchGone("x6"), false);
+
+  // An explicit handoff preserves both committed work and an active burst's unsaved checkout changes.
+  wt = setup("x7");
+  git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "work");
+  const head = git(wt, "rev-parse", "HEAD");
+  writeFileSync(join(wt, "draft.txt"), "keep my edit");
+  writeFileSync(live, JSON.stringify([block("block:x7", "x7", wt, "working"), block("block:w", "W", repo)]));
+  assert.match(await deferBurst(cfg, "x7", "W", true), /preserved its checkout/);
+  assert.equal(git(wt, "rev-parse", "HEAD"), head);
+  assert.equal(readFileSync(join(wt, "draft.txt"), "utf8"), "keep my edit");
+  const queued = loadState(cfg).queue.find((entry: Bag) => entry.name === "x7");
+  assert.equal(queued.deferredFrom.block, "block:x7");
+  assert.ok(readFileSync(queued.args.brief, "utf8").includes(wt));
+  assert.equal(queued.args.holds, undefined);
 });
 
 test("--after refuses the flags that name another checkout or part, before anything is read", () => {

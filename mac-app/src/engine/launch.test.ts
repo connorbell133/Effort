@@ -1017,7 +1017,7 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
       const fs=require("node:fs"),args=process.argv.slice(2);
       fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
       if(args[0]==="do") return process.stdout.write(fs.readFileSync(${JSON.stringify(join(dir, "snapshot.json"))}));
-      if(args.includes("--format=vt")) return console.log("❯ half a sentence");
+      if(args.includes("--format=vt")) return console.log(args.includes("block:e") ? "❯ half a sentence" : "");
       for(const [verb,flag] of [["window","no-window"],["block","no-close"]])
         if(args[0]===verb&&args[1]!=="capture"&&fs.existsSync(${JSON.stringify(dir)}+"/"+flag)){console.error(flag);process.exit(1)}
       let result={};
@@ -1100,6 +1100,28 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.match(text, /Do it\./);
     assert.ok(text.includes(report), "names the report");
     assert.ok(!text.includes("first report line"), "does not copy the report");
+
+    // A move keeps the old checkout and associates the continuation with the same agent.
+    writeFileSync(statePath, JSON.stringify(reopened));
+    const target = join(dir, "target");
+    git("worktree", "add", "-qb", "target", target);
+    const sourceObserver = row("block:source", "Source", repo);
+    const destinationObserver = row("block:destination", "Destination", target);
+    writeFileSync(join(dir, "snapshot.json"), JSON.stringify({
+      blocks: [row(old, "A", repo), sourceObserver, destinationObserver], view: { windows: [] },
+    }));
+    await assert.rejects(burst({ replace: "A", move_to: repo, prompt: "carry on" }), /already works in/);
+    assert.equal(closed(), 3);
+    await burst({ replace: "A", move_to: target, as: "helper", prompt: "carry on" });
+    const moved = state();
+    assert.equal(moved.predecessors[next], old);
+    assert.equal(moved.spawned[next].dir, target);
+    assert.equal(moved.spawned[next].moved_from, repo);
+    assert.equal(moved.holds[next], undefined);
+    assert.equal(readFileSync(join(repo, "scratch", "old.md"), "utf8"), "there before the block\n");
+    assert.match(readFileSync(moved.spawned[next].brief, "utf8"), /Work already on disk or committed stays in/);
+    for (const id of ["block:source", "block:destination"])
+      assert.ok(calls().some((c) => c[0] === "send" && c.includes(id) && c.some((arg) => arg.includes("A moved from"))), id);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });

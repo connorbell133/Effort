@@ -31,6 +31,7 @@ import {
   root,
   run,
   scope,
+  sendText,
   sessionId,
   sessions,
   stateDir,
@@ -544,8 +545,6 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   if (names.includes(name)) throw Error("a block named " + name + " already exists");
   const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
-  // It stops only now, once the profile, the skills, the name and the parent checked out.
-  a.replaces?.stop?.();
   for (const b of blocks) b.holds = st.holds[b.id] || [];
   const refuseHeld = (live: Bag[], holds: Bag) => {
     const taken = conflicts(live, holds, "", a.holds || []);
@@ -638,7 +637,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
-    briefPath = join(state, "briefs", name + ".md"),
+    briefPath = join(state, "briefs", name + (a.replaces?.movedFrom ? `.move-${Date.now()}-${process.pid}` : "") + ".md"),
     report = join(state, "reports", name + ".md");
   let thread: Bag | null = null,
     bid = "";
@@ -686,6 +685,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       found.length && h.skills ? bundle(found, join(state, "skills", name)) : undefined,
     );
     [thread, cmd] = await serverStart(c, p, fallback, path, first, cmd);
+    // Keep the original block running through checkout, policy and launch validation.
+    a.replaces?.stop?.();
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd)),
     );
@@ -736,6 +737,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       ...(layout.pinned ? { pinned: true } : {}),
       ...(a.approved ? { approved: true } : {}),
       ...(a.replaces ? { replaces: a.replaces.id, ...a.replaces.origin } : {}),
+      ...(a.replaces?.movedFrom ? { moved_from: a.replaces.movedFrom } : {}),
       ...(a.forkInfo ?? {}),
       // A read-only profile: what the checkout held when it started, so done can tell what it changed.
       ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
@@ -746,6 +748,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
     const policy = updateState(cfg, (s) => {
       s.spawned[bid] = saved;
+      if (a.replaces?.movedFrom) {
+        s.predecessors[bid] = a.replaces.id;
+        for (const sp of Object.values<Bag>(s.spawned)) if (sp.parent === a.replaces.id) sp.parent = bid;
+      }
+      if (a.deferredFrom?.block) s.predecessors[bid] = a.deferredFrom.block;
       // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
       if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
@@ -962,9 +969,9 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   const p = resolveProfile(
     c,
     a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
-    a.skill || [],
-    { agent: a.agent, model: a.model, effort: a.level, until: a.until, shared: a.shared },
-    a.without_skill || [],
+    a.skill || replacing?.run?.skills || [],
+    { agent: a.agent ?? replacing?.run?.agent, model: a.model ?? replacing?.run?.model, effort: a.level ?? replacing?.run?.level, until: a.until ?? replacing?.run?.until, shared: a.shared },
+    a.without_skill || replacing?.run?.without || [],
   );
   if (a.check) {
     const fallback = cfg.agent_cmd || "claude";
@@ -1076,7 +1083,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
             forkBoot: forked.bootstrap ?? null,
           }
         : {}),
-      holds: (a.holds || replacing?.holds.join(",") || "").split(",").filter(Boolean),
+      holds: (a.holds || (!a.move_to ? replacing?.holds.join(",") : "") || "").split(",").filter(Boolean),
       name: blockName || replacing?.name,
       task,
       ticketText: text,
@@ -1090,6 +1097,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     throw e;
   }
   const { label, bid, saved } = started;
+  if (replacing?.notifyMove) await replacing.notifyMove(bid);
   if (forked)
     updateState(cfg, (s) => {
       if (s.forks?.[forked!.name]) s.forks[forked!.name].block = bid;
@@ -1125,6 +1133,10 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
   if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
   const checkout = sp.dir || old.cwd;
   if (!checkout || !directory(checkout)) throw Error(old.name + ": its checkout " + (checkout || "?") + " is gone");
+  const from = topLevel(checkout) || realpathSync(checkout);
+  const target = a.move_to ? checkoutNamed(a.move_to, () => d.blocks) : checkout;
+  const to = topLevel(target) || realpathSync(target);
+  if (a.move_to && to === from) throw Error("The block already works in " + from);
   const read = (path?: string) => {
     try {
       return path ? readFileSync(path, "utf8") : "";
@@ -1140,22 +1152,42 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
     checkout,
     left: (old.left || []).map(([, text]: [string, string]) => text),
     prs: (old.prs || []).map((p: Bag) => p.url),
-  });
+  }) + (a.move_to ? "\n\n" + fill(c.texts.move_checkout_brief, { from, to }) : "");
   let stopped = false;
   const origin = Object.fromEntries(["base", "base_commit", "parent_checkout"].filter((k) => sp[k] != null).map((k) => [k, sp[k]]));
   return {
     name: old.name,
     profile: sp.profile || undefined,
-    checkout,
+    checkout: target,
     brief,
+    run: a.move_to ? {
+      agent: sp.agent, model: sp.model_source === "override" ? sp.model : undefined, level: sp.level,
+      until: sp.until, skills: sp.skills_extra, without: sp.skills_without,
+    } : undefined,
+    notifyMove: a.move_to ? async (bid: string) => {
+      const { sendGuard } = await import("./blockControl.ts");
+      const text = fill(c.texts.move_checkout_notice, { name: old.name, from, to });
+      record(cfg, "move-checkout", { block: bid, previous: old.id, name: old.name, from, to, text });
+      for (const b of d.agent_blocks) {
+        if (b.id === old.id || !b.cwd || ![from, to].includes(topLevel(b.cwd) || b.cwd)) continue;
+        try {
+          await sendGuard(b, cfg.typing_marker, {});
+          sendText(b.id, text, b.app);
+          record(cfg, "send", { block: b.id, name: b.name, text });
+        } catch (error) {
+          console.error("Could not notify " + b.name + ": " + (error as Error).message);
+        }
+      }
+    } : undefined,
     // What the old block held (a database, a port) its successor holds on in the same checkout.
     holds: (st.holds[old.id] || []) as string[],
     stopped: () => stopped,
     replaces: {
       id: old.id,
       shared: !!sp.shared,
-      owns: sp.owns as string[] | undefined,
-      origin,
+      owns: a.move_to ? undefined : sp.owns as string[] | undefined,
+      origin: a.move_to ? {} : origin,
+      movedFrom: a.move_to ? from : undefined,
       stop: () => {
         const screen = retireBlock(cfg, old, d.sid);
         stopped = true; // not when the close failed: another replace of it got there first
