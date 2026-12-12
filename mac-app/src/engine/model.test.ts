@@ -19,6 +19,7 @@ assert.equal(stateDir, join(scratch, "state"));
 const { collect, doctor, folder, held, home, mergeReady, role, roles, patchBlocks, signals, triage, unmet, handoff, handoffText, inbox, summary } =
   await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
+const { effortKpis } = await import("../renderer/src/components/dashboard/dashboard.logic.ts");
 const cfg: Bag = {
   ...defaults,
   name: "fixture",
@@ -636,6 +637,15 @@ test("an accepted burst is finished: no unfinished checks, no nudge, no screen q
   const running: Bag = { ...base, id: "block:R", name: "R", state: "working", spawn: {} };
   updateState(c, (cur: Bag) => Object.assign(cur.spawned, { [b.id]: { name: b.name }, [running.id]: { name: "R" } }));
   assert.equal(summary(c, true, { asks, done: [], merge: [], agent_blocks: [b, running], blocks: [b, running] }).live_bursts, 1);
+
+  // A merge decision is Needs you, so the burst whose PR is ready to merge is live, as on the effort dashboard
+  // (EFT-98); while PR status can't be refreshed it is not counted, there either.
+  const ready: Bag = { url: "https://github.com/o/r/pull/7", repo: "o/r", n: 7, title: "BURST-1 x", tickets: ["BURST-1"], block: b };
+  const merging = { asks, done: [], merge: [ready], agent_blocks: [b, running], blocks: [b, running] };
+  assert.equal(summary(c, true, merging).live_bursts, 2);
+  assert.equal(summary(c, true, { ...merging, prs_stale: true }).live_bursts, 1);
+  const board = { blocks: [b, running].map((x) => ({ ...x, role: "agent", spawn: { profile: "backend" } })), inbox: inbox(merging), prs: [] };
+  assert.equal(effortKpis(board as never).liveBursts, 2, "the effort dashboard counts the same");
 
   const asked: Bag = { ...b, question: "Which origin?", signal: { action: "ask", at: "2026-12-12T11:09:00Z", text: "Which origin?" } };
   assert.deepEqual(triage(cfg, [asked], st)[0], [asked], "an ask after the acceptance is a real question");
