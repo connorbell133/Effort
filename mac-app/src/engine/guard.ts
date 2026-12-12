@@ -51,18 +51,19 @@ export function contextFor(reg: Registry, block: string | undefined, st?: Bag): 
 
 /**
  * The block a harness conversation is: the one whose recorded transcript is `session`. A Codex thread runs in the
- * Codex daemon, whose hooks have no $REX_BLOCK.
+ * Codex daemon, whose hooks get the $REX_BLOCK of whichever block started the daemon, or none.
  */
 export function blockOfSession(st: Bag, session: string): string | undefined {
   return Object.entries<Bag>(st.transcripts ?? {}).find(([, t]) => t?.session_id === session)?.[0];
 }
 
 function load(reg: Registry, block: string | undefined, session?: string) {
-  let ctx = contextFor(reg, block);
+  let ctx = session ? null : contextFor(reg, block);
   if (!ctx && (block || session)) {
     try {
       const st = loadState({ state: reg.state });
-      ctx = contextFor(reg, block || (session && blockOfSession(st, session)) || undefined, st);
+      // The recorded conversation decides before $REX_BLOCK, which a daemon's hooks inherit from another block.
+      ctx = contextFor(reg, (session && blockOfSession(st, session)) || block, st);
     } catch {
       /* no state: only the recorded ids count */
     }

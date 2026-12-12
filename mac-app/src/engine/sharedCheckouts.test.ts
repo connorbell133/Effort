@@ -413,10 +413,17 @@ test("Codex's apply_patch hook: the block is found by its thread, a collision st
     st.transcripts.C = { session_id: "thread-c", kind: "codex" };
   });
   const patch = (...files: string[]) => ["*** Begin Patch", ...files.map((f) => "*** Update File: " + f), "*** End Patch"].join("\n");
-  const codex = (id: string, stage: string, ...files: string[]) =>
-    touchedCommand({ check: stage === "PreToolUse" }, JSON.stringify({
-      session_id: "thread-c", cwd: repo, tool_name: "apply_patch", tool_use_id: id, hook_event_name: stage, tool_input: { command: patch(...files) },
-    }));
+  // The Codex daemon runs every thread's hooks with the $REX_BLOCK of the block that started it: here A's.
+  const codex = (id: string, stage: string, ...files: string[]) => {
+    process.env.REX_BLOCK = "A";
+    try {
+      return touchedCommand({ check: stage === "PreToolUse" }, JSON.stringify({
+        session_id: "thread-c", cwd: repo, tool_name: "apply_patch", tool_use_id: id, hook_event_name: stage, tool_input: { command: patch(...files) },
+      }));
+    } finally {
+      delete process.env.REX_BLOCK;
+    }
+  };
   const claude = (id: string, stage: string, file: string) => {
     process.env.REX_BLOCK = "A";
     try {

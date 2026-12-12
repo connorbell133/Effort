@@ -71,7 +71,7 @@ import { recorderConf } from "./recorder.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
-import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
+import { checkExistingCodex, serverStart, interruptThread, threadHold } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -209,7 +209,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
                 block: {
                   flavor: "com.superlogical.terminal.shell",
                   label: "Orchestrator",
-                  options: { command: supervisorCommand(cmd, leadKind === "claude" ? slug : undefined), cwd: path, login: true, interactive: true },
+                  options: { command: supervisorCommand(cmd, leadKind === "claude" ? slug : undefined, thread && threadHold(harness(c, p, "claude"), thread.session_id)), cwd: path, login: true, interactive: true },
                 },
               },
             },
@@ -691,7 +691,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     a.replaces?.stop?.();
     [thread, cmd] = await serverStart(c, p, fallback, path, first, cmd);
     const made = JSON.parse(
-      rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd)),
+      rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
     );
     bid = made.block_ids[0];
     if (!(await settle(sid, bid, h.dialogs || {})))

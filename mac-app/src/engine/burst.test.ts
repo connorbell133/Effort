@@ -21,6 +21,7 @@ import {
   promptFile,
   writePrompt,
   editHooks,
+  hookTrust,
   inlineToml,
   resumeCommand,
 } from "./burst.ts";
@@ -96,7 +97,7 @@ test("profiles resolve with flags, harness kinds, models a harness cannot run, i
     assert.deepEqual(command(conf, resolveProfile(conf, "ui", [], { agent: "opencode", model: "m" }), "go"), ["opencode", "--auto", "--prompt", "go"]);
     assert.deepEqual(command(conf, resolveProfile(conf, "ui", [], { agent: "codex", model: "gpt-x" }), "go"),
       ["codex", "--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-x", "-c", "model_reasoning_effort=high",
-        "--dangerously-bypass-hook-trust", "-c", "hooks=" + inlineToml(editHooks(conf.agents.codex)), "--", "go"]);
+        "-c", "hooks=" + inlineToml(editHooks(conf.agents.codex)), "--", "go"]);
 
     const codex = resolveProfile(conf, "backend", [], { agent: "codex" });
     assert.equal(modelOf(conf, codex)[0], null, "Claude's model is not passed to Codex");
@@ -170,7 +171,7 @@ test("a Codex block started on its command gets rex-effort's edit hooks as one T
   const p = resolveProfile(cfg, "", []);
   p.agent = "codex";
   const hooks = editHooks(starter.agents.codex)!;
-  assert.deepEqual(Object.keys(hooks), ["PreToolUse", "PostToolUse"]);
+  assert.deepEqual(Object.keys(hooks), ["PreToolUse", "PostToolUse", "state"]);
   for (const event of ["PreToolUse", "PostToolUse"]) {
     assert.equal(hooks[event][0].matcher, "^apply_patch$");
     const run: string = hooks[event][0].hooks[0].command;
@@ -178,11 +179,22 @@ test("a Codex block started on its command gets rex-effort's edit hooks as one T
     assert.doesNotMatch(run, /\{cli\}/);
     assert.equal(run.endsWith("touched --check"), event === "PreToolUse");
   }
-  const flag = ["--dangerously-bypass-hook-trust", "-c", "hooks=" + inlineToml(hooks)];
+  const flag = ["-c", "hooks=" + inlineToml(hooks)];
   const argv = command(cfg, p, "go");
-  assert.deepEqual(argv.slice(-5), [...flag, "--", "go"], "the hooks come before the prompt");
+  assert.deepEqual(argv.slice(-4), [...flag, "--", "go"], "the hooks come before the prompt");
+  assert.doesNotMatch(argv.join(" "), /bypass-hook-trust/, "no other hook runs unreviewed");
+  assert.deepEqual(Object.keys(hooks.state), ["/<session-flags>/config.toml:pre_tool_use:0:0", "/<session-flags>/config.toml:post_tool_use:0:0"]);
   assert.deepEqual(resumeCommand(cfg, p, "T1"), ["codex", "resume", "T1"], "a -c would take the TUI out of the daemon");
   assert.equal(editHooks(starter.agents.claude), null, "Claude's hooks come with its plugin");
   assert.equal(editHooks({ ...starter.agents.codex, hooks: "" }), null, "a user can turn them off");
   assert.equal(inlineToml({ a: [{ "b c": "x\"y", n: 10, t: true }] }), '{ a = [{ "b c" = "x\\"y", n = 10, t = true }] }');
+});
+
+test("hookTrust gives Codex the key and hash it records for a reviewed hook, so ours run with no review prompt", () => {
+  // The hashes Codex 0.175's `hooks/list` reported for these hooks given as session flags.
+  const group = { matcher: "^apply_patch$", hooks: [{ type: "command", command: "/tmp/hook.sh", timeout: 10 }] };
+  assert.deepEqual(hookTrust({ PreToolUse: [group], PostToolUse: [group] }), {
+    "/<session-flags>/config.toml:pre_tool_use:0:0": { trusted_hash: "sha256:6ce6ecba0c9922440b6a7686d450789d6b09ebbd15dae1cb39e7943727dc645a" },
+    "/<session-flags>/config.toml:post_tool_use:0:0": { trusted_hash: "sha256:7baaa4ca9c118becb4bc92cf12a9fd651768391602a78783e34959d032ef9dc3" },
+  });
 });

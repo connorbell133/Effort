@@ -356,8 +356,8 @@ function release(hits: EditHit[], tool: string) {
 
 /**
  * `rex-effort touched [--check]`: the PreToolUse (--check) and PostToolUse hooks for Claude Code's Edit, Write,
- * MultiEdit and NotebookEdit and Codex's apply_patch. The block is $REX_BLOCK, or the block whose recorded
- * conversation is the hook's session (a Codex thread runs in the daemon, without $REX_BLOCK). Only a checkout with a
+ * MultiEdit and NotebookEdit and Codex's apply_patch. The block is the one whose recorded conversation is the hook's
+ * session, else $REX_BLOCK (a Codex daemon's hooks inherit another block's, or none). Only a checkout with a
  * guard counts. Before the edit, a file outside the block's area or with another block's work in it is refused, and
  * the whole edit with it; after it, the edit is recorded for collisions and `rex-effort changed`. Never fails the
  * harness.

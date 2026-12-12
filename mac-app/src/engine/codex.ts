@@ -68,10 +68,9 @@ export async function serverStart(
     if (model) params.model = model;
     if (p.effort) params.config = { ...params.config, model_reasoning_effort: p.effort };
     // The daemon runs the thread, so the edit hooks go in the thread's config, not on the `codex resume` line (a `-c`
-    // there would take the TUI out of the daemon). They are rex-effort's own, not hooks the user trusted in Codex:
-    // the thread runs them without that review, as the launch flags do for a block started on `cmd`.
+    // there would take the TUI out of the daemon).
     const hooks = editHooks(h);
-    if (hooks) params.config = { ...params.config, hooks, bypass_hook_trust: true };
+    if (hooks) params.config = { ...params.config, hooks };
     const { thread } = await c.request("thread/start", params);
     if (!thread?.id || (projectLead && !thread.path)) throw Error("the daemon did not return a persistent thread and transcript");
     const session = { session_id: thread.id, transcript_path: thread.path ?? null };
@@ -88,6 +87,11 @@ export async function serverStart(
   } finally {
     c?.close();
   }
+}
+/** What a Codex block's supervisor holds (`holdThread`): its thread with rex-effort's edit hooks; null without them. */
+export function threadHold(h: Bag, thread: string): Bag | null {
+  const hooks = editHooks(h);
+  return hooks && { thread, config: { hooks } };
 }
 export async function interruptThread(threadId: string, requireReceipt = false) {
   const c = await connect(daemonSocket(homedir()), 5000);

@@ -46,7 +46,7 @@
         "sandbox": "danger-full-access"
       },
       "resume": "codex resume {thread}",
-      "hooks": "--dangerously-bypass-hook-trust -c hooks={hooks}"
+      "hooks": "-c hooks={hooks}"
     },
     "opencode": {
       "kind": "opencode",

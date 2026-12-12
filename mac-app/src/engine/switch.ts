@@ -20,7 +20,7 @@ import { bundle, command, fill, kind, loadBurst, modelChoice, resolveProfile } f
 import { discoverable, omit, recorded, relaunchSkills, requireAvailable, selectSkills, type Skill } from "./skills.ts";
 import { branch } from "./gitinfo.ts";
 import { collect, handoffText, roles } from "./model.ts";
-import { serverStart, interruptThread } from "./codex.ts";
+import { serverStart, interruptThread, threadHold } from "./codex.ts";
 import { replace, running, supervisorCommand } from "./supervisor.ts";
 
 const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
@@ -139,7 +139,7 @@ async function prepare(
   const [thread, argv] = await serverStart(c, p, "claude", path, first, command(c, p, first, "claude", packageDir));
   if (k === "codex" && !thread)
     throw Error("Codex could not start a thread on its daemon; the current agent is still running");
-  return { kind: k, model: chosen.model, thread, path, argv: ["env", "REX_EFFORT_GENERATION=" + token, ...argv] };
+  return { kind: k, model: chosen.model, thread, path, argv: ["env", "REX_EFFORT_GENERATION=" + token, ...argv], hold: thread && threadHold(h, thread.session_id) };
 }
 
 /** `switch --check`: what the switch would run with, and which skills the new harness cannot use. Changes nothing. */
@@ -246,7 +246,7 @@ export async function switchHarness(
             "--focus=false",
             "--json",
             "--",
-            ...supervisorCommand(next.argv),
+            ...supervisorCommand(next.argv, undefined, next.hold),
           ),
         ).block_ids[0];
         if (!(await verify())) throw Error(agent + " did not start in the replacement block");

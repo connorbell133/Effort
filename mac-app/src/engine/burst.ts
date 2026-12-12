@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { defaults, effortHome, root, type Bag } from "./core.ts";
@@ -201,16 +202,38 @@ export function inlineToml(v: unknown): string {
   if (typeof v === "number" || typeof v === "boolean") return String(v);
   throw Error("no TOML for " + JSON.stringify(v));
 }
+const sortKeys = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(sortKeys) : object(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
+/**
+ * Codex's `hooks.state` entries that mark exactly these `-c hooks=` (or thread config) hooks trusted, as Codex records
+ * a hook a person reviewed: so Codex runs them with no "Hooks need review" prompt and trusts no other hook.
+ * shortcut: Codex's hook key and hash (codex-rs hooks discovery, checked against `hooks/list` of Codex 0.175); if
+ * Codex changes them, these hooks show in its review prompt again instead of running unreviewed.
+ */
+export function hookTrust(hooks: Bag): Bag {
+  const state: Bag = {};
+  for (const [event, groups] of Object.entries<Bag[]>(hooks)) {
+    const label = event.replace(/(?<=.)[A-Z]/g, (c) => "_" + c).toLowerCase();
+    groups.forEach((g, gi) =>
+      g.hooks.forEach((x: Bag, hi: number) => {
+        const identity = JSON.stringify(sortKeys({ event_name: label, matcher: g.matcher, hooks: [{ async: false, ...x }] }));
+        state[`/<session-flags>/config.toml:${label}:${gi}:${hi}`] = { trusted_hash: "sha256:" + createHash("sha256").update(identity).digest("hex") };
+      }),
+    );
+  }
+  return state;
+}
 /**
  * The edit hooks rex-effort gives a harness that has no plugin to carry them: `hooks/<kind>.json` (Codex's
- * PreToolUse and PostToolUse on apply_patch), with `{cli}` naming this rex-effort. Null when the harness has no
- * `hooks` setting or its kind no hooks file.
+ * PreToolUse and PostToolUse on apply_patch), with `{cli}` naming this rex-effort, and `state` trusting them
+ * (`hookTrust`). Null when the harness has no `hooks` setting or its kind no hooks file.
  */
 export function editHooks(h: Bag): Bag | null {
   const path = join(root, "hooks", String(h.kind) + ".json");
   if (!h.hooks || !h.kind || h.kind === "claude" || !file(path)) return null;
   const cli = "ELECTRON_RUN_AS_NODE=1 " + shellJoin([nodePath(), join(root, "bin/rex-effort")]);
-  return JSON.parse(readFileSync(path, "utf8"), (_k, v) => (typeof v === "string" ? v.replaceAll("{cli}", () => cli) : v));
+  const hooks: Bag = JSON.parse(readFileSync(path, "utf8"), (_k, v) => (typeof v === "string" ? v.replaceAll("{cli}", () => cli) : v));
+  return { ...hooks, state: hookTrust(hooks) };
 }
 /** The harness's `hooks` flags with `{hooks}` filled, for a launch on `cmd`. */
 export function hookArgs(h: Bag): string[] {
