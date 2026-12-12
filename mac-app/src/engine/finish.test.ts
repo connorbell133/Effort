@@ -342,8 +342,21 @@ test("pr says so when the push outlasts its limit, and names --force when the pu
   f.setWorld({ head: f.git(f.dir, "rev-parse", "HEAD") });
   f.git(f.dir, "commit", "-q", "--amend", "--allow-empty", "-m", "fix, reworded");
   assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: .*dev-42.*`rex-effort pr --force`/);
+  // A pre-push hook that prints a test run first does not hide the rejection, and one that fails shows its last lines.
+  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nfor i in $(seq 1 60); do echo \"test $i passed ....................\"; done >&2\n");
+  f.git(f.dir, "config", "core.hooksPath", hooks);
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: .*dev-42.*`rex-effort pr --force`/);
+  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nfor i in $(seq 1 60); do echo \"test $i passed ....................\"; done\necho 'test 61 FAILED: boom'; exit 1\n");
+  assert.throws(() => openPr(f.cfg, { force: true }, f.conf), /test 61 FAILED: boom/);
+  f.git(f.dir, "config", "--unset", "core.hooksPath");
   assert.match(openPr(f.cfg, { force: true }, f.conf), /#7 updated/);
   assert.equal(f.git(f.bare, "rev-parse", "dev-42"), f.git(f.dir, "rev-parse", "HEAD"));
+  // Someone else moved origin's branch since: --force (with lease) does not overwrite it, and the text says what to do.
+  const theirs = f.world().head; // the commit first pushed
+  f.git(f.bare, "update-ref", "refs/heads/dev-42", theirs);
+  f.git(f.dir, "commit", "-q", "--amend", "--allow-empty", "-m", "fix, reworded again");
+  assert.throws(() => openPr(f.cfg, { force: true }, f.conf), /^Error: .*git fetch origin.*merge origin\/dev-42/);
+  assert.equal(f.git(f.bare, "rev-parse", "dev-42"), theirs);
 });
 
 test("done straight after pr gives CI its minute to register before it judges green", async (t) => {

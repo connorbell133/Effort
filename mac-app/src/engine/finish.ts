@@ -19,7 +19,9 @@ function run(cmd: string, args: string[], input?: string, keep = false, timeout 
     const err = e as { stdout?: string; stderr?: string; message: string; code?: string };
     if (keep && err.stdout) return err.stdout.trimEnd();
     if (err.code === "ETIMEDOUT") throw Object.assign(Error(`${cmd} ${args.slice(0, 2).join(" ")}: timed out`), { timedOut: true });
-    throw Error(`${cmd} ${args.slice(0, 2).join(" ")}: ${(err.stderr || err.message).trim().slice(0, 500)}`);
+    // What failed is at the end (a pre-push hook prints its test run first, on either stream): the last 500 characters are said.
+    const said = [err.stdout, err.stderr].filter(Boolean).join("\n").trim() || err.message;
+    throw Object.assign(Error(`${cmd} ${args.slice(0, 2).join(" ")}: ${said.slice(-500)}`), { said });
   }
 }
 const gh = (...args: string[]) => run("gh", args);
@@ -133,9 +135,9 @@ export function openPr(cfg: Bag, a: Bag, conf = loadBurst(cfg), pushTimeout = 15
   try {
     run("git", ["-C", rec.dir, "push", "-u", ...(a.force ? ["--force-with-lease"] : []), "origin", rec.branch], undefined, false, pushTimeout);
   } catch (e) {
-    const err = e as Error & { timedOut?: boolean };
+    const err = e as Error & { timedOut?: boolean; said?: string };
     if (err.timedOut) throw Error(fill(texts.push_timeout, { minutes: Math.round(pushTimeout / 60_000) }));
-    if (/non-fast-forward|fetch first/.test(err.message)) throw Error(fill(texts.push_rejected, vars));
+    if (/non-fast-forward|fetch first|stale info/.test(err.said ?? err.message)) throw Error(fill(texts.push_rejected, vars));
     throw err;
   }
   const changes = git(rec.dir, "status", "--porcelain").split("\n").filter(Boolean).length;
