@@ -20,6 +20,8 @@ test("a Codex Team Lead whose conversation the daemon doesn't hold is one of the
   const status = says("notLoaded");
   assert.deepEqual(await leadProblems(cfg, state(), blocks, status), [LEAD_UNREACHABLE_PROBLEM]);
   assert.deepEqual(status.asked, ["01a25d4c-0000-4000-8000-000000000000"]);
+  // A live lead with no Rex status record still names its foreground process.
+  assert.deepEqual(await leadProblems(cfg, state(), [{ id: "block:lead", app: "", proc: "codex" }], says("notLoaded")), [LEAD_UNREACHABLE_PROBLEM]);
   assert.equal(LEAD_UNREACHABLE_PROBLEM,
     "Team Lead can’t be reached. The current Codex daemon doesn’t hold this conversation. Open the Team Lead to reconnect.");
   const page = leadUnreachable("x");
@@ -37,6 +39,7 @@ test("a held conversation, a daemon that can't say, or a lead that isn't a live 
   await none(cfg, state({ project_lead: { block: "block:lead", starting: true } }), blocks);
   await none(cfg, state({ transcripts: { "block:lead": { kind: "claude", session_id: "s" } } }), blocks);
   await none(cfg, state(), [{ id: "block:lead", app: "zsh" }]); // Codex exited to the shell
+  await none(cfg, state(), [{ id: "block:lead", app: "codex", proc: "zsh" }]); // a stale status: the foreground is a shell
   await none(cfg, state(), []); // the block is gone
   await none(cfg, state(), undefined); // the session is not live
   assert.deepEqual(lost.asked, [], "nothing asks the daemon when the lead is not a live Codex lead");

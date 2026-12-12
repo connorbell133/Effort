@@ -30,7 +30,7 @@ export const daemonThreadStatus: ThreadStatus = async (thread) => {
 
 /**
  * The effort's Team Lead problem, if it has one: its active lead (the one the effort state names, started and not
- * archived) runs Codex in its block now, and the daemon reports the lead's recorded thread as not loaded. A daemon
+ * archived) runs Codex in its block now (its foreground process, or Rex's status app without one), and the daemon reports the lead's recorded thread as not loaded. A daemon
  * that is down or does not answer is not this problem.
  */
 export async function leadProblems(cfg: Bag, st: Bag, blocks: Bag[] | undefined, status: ThreadStatus = daemonThreadStatus): Promise<string[]> {
@@ -39,6 +39,8 @@ export async function leadProblems(cfg: Bag, st: Bag, blocks: Bag[] | undefined,
   const log = st.transcripts?.[lead.block];
   if (log?.kind !== "codex" || typeof log.session_id !== "string") return [];
   const block = blocks?.find((b) => b.id === lead.block);
-  if (!block || !String(block.app ?? "").toLowerCase().startsWith("codex")) return [];
+  // What runs in the block now: its foreground process, as the page's own check reads it, else Rex's status app.
+  const running = String(block?.proc || block?.app || "").toLowerCase();
+  if (!running.startsWith("codex")) return [];
   return (await status(log.session_id).catch(() => null)) === "notLoaded" ? [LEAD_UNREACHABLE_PROBLEM] : [];
 }
