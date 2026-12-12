@@ -363,7 +363,7 @@ test("the block a queued burst follows hands its checkout over: a helper there, 
 function fixture() {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
   const repo = join(tmp, "r");
-  const g = (env: Record<string, string>, ...args: string[]) =>
+  const g = (env: NodeJS.ProcessEnv, ...args: string[]) =>
     spawnSync("git", args[0] === "-C" ? args : ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...gitEnv } });
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   mkdirSync(join(repo, "src"));
@@ -410,7 +410,8 @@ test("a worktree made while the main checkout is guarded is not judged by that g
   }
 });
 
-test("a helper's rebase is refused before Git changes anything, and a helper can abort a rebase that stopped", () => {
+test("a helper's rebase is refused before autostash, and a helper can abort a rebase that stopped", async () => {
+  const { guardedGitEnv } = await import("./supervisor.ts");
   const { repo, g, guard, done } = fixture();
   try {
     g({}, "switch", "-qc", "up");
@@ -423,14 +424,25 @@ test("a helper's rebase is refused before Git changes anything, and a helper can
     const tip = g({}, "rev-parse", "HEAD").stdout.trim();
     guard({ W, H });
     writeFileSync(join(repo, "docs/b"), "someone's open edit");
+    g({}, "add", "docs/b");
+    writeFileSync(join(repo, "docs/b"), "another open edit");
+    const index = g({}, "ls-files", "--stage").stdout;
+    const status = "## main\nMM docs/b\n";
+    const env = guardedGitEnv({ ...process.env, REX_BLOCK: "H", REX_EFFORT_NODE: process.execPath });
+    for (const args of [["rebase", "--autostash", "up"], ["pull", "--rebase", "--autostash"]]) {
+      const r = g(env, ...args);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /may not run git (rebase|pull)/);
+      assert.equal(g({}, "status", "-sb").stdout, status);
+      assert.equal(g({}, "ls-files", "--stage").stdout, index);
+      assert.equal(readFileSync(join(repo, "docs/b"), "utf8"), "another open edit");
+      assert.equal(g({}, "stash", "list").stdout, "");
+    }
+    g({}, "restore", "--staged", "docs/b");
+    // A Git process outside the supervisor still stops at the first conflicting ref update.
     let r = g({ REX_BLOCK: "H" }, "rebase", "--autostash", "up");
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /HELPER h/);
-    assert.equal(g({}, "status", "-sb").stdout, "## main\n M docs/b\n", "nothing moved, nothing was stashed");
-    // Past pre-rebase (--no-verify), the guard stops the rebase at its first commit: the helper can still undo it.
-    r = g({ REX_BLOCK: "H" }, "rebase", "--no-verify", "--autostash", "up");
-    assert.notEqual(r.status, 0);
-    r = g({ REX_BLOCK: "H" }, "rebase", "--abort");
+    r = g(env, "rebase", "--abort");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(g({}, "status", "-sb").stdout, "## main\n M docs/b\n");
     assert.equal(g({}, "rev-parse", "HEAD").stdout.trim(), tip);

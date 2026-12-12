@@ -279,7 +279,7 @@ export const HOOKS = [
   "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
   "p4-post-changelist", "p4-pre-submit", "post-index-change",
 ];
-export const GUARDED = ["pre-commit", "pre-rebase", "reference-transaction", "post-checkout"];
+export const GUARDED = ["pre-commit", "reference-transaction", "post-checkout"];
 export const REFUSED = 10; // the guard's exit status when it refuses
 
 export const guardScript = fileURLToPath(new URL("./guard.ts", import.meta.url));
@@ -309,7 +309,7 @@ if [ -n "$REX_BLOCK" ]; then
       esac
       if [ -x "$original/$hook" ]; then printf '%s\\n' "$input" | REX_BLOCK= "$original/$hook" "$@"; exit $?; fi
       exit 0;;
-    pre-commit|pre-rebase|post-checkout)
+    pre-commit|post-checkout)
       ${guard} "$@" </dev/null
       [ $? = ${REFUSED} ] && exit 1;;
   esac

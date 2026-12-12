@@ -111,7 +111,6 @@ export function decide(hook: string, reg: Registry, ctx: GuardContext, args: str
       },
       fresh: (c) => !git(cwd, "for-each-ref", "--count=1", "--contains", c),
     });
-  if (hook === "pre-rebase") return commitVerdict(ctx, []); // a helper's rebase: refused before Git changes anything
   if (hook === "post-checkout" && args[2] === "1")
     return switchVerdict(ctx, reg.branch, tryGit(cwd, "branch", "--show-current") || null, replaying(cwd));
   return {};
@@ -162,13 +161,14 @@ export function checkGitCommand(argv: string[], block: string | undefined): void
   const args = argv.slice(globals.length + 1);
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(cmd) || args[0] === "--help") return;
   // Plain aliases such as "co" and "undo" use the same guard as their built-in command.
-  const changesCheckout = ["switch", "checkout", "reset", "stash", "restore", "commit", "clean"];
+  const changesCheckout = ["switch", "checkout", "reset", "stash", "restore", "commit", "clean", "rebase", "pull"];
   if (!changesCheckout.includes(cmd)) {
     const alias = tryGit(process.cwd(), ...globals, "config", "--get", "alias." + cmd);
     if (alias && !alias.startsWith("!")) cmd = alias.split(/\s+/, 1)[0]!;
     if (!changesCheckout.includes(cmd)) return;
   }
   if (cmd === "stash" && ["list", "show"].includes(args[0] || "")) return;
+  if (cmd === "rebase" && args[0] === "--abort") return;
   const top = tryGit(process.cwd(), ...globals, "rev-parse", "--show-toplevel");
   const dir = top && guardOf(top);
   const reg = dir && readRegistry(dir);
