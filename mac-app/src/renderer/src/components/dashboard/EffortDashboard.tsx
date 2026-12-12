@@ -57,7 +57,7 @@ import { HeaderActions } from "./DashboardActions";
 import { useProfiles } from "~/hooks/useProfiles";
 import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
-import { CheckoutMapSection } from "./CheckoutMap";
+import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
 import { agentRows, effortKpis, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
 import { type Stage, type WorkParent, workTree } from "~/lib/effortWork";
@@ -576,6 +576,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const { value: home, error, retry } = useEffortHomeState(effort);
   const summary = useEfforts()?.find((e) => e.name === effort && e.host === host);
   const [stamp, setStamp] = useState(0);
+  const [proposal, setProposal] = useState<CheckoutProposal | null>(null);
   const profiles = useProfiles(host === "local" ? effort : null, stamp);
   // The Rex session label is what the user reads; the route keeps the config name.
   const label = home?.session ?? summary?.session ?? effort;
@@ -639,7 +640,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
               </>
             )}
           </WorkspaceBreadcrumb>
-          {home ? <HeaderActions home={home} profiles={profiles} /> : null}
+          {home ? <HeaderActions home={home} profiles={profiles} onProposal={setProposal} /> : null}
         </WorkspacePageHeader>
         {home ? (
           <SettingsPageContainer width="expanded">
@@ -651,7 +652,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
             <InboxSection home={home} />
             <InboxSection home={home} reports />
             <BlocksSection home={home} />
-            <CheckoutMapSection home={home} />
+            <CheckoutMapSection home={home} proposal={proposal} />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               {/* A new effort starts on the first page. */}
               <WorkSection key={`${home.host}/${home.name}`} home={home} />

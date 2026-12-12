@@ -61,7 +61,7 @@ function load(reg: Registry, block: string | undefined) {
 }
 
 /** Record what the guard refused or reports, where the engine reads it (the effort's actions log). */
-export function tell(reg: Registry, ctx: GuardContext & { id: string }, v: Verdict) {
+export function tell(reg: Registry, ctx: GuardContext & { id: string }, v: Verdict, details: Bag = {}) {
   if (!v.refuse && !v.report) return;
   process.stderr.write((v.refuse || v.report) + "\n");
   try {
@@ -72,6 +72,7 @@ export function tell(reg: Registry, ctx: GuardContext & { id: string }, v: Verdi
       what: v.what,
       refused: !!v.refuse,
       text: v.refuse || v.report,
+      ...details,
     });
   } catch {
     /* the refusal stands even if it cannot be recorded */
@@ -134,7 +135,46 @@ export function editCheck(path: string, block: string | undefined): { reg: Regis
   return { reg, ctx, verdict: editVerdict(ctx, rel, owners), rel };
 }
 
-if (import.meta.main) {
+/** Find the effective checkout with the same global options Git will use before running the command. */
+export function checkGitCommand(argv: string[], block: string | undefined): void {
+  const globals: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!arg.startsWith("-")) break;
+    globals.push(arg);
+    if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"].includes(arg) && argv[i + 1] !== undefined)
+      globals.push(argv[++i]!);
+  }
+  let cmd = argv[globals.length] || "";
+  const args = argv.slice(globals.length + 1);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(cmd) || args[0] === "--help") return;
+  // Plain aliases such as "co" and "undo" use the same guard as their built-in command.
+  const changesCheckout = ["switch", "checkout", "reset", "stash", "restore", "commit", "clean"];
+  if (!changesCheckout.includes(cmd)) {
+    const alias = tryGit(process.cwd(), ...globals, "config", "--get", "alias." + cmd);
+    if (alias && !alias.startsWith("!")) cmd = alias.split(/\s+/, 1)[0]!;
+    if (!changesCheckout.includes(cmd)) return;
+  }
+  if (cmd === "stash" && ["list", "show"].includes(args[0] || "")) return;
+  const top = tryGit(process.cwd(), ...globals, "rev-parse", "--show-toplevel");
+  const dir = top && guardOf(top);
+  const reg = dir && readRegistry(dir);
+  const ctx = reg && load(reg, block);
+  if (!reg || !ctx) return;
+  const shared = ctx.others.length > 0;
+  if (ctx.member.role !== "helper" && !(cmd === "stash" && shared)) return;
+  const what = cmd === "checkout" ? "switch" : cmd;
+  const refuse = (ctx.texts.guard_git_command || "rex-effort: {name} may not run git {command} while sharing {checkout}. No files or index entries were changed.")
+    .replaceAll("{name}", () => ctx.member.name)
+    .replaceAll("{command}", () => cmd)
+    .replaceAll("{checkout}", () => reg.checkout);
+  tell(reg, ctx, { refuse, what });
+  process.exitCode = REFUSED;
+}
+
+if (import.meta.main && process.argv[2] === "git-command") {
+  checkGitCommand(process.argv.slice(3), process.env.REX_BLOCK);
+} else if (import.meta.main) {
   const [hook = "", dir = "", ...args] = process.argv.slice(2);
   try {
     const reg = readRegistry(dir);

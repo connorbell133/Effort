@@ -17,6 +17,7 @@ extraResources:
     filter:
       - LICENSE
       - bin/rex-effort*
+      - bin/rex-effort-guard/git
       - rex_effort/*.lua
       - rex/*.lua
       - starter/**/*
