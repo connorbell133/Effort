@@ -56,3 +56,13 @@ test("native opener writes private executable commands, and cleans up failed ope
   }), e=>!String(e).includes("SECRET"));
   await assert.rejects(access(path));
 });
+
+test("a copied setup command survives a paste into zsh: no `;` or `&&` follows a URL on its line (url-quote-magic escapes it)",()=>{
+  for(const kind of ["claude","codex"])
+    for(const id of ["rex","rex-link","github","github-auth","codex-install","claude-install","harness","harness-auth","skills","linear","codex-login","claude-login","codex-daemon"]){
+      let command:string;
+      try{command=setupAction(id,kind,"/repo","/home/effort","github.com").command;}catch{continue;}
+      for(const line of command.split("\n"))
+        assert(!/https?:\/\/\S*['"]?\s*(;|&&|\|\|)/.test(line),`${id}: ${line}`);
+    }
+});
