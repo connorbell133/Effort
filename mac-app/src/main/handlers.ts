@@ -18,7 +18,7 @@ import { listFolders } from "./folders.ts";
 import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
 import { createBlockSender } from "./blockSend.ts";
 import { recordedLead } from "./leadBinding.ts";
-import type { LeadBinding, ProjectSelection } from "../shared/projectOpen.ts";
+import type { LeadBindingResult, ProjectSelection } from "../shared/projectOpen.ts";
 import { TERMINAL_KEYS } from "../shared/effort.ts";
 import type {
   ArchivedBlock,
@@ -119,7 +119,7 @@ const SCREEN_LINES = 400;
 /** The block's foreground process, as Rex reports it. */
 async function foregroundOf(blockId: string) {
   const proc = await rex.viaServe<any>("block", { block: blockId, method: "process" }, async () =>
-    JSON.parse(await cli("rex", "block", "call", "-b", blockId, "process", "{}")),
+    JSON.parse(await cli("rex", "block", "call", "-s", blockId, "-b", blockId, "process", "{}")),
   );
   return proc.foreground ?? proc.child ?? {};
 }
@@ -135,7 +135,7 @@ async function harnessIn(blockId: string, board?: unknown) {
   return { harness, cwd: String(fg.cwd ?? ""), args };
 }
 
-async function leadBinding(effort: string, block: string, project: string): Promise<LeadBinding | null> {
+async function leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult> {
   const cfg = loadConfig(checkEffort(effort));
   if (!cfg._path || typeof project !== "string") return null;
   const state = JSON.parse(await readFile(cfg.state, "utf8"));
@@ -145,7 +145,11 @@ async function leadBinding(effort: string, block: string, project: string): Prom
   const current = blockHarness(undefined, await foregroundOf(block));
   if (current !== binding.kind || !(await stat(path).catch(() => null))?.isFile()) return null;
   const server = harnessFor(current)?.server;
-  if (server && !await server.ready(homedir(), binding.session)) return null;
+  if (server) {
+    const readiness = await server.readiness(homedir(), binding.session);
+    if (readiness === "notLoaded" && current === "codex") return { detached: { ...binding, kind: current, terminal: true } };
+    if (readiness !== "ready") return null;
+  }
   return binding;
 }
 
@@ -272,7 +276,7 @@ function screenTail(blockId: string): Promise<string> {
   return rex.viaServe<string>("screen", { block: blockId, bytes: 65536 }, () => {
     const hit = captures.get(blockId);
     if (hit && Date.now() - hit.at < 2000) return hit.text;
-    const text = cli("rex", "capture", "-b", blockId, "--trim", "--unwrap");
+    const text = cli("rex", "capture", "-s", blockId, "-b", blockId, "--trim", "--unwrap");
     captures.set(blockId, { at: Date.now(), text });
     text.catch(() => captures.delete(blockId));
     return text;

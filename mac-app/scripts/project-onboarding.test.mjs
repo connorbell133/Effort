@@ -20,7 +20,7 @@ try {
   const panels = Promise.withResolvers();
   let openingA = Promise.withResolvers();
   let recordTyped, retryLegacy, retryLegacyStarted, typedTerminal = "";
-  let legacy = false;
+  let legacy = false, detachedCodex = false;
   let nextInspection, inspectionStarted, lateRoot = false, terminalOnly = false;
   const registered = new Set(), calls = [];
   const roots = { A: "/first/Notes", B: "/second/Notes" };
@@ -68,14 +68,17 @@ try {
       return { name: first, session: first, host: "local", orchestrator: block(first), terminalOnly, disposition: existing ? "reused" : "created" };
     }
     if (name === "which") return { claude: { path: "/installed/claude", version: "fixture" } };
-    if (name === "leadBinding") return !terminalOnly && allowBinding ? binding(first) : null;
+    if (name === "leadBinding") {
+      if (terminalOnly || !allowBinding) return null;
+      return detachedCodex && first === "B" ? { detached: { ...binding(first), terminal: true } } : binding(first);
+    }
     if (name === "board" && holdPanels) await panels.promise;
     if (name === "board") return { ...baseBoard, ...target(first), name: first, session: first, orchestrator: block(first),
       leadProject: key(first), blocks: [{ ...baseBoard.blocks[0], id: block(first), role: "orchestrator", name: "Orchestrator",
         transcript: terminalOnly ? null : "/fixture/log", harness: terminalOnly ? "opencode" : binding(first).kind, state: "idle" }], workSources: { github: "unavailable", linear: "disconnected" }, tickets: [], prs: [], inbox: [] };
-    if (name === "capture" && terminalOnly) {
+    if (name === "capture" && (terminalOnly || detachedCodex)) {
       assert.equal(first, block("B"));
-      return "OpenCode terminal prompt" + (typedTerminal ? "\n" + typedTerminal : "");
+      return (terminalOnly ? "OpenCode terminal prompt" : "Codex terminal prompt") + (typedTerminal ? "\n" + typedTerminal : "");
     }
     if (name === "transcriptSlice" && terminalOnly) return { log: "no-transcript", rev: 0, total: 0, start: 0, messages: [], changed: [] };
     if (name === "transcriptSlice") {
@@ -86,8 +89,10 @@ try {
     if (name === "send") {
       const [n, recipient, text, address] = args;
       assert.equal(recipient, block(n));
-      if (terminalOnly) {
-        assert.deepEqual([n, recipient, address], ["B", "block:B", { project: key("B"), effort: "B", block: "block:B", kind: "opencode" }]);
+      if (terminalOnly || detachedCodex) {
+        const terminal = terminalOnly ? { project: key("B"), effort: "B", block: "block:B", kind: "opencode" } :
+          { ...binding("B"), terminal: true };
+        assert.deepEqual([n, recipient, address], ["B", "block:B", terminal]);
         typedTerminal = text;
         return;
       }
@@ -254,8 +259,38 @@ try {
   retryLegacy.resolve();
   await page.waitForURL(/#\/local\/B\/block/);
   await page.getByText("Reply in B", { exact: true }).waitFor();
+
+  // A replacement daemon does not hold the still-running lead's thread. The page can say so immediately.
+  await editor.fill("draft during daemon restart");
+  legacy = false; detachedCodex = true; typedTerminal = "";
+  await page.goto(origin + "/index.html#/");
+  await page.evaluate(() => { delete window.desktopBridge; });
+  await projects.getByRole("button").filter({ hasText: "/second/Notes" }).click();
+  const detachedStatus = page.getByRole("status").filter({ hasText: /The current Codex daemon doesn’t hold this conversation/ });
+  await detachedStatus.waitFor({ timeout: 2000 });
+  assert.match(await detachedStatus.innerText(), /codex resume thread-B/);
+  await page.getByText("Reply in B", { exact: true }).waitFor();
+  assert.equal(await editor.inputValue(), "draft during daemon restart");
+  assert.ok(await send.isDisabled());
+
+  await button("Open Team Lead terminal").click();
+  await page.waitForURL(/#\/local\/B\/block/);
+  await screen.getByText("Codex terminal prompt").waitFor();
+  await page.getByPlaceholder("Type in the Team Lead terminal…").fill("explicit terminal input");
+  await button("Type in terminal").click();
+  assert.equal(typedTerminal, "explicit terminal input");
+  await button("Show conversation").click();
+  await page.getByText("Reply in B", { exact: true }).waitFor();
+  assert.equal(await editor.inputValue(), "draft during daemon restart");
+  assert.ok(await send.isDisabled());
+
+  detachedCodex = false;
+  await button("Retry connection").click();
+  await send.waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-chat-composer-form] button[type=submit]')?.disabled);
+  assert.equal(await editor.inputValue(), "draft during daemon restart");
   assert.deepEqual(errors, []);
-  console.log("PASS · project shell during discovery, root confirmation, concurrent A/B, retry, two exact recipients, retained drafts and history, reload, transport loss and private milestones");
+  console.log("PASS · project onboarding, exact recipients, preserved drafts and history, delivery recovery, and detached Codex terminal and reconnect");
 } finally {
   await browser.close();
 }

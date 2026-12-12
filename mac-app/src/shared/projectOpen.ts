@@ -13,8 +13,12 @@ export type LeadBinding = {
   kind: "codex" | "claude";
 };
 
-/** A terminal-only lead has a Rex block and no native transcript session. */
-export type TerminalLead = Pick<LeadBinding, "project" | "effort" | "block"> & { kind: "opencode" };
+export type CodexTerminalLead = LeadBinding & { kind: "codex"; terminal: true };
+
+/** Explicit input to the Rex terminal, for OpenCode or for a Codex thread the daemon does not hold. */
+export type TerminalLead = (Pick<LeadBinding, "project" | "effort" | "block"> & { kind: "opencode" }) | CodexTerminalLead;
+
+export type LeadBindingResult = LeadBinding | { detached: CodexTerminalLead } | null;
 
 export function sameBinding(a: LeadBinding, b: LeadBinding | null): boolean {
   return !!b && a.project === b.project && a.effort === b.effort && a.block === b.block &&

@@ -101,6 +101,24 @@ test("native Codex sends use the bound session and never type a fallback after a
   assert.deepEqual(commands, []);
 });
 
+test("explicit terminal input for a detached Codex lead revalidates its saved conversation and Rex block", async (t) => {
+  const binding = { ...target, session: "thread-a", kind: "codex" } as const;
+  const detached = { ...binding, terminal: true } as const;
+  let connected = false;
+  const { send, commands, changes } = fixture({ leadBinding: async () => connected ? binding : { detached } });
+  t.mock.method(harnessFor("codex")!.server!, "send", async () => assert.fail("terminal input used the daemon"));
+
+  await assert.rejects(send(effort, block, text, binding), /conversation changed/);
+  await assert.rejects(send(effort, block, text, { ...detached, session: "old" }), /conversation changed/);
+  assert.deepEqual(commands, []);
+  await send(effort, block, text, detached);
+  assert.deepEqual(commands, [["send", "-s", block, "-b", block, "--", text], ["send-key", "-s", block, "-b", block, "enter"]]);
+  assert.deepEqual(changes, [[effort, block]]);
+  connected = true;
+  await assert.rejects(send(effort, block, text, detached), /conversation changed/);
+  assert.equal(commands.length, 2);
+});
+
 test("unbound shell input keeps the existing Rex text and Enter sequence", async () => {
   const { send, commands } = fixture({ foreground: async () => ({ path: "/bin/zsh" }), recordedLog: async () => null });
   await send(effort, block, text);

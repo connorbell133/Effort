@@ -221,6 +221,31 @@ test("no daemon, or it went away: typed and read from files; the next use connec
   assert.equal(made, 2);
 });
 
+test("lead readiness reports a thread the replacement daemon has not loaded and recovers after it resumes", async () => {
+  let resumed = false;
+  const account = (method: string, params: any) =>
+    method === "account/read" ? { requiresOpenaiAuth: true, account: { type: "chatgpt" } } : daemon(method, params);
+  const original = fakeDaemon(account);
+  const replacement = fakeDaemon((method, params) => method === "thread/read" && !resumed ?
+    { thread: { ...REC["thread/read notLoaded"].thread, id: THREAD } } : account(method, params));
+  const connections = [original, replacement];
+  const live = createCodexLive(() => session(connections.shift()!.t));
+
+  assert.equal(await live.readiness("/h", THREAD), "ready");
+  original.drop();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await live.readiness("/h", THREAD), "notLoaded");
+  assert.equal(replacement.sent.some(m => m.method === "account/read" || m.method === "thread/resume"), false);
+  resumed = true;
+  assert.equal(await live.readiness("/h", THREAD), "ready");
+
+  assert.equal(await createCodexLive(async () => null).readiness("/h", THREAD), "unavailable");
+  const rejected = useDaemon((method, params) => method === "thread/read" ? new Error("thread not found") : account(method, params));
+  assert.equal(await rejected.live.readiness("/h", THREAD), "unavailable");
+  const signedOut = useDaemon((method, params) => method === "account/read" ? { requiresOpenaiAuth: true, account: null } : daemon(method, params));
+  assert.equal(await signedOut.live.readiness("/h", THREAD), "unavailable");
+});
+
 test("models: the daemon's list, the thread's model and effort now, and that model's efforts", async () => {
   const { live } = useDaemon(daemon);
   const m = (await live.models("/h", THREAD))!;

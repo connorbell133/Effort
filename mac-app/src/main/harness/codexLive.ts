@@ -123,17 +123,22 @@ export function createCodexLive(connecting: (path: string) => Promise<Conn | nul
     return true;
   }
 
-  /** The thread, when the daemon holds it (a client has it loaded); null when it does not, or no daemon answers. */
-  async function loaded(home: string, threadId: string): Promise<{ c: Conn; thread: Thread } | null> {
+  /** The thread as the daemon reports it, including an explicit notLoaded status. */
+  async function readThread(home: string, threadId: string): Promise<{ c: Conn; thread: Thread } | null> {
     if (!THREAD_ID.test(threadId)) return null;
     const c = await link(home);
     if (!c) return null;
     try {
       const { thread } = await c.request<{ thread: Thread }>("thread/read", { threadId });
-      return thread?.status?.type && thread.status.type !== "notLoaded" ? { c, thread } : null;
+      return thread?.status?.type ? { c, thread } : null;
     } catch {
       return null;
     }
+  }
+
+  async function loaded(home: string, threadId: string) {
+    const read = await readThread(home, threadId);
+    return read && read.thread.status.type !== "notLoaded" ? read : null;
   }
 
   /**
@@ -171,11 +176,12 @@ export function createCodexLive(connecting: (path: string) => Promise<Conn | nul
     }
   }
 
-  async function ready(home: string, session: string) {
-    const held = await loaded(home, session);
-    if (!held) return false;
-    const account = await held.c.request<{ requiresOpenaiAuth?: boolean; account?: unknown }>("account/read", { refreshToken: false });
-    return account.requiresOpenaiAuth !== true || !!account.account;
+  async function readiness(home: string, session: string) {
+    const read = await readThread(home, session);
+    if (!read) return "unavailable";
+    if (read.thread.status.type === "notLoaded") return "notLoaded";
+    const account = await read.c.request<{ requiresOpenaiAuth?: boolean; account?: unknown }>("account/read", { refreshToken: false });
+    return account.requiresOpenaiAuth !== true || !!account.account ? "ready" : "unavailable";
   }
-  return { send, watch, liveOf, approve, onChange, models, ready };
+  return { send, watch, liveOf, approve, onChange, models, readiness };
 }

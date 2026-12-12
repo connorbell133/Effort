@@ -2,7 +2,7 @@
 // The engine emits these shapes (snake_case keys are converted nowhere: keys here ARE the JSON keys).
 // Change this file first, in its own commit, when a shape changes.
 
-import type { LeadBinding, ProjectSelection, TerminalLead } from "./projectOpen.ts";
+import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
 
 /**
@@ -842,7 +842,7 @@ export interface EffortActions {
   /** Explicitly create or open the dedicated lead for a real member effort. Remote hosts fail until supported. */
   inspectProject?(effort: string): Promise<ProjectSelection>;
   projectProvider?(effort: string): Promise<{ agent: string; existing: boolean }>;
-  leadBinding?(effort: string, block: string, project: string): Promise<LeadBinding | null>;
+  leadBinding?(effort: string, block: string, project: string): Promise<LeadBindingResult>;
   openProjectLead?(effort: string, host: Host, agent?: "claude" | "codex", expectedProject?: string): Promise<NewEffort>;
   /**
    * The connections to other hosts (burst.json `hosts`) and each one's state. A host runs its own engine and bridge

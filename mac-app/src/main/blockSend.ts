@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import type { Bridge } from "../shared/effort.ts";
-import { sameBinding, type LeadBinding } from "../shared/projectOpen.ts";
+import { sameBinding, type LeadBindingResult } from "../shared/projectOpen.ts";
 import { sendArgs } from "./args.ts";
 import { harnessOf } from "./commands.ts";
 import { harnessFor } from "./harness/index.ts";
@@ -12,7 +12,7 @@ type SendIO = {
     config: Parameters<typeof ownsActiveLead>[2];
     state: Parameters<typeof ownsActiveLead>[3];
   } | null>;
-  leadBinding(effort: string, block: string, project: string): Promise<LeadBinding | null>;
+  leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult>;
   recordedLog(block: string): Promise<{ kind: string; session?: string | null } | null>;
   rex(...args: string[]): Promise<unknown>;
   changed(effort: string, block: string): void;
@@ -29,15 +29,21 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
 
     const done = (sending.get(block) ?? Promise.resolve()).catch(() => {}).then(async () => {
       let kind: Promise<string | null> | string;
+      let terminalCodex = false;
       if (binding !== undefined) {
         if (!binding || binding.effort !== effort || binding.block !== block) throw changed();
         if (binding.kind === "opencode") {
           const lead = await io.projectLead(effort);
           if (!lead || !ownsActiveLead(block, binding.project, lead.config, lead.state) ||
               harnessOf(await io.foreground(block)) !== "opencode") throw changed();
-        } else if (!sameBinding(binding, await io.leadBinding(effort, block, binding.project))) throw changed();
+        } else {
+          const current = await io.leadBinding(effort, block, binding.project);
+          terminalCodex = binding.kind === "codex" && "terminal" in binding && binding.terminal === true;
+          if (!current || terminalCodex !== ("detached" in current) ||
+              !sameBinding(binding, "detached" in current ? current.detached : current)) throw changed();
+        }
 
-        if (binding.kind === "codex" && !text.startsWith("/")) {
+        if (binding.kind === "codex" && !terminalCodex && !text.startsWith("/")) {
           if (!await harnessFor("codex")!.server!.send(homedir(), binding.session, text))
             throw Error("The Codex thread is unavailable. Reconnect before sending.");
           io.changed(effort, block);
@@ -55,10 +61,12 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
         }
       }
 
-      await io.rex(...sendArgs(block, text));
+      const session = terminalCodex ? ["-s", block] : [];
+      const [send, ...args] = sendArgs(block, text);
+      await io.rex(send, ...session, ...args);
       const pause = harnessFor(await kind)?.submitPause;
       if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
-      await io.rex("send-key", "-b", block, "enter");
+      await io.rex("send-key", ...session, "-b", block, "enter");
       io.changed(effort, block);
     });
     sending.set(block, done);
