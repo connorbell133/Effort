@@ -17,7 +17,7 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
-import { expand, nextName } from "./burst.ts";
+import { expand, fill, loadBurst, nextName } from "./burst.ts";
 import { parse } from "./args.ts";
 import { branch, jjOnly, topLevel } from "./gitinfo.ts";
 import { freePinned } from "./checkoutPolicy.ts";
@@ -36,6 +36,7 @@ export interface QueueEntry {
   status: QueueStatus;
   error?: string;
   started_at?: string;
+  deferredFrom?: { block: string; checkout: string };
 }
 
 export const queueOf = (st: Bag): QueueEntry[] => (st.queue ??= []);
@@ -67,7 +68,7 @@ export function dueQueued(st: Bag, readLog: () => Bag[] = () => [], working: str
     const key = id ?? "name:" + e.after;
     if (lined.has(key)) continue;
     lined.add(key);
-    if (e.status !== "queued" || !id || working.includes(id)) continue;
+    if (e.status !== "queued" || !id || working.includes(id) || (e.deferredFrom && !st.archived?.[e.deferredFrom.block])) continue;
     const v = st.verdicts?.[id];
     if (v?.verdict !== "accepted") continue;
     const since = Date.parse(v.at);
@@ -172,7 +173,7 @@ export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, str
 }
 
 /** `burst --after BLOCK`: add a queued burst. Its name is fixed now, so later bursts can queue after it. */
-export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string): QueueEntry {
+export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string, deferredFrom?: QueueEntry["deferredFrom"]): QueueEntry {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["in", "--in"], ["fork", "--fork"], ["replace", "--replace"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
     if (a[k]) throw Error(flag + " does not go with --after: a queued burst starts in that block's checkout, on its branch");
@@ -189,6 +190,7 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
     const name = a.name || ticket || nextName(s, taken);
     if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
     if (taken.has(name)) throw Error("a block or queued burst named " + name + " already exists");
+    if (queueOf(s).some((entry) => entry.name === name)) throw Error("a queued burst named " + name + " already exists");
     const args: Bag = {};
     for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved"])
       if (a[k] != null && a[k] !== "" && a[k] !== false && !(Array.isArray(a[k]) && !a[k].length)) args[k] = a[k];
@@ -200,8 +202,9 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
     } else if (args.brief) args.brief = resolve(expand(args.brief));
     if (parent && blocks.some((b) => b.id === parent && b.role === "agent")) args.parent = parent;
     const entry: QueueEntry = { name, after, after_name: afterName, args, at: new Date().toISOString(), by: process.env.REX_BLOCK || null, status: "queued" };
+    if (deferredFrom) entry.deferredFrom = deferredFrom;
     // `queue defer`: what waited for the closed block now waits for the burst queued in its place.
-    if (replacing) for (const o of queueOf(s)) if (afterId(s, o.after) === replacing.id) Object.assign(o, { after: name, after_name: name });
+    if (replacing && !deferredFrom) for (const o of queueOf(s)) if (afterId(s, o.after) === replacing.id) Object.assign(o, { after: name, after_name: name });
     queueOf(s).push(entry);
     return entry;
   });
@@ -245,6 +248,8 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
   const st = loadState(cfg),
     e = queueOf(st).find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!e) throw Error("no queued burst named " + name);
+  if (e.deferredFrom && !st.archived?.[e.deferredFrom.block])
+    throw Error(e.name + " is waiting for the original block to be archived. Retire it first or cancel this queue entry.");
   const prior = queueOf(st).find((o) => o.name === e.after);
   if (prior) throw Error(e.name + " waits for " + prior.name + ", which has not started yet");
   // The engine marks an entry starting before its own process runs this; anyone else claims it here, so one burst
@@ -275,6 +280,7 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
       name: e.name,
       dir: checkout,
       takeover: blocks.filter((b) => b.id === id).map((b) => b.id),
+      deferredFrom: e.deferredFrom,
       follows: { after: e.after_name, checkout, branch: branch(checkout) || rec.branch || "-", report: rec.report || "-" },
     };
     if (a.parent && !blocks.some((b) => b.id === a.parent)) delete a.parent;
@@ -311,7 +317,7 @@ export function deferKeeps(ignored: string[], bootstrap?: Bag | null): boolean {
   const copies = new Set<string>(bootstrap?.copied ?? []);
   return ignored.some((p) => !copies.has(p));
 }
-export async function deferBurst(cfg: Bag, spec: string, after: string): Promise<string> {
+export async function deferBurst(cfg: Bag, spec: string, after: string, preserve = false): Promise<string> {
   if (!after) throw Error("rex-effort queue defer BLOCK --after OTHER");
   const st = loadState(cfg),
     blocks = liveBlocks(cfg, st),
@@ -330,16 +336,24 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     w = q.after;
   }
   const dir: string = sp.dir || b.cwd;
+  if (b.id === successor(st, process.env.REX_BLOCK || "")) throw Error("A block cannot defer itself. Run queue defer from another block.");
+  if (preserve && (!dir || !existsSync(dir))) throw Error(b.name + " has no available checkout to preserve.");
   const made = !!sp.base_commit && !jjOnly(dir);
-  if (made) {
+  if (made && !preserve) {
     if (run("git", "-C", dir, "rev-parse", "HEAD").trim() !== sp.base_commit)
       throw Error(b.name + " has commits of its own: it has started; send it what to do instead");
   }
-  if (dir && !jjOnly(dir) && run("git", "-C", dir, "status", "--porcelain").trim())
+  if (!preserve && dir && !jjOnly(dir) && run("git", "-C", dir, "status", "--porcelain").trim())
     throw Error(b.name + "'s checkout " + dir + " has uncommitted changes: it has started; send it what to do instead");
   // The brief without the footer burst added: the queued burst gets a new one for its own checkout.
   let brief: string | undefined;
-  if (sp.brief && existsSync(sp.brief)) {
+  let preservedBrief: string | undefined;
+  if (preserve) {
+    const prior = sp.brief && existsSync(sp.brief) ? readFileSync(sp.brief, "utf8").split("\n---\n## rex-effort conventions (added by burst)")[0]!.trimEnd() : "";
+    preservedBrief = [prior || "# Task\n\n" + (sp.task || b.name), fill(loadBurst(cfg).texts.defer_checkout_brief, {
+      checkout: dir, branch: branch(dir) || "(detached)", report: sp.report || "(none)",
+    })].join("\n\n");
+  } else if (sp.brief && existsSync(sp.brief)) {
     const text = readFileSync(sp.brief, "utf8").split("\n---\n## rex-effort conventions (added by burst)")[0]!.trimEnd();
     // A one-line burst's brief is only its task: queue the task itself.
     if (text !== "# Task\n\n" + sp.task) {
@@ -351,9 +365,28 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
   const { retireBlock, inside } = await import("./upkeep.ts");
   // Preserve a checkout still in use, and ignored work beyond bootstrap copies.
   const users = blocks.filter((x) => x.id !== b.id && x.cwd && inside(dir, x.cwd)).map((x) => x.name);
-  const kept = made && (users.length ? users.join(", ") + " still works in it" : !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap) ? "it has ignored files" : "");
-  retireBlock(cfg, b, sessionId(cfg.session));
-  if (made && !kept) {
+  const kept = made && !preserve && (users.length ? users.join(", ") + " still works in it" : !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap) ? "it has ignored files" : "");
+  const args: Bag = {
+    after, name: b.name, profile: sp.profile || undefined, agent: sp.agent,
+    model: sp.model_source === "override" ? sp.model : undefined, until: sp.until, brief,
+    prompt: brief || preserve ? undefined : sp.task, task: sp.task,
+    skill: sp.skills_extra, without_skill: sp.skills_without, level: sp.level,
+    holds: preserve ? undefined : (st.holds[b.id] || []).join(","), base: "HEAD",
+  };
+  // Save the handoff first. The queue waits for the archive record before it can start the successor.
+  const reserved = preserve ? queueBurst(cfg, args, null, b, preservedBrief, { block: b.id, checkout: dir }) : null;
+  try {
+    retireBlock(cfg, b, sessionId(cfg.session));
+  } catch (error) {
+    if (reserved) updateState(cfg, (s) => {
+      s.queue = queueOf(s).filter((e) => e.at !== reserved.at || e.name !== reserved.name);
+    });
+    throw error;
+  }
+  if (reserved) updateState(cfg, (s) => {
+    for (const o of queueOf(s)) if (afterId(s, o.after) === b.id) Object.assign(o, { after: reserved.name, after_name: reserved.name });
+  });
+  if (made && !kept && !preserve) {
     try {
       const [main] = (await import("./gitinfo.ts")).repoOf(dir);
       // A pinned checkout (Checkout policy) is never removed: it is freed for the next burst.
@@ -366,30 +399,16 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
       /* Git keeps a worktree or branch it will not remove; sweep reports it. */
     }
   }
-  const entry = queueBurst(cfg, {
-    after,
-    name: b.name,
-    profile: sp.profile || undefined,
-    agent: sp.agent,
-    model: sp.model_source === "override" ? sp.model : undefined,
-    until: sp.until,
-    brief,
-    prompt: brief ? undefined : sp.task,
-    task: sp.task,
-    skill: sp.skills_extra,
-    without_skill: sp.skills_without,
-    level: sp.level,
-    holds: (st.holds[b.id] || []).join(","),
-    base: "HEAD",
-  }, null, b);
+  const entry = reserved ?? queueBurst(cfg, args, null, b);
   record(cfg, "defer", { block: b.id, name: b.name, after: entry.after, text: "queued after " + entry.after_name });
-  return "closed " + b.name + " and queued it after " + entry.after_name + (kept ? "; kept its worktree " + dir + " and branch " + sp.branch + ": " + kept : "");
+  return "closed " + b.name + " and queued it after " + entry.after_name + (preserve ? "; preserved its checkout at " + dir
+    : kept ? "; kept its worktree " + dir + " and branch " + sp.branch + ": " + kept : "");
 }
 
 export async function queueCommand(cfg: Bag, a: Bag): Promise<string> {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   if (a.op === "start") return startQueued(cfg, need(a.name));
-  if (a.op === "defer") return deferBurst(cfg, need(a.name), a.after);
+  if (a.op === "defer") return deferBurst(cfg, need(a.name), a.after, a.preserve_work);
   if (a.op === "cancel") {
     const gone = updateState(cfg, (st) => cancelQueued(st, need(a.name)));
     record(cfg, "queue_cancel", { name: gone.name });

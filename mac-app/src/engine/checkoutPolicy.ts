@@ -123,6 +123,7 @@ export function freePinned(path: string, br: string, tip: string): string {
  */
 export function burstFlagClash(a: Bag): string | null {
   const places = [a.repo && "--repo", a.dir && "--dir", a.in && "--in"].filter(Boolean);
+  if (a.move_to && !a.replace) return "--move-to requires --replace BLOCK";
   if (places.length > 1) return "give one of --in, --dir or --repo";
   if (a.replace && (places.length || a.fork))
     return "--replace starts in the replaced block's checkout: drop " + [...places, a.fork && "--fork"].filter(Boolean).join(" / ");
@@ -266,7 +267,7 @@ export function planCheckout(o: {
     approved,
     writes: useDir && writes,
     // A replacement takes over its predecessor's existing part.
-    protectedTarget: useDir && !a.replaces && protectedAt(policy, checkout),
+    protectedTarget: useDir && (!a.replaces || !!a.move_to) && protectedAt(policy, checkout),
     newCheckout: !useDir,
     inUse,
   });
