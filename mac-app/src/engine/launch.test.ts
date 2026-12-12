@@ -127,6 +127,7 @@ test("burst --repo of a worktree records the main checkout it really started fro
       JSON.stringify({
         session: "session:fixture",
         state: join(dir, "state.json"),
+        orchestrators: ["Lead"],
         burst: {
           worktrees: join(dir, "link"),
           agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
@@ -140,7 +141,7 @@ test("burst --repo of a worktree records the main checkout it really started fro
       `#!${process.execPath}
       const args=process.argv.slice(2);
       let result={};
-      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      if(args[0]==="do") result={blocks:[{block:{creator_name:"com.superlogical.terminal",block_id:"block:lead",label:"Lead"},status:{records:[{app:"codex"}]},process:{foreground:{cwd:${JSON.stringify(wt)}}}}],view:{windows:[]}};
       else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
       else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
       console.log(JSON.stringify(result));`,
@@ -149,12 +150,15 @@ test("burst --repo of a worktree records the main checkout it really started fro
     const launch = new URL("./launch.ts", import.meta.url).href,
       core = new URL("./core.ts", import.meta.url).href;
     // base "HEAD" is what the command line passes when no --base is given.
-    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"fork it",name:"b",repo:${JSON.stringify(wt)},base:"HEAD",holds:""},loadConfig(${JSON.stringify(config)}),true);`;
     const gitDir = execFileSync("/bin/sh", ["-c", "dirname \"$(command -v git)\""], { encoding: "utf8" }).trim();
-    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
-      env: { ...process.env, PATH: dir + ":" + gitDir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
-    });
-    const sp = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    const burst = async (args: Record<string, unknown>) => {
+      const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",${JSON.stringify({ prompt: "fork it", holds: "", ...args })},loadConfig(${JSON.stringify(config)}),true);`;
+      await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+        env: { ...process.env, PATH: dir + ":" + gitDir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+      });
+      return JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    };
+    const sp = await burst({ name: "b", repo: wt, base: "HEAD" });
     // What the record says it came from is where its commit came from.
     assert.equal(sp.base_commit, git(main, "rev-parse", "HEAD"));
     assert.notEqual(sp.base_commit, git(wt, "rev-parse", "HEAD"));
@@ -163,6 +167,11 @@ test("burst --repo of a worktree records the main checkout it really started fro
     // The path git lists the worktree by, so the checkout finds the burst that made it.
     assert.equal(sp.dir, join(realpathSync(dir), "real", "app-b"));
     assert.match(git(main, "worktree", "list", "--porcelain"), new RegExp("^worktree " + sp.dir + "$", "m"));
+    // Placed by the orchestrator, which sits in wt-a: its HEAD is a fork of wt-a; a named base is not.
+    const fork = await burst({ name: "c", from_orchestrator: true, base: "HEAD" });
+    assert.deepEqual([fork.base, fork.base_commit, fork.parent_checkout], ["a", git(wt, "rev-parse", "HEAD"), realpathSync(wt)]);
+    const named = await burst({ name: "d", from_orchestrator: true, base: "main" });
+    assert.deepEqual([named.base, named.base_commit, named.parent_checkout], ["main", git(main, "rev-parse", "HEAD"), realpathSync(main)]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });

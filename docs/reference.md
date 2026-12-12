@@ -1032,14 +1032,14 @@ The same checkouts drawn as a tree, one line per checkout (`mac-app/src/shared/c
 views):
 
 - **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
-  **This effort** to show one effort's checkouts (and the checkouts above them). A fork made from another checkout hangs under
+  **This effort** to show one effort's checkouts (and the checkouts above them). A fork made from another checkout (a burst started from what that checkout has checked out, not from a named `--base`) hangs under
   it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
   Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots: a filled dot working
   (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
   dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
   (the orchestrators of several efforts in one main checkout count as one writer). A
   checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened; not
-  while a checkout forked from it is still in use, so stacked work stays in view after the lower PR merges.
+  while a checkout forked from it is not finished itself, so stacked work stays in view after the lower PR merges.
   A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
   checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none
   otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the

@@ -582,6 +582,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
+    const named = a.base !== "HEAD" && a.base; // the command line's default --base is "HEAD"
     const saved = {
       name,
       dir: path,
@@ -600,7 +601,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: (a.base !== "HEAD" && a.base) || branch(from) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(from) } : {}),
+      // Only a checkout's own HEAD makes a fork of it; a named base is recorded under the main checkout, off that base.
+      ...(baseCommit ? { base: named || branch(from) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(named ? main! : from) } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {
