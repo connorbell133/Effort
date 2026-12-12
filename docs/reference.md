@@ -29,6 +29,9 @@ and **folder**, which is a label prefix, not a Rex primitive.
   found, a check that doesn't exist. Settings are grouped (the effort, each profile, finishing, each harness, wording). `p` shows only problems;
   `c` opens the config box on the selected key for this effort, `g` for every effort.
   `rex-effort settings [FILTER] [--problems]` prints the same.
+- **Checkouts** (`3`) — the checkout map as text (see Checkout map below): each checkout with its branch, changes, PR
+  and trouble, and an agent row under each. Enter on an agent places it in the `Block` window; Enter on `… N finished`
+  opens or folds those checkouts. `1` and `2` go back to Inbox and Status.
 - **Recorders** (`Q`) — what recorder blocks do, which PRs are due for proof and why not yet, every
   request and result. `R` records the selected PR (on the selected recorder if it is idle), `A`
   toggles auto-record in the effort config, `o` opens the proof or PR, `j` opens the recorder block.
@@ -1049,6 +1052,30 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
+
+### Checkout map
+
+The same checkouts drawn as a tree, one line per checkout (`mac-app/src/shared/checkoutMap.ts`, one model for all three
+views):
+
+- **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
+  **This effort** to show one effort's checkouts (and the checkouts above them). A fork made from another checkout hangs under
+  it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
+  Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots: a filled dot working
+  (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
+  dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
+  (the orchestrators of several efforts in one main checkout count as one writer). A
+  checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened.
+  A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
+  checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none
+  otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
+  effort's own checkouts, so the app and the CLI do one operation and refuse the same things. `merge-back` and
+  `abandon` run in the effort whose burst made the checkout, even from another effort's dashboard.
+- **`rex-effort board`** ends with a CHECKOUTS section: the map as an indented tree.
+- **The terminal Board**'s page 3 (Checkouts) lists the checkouts with an agent row under each; Enter on an agent jumps to
+  it, Enter on `… N finished` opens or folds them.
+- Every block shows its checkout's folder name, branch and part (writer, or helper outlined) on the dashboard's Blocks
+  rows, in its chat's header, and in its sidebar row's tooltip.
 
 ## Agent conventions
 

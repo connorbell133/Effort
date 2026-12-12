@@ -11,8 +11,9 @@ import { manageLinearKey, retryLinearCredentialAccess } from "../node/linearCred
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { appPath } from "./appPath.ts";
+import { availableActions, checkoutActionArgs } from "../shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
 import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
 import { createBlockSender } from "./blockSend.ts";
@@ -278,6 +279,15 @@ function screenTail(blockId: string): Promise<string> {
   });
 }
 
+/** The checkout commands the CLI these handlers run has: its own commands.json, read on each ask (a newer CLI may add one). */
+async function cliCheckoutActions(): Promise<string[]> {
+  try {
+    return availableActions(Object.keys(JSON.parse(await readFile(join(appPath(), "src/engine/commands.json"), "utf8"))));
+  } catch {
+    return [];
+  }
+}
+
 /** Runs an upkeep command that prints a JSON list of lines; dry leaves out --yes. */
 async function lines(effort: string, cmd: "sweep" | "retire" | "archive", dry: boolean, extra: string[] = []): Promise<string[]> {
   const out: string[] = JSON.parse(await cli("rex-effort", ...upkeepArgs(effort, cmd, dry, extra)));
@@ -484,6 +494,21 @@ export const handlers = {
   retire: (effort: string, dry: boolean) => lines(effort, "retire", dry),
   doctor: async (effort: string): Promise<string[]> =>
     JSON.parse(await cli("rex-effort", ...effortArgs(effort, "doctor", "--json"))).problems,
+  checkoutActions: async (effort: string) => {
+    effortArg(effort);
+    return cliCheckoutActions();
+  },
+  // The checkout map's lane actions: the effort's own board names the checkout and gives the arguments; the CLI runs
+  // the command and refuses what it refuses, as from a terminal.
+  checkoutAction: async (effort: string, action: string, path: string, name?: string): Promise<string> => {
+    const available = await cliCheckoutActions();
+    if (!available.includes(action)) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
+    const home = await handlers.board(effort);
+    const args = checkoutActionArgs(action, path, home.checkouts ?? [], available, name);
+    const out = await cli("rex-effort", ...effortArgs(effort, ...args));
+    rex.changed({ effort });
+    return out.trim();
+  },
   closeBlock: async (effort: string, blockId: string): Promise<string[]> => {
     const out: string[] = JSON.parse(await cli("rex-effort", ...effortArgs(effort, "retire", "--json", "--", blockId)));
     rex.changed({ effort, block: blockId }); // its own views switch to the saved screen and transcript

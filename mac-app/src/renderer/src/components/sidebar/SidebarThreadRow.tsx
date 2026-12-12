@@ -16,6 +16,7 @@ import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "r
 
 import type { ActivityBlock, Block, InboxItem } from "../../../../shared/effort";
 import { isBurst } from "~/lib/blocks";
+import { blockChip } from "../../../../shared/checkoutMap";
 import { sentAt, useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { sentPending, unreadCompletion } from "~/lib/blockSeen.logic";
 import { useGT } from "~/lib/i18n";
@@ -36,7 +37,7 @@ export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; clas
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
-type RowBlock = ActivityBlock & Partial<Pick<Block, "unfinished" | "prs" | "ports" | "harness" | "now" | "task">>;
+type RowBlock = ActivityBlock & Partial<Pick<Block, "unfinished" | "prs" | "ports" | "harness" | "now" | "task" | "checkout" | "checkout_role" | "branch">>;
 
 type TopStatus = { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string };
 
@@ -125,6 +126,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const status = pr ? prStatus(pr) : null;
   const prLabel = pr && status ? `PR #${pr.n}, ${status.label}` : null;
   const indent = Math.min(props.depth, MAX_INDENT);
+  // Its checkout (folder name, branch, writer or helper), as the dashboard's chip shows it.
+  const chip = blockChip(block, undefined);
+  const checkoutLabel = chip ? `checkout ${[chip.name, chip.branch, chip.role].filter(Boolean).join(" · ")}` : null;
   const actions = props.actions ?? [];
 
   return (
@@ -140,8 +144,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-sidebar-parent={props.navigationParent}
         aria-current={props.isActive ? "page" : undefined}
         aria-selected={props.selected || undefined}
-        aria-label={`${block.name}${props.ownerLabel ? `, ${props.ownerLabel}` : ""}${harness ? `, ${harness}` : ""}${topStatus ? `, ${topStatus.label}` : ""}${prLabel ? `, ${prLabel}` : ""}`}
-        title={[block.name, props.ownerLabel, harness, block.now || block.task, prLabel].filter(Boolean).join(" · ")}
+        aria-label={`${block.name}${props.ownerLabel ? `, ${props.ownerLabel}` : ""}${harness ? `, ${harness}` : ""}${topStatus ? `, ${topStatus.label}` : ""}${prLabel ? `, ${prLabel}` : ""}${checkoutLabel ? `, ${checkoutLabel}` : ""}`}
+        title={[block.name, props.ownerLabel, harness, block.now || block.task, prLabel, checkoutLabel].filter(Boolean).join(" · ")}
         data-testid="sidebar-row-folder"
         className={cn(rowSurfaceClassName, "flex h-9 items-center gap-2.5 px-2.5 ps-(--row-start) [-webkit-touch-callout:none]")}
         // Lines titles up with the folder name, past its chevron and icon; each nesting level indents once more.

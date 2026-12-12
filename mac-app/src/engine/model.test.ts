@@ -358,3 +358,20 @@ test("legacy Team Lead recovery survives a running sibling with the same short n
   assert.equal(roles(project, [{ ...sibling }], bound)[0]!.role, "orchestrator");
   assert.equal(roles(project, [{ ...original, app: "codex" }])[0]!.role, "orchestrator");
 });
+
+test("mapSource and the board's CHECKOUTS section: the checkout map from one collect", async () => {
+  const { mapSource } = await import("./model.ts");
+  const { boardText } = await import("./upkeep.ts");
+  const pr = { url: "u1", state: "OPEN", ci: "SUCCESS", repo: "o/r", n: 1, tickets: [] };
+  const d: Bag = {
+    session: "fx", at: new Date().toISOString(), merge: [pr], asks: [{ id: "b:w", name: "worker", question: "ok?" }], progress: [], agent_blocks: [],
+    blocks: [{ id: "b:w", name: "worker", role: "agent", state: "idle" }], prs: [pr],
+    checkouts: [{ path: "/r", main: "/r", kind: "main", branch: "main", head: null, base: null, base_commit: null, parent: null, made_by: null,
+      writer: "worker", helpers: [], writers: 1, blocks: ["b:w"], changes: 2, pr: { repo: "o/r", n: 1, state: "open", url: "u1" }, orphan: false, missing: false }],
+  };
+  assert.deepEqual(mapSource(d).prs, [{ url: "u1", state: "open", ci: "pass", merge_ready: true }]);
+  assert.deepEqual(mapSource(d).asks, ["b:w"]);
+  const text = boardText(d).replace(/\x1b\[[0-9;]*m/g, "");
+  assert.match(text, /CHECKOUTS\n  r  main checkout  main, 2 uncommitted, #1 open · checks pass · ready  ▲ worker needs you/);
+  assert.doesNotMatch(boardText({ ...d, checkouts: [] }), /CHECKOUTS/);
+});

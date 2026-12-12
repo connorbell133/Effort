@@ -744,6 +744,13 @@ export interface EffortActions {
   sweep?(effort: string, dry: boolean, skip?: string[]): Promise<string[]>;
   retire?(effort: string, dry: boolean): Promise<string[]>;
   doctor?(effort: string): Promise<string[]>;
+  /** The checkout commands (shared/checkoutActions.ts) the effort's CLI has: what the checkout map's lanes offer. */
+  checkoutActions?(effort: string): Promise<string[]>;
+  /**
+   * Runs a checkout command on the checkout at `path`, as `rex-effort -e EFFORT ACTION …` would: the effort's own
+   * checkouts give its arguments; `name` is a new fork's. Resolves to what the CLI printed; rejects with its refusal.
+   */
+  checkoutAction?(effort: string, action: string, path: string, name?: string): Promise<string>;
   /** `retire BLOCK`: closes exactly that block (any but the orchestrator) and archives it; the lines it printed. */
   closeBlock?(effort: string, blockId: string): Promise<string[]>;
   /**
