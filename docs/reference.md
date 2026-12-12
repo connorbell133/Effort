@@ -337,8 +337,20 @@ and shared burst profiles/default through `projectConfig` / `projectConfigUpdate
 operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
 not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
 
+The Project dashboard's Needs you lists every effort of the project, the Team Lead included, that has an open ask, a
+merge decision or a problem (a lost connection, a failed collect, a session that is gone), with its first problem; its
+**Problems** count says how many have one. It says "Nothing needs you" only when no effort has either.
+
 The Effort dashboard keeps one effort's current work, asks, unread reports, bursts, linked tickets and PRs. It links back
-to its Project dashboard for shared setup; effort settings retain execution controls. Archive effort is an explicit action
+to its Project dashboard for shared setup; effort settings retain execution controls.
+
+Every view reads one status per block (`mac-app/src/shared/blockStatus.ts`): the sidebar, the dashboard's Blocks table
+and At a glance counts, the checkout map, the right panel's Bursts tab and the handoff. **Needs you** means an open ask
+or merge decision for it is in the inbox; Rex's blocked state alone is not (the engine makes it an ask unless that
+question was answered). Then **Working**, **Accepted** (the orchestrator accepted it and nothing new has happened since),
+**Unfinished** (finish checks unmet), **Done** (Rex's state or a DONE report), **Exited** and idle. **Done** counts Done
+and Accepted bursts; **Live bursts** counts the rest that have not exited. A block row shows its open PR only (a merged
+one is under Work), and a **Changes** link points only at a block the Blocks table lists. Archive effort is an explicit action
 in More actions, with the existing preview and confirmation. No completion automatically archives an effort.
 
 The effort dashboard ends with its Handoff: the notes (newest first, add one inline) and the handoff as markdown, with
@@ -839,7 +851,9 @@ A profile is harness-neutral: change `agent` and `model` and the rest still appl
 ### Finishing
 
 A burst is finished when its checks pass, not when it says so. A block that prints DONE with checks unmet shows
-`unfinished: …` (`LEFT` in `blocks`) and stays out of the Inbox. While serve (or a Board) runs, an unfinished burst that has
+`unfinished: …` (`LEFT` in `blocks`) and stays out of the Inbox. Once the orchestrator accepts it (`rex-effort accept`),
+it is finished whatever its checks say: nothing is left, nothing nudges it, and only a question it asks after the
+acceptance needs you, until new work (a send, its next DONE) makes the acceptance stale. While serve (or a Board) runs, an unfinished burst that has
 sat idle for `nudge_after` seconds (default 60) is told what is left ("fix the failing checks on #12 …"), once per
 state and at most `nudge_max` times (default 3); pending checks are waited for. After that it becomes an ask in the
 Inbox. The nudge texts are yours (`nudges`), and so are the checks: a finish mode can name a `check_commands`
@@ -1332,8 +1346,9 @@ views):
 - **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
   **This effort** to show one effort's checkouts (and the checkouts above them). A fork made from another checkout (a burst started from what that checkout has checked out, not from a named `--base`) hangs under
   it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
-  Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots: a filled dot working
-  (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
+  Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots, in the status every
+  view shows: a filled dot working (it pulses unless the system reduces motion), an amber triangle needing you or
+  unfinished, a hollow ring idle, a tick done (accepted and exited too), and a
   dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
   (the orchestrators of several efforts in one main checkout count as one writer, and so do the writers of separate
   areas of a [shared checkout](#shared-checkouts): each shows as a writer, and only overlapping areas are `two writers`). A

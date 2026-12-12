@@ -60,7 +60,10 @@ import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
-import { agentRows, effortKpis, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { agentRows, effortKpis, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { STATUS_LABEL, statusIn, statusLine } from "../../../../shared/blockStatus";
+import { needsYou as needsYouIn } from "../Sidebar.logic";
+import { rowPr } from "~/lib/blocks";
 import { type Stage, type WorkParent, workTree } from "~/lib/effortWork";
 
 export const ROLE_ICON: Record<Block["role"], ComponentType<{ className?: string }>> = {
@@ -116,9 +119,10 @@ function Kpis({ home, lastActivity }: { home: EffortHome; lastActivity: string |
   );
 }
 
-export function StatePill({ block, report }: { block: Block; report?: InboxItem }) {
-  const status = useBlockTopStatus(block, false, report);
-  if (!status) return <span className="text-xs text-muted-foreground capitalize">{block.state}</span>;
+/** A block's status, as the sidebar shows it; a status the sidebar leaves blank (idle, read Done) is spelled out. */
+export function StatePill({ block, inbox }: { block: Block; inbox: readonly InboxItem[] }) {
+  const status = useBlockTopStatus(block, needsYouIn(block, inbox), doneReport(inbox, block.id));
+  if (!status) return <span className="text-xs text-muted-foreground">{STATUS_LABEL[statusIn(block, inbox)]}</span>;
   return (
     <span className={cn("inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap", status.className)}>
       <TopStatusIcon
@@ -261,7 +265,7 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
                   </Link>
                 ) : null}
                 <span className="flex-1" />
-                {item.kind === "merge" && item.block ? (
+                {item.kind === "merge" && listed(home, item.block) ? (
                   <Button
                     size="xs"
                     variant="outline"
@@ -312,9 +316,10 @@ function BlocksSection({ home }: { home: EffortHome }) {
       {rows.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">No orchestrator or bursts.</p> : null}
       {rows.map(({ block: b, depth }) => {
         const Icon = ROLE_ICON[b.role];
-        const pr = b.prs[0];
+        const pr = rowPr(b);
         const holds = [...b.ports.map((p) => `:${p}`), ...b.holds.filter((h) => !b.ports.some((p) => h === `:${p}`))];
-        const now = b.unfinished ? `Unfinished: ${b.unfinished}` : b.now || b.task;
+        const status = statusIn(b, home.inbox);
+        const now = statusLine(b, status);
         return (
           <div
             key={b.id}
@@ -340,10 +345,10 @@ function BlocksSection({ home }: { home: EffortHome }) {
               </Link>
               {b.profile ? <span className="shrink-0 text-xs text-muted-foreground">{b.profile}</span> : null}
             </div>
-            <StatePill block={b} report={doneReport(home.inbox, b.id)} />
+            <StatePill block={b} inbox={home.inbox} />
             {/* Phones: name, state and PR on the first line; what it is doing below, under the name. */}
             <div className="col-span-full row-start-2 min-w-0 space-y-0.5 ps-[calc(var(--depth)+1.5rem)] sm:col-span-1 sm:row-start-auto sm:ps-0">
-              <p className={cn("truncate text-xs", b.unfinished ? "text-warning-foreground" : "text-foreground/80")} title={now}>
+              <p className={cn("truncate text-xs", status === "unfinished" ? "text-warning-foreground" : "text-foreground/80")} title={now}>
                 {now || "—"}
               </p>
               {b.ticket || holds.length || b.checkout ? (
@@ -416,7 +421,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
           </Badge>
         ) : null}
       </a>
-      {pr.block ? (
+      {listed(home, pr.block) ? (
         <Link
           to="/$host/$effort/$block"
           params={blockParams(home, pr.block)}
@@ -547,7 +552,7 @@ function ServicesSection({ home }: { home: EffortHome }) {
                 >
                   {b.name}
                 </Link>
-                <StatePill block={b} report={doneReport(home.inbox, b.id)} />
+                <StatePill block={b} inbox={home.inbox} />
               </div>
               {b.now ? (
                 <p className="truncate text-xs text-muted-foreground" title={b.now}>

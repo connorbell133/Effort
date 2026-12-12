@@ -73,9 +73,10 @@ test("agentRows nests by parent: orphans and cycle members at the top level", ()
   assert.deepEqual(rows(agents).rows, ["notes:0", "old-orch:0", "a:0", "b:1", "c:2", "orphan:0", "x:0", "y:0"]);
 });
 
-test("needsYou: an asking or blocked state, or an actionable inbox item", () => {
-  assert.equal(needsYou(s("a", "blocked"), []), true);
-  assert.equal(needsYou(s("a", "asking"), []), true);
+test("needsYou: an actionable inbox item only; Rex's blocked state alone (an answered question) is not", () => {
+  assert.equal(needsYou(s("a", "blocked"), []), false);
+  assert.equal(needsYou(s("a", "asking"), []), false);
+  assert.equal(needsYou(s("a", "blocked"), [inboxFor("a")]), true);
   assert.equal(needsYou(s("a", "done", { unfinished: "ci" }), []), false);
   assert.equal(needsYou(s("a", "idle"), [inboxFor("a")]), true);
   assert.equal(needsYou(s("a", "idle"), [inboxFor("b")]), false);
@@ -124,7 +125,8 @@ test("each sort orders siblings and keeps children under their parent", () => {
     s("cal", "idle", { since: "2026-12-07T11:00:00+01:00" }), // 10:00Z: a tie with zed keeps Python's order
     s("dan", "blocked"),
   ];
-  assert.deepEqual(rows(agents, { sort: "status" }).rows, ["dan:0", "amy:0", "cal:0", "zed:0", "kid2:1", "kid1:1", "bob:0"]);
+  // dan is blocked but nothing in the inbox asks: an answered question ranks with the idle ones.
+  assert.deepEqual(rows(agents, { sort: "status" }).rows, ["amy:0", "cal:0", "dan:0", "zed:0", "kid2:1", "kid1:1", "bob:0"]);
   assert.deepEqual(rows(agents, { sort: "recent" }).rows, ["zed:0", "kid1:1", "kid2:1", "cal:0", "amy:0", "bob:0", "dan:0"]);
   assert.deepEqual(rows(agents, { sort: "name" }).rows, ["amy:0", "bob:0", "cal:0", "dan:0", "zed:0", "kid1:1", "kid2:1"]);
 });
