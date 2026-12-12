@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadBurst } from "./burst.ts";
+import { fill, loadBurst } from "./burst.ts";
 import { changedPaths } from "./checkouts.ts";
 import { findBlock, loadState, rawBlocks, record, sessionId, successor, updateState, withLock, type Bag } from "./core.ts";
 import { blockChain } from "../shared/blockChain.ts";
@@ -269,6 +269,8 @@ export function changedCommand(cfg: Bag, a: Bag): string {
   return rows.map((r) => r.path.padEnd(48) + " " + (r.committed ? "committed" : "uncommitted") + " (" + r.how.join(", ") + ")").join("\n");
 }
 
+type EditClaim = { block: string; tool: string; at: number };
+
 /**
  * `rex-effort touched [--check]`: Claude Code's PreToolUse (--check) and PostToolUse hooks for Edit, Write,
  * MultiEdit and NotebookEdit. Only a checkout with a guard counts. Before the edit, a file outside the block's area
@@ -284,16 +286,57 @@ export function touchedCommand(a: Bag, input: string): string {
   const abs = file.startsWith("/") ? file : join(hook.cwd || process.cwd(), file);
   const hit = editCheck(abs, block);
   if (!hit) return "";
-  if (a.check) {
-    if (!hit.verdict.refuse) return "";
-    tell(hit.reg, hit.ctx, hit.verdict);
-    return JSON.stringify({
-      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: hit.verdict.refuse },
-    });
-  }
-  addTouches(hit.reg.state, [
-    { at: new Date().toISOString(), block: hit.ctx.id, name: hit.ctx.member.name, checkout: hit.reg.checkout, path: hit.rel, via: "edit" },
-  ]);
-  return "";
+  const { reg, ctx, rel } = hit;
+  const key = JSON.stringify([reg.checkout, rel]);
+  const tool = typeof hook.tool_use_id === "string" ? hook.tool_use_id : "";
+  const failed = hook.hook_event_name === "PostToolUseFailure";
+  const verdict = updateState({ state: reg.state, name: reg.effort }, (st) => {
+    const claims: Record<string, EditClaim> = st.editClaims ??= {};
+    const claim = claims[key];
+    if (!a.check) {
+      if (!failed) addTouches(reg.state, [
+        { at: new Date().toISOString(), block: ctx.id, name: ctx.member.name, checkout: reg.checkout, path: rel, via: "edit" },
+      ]);
+      if (claim?.block === ctx.id && claim.tool === tool) delete claims[key];
+      return null;
+    }
+    const now = Date.now();
+    const owner = claim && now - claim.at < 15 * 60_000 && reg.members[claim.block] && claim.block !== ctx.id
+      ? reg.members[claim.block].name
+      : null;
+    let editing = owner;
+    if (!editing && ctx.others.length) {
+      const dirty = git(reg.checkout, "--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=all", "--", rel);
+      if (dirty) {
+        let since = 0;
+        try {
+          since = Number(git(reg.checkout, "--literal-pathspecs", "log", "-1", "--format=%ct", "--", rel).trim()) * 1000;
+        } catch {
+          // An unborn checkout can already have uncommitted edits.
+        }
+        const previous = readTouches(reg.state).findLast((t) =>
+          t.checkout === reg.checkout && t.path === rel && t.block !== ctx.id && Date.parse(t.at) >= since);
+        if (previous) editing = previous.name;
+      }
+    }
+    if (editing) {
+      const refuse = fill(reg.texts.edit_collision ?? "{name} cannot edit {path} in {checkout} while {owner} has work in that file.", {
+        name: ctx.member.name, path: rel, checkout: reg.checkout, owner: editing,
+      });
+      return { refuse, what: "edit-collision", blocks: [ctx.member.name, editing] };
+    }
+    if (hit.verdict.refuse) return hit.verdict;
+    // A failed or cancelled tool may never deliver a completion hook. Its reservation expires.
+    for (const [other, pending] of Object.entries(claims)) {
+      if (now - pending.at >= 15 * 60_000) delete claims[other];
+    }
+    claims[key] = { block: ctx.id, tool, at: now };
+    return null;
+  });
+  if (!verdict?.refuse) return "";
+  tell(reg, ctx, verdict, { blocks: "blocks" in verdict ? verdict.blocks : undefined, path: rel });
+  return JSON.stringify({
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.refuse },
+  });
 }
 

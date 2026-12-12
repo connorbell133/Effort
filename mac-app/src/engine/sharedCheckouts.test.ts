@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ test.after(() => rmSync(scratch, { recursive: true, force: true }));
 const { assemble } = await import("./checkouts.ts");
 const { dueCheckoutNotices } = await import("./acting.ts");
 const { guardOf, installGuard } = await import("./ownership.ts");
-const { updateState, loadState } = await import("./core.ts");
+const { actions, updateState, loadState } = await import("./core.ts");
 const { changedRows, keepCheckouts, readTouches, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
 
 test("the timeline puts a changed file down to the one block working there, never to a guess", () => {
@@ -137,6 +137,75 @@ const repoIn = (dir: string) => {
   execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"]);
   return repo;
 };
+test("supervised Git refuses a helper before touching HEAD, index or working files", async () => {
+  const { guardedGitEnv } = await import("./supervisor.ts");
+  const tmp = mkdtempSync(join(scratch, "git-command-"));
+  const repo = repoIn(tmp);
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@t");
+  git("config", "alias.co", "switch");
+  git("branch", "alternate");
+  writeFileSync(join(repo, "file"), "original");
+  git("add", "file");
+  git("commit", "-qm", "add file");
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  syncGuard(cfg, repo, { H: { role: "helper", name: "helper", owns: [] }, W: { role: "writer", name: "writer", owns: [] } });
+  writeFileSync(join(repo, "file"), "staged");
+  git("add", "file");
+  writeFileSync(join(repo, "file"), "uncommitted");
+  const index = git("ls-files", "-s");
+  const branch = git("symbolic-ref", "HEAD");
+  const head = git("rev-parse", "HEAD");
+  const env = guardedGitEnv({ ...process.env, REX_BLOCK: "H", REX_EFFORT_NODE: process.execPath });
+  for (const args of [["switch", "-f", "alternate"], ["co", "-f", "alternate"], ["reset", "--hard", "HEAD~"], ["stash", "push"], ["commit", "--no-verify", "-m", "bad"]]) {
+    const p = spawnSync("git", ["-C", repo, ...args], { cwd: tmp, env, encoding: "utf8" });
+    assert.equal(p.status, 1, p.stderr);
+    assert.match(p.stderr, /may not run git.*command did not run/i);
+    assert.equal(git("ls-files", "-s"), index);
+    assert.equal(git("symbolic-ref", "HEAD"), branch);
+    assert.equal(git("rev-parse", "HEAD"), head);
+    assert.equal(readFileSync(join(repo, "file"), "utf8"), "uncommitted");
+  }
+  assert.equal(spawnSync("git", ["-C", repo, "stash", "list"], { env }).status, 0);
+  assert.equal(spawnSync("git", ["-C", repo, "status"], { env }).status, 0);
+});
+
+test("an edit reservation stops an overlapping edit and notifies both blocks", () => {
+  const tmp = mkdtempSync(join(scratch, "collision-"));
+  const repo = repoIn(tmp);
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  syncGuard(cfg, repo, { A: { role: "writer", name: "first", owns: [] }, B: { role: "helper", name: "second", owns: [] } });
+  const file = join(repo, "shared.txt");
+  const hook = (id: string, stage: string) => JSON.stringify({ tool_use_id: id, hook_event_name: stage, tool_input: { file_path: file } });
+  const old = process.env.REX_BLOCK;
+  try {
+    process.env.REX_BLOCK = "A";
+    assert.equal(touchedCommand({ check: true }, hook("one", "PreToolUse")), "");
+    process.env.REX_BLOCK = "B";
+    const result = JSON.parse(touchedCommand({ check: true }, hook("two", "PreToolUse")));
+    assert.equal(result.hookSpecificOutput.permissionDecision, "deny");
+    assert.match(result.hookSpecificOutput.permissionDecisionReason, /shared.txt.*first/);
+    assert.equal(existsSync(file), false);
+    const due = dueCheckoutNotices({ checkouts: [] }, { pushed: {} }, { notice_guard: "{text}" }, actions(cfg));
+    assert.deepEqual(due.map((notice) => notice[1]), [["second", "first"]]);
+    process.env.REX_BLOCK = "A";
+    writeFileSync(file, "first agent's work");
+    touchedCommand({}, hook("one", "PostToolUse"));
+    process.env.REX_BLOCK = "B";
+    assert.match(touchedCommand({ check: true }, hook("retry", "PreToolUse")), /permissionDecision.*deny/);
+    assert.equal(readFileSync(file, "utf8"), "first agent's work");
+    rmSync(file);
+    assert.equal(touchedCommand({ check: true }, hook("three", "PreToolUse")), "");
+    touchedCommand({}, hook("three", "PostToolUseFailure"));
+    process.env.REX_BLOCK = "A";
+    assert.equal(touchedCommand({ check: true }, hook("four", "PreToolUse")), "");
+  } finally {
+    if (old === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = old;
+  }
+});
+
 const members = (dir: string) => JSON.parse(readFileSync(join(dir, "policy.json"), "utf8")).members;
 
 test("keepCheckouts drops blocks that left a checkout, rewrites its guard, and removes it when nothing is left to guard", () => {

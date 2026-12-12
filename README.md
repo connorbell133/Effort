@@ -39,6 +39,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - Delegate with reusable profiles and give code changes separate Git worktrees. Fork a checkout from a known commit, merge the fork back into its parent locally, catch a checkout up with its base, or abandon one and keep its branch (`rex-effort fork`, `merge-back`, `catch-up`, `abandon`; [Checkouts](docs/reference.md#checkouts)).
 - Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in the project dashboard to compare a local workspace’s last recorded `@` with its parents.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks.
+- In shared checkouts, supervised Git blocks helpers from switching branches, stashing, resetting or committing. The Claude plugin stops overlapping managed file edits and notifies the blocks involved.
 - See every checkout on the effort dashboard's checkout map: one line per checkout (a fork under the checkout it came from), its branch, uncommitted changes, PR and checks, the agents working there, and what is wrong (missing, two writers, orphan). Each block shows its checkout, branch, and whether it is the writer or a helper there.
 - Follow a running effort from an authorized browser on your private network.
 
