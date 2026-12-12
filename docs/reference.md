@@ -1346,11 +1346,11 @@ views):
 The same commands use Jujutsu for non-colocated workspaces. Colocated checkouts keep using Git. Install jj 0.48 or newer for conflict previews.
 
 - `checkouts` lists the registered workspaces and their recorded changes without updating their files.
-- `fork NAME --from CHECKOUT` snapshots the source and creates a workspace on that snapshot. `--base REV` picks a revision in the current Jujutsu repository.
-- `checkpoint "what"` records the current change with a description and starts a new working-copy change.
+- `fork NAME --from CHECKOUT` snapshots the source and creates a workspace on that snapshot, then runs the project’s [checkout bootstrap](#checkout-bootstrap). `--base REV` picks a revision in the current Jujutsu repository.
+- `checkpoint "what"` records the writer’s changes with a description and starts a new working-copy change. In a shared workspace, a writer with an area leaves other paths in the working copy and the checkpoint reports them.
 - `catch-up` refreshes a stale workspace and rebases a fork’s own changes onto its recorded parent. Jujutsu can retain two versions of an edited change when a workspace was stale. In that case, reconcile the divergent changes before continuing.
 - `merge-back NAME` previews a squash into the parent. If it would conflict, the parent files stay as they were. Choose `--resolve fork` to rebase the fork onto the parent or `--resolve parent` to leave the squash conflicts in the parent, then resolve them with `jj resolve`.
-- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Its files remain on disk. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back.
+- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Its files remain on disk. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back. The restored fork follows the original parent and includes the recovered changes in catch-up and merge-back.
 
 ## Checkout policy
 

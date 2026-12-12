@@ -5,14 +5,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { expand, fill, loadBurst } from "./burst.ts";
-import { bootstrapLine, bootstrapNewWorktree, type Bootstrap } from "./checkoutRuntime.ts";
+import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, type Bootstrap } from "./checkoutRuntime.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
 import { loadState, rawBlocks, record, run, sendText, sessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
-import { jj, jjApply, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
+import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
 const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const short = (sha: string) => (sha || "").slice(0, 9);
@@ -242,7 +242,7 @@ function saveFork(cfg: Bag, ctx: Context, f: Bag, gone?: string) {
   record(cfg, "fork", { name: f.name, path: f.path, branch: f.branch, backend: f.backend, parent: f.parent, base: f.base, base_commit: f.base_commit, how: f.how, left_out: f.left_out.length });
 }
 
-function makeJjFork(cfg: Bag, o: ForkOptions, ctx: Context, source: string, slug: string, gone?: string): Bag {
+async function makeJjFork(cfg: Bag, o: ForkOptions, ctx: Context, source: string, slug: string, gone?: string): Promise<Bag> {
   if (o.branch || o.askWriter) throw Error("Jujutsu forks create workspaces. Drop --branch and --ask-writer, or use a Git checkout.");
   const main = repoOf(source)[0]!;
   const path = join(expand(ctx.conf.worktrees || "~/worktrees"), basename(main) + "-" + slug);
@@ -250,16 +250,36 @@ function makeJjFork(cfg: Bag, o: ForkOptions, ctx: Context, source: string, slug
   const base = o.base ?? (o.fromLastCommit ? "@-" : "@");
   const base_commit = revision(source, base);
   const recovered = Object.values<Bag>(ctx.forks).find((f) => f.backend === "jj" && f.main === main && o.base && f.abandoned?.branch === o.base);
+  const parent = recovered?.parent ?? source;
+  const left_out = o.fromLastCommit ? jjPaths(source, base_commit, snapshot(source)) : [];
+  const settings = o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main);
   mkdirSync(dirname(path), { recursive: true });
   jj(source, "workspace", "add", "--name", slug, `--revision=${base_commit}`, "--", path);
+  let boot: Awaited<ReturnType<typeof bootstrapCheckout>>;
+  try {
+    boot = await bootstrapCheckout(isDir(parent) ? parent : source, path, settings);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    try {
+      jj(source, "--ignore-working-copy", "workspace", "forget", "--", slug);
+    } catch {
+      throw Error(`checkout bootstrap failed: ${reason}. Could not unregister the workspace at ${path}.`);
+    }
+    throw Error(`checkout bootstrap failed: ${reason}. The workspace was unregistered and its files remain at ${path}.`);
+  }
   const f = {
     name: o.name, backend: "jj", path: realpathSync(path), main, branch: slug, workspace: slug,
-    parent: recovered?.parent ?? source, base, base_commit, how: "snapshot", left_out: o.fromLastCommit ? jjPaths(source, base_commit, snapshot(source)) : [],
+    parent, base, base_commit, how: "snapshot", left_out,
+    ...(recovered ? { integration_base: jjIntegrationBase(recovered) } : {}),
+    ...(boot ? { bootstrap: boot } : {}),
     at: new Date().toISOString(), by: callerId() || null,
   };
   saveFork(cfg, ctx, f, gone);
   return f;
 }
+
+/** The ancestor excluded from merge-back and catch-up; a recovery bookmark is only the workspace seed. */
+const jjIntegrationBase = (f: Bag) => f.caught_up?.commit ?? f.integration_base ?? f.base_commit;
 
 /** Make a fork: a new worktree and branch from a known commit, recorded with its parent, base and base_commit. */
 export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise<Bag> {
@@ -429,19 +449,23 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
     me = ctx.blocks.find((b) => b.id === callerId());
   if (me && row?.helpers.includes(me.name))
     throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
+  // A writer of one area of a shared checkout commits its area only: the rest is another writer's, left as it is.
+  const area: string[] = (me && row?.areas?.[me.name]) || [];
   if (backendOf(path) === "jj") {
-    const head = snapshot(path);
-    const parents = revisions(path, "@-", "--ignore-working-copy");
-    const files = parents.length === 1 ? jjPaths(path, parents[0]!, head).length : 0;
-    jj(path, "commit", "--message", fill(ctx.conf.texts.checkpoint_commit, { what: what.trim() }));
-    const cp = { commit: revision(path, "@-"), what: what.trim(), at: new Date().toISOString(), by: callerId() || null, files };
+    const all = jjChangePaths(path, snapshot(path));
+    const dirty = area.length ? all.filter((p) => inArea(p, area)) : all;
+    const left = all.filter((p) => !dirty.includes(p));
+    const whatTrimmed = what.trim();
+    if (area.length && !dirty.length)
+      return { path, backend: "jj", commit: null, what: whatTrimmed, files: 0, left };
+    const paths = area.length ? ["--", ...dirty.map(jjExactFile)] : [];
+    jj(path, "commit", "--message", fill(ctx.conf.texts.checkpoint_commit, { what: whatTrimmed }), ...paths);
+    const cp = { commit: revision(path, "@-"), what: whatTrimmed, at: new Date().toISOString(), by: callerId() || null, files: dirty.length, ...(left.length ? { left } : {}) };
     updateState(cfg, (s) => (s.checkpoints ??= {})[path] = cp);
     record(cfg, "checkpoint", { path, backend: "jj", ...cp });
     return { path, backend: "jj", ...cp };
   }
   refuseMidMerge(path);
-  // A writer of one area of a shared checkout commits its area only: the rest is another writer's, left as it is.
-  const area: string[] = (me && row?.areas?.[me.name]) || [];
   const all = uncommitted(path),
     dirty = area.length ? all.filter((p) => inArea(p, area)) : all,
     left = all.filter((p) => !dirty.includes(p));
@@ -599,7 +623,7 @@ function mergeJjFork(cfg: Bag, f: Bag, parent: string, o: MergeBackOptions, ctx:
   refreshJjWorkspace(f.path);
   const before = refreshJjWorkspace(parent);
   const head = refreshJjWorkspace(f.path);
-  const range = `${f.caught_up?.commit ?? f.base_commit}..${head} & ~::${before}`;
+  const range = `${jjIntegrationBase(f)}..${head} & ~::${before}`;
   const into = workspaceName(parent);
   const out: Bag = { backend: "jj", parent, into, branch: f.workspace, paths: [], conflicts: [], told: [], ignored: [], removed: false };
   if (revisions(f.path, range, "--ignore-working-copy").length) {
@@ -673,7 +697,7 @@ export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConf
     const behind = revisions(path, `${head}..${target}`, "--ignore-working-copy").length;
     const out: Bag = { path, backend: "jj", base: f.parent, behind, moved: null, paths: [], conflicts: [] };
     if (!behind) return { ...out, state: "up to date" };
-    const range = `${f.caught_up?.commit ?? f.base_commit}..${head} & ~::${target}`;
+    const range = `${jjIntegrationBase(f)}..${head} & ~::${target}`;
     const result = jjApply(path, ["rebase", `--revisions=${range}`, `--onto=${target}`], !!o.allowConflicts);
     if (!result.applied) return { ...out, state: "conflicts", conflicts: result.conflicts };
     updateState(cfg, (s) => s.forks[f.name].caught_up = { at: new Date().toISOString(), commit: target });
@@ -845,7 +869,10 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
   if (cmd === "checkpoint") {
     const r = await checkpoint(cfg, a.text.join(" "));
     if (a.json) return asJson(r);
-    if (r.backend === "jj") return console.log(`checkpoint (jj) ${short(r.commit)} in ${r.path}: ${r.what}`);
+    if (r.backend === "jj") {
+      const result = r.commit ? `checkpoint (jj) ${short(r.commit)} in ${r.path}: ${r.what}` : `no changes in your area in ${r.path}`;
+      return console.log(result + (r.left?.length ? `; left outside your area: ${listPaths(r.left)}` : ""));
+    }
     return console.log(`checkpoint ${short(r.commit)} in ${r.path}: ${r.what}` + (r.files ? ` (${r.files} files committed)` : " (nothing new to commit)"));
   }
   if (cmd === "merge-back") {
