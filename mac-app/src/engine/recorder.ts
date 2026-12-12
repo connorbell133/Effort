@@ -1,14 +1,14 @@
 import { actions, loadState, record, sendText, updateState, type Bag } from "./core.ts";
 import { fill, starter } from "./burst.ts";
 
-export function recorderConf(cfg: Bag): Bag | null {
+export function recorderConf(cfg: Bag, texts = starter.texts): Bag | null {
   if (!cfg.recorder || !Object.keys(cfg.recorder).length) return null;
   return {
     match: "^recorder",
     repos: [],
     auto: false,
     setup: "self",
-    request: "RECORD #{n} {worktree} {tickets}",
+    request: texts.record_request,
     done: "RECORDED",
     blocked: "RECORDER BLOCKED",
     proof_marker: cfg.proof_marker,

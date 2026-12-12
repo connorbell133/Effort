@@ -72,6 +72,20 @@ before(() => {
 });
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
+test("the Board resolves the recorder request from burst texts and honors an existing recorder override", async () => {
+  const configured = {
+    ...cfg,
+    recorder: { setup: "self" },
+    burst: { texts: { record_request: "FILM #{n} {worktree} {tickets}" } },
+  };
+  const options = { sid: "session:fixture", blocks: [], engine: null, prs: () => [] };
+  assert.equal((await collect(configured, options)).recorder.request, configured.burst.texts.record_request);
+
+  const request = "CAPTURE #{n} {worktree} {tickets}";
+  const withOverride = { ...configured, recorder: { ...configured.recorder, request } };
+  assert.equal((await collect(withOverride, options)).recorder.request, request);
+});
+
 test("board links PRs and tickets to their effort, recomputing signals on Rex events without another fetch", async () => {
   const rows = [pr(), pr({ n: 6, url: "other", draft: true, tickets: ["OTHER-123"] })];
   let fetches = 0;
