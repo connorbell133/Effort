@@ -215,3 +215,19 @@ test("writer: overlapping writers become helpers, a writer of a separate area st
   assert.equal(members(guardOf(repo)!)["block:c"].role, "writer");
   assert.equal(members(guardOf(repo)!)["block:a"].role, "helper");
 });
+
+test("the plugin's edit hooks start Node only in a checkout with a guard", () => {
+  const tmp = realpathSync(mkdtempSync(join(scratch, "hooks-")));
+  const hooks = JSON.parse(readFileSync(fileURLToPath(new URL("../../../hooks/hooks.json", import.meta.url)), "utf8")).hooks;
+  const commands = ["PreToolUse", "PostToolUse"].map((k) => hooks[k][0].hooks[0].command as string);
+  const plain = repoIn(join(tmp, "plain"));
+  const guarded = repoIn(join(tmp, "guarded"));
+  installGuard({ stateDir: join(tmp, "state"), checkout: guarded, effort: "t", state: join(tmp, "state", "state.json"), texts: {}, members: { H: { name: "h", role: "helper", owns: [] } } });
+  const node = join(tmp, "node"), ran = join(tmp, "ran");
+  writeFileSync(node, `#!/bin/sh\necho "$PWD $3" >> ${JSON.stringify(ran)}\n`, { mode: 0o700 });
+  for (const cwd of [plain, guarded])
+    for (const command of commands)
+      execFileSync("sh", ["-c", command], { cwd, env: { ...process.env, REX_BLOCK: "H", REX_EFFORT_NODE: node, CLAUDE_PLUGIN_ROOT: tmp } });
+  execFileSync("sh", ["-c", commands[0]!], { cwd: guarded, env: { ...process.env, REX_BLOCK: "", REX_EFFORT_NODE: node, CLAUDE_PLUGIN_ROOT: tmp } });
+  assert.equal(readFileSync(ran, "utf8"), `${guarded} --check\n${guarded} \n`);
+});

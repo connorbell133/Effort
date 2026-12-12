@@ -1065,7 +1065,7 @@ own Git commands do (lint-staged's backup stash, say) is not the block's doing. 
 | a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
 | a helper moving the branch (a reset) | refused; for `reset --mixed`/`--hard` Git has already changed the index or files |
 | a branch switch, a writer's reset, merge or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`). A merge or rebase brings other blocks' and upstream changes, so it is not checked by area; the commits a rebase replays are not checked one by one |
-| a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`) |
+| a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`; the edit hooks start only when the block works in a guarded checkout, so other edits pay nothing) |
 
 Each refusal and report is recorded in the action log (`guard`); the engine types each report into the orchestrator
 once (`texts.notice_guard`). `rex-effort archive` puts every guarded checkout's hooks back. A raw command, a
