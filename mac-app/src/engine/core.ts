@@ -242,9 +242,11 @@ export function loadState(cfg: Bag): Bag {
     "transcripts",
     "archived",
     "predecessors",
+    "verdicts",
   ])
     st[k] ??= {};
   st.notes ??= [];
+  st.queue ??= [];
   return st;
 }
 export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {

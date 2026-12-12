@@ -109,6 +109,11 @@ answering its trust dialog does.
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator, stale state,
                                # efforts whose session is gone
     rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches, update checkouts
+    rex-effort accept BLOCK [NOTE]            # the orchestrator's verdict, recorded: its DONE leaves the inbox, queued bursts start
+    rex-effort reject BLOCK "what is missing" # recorded, and texts.rejected is typed into the block
+    rex-effort burst "task" --after BLOCK     # queue it: it starts in BLOCK's checkout, on its branch, once BLOCK is accepted
+    rex-effort queue [--json]                 # the queued bursts, in order; queue move NAME N | cancel NAME | start NAME
+    rex-effort queue defer BLOCK --after OTHER  # a burst that has not started (no commits, no changes): close it, queue its brief
     rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree path or burst alone (repeatable; the app's Sweep checklist)
     rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
     rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
@@ -163,6 +168,13 @@ card belongs in that chat), or in the new effort's own log when run from outside
 | `note` | `note TEXT`, `note --clear N` | `text`, or `cleared` (N) |
 | `new` | `new NAME` | `session`, `path` (its config), `repo` |
 | `done` / `ask` | `done [TEXT]` / `ask QUESTION`, run by an agent in its block; the engine, for a printed marker (below) | `block`, `name`, `text` (report path or one line; the question), `via` (`"screen"`: read off its screen) |
+| `accept` / `reject` | `accept BLOCK [NOTE]` / `reject BLOCK "what is missing"` | `block`, `name`, `text` (the note; what is missing), `done` (the time of the DONE it judged, when there was one) |
+| `queue` | `burst --after BLOCK` | `name` (the queued burst), `after` (the block id or queued name it waits for), `text` |
+| `queue_start` / `queue_failed` | `queue start NAME`, which the engine runs once its block is accepted | `name`, and `block`, `after`, `dir` (started) or `text` (the error) |
+| `queue_cancel` / `queue_move` | `queue cancel NAME` / `queue move NAME N` | `name`, `position` (move) |
+| `defer` | `queue defer BLOCK --after OTHER` | `block`, `name`, `after`, `text` |
+
+The Mac app does not show the `accept` … `defer` actions as cards yet.
 
 ### Signals: DONE and NEEDS YOU
 
@@ -721,7 +733,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`) and `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), `follows` (a queued burst's brief: `{after}`, `{checkout}`, `{branch}`, `{report}`), `rejected` (what `rex-effort reject` types into the block: `{name}`, `{missing}`), `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`) and `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
@@ -1119,6 +1131,7 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
+A checkout's `queued` names the bursts queued to start there (`burst --after`).
 
 ### Checkout map
 
@@ -1143,6 +1156,29 @@ views):
   it, Enter on `… N finished` opens or folds them.
 - Every block shows its checkout's folder name, branch and part (writer, or helper outlined) on the dashboard's Blocks
   rows, in its chat's header, and in its sidebar row's tooltip.
+
+## Accept, reject and queued bursts
+
+The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
+`accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
+inbox. `rex-effort reject BLOCK "what is missing"` records `rejected`, types `texts.rejected` into the block, answers its
+DONE and resets its nudge count. `blocks` shows `ACC` / `REJ` until the block says DONE again; the handoff lists each
+verdict; `board --json` gives each block's `verdict` (`Verdict`); a DONE after a verdict carries it in its inbox row.
+
+`burst --after BLOCK` queues a burst in state (`queue`) instead of starting it. Its name is fixed then, so another burst
+can queue after it. Once BLOCK is accepted the engine (serve, or a Board while no serve runs, as with nudges) starts
+it in BLOCK's checkout, on its branch, with `texts.follows` in its brief; BLOCK hands the checkout over (`handed_to`)
+and is a helper there from then on. An acceptance stops counting once `rex-effort send` gives the block new work or it
+says DONE again: accept it again to start what waits for it. A queued burst also does not start while its block is
+working (new work typed in from the app or the Board is not in the action log): the start fails and `queue start`
+retries it. Bursts queued after one block wait in line: the next starts once the previous is accepted. A start that
+fails stays in the queue as `failed` with its error, and holds its line until `queue start` or `queue cancel`; so does
+one still `starting` after 10 minutes. `queue start` refuses a burst that started less than 10 minutes ago.
+`queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
+for BLOCK, and keeps BLOCK's worktree and branch when they hold ignored files. `accept` starts due bursts itself when
+nothing acts for the effort. `--after` does not go with
+`--repo`, `--dir`, `--branch`, `--base` or `--shared`. `queue --json` gives `QueuedBurst[]`, also the effort home's
+`queue`.
 
 ## Agent conventions
 

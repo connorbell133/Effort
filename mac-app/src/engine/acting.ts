@@ -5,6 +5,7 @@ import { typing } from "./blockControl.ts";
 import { fill } from "./burst.ts";
 import { seen, unmet } from "./model.ts";
 import { idle, requestProof } from "./recorder.ts";
+import { autoQueue } from "./queue.ts";
 
 // Every Board entry point yields to serve, including a one-shot board while serve is still loading its first snapshot.
 export async function holdEngine(cfg: Bag, who: "serve" | "board", existing: (() => void) | null = null) {
@@ -116,6 +117,15 @@ export function autoNotify(cfg: Bag, d: Bag) {
   });
 }
 
+/** Start the queued bursts whose block was accepted (`burst --after`). */
+export function startDue(cfg: Bag) {
+  try {
+    autoQueue(cfg);
+  } catch (error) {
+    console.error("rex-effort: queued bursts: " + error);
+  }
+}
+
 export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
   const rc = d.recorder;
   if (full && rc?.auto && rc.setup === "self" && d.todo.length) {
@@ -151,6 +161,7 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
     }
   });
   autoNotify(cfg, d);
+  startDue(cfg);
   for (const b of dueDetach(cfg, d.blocks, memo)) {
     try {
       api(d.sid, "session.set_block_label", { block_id: b.id, label: b.folder + "/" + b.name });

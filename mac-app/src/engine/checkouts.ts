@@ -78,7 +78,8 @@ export function assemble(input: CheckoutInput): Bag[] {
     seen.add(path);
     const here = input.blocks.filter((b) => b.top === path && WORKERS.has(b.role));
     // The orchestrator and any block not started as shared write; the first of them is the writer.
-    const writers = here.filter((b) => b.role === "orchestrator" || !b.spawn?.shared);
+    // A block that handed its checkout to the burst queued after it no longer writes there.
+    const writers = here.filter((b) => b.role === "orchestrator" || (!b.spawn?.shared && !b.spawn?.handed_to));
     const writer = writers[0] ?? null;
     const helpers = here.filter((b) => b !== writer);
     const br = t?.branch ?? null;
@@ -171,6 +172,7 @@ export function checkoutLines(checkouts: Bag[], home = process.env.HOME || ""): 
       c.pr && `#${c.pr.n} ${c.pr.state}`,
       c.orphan && "orphan",
       c.writers > 1 && "TWO WRITERS",
+      c.queued?.length && "queued " + c.queued.join(","),
     ].filter(Boolean).join(", ");
     return [
       short(c.path).padEnd(48),

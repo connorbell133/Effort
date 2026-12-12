@@ -54,7 +54,7 @@ export async function settle(sid: string, bid: string, dialogs: Bag) {
 export function move(st: Bag, old: string, next: string) {
   st.predecessors[next] = old;
   if (st.project_lead?.block === old) st.project_lead.block = next;
-  for (const key of ["spawned", "holds", "waited", "nudged", "answered", "done_seen"]) {
+  for (const key of ["spawned", "holds", "waited", "nudged", "answered", "done_seen", "verdicts"]) {
     if (Object.hasOwn(st[key], old)) {
       st[key][next] = st[key][old];
       delete st[key][old];

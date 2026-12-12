@@ -429,7 +429,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
-function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[], boot: BootstrapResult | null = null) {
+function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[], boot: BootstrapResult | null = null, follows?: Bag) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
@@ -439,6 +439,7 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
     fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
   ];
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
+  if (follows) out.push(fill(texts.follows, follows));
   if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
   if (texts.runtime) out.push(texts.runtime);
@@ -514,8 +515,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
     const top = topLevel(path);
+    // A queued burst takes over the checkout of the accepted block it was queued after; a block that handed its
+    // checkout over no longer writes there.
     const part = checkoutPart(
-      blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top).map((b) => b.name),
+      blocks
+        .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top && !a.takeover?.includes(b.id) && !st.spawned[b.id]?.handed_to)
+        .map((b) => b.name),
       a.replaces,
       !!p.shared,
     );
@@ -580,6 +585,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
           sharing,
           blocks.filter((b) => held(b)),
           boot,
+          a.follows,
         ),
     );
     const h = harness(c, p, fallback),
@@ -638,6 +644,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       // A read-only profile: what the checkout held when it started, so done can tell what it changed.
       ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
       ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
+      ...(a.follows ? { after: a.follows.after } : {}),
       at: new Date().toISOString(),
     };
     const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
@@ -863,6 +870,19 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       task = "";
     }
   }
+  if (a.after && !isRecorder) {
+    if (replacing) throw Error("--after queues a new burst and --replace starts one now: use one of them");
+    const { queueBurst, autoQueue } = await import("./queue.ts");
+    const entry = queueBurst(cfg, a, text !== undefined ? blockName : null);
+    record(cfg, "queue", { name: entry.name, after: entry.after, text: "after " + entry.after_name });
+    const started = autoQueue(cfg);
+    console.log(
+      started.includes(entry.name)
+        ? "starting " + entry.name + ": " + entry.after_name + " is already accepted"
+        : "queued " + entry.name + " after " + entry.after_name + ": it starts in its checkout once rex-effort accept " + entry.after_name,
+    );
+    return;
+  }
   if (replacing) text = [replacing.brief, text].filter(Boolean).join("\n\n");
   let started;
   try {
@@ -894,6 +914,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     task: saved.task,
     ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   });
+  return { bid, saved };
 }
 /** The block --replace names, read before anything changes: its brief, report, branch, what is left, and how to stop it. */
 async function replaced(cfg: Bag, c: Bag, a: Bag) {

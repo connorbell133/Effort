@@ -13,6 +13,9 @@ description: Say where the current rex-effort session stands - which blocks are 
    - **Stuck**: each block that stopped short, why, and what you will do about it.
    - **Working**: one line per block: what it is on.
    - **Done**: accepted results, with the report path or PR and the verification evidence you checked. If evidence is missing,
-     say what is still needed and send that work back to a worker. A DONE notice alone is not acceptance.
+     say what is still needed and send that work back to a worker. A DONE notice alone is not acceptance: once you have
+     judged it, record it with `rex-effort accept BLOCK` or `rex-effort reject BLOCK "what is missing"` (`blocks` then
+     shows `ACC` or `REJ`).
+   - **Queued**: from `rex-effort queue`, each burst waiting for a block to be accepted, and any that failed to start.
 
 Lead with the one thing the human should do next. Never merge a PR yourself.
