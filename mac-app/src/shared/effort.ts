@@ -24,7 +24,7 @@ export interface EffortSummary {
   isProjectLead?: boolean; // only an explicitly created dedicated project lead
   live: boolean; // the Rex session exists
   problems: string[]; // from doctor; [] = healthy
-  needs_you: number; // actionable inbox items: asks and merge-ready PRs
+  needs_you: number; // actionable inbox items: asks and merge-ready PRs (none while PR status is stale)
   live_bursts: number;
   merge_ready: number;
   last_activity: string | null; // ISO time
@@ -191,6 +191,8 @@ export interface InboxItem {
   block: string | null; // block id
   title: string;
   text: string;
+  /** merge: set only while PR status can't be refreshed; when it was last confirmed ready (null: never). Not actionable then. */
+  confirmed_at?: string | null;
   /** done: the block's earlier verdict, when it says DONE again after one (what was missing then). */
   verdict?: Verdict;
 }

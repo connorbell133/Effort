@@ -441,7 +441,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     repos: [...repos].sort(),
     dry: !opts.writeSignals,
     prs_stale: cache.stale ?? null,
-    prs_at: cache.at ?? (repos.size ? Date.now() / 1000 : null),
+    prs_at: cache.at ?? (repos.size && !cache.stale ? Date.now() / 1000 : null),
     engine: opts.engine === undefined ? engineOf(cfg) : opts.engine,
   };
 }
@@ -688,6 +688,8 @@ export function inbox(d: Bag): Bag[] {
       block: chat(p),
       title: `MERGE ${p.tickets.join(",")} · ${p.repo.split("/")[1]}#${p.n}`,
       text: p.title,
+      // PR polling is failing: this readiness is as old as the last good poll.
+      ...(d.prs_stale ? { confirmed_at: d.prs_at ? new Date(d.prs_at * 1000).toISOString() : null } : {}),
     })),
     ...d.asks.map((b: Bag) => ({
       id: "ask:" + b.id,
@@ -808,7 +810,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     ...projectSummary(cfg, d?.blocks, problems),
     live,
     problems,
-    needs_you: (d?.asks.length ?? 0) + (d?.merge.length ?? 0),
+    needs_you: (d?.asks.length ?? 0) + (d?.prs_stale ? 0 : d?.merge.length ?? 0),
     inbox: items,
     activity,
     live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned).length || 0,

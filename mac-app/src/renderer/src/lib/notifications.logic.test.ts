@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
-import { countedTitle, attentionStatus, effortAttentionSummary, projectAttentionSummary, inboxNotes, needsYouTotal, NOTHING_SEEN, type OnScreen } from "./notifications.logic.ts";
+import { countedTitle, attentionCount, staleLabel, attentionStatus, effortAttentionSummary, projectAttentionSummary, inboxNotes, needsYouTotal, NOTHING_SEEN, type OnScreen } from "./notifications.logic.ts";
 
 const ask = (block: string, text = "Which port?"): InboxItem => ({ id: `ask:${block}`, kind: "ask", block, title: `ASK ${block}`, text });
 const done = (block: string): InboxItem => ({ id: `done:${block}`, kind: "done", block, title: `DONE ${block}`, text: "report.md" });
@@ -119,4 +119,13 @@ test("folder status uses actionable, problem and unread evidence; retained burst
   assert.equal(attentionStatus({ actionable: 0, unread: 1 }, true), "failed");
   assert.equal(attentionStatus({ actionable: 1, unread: 1 }, true), "attention");
   assert.equal(attentionStatus(effortAttentionSummary({ ...e, inbox: null, needs_you: 0 }, () => undefined)), null);
+});
+
+test("a stale merge item shows its age but is not counted", () => {
+  const merge: InboxItem = { id: "pr:x", kind: "merge", block: null, title: "MERGE", text: "" };
+  const stale: InboxItem = { ...merge, id: "pr:y", confirmed_at: new Date(Date.now() - 12 * 60_000).toISOString() };
+  assert.equal(attentionCount({ inbox: [merge, stale], needs_you: 1 } as EffortSummary), 1);
+  assert.equal(staleLabel(merge), null);
+  assert.equal(staleLabel(stale), "Stale · last ready 12m ago");
+  assert.equal(staleLabel({ ...merge, confirmed_at: null }), "Stale · last ready unknown");
 });

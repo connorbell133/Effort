@@ -1,13 +1,14 @@
 // What the effort dashboard counts and orders, from `board --json`. Pure, so it is tested without a DOM.
 import type { Block, EffortHome, InboxItem } from "../../../../shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
+import { actionable } from "../../lib/notifications.logic.ts";
 
 /** The Board's KPIs: blocks working, everything Needs you lists (the inbox), bursts done, open PRs ready to merge, bursts in the session. */
 export function effortKpis(home: EffortHome) {
   const bursts = home.blocks.filter(isAgent);
   return {
     working: home.blocks.filter((b) => hasChat(b) && b.state === "working").length,
-    needsYou: needsYou(home).length,
+    needsYou: needsYou(home).filter(actionable).length,
     done: bursts.filter((b) => b.state === "done").length,
     mergeReady: home.prs.filter((p) => p.state === "open" && p.merge_ready).length,
     liveBursts: bursts.length,
