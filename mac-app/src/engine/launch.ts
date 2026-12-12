@@ -598,7 +598,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(baseCommit ? { base: (a.base && a.base !== "HEAD" ? a.base : branch(src)) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
       ...(a.forkInfo ?? {}),
       at: new Date().toISOString(),
     };

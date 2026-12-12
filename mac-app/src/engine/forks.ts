@@ -49,6 +49,14 @@ export function mergeConflicts(repo: string, ours: string, theirs: string): stri
   if (p.status === 1) return p.out.split("\n").slice(1).filter(Boolean);
   throw Error("git merge-tree: " + (p.err || "exit " + p.status));
 }
+/** A merge, or any conflict, left to resolve: committing everything now would commit the conflict markers. */
+function refuseMidMerge(path: string) {
+  if (tryGit(path, "rev-parse", "-q", "--verify", "MERGE_HEAD").status === 0 || tryGit(path, "ls-files", "-u").out)
+    throw Error(path + ": a merge is in progress: resolve and commit it first");
+}
+/** Ignored files and folders: `git worktree remove` deletes them and no branch keeps them. */
+export const ignoredIn = (path: string) =>
+  run("git", "-C", path, "status", "--porcelain", "-z", "--ignored").split("\0").filter((s) => s.startsWith("!! ")).map((s) => s.slice(3));
 const ancestor = (repo: string, a: string, b: string) => tryGit(repo, "merge-base", "--is-ancestor", a, b).status === 0;
 const changedBetween = (repo: string, a: string, b: string) =>
   a === b ? [] : git(repo, "diff", "--name-only", a, b).split("\n").filter(Boolean);
@@ -62,12 +70,13 @@ const inside = (dir: string, cwd: string) => {
  * Remove a fork's worktree, then its branch, once every commit on either is in `into`. Checks the branch's own tip as
  * well as the worktree's HEAD (they differ when HEAD was detached or moved). Returns why it kept them, or null.
  */
-export function dropFork(f: Bag, into: string): string | null {
+export function dropFork(f: Bag, into: string, dry = false): string | null {
   const head = tryGit(f.path, "rev-parse", "HEAD").out,
     tip = tryGit(f.main, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch);
   if (!head) return "its HEAD is unreadable";
   if (!ancestor(f.main, head, into) || (tip.status === 0 && !ancestor(f.main, tip.out, into)))
     return "its branch has commits not merged back";
+  if (dry) return null;
   const rm = tryGit(f.main, "worktree", "remove", f.path);
   if (rm.status !== 0) return "git kept the worktree: " + rm.err.split("\n")[0];
   // With its old value, so a branch that moved meanwhile is kept.
@@ -208,8 +217,11 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     requireGit(src);
     commit = git(src, "rev-parse", "--verify", "--end-of-options", o.base + "^{commit}");
     base = o.base.replace(/^refs\/heads\//, "");
+    // An abandoned fork's branch is that fork's work brought back: it merges back where that fork would have.
+    const gone = Object.values<Bag>(ctx.forks).find((f) => f.abandoned?.branch === base && f.parent);
+    if (gone) base = gone.base;
     // A branch checked out somewhere is that checkout's: merge-back goes there.
-    parent = ctx.rows.find((r) => r.branch && r.branch === base && r.kind !== "jj")?.path ?? null;
+    parent = gone?.parent ?? ctx.rows.find((r) => r.branch && r.branch === base && r.kind !== "jj")?.path ?? null;
     if (!parent) {
       const [main] = repoOf(src);
       parent = main && branch(main) === base ? main : null;
@@ -347,6 +359,7 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
     me = ctx.blocks.find((b) => b.id === callerId());
   if (me && row?.helpers.includes(me.name))
     throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
+  refuseMidMerge(path);
   const dirty = uncommitted(path);
   if (dirty.length) {
     git(path, "add", "-A");
@@ -379,18 +392,18 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   // The parent's branch, the one the fork was made from: never whatever the parent has switched to since.
   if (f.base && into !== f.base && tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.base).status === 0)
     throw Error(`${parent} is on ${into} now, but ${name} was forked from ${f.base}: nothing was changed; merge-back merges into ${f.base} once ${parent} is on it again`);
-  const out: Bag = { name, backend: "git", into, parent, branch: f.branch, conflicts: [], paths: [], removed: false, kept: null, told: [] };
+  const out: Bag = { name, backend: "git", into, parent, branch: f.branch, conflicts: [], paths: [], removed: false, kept: null, ignored: [], told: [] };
   const live = isDir(f.path);
   if (live) {
     const dirty = uncommitted(f.path);
     if (dirty.length)
       throw Error(`${name} has uncommitted changes (${listPaths(dirty, 10)}): its writer runs rex-effort checkpoint first`);
   }
-  if (tryGit(parent, "rev-parse", "-q", "--verify", "MERGE_HEAD").status === 0)
-    throw Error(parent + " is in the middle of a merge: resolve and commit it first, then run merge-back again");
+  refuseMidMerge(parent);
   const tip = git(parent, "rev-parse", "--verify", "refs/heads/" + f.branch),
-    head = git(parent, "rev-parse", "HEAD");
-  if (!ancestor(parent, tip, head)) {
+    head = git(parent, "rev-parse", "HEAD"),
+    already = ancestor(parent, tip, head);
+  if (!already) {
     const mb = git(parent, "merge-base", head, tip),
       theirs = changedBetween(parent, mb, tip),
       clash = uncommitted(parent).filter((p) => theirs.includes(p));
@@ -426,33 +439,38 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
       return out;
     }
   }
+  // Merged before and nothing new since (a rerun to remove a kept worktree): keep the record of that merge, tell nobody.
+  const again = already && !!f.merged && !f.merging;
   const after = git(parent, "rev-parse", "HEAD"),
     from = f.merging?.from ?? head;
-  out.paths = changedBetween(parent, from, after);
-  out.commit = after;
+  out.paths = again ? f.merged.paths : changedBetween(parent, from, after);
+  out.commit = again ? f.merged.commit : after;
   // Remove the worktree and branch once nothing would be lost: no block there, nothing uncommitted, every commit merged.
   if (live) {
     const users = ctx.blocks.filter((b) => inside(f.path, b.cwd) && b.state !== "exited").map((b) => b.name);
     if (users.length) out.kept = users.join(", ") + " still works there; sweep removes it later";
     else if (uncommitted(f.path).length) out.kept = "it has uncommitted changes";
     else {
+      const ignored = ignoredIn(f.path);
       out.kept = dropFork(f, after);
       out.removed = !out.kept;
+      if (out.removed) out.ignored = ignored;
     }
   } else if (tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch).status === 0 && ancestor(parent, tip, after)) {
     git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
     out.removed = true;
   }
-  const merged = { at: new Date().toISOString(), into, commit: after, paths: out.paths.slice(0, 200), files: out.paths.length };
+  const merged = again ? f.merged : { at: new Date().toISOString(), into, commit: after, paths: out.paths.slice(0, 200), files: out.paths.length };
   updateState(cfg, (s) => {
     const cur = (s.forks ??= {})[name];
     if (!cur) return;
     cur.merged = merged;
     delete cur.merging;
-    if (out.removed) cur.removed = merged.at;
+    if (out.removed) cur.removed = new Date().toISOString();
   });
-  record(cfg, "merge-back", { name, state: "merged", into, commit: after, files: out.paths.length, removed: out.removed });
   out.state = "merged";
+  if (again) return out;
+  record(cfg, "merge-back", { name, state: "merged", into, commit: after, files: out.paths.length, removed: out.removed });
   const here = ctx.blocks.filter((b) => b.top === parent && ["agent", "orchestrator"].includes(b.role));
   out.told = tell(
     cfg,
@@ -471,7 +489,8 @@ export function baseOf(path: string, forks: Bag, spawned: Bag): { ref: string; s
     return { ref, since: f.caught_up?.commit ?? f.base_commit };
   }
   const sp = Object.values<Bag>(spawned).find((s) => s.dir === path && s.base);
-  let ref: string | null = sp && sp.base !== "HEAD" ? sp.base : null;
+  // A burst made from HEAD came from its parent checkout's branch (records before launch kept that branch).
+  let ref: string | null = !sp ? null : sp.base !== "HEAD" ? sp.base : (isDir(sp.parent_checkout || "") && branch(sp.parent_checkout)) || null;
   if (ref && !ref.includes("/") && tryGit(path, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref).status === 0) {
     tryGit(path, "fetch", "-q", "origin", ref);
     ref = "origin/" + ref;
@@ -555,6 +574,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
   const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
   if (users.length && !o.force) throw Error(`${users.join(", ")} still works in ${f.path}: retire it first, or --force`);
+  refuseMidMerge(f.path);
   let br = branch(f.path);
   if (!br) {
     br = "abandoned/" + slugOf(name);
@@ -565,7 +585,8 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
     git(f.path, "add", "-A");
     git(f.path, "commit", "-q", "--no-verify", "-m", fill(ctx.conf.texts.abandon_commit, { name }));
   }
-  const commit = git(f.path, "rev-parse", "HEAD");
+  const commit = git(f.path, "rev-parse", "HEAD"),
+    ignored = ignoredIn(f.path);
   git(f.main, "worktree", "remove", ...(o.force ? ["--force"] : []), f.path);
   const abandoned = { at: new Date().toISOString(), branch: br, commit, saved: dirty.length };
   updateState(cfg, (s) => {
@@ -573,7 +594,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
     if (cur) cur.abandoned = abandoned;
   });
   record(cfg, "abandon", { name, path: f.path, ...abandoned, forced: !!o.force && !!users.length });
-  return { name, backend: "git", path: f.path, ...abandoned };
+  return { name, backend: "git", path: f.path, ...abandoned, ignored };
 }
 
 /** `sweep` for forks: remove merged-back forks' worktrees and branches left behind once nothing would be lost. */
@@ -586,18 +607,17 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
     if (!f.merged || f.removed || f.abandoned || skip.has(f.name) || skip.has(f.path)) continue;
     if (!isDir(f.path)) continue;
     const users = live.filter((b) => inside(f.path, b.cwd)).map((b) => b.name);
-    let why: string | null = users.length ? users.join(", ") + " still works in it" : null;
+    let why: string | null = users.length ? users.join(", ") + " still works in it" : null,
+      ignored: string[] = [];
     const into = "refs/heads/" + f.merged.into;
     if (!why) {
       try {
         if (uncommitted(f.path).length) why = "it has uncommitted changes";
         else if (tryGit(f.main, "rev-parse", "-q", "--verify", into).status !== 0) why = f.merged.into + " is gone";
-        else if (dry) {
-          const head = git(f.path, "rev-parse", "HEAD"),
-            tip = tryGit(f.main, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch);
-          if (!ancestor(f.main, head, into) || (tip.status === 0 && !ancestor(f.main, tip.out, into)))
-            why = "its branch has commits not merged back";
-        } else why = dropFork(f, into);
+        else {
+          ignored = ignoredIn(f.path);
+          why = dropFork(f, into, dry);
+        }
       } catch (e) {
         why = String((e as Error).message).slice(0, 120);
       }
@@ -611,7 +631,10 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
         if (s.forks?.[f.name]) s.forks[f.name].removed = new Date().toISOString();
       });
     }
-    out.push(`${did}remove fork ${f.name}: ${f.path} and branch ${f.branch} (merged back into ${f.merged.into})`);
+    out.push(
+      `${did}remove fork ${f.name}: ${f.path} and branch ${f.branch} (merged back into ${f.merged.into})` +
+        (ignored.length ? `; ignored files go with it: ${listPaths(ignored, 10)}` : ""),
+    );
     got.forks.push({ name: f.name, path: f.path, branch: f.branch });
   }
   return out;
@@ -659,6 +682,7 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
       [
         `merged ${a.name} (${r.branch}) into ${r.into} in ${r.parent}: ${r.paths.length} files changed`,
         r.removed ? `removed its worktree and branch` : r.kept ? `kept its worktree: ${r.kept}` : "",
+        r.ignored.length ? `ignored files are not kept, deleted with the worktree: ${listPaths(r.ignored, 10)}` : "",
         r.told.length ? "told " + r.told.join(", ") : "",
       ].filter(Boolean).join("\n"),
     );
@@ -684,7 +708,8 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
     return console.log(
       `removed ${r.path}; branch ${r.branch} keeps the work at ${short(r.commit)}` +
         (r.saved ? ` (${r.saved} uncommitted files committed to it)` : "") +
-        `. Bring it back: rex-effort fork NAME --base ${r.branch}`,
+        `. Bring it back: rex-effort fork NAME --base ${r.branch}` +
+        (r.ignored.length ? `\nignored files are not kept, deleted with the worktree: ${listPaths(r.ignored, 10)}` : ""),
     );
   }
   throw Error("unknown command " + cmd);

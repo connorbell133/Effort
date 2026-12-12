@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "./args.ts";
@@ -10,6 +10,7 @@ import { assemble, checkoutLines } from "./checkouts.ts";
 import { loadState } from "./core.ts";
 import {
   abandon,
+  baseOf,
   catchUp,
   checkpoint,
   context,
@@ -286,4 +287,176 @@ test("checkpoint refuses a helper only: a block that is neither writer nor helpe
     delete process.env.REX_BLOCK;
     process.chdir(here);
   }
+});
+
+test("checkpoint refuses while a merge is half done, so conflict markers never pass as a merged fork", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "c", from: repo }, await ctx());
+  commit(f.path, "a.txt", "fork\n");
+  commit(repo, "a.txt", "parent\n");
+  assert.equal((await mergeBack(cfg, "c", { resolve: "parent" }, await ctx())).state, "resolving in parent");
+  const head = git(repo, "rev-parse", "HEAD");
+  const here = process.cwd();
+  process.chdir(repo);
+  try {
+    await assert.rejects(checkpoint(cfg, "mid merge", await ctx()), /merge is in progress/);
+    // Staged but still merging: also refused, the merge is concluded by its own commit.
+    writeFileSync(join(repo, "a.txt"), "both\n");
+    git(repo, "add", "a.txt");
+    await assert.rejects(checkpoint(cfg, "mid merge", await ctx()), /merge is in progress/);
+  } finally {
+    process.chdir(here);
+  }
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+  // abandon of a fork mid-merge refuses too: it would commit the markers to the branch it keeps.
+  const g = await makeFork(cfg, { name: "g2", from: repo, fromLastCommit: true }, await ctx());
+  commit(g.path, "a.txt", "g\n");
+  git(repo, "commit", "-qm", "resolved");
+  commit(repo, "a.txt", "parent again\n");
+  assert.equal((await mergeBack(cfg, "g2", { resolve: "fork" }, await ctx())).state, "resolving in fork");
+  await assert.rejects(abandon(cfg, "g2", {}, await ctx()), /merge is in progress/);
+});
+
+test("--resolve parent: the parent's writer resolves and commits, then merge-back records every path the fork brought", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "p", from: repo }, await ctx());
+  commit(f.path, "a.txt", "fork\n");
+  commit(f.path, "new.txt", "new\n");
+  commit(repo, "a.txt", "parent\n");
+  const r = await mergeBack(cfg, "p", { resolve: "parent" }, await ctx());
+  assert.equal(r.state, "resolving in parent");
+  assert.ok(loadState(cfg).forks.p.merging.from);
+  writeFileSync(join(repo, "a.txt"), "both\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "resolved");
+  const r2 = await mergeBack(cfg, "p", {}, await ctx());
+  assert.equal(r2.state, "merged");
+  assert.deepEqual(r2.paths.sort(), ["a.txt", "new.txt"]);
+  assert.equal(loadState(cfg).forks.p.merging, undefined);
+});
+
+test("merge-back refuses when the parent has uncommitted changes to a file the fork changed, and changes nothing", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "q", from: repo }, await ctx());
+  commit(f.path, "a.txt", "fork\n");
+  writeFileSync(join(repo, "a.txt"), "dirty\n");
+  const head = git(repo, "rev-parse", "HEAD");
+  await assert.rejects(mergeBack(cfg, "q", {}, await ctx()), /uncommitted changes to files q changed \(a\.txt\)/);
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "dirty\n");
+  assert.ok(existsSync(f.path));
+});
+
+test("a merge Git stops for a reason merge-tree did not foresee (a hook) is aborted and nothing changes", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "r", from: repo }, await ctx());
+  commit(f.path, "r.txt", "r\n");
+  commit(repo, "p.txt", "p\n");
+  const hook = join(repo, ".git", "hooks", "pre-merge-commit");
+  writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+  chmodSync(hook, 0o755);
+  const head = git(repo, "rev-parse", "HEAD");
+  await assert.rejects(mergeBack(cfg, "r", {}, await ctx()), /stopped.*aborted and nothing changed/);
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+  assert.equal(git(repo, "status", "--porcelain"), "");
+  assert.ok(existsSync(f.path));
+});
+
+test("--ask-writer: the fork waits for the writer's checkpoint and starts from it", async () => {
+  const { dir, repo, cfg, ctx } = setup();
+  // A stand-in rex on PATH: records what would be typed to the writer, never reaches a real Rex.
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "rex"), `#!/bin/sh\necho "$@" >> ${join(dir, "sent")}\n`);
+  chmodSync(join(bin, "rex"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = bin + ":" + path;
+  writeFileSync(join(repo, "a.txt"), "half\n");
+  const here = process.cwd();
+  const blocks = [{ id: "w1", name: "writer", role: "agent", cwd: repo, state: "working", spawn: {} }];
+  const ctxNow = await ctx(blocks);
+  const timer = setTimeout(() => {
+    process.chdir(repo);
+    checkpoint(cfg, "half done", ctxNow).finally(() => process.chdir(here));
+  }, 30);
+  try {
+    const f = await makeFork(cfg, { name: "w", from: repo, pollMs: 10 }, ctxNow);
+    assert.equal(f.how, "checkpoint");
+    assert.equal(f.base_commit, loadState(cfg).checkpoints[repo].commit);
+    assert.equal(readFileSync(join(f.path, "a.txt"), "utf8"), "half\n");
+    assert.deepEqual(f.left_out, []);
+    assert.match(readFileSync(join(dir, "sent"), "utf8"), /-b w1/);
+  } finally {
+    clearTimeout(timer);
+    process.env.PATH = path;
+    process.chdir(here);
+  }
+});
+
+test("catch-up of a burst made from HEAD follows the branch its parent checkout was on, not origin's default", async () => {
+  const { dir, repo } = setup();
+  const clone = join(dir, "clone");
+  git(dir, "clone", "-q", repo, clone);
+  commit(repo, "main-only.txt", "m\n"); // on origin/main, not on effort-x
+  git(clone, "fetch", "-q");
+  git(clone, "switch", "-q", "-c", "effort-x");
+  const wt = join(dir, "wt-burst");
+  git(clone, "worktree", "add", "-q", "-b", "agent", wt, "HEAD");
+  const spawned = { b1: { dir: realpathSync(wt), base: "HEAD", base_commit: git(clone, "rev-parse", "HEAD"), parent_checkout: clone } };
+  assert.equal(baseOf(realpathSync(wt), {}, spawned)?.ref, "effort-x");
+});
+
+test("merge-back again after a merge that kept the worktree removes it and keeps the merge record", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "g", from: repo }, await ctx());
+  commit(f.path, "g.txt", "g\n");
+  const there = [{ id: "y", name: "worker", role: "agent", cwd: f.path, state: "idle", spawn: {} }];
+  assert.match((await mergeBack(cfg, "g", {}, await ctx(there))).kept, /worker still works/);
+  const first = loadState(cfg).forks.g.merged;
+  commit(repo, "later.txt", "later\n");
+  const r = await mergeBack(cfg, "g", {}, await ctx());
+  assert.equal(r.state, "merged");
+  assert.equal(r.removed, true);
+  assert.ok(!existsSync(f.path));
+  assert.deepEqual(r.paths, ["g.txt"]);
+  assert.deepEqual(r.told, []);
+  const again = loadState(cfg).forks.g;
+  assert.deepEqual({ ...again.merged }, first);
+  assert.ok(again.removed);
+});
+
+test("work brought back from an abandoned fork forks with the old parent and merges back into it", async () => {
+  const { repo, cfg, ctx } = setup();
+  const f = await makeFork(cfg, { name: "e", from: repo }, await ctx());
+  commit(f.path, "e.txt", "e\n");
+  await abandon(cfg, "e", {}, await ctx());
+  const here = process.cwd();
+  process.chdir(repo);
+  try {
+    const f2 = await makeFork(cfg, { name: "e2", base: "e" }, await ctx());
+    assert.equal(f2.parent, repo);
+    assert.equal(f2.base, "main");
+    assert.ok(existsSync(join(f2.path, "e.txt")));
+    const r = await mergeBack(cfg, "e2", {}, await ctx());
+    assert.equal(r.state, "merged");
+    assert.ok(existsSync(join(repo, "e.txt")));
+  } finally {
+    process.chdir(here);
+  }
+});
+
+test("abandon and merge-back name the ignored files git deletes with the worktree", async () => {
+  const { repo, cfg, ctx } = setup();
+  writeFileSync(join(repo, ".gitignore"), ".env.local\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "ignore");
+  const f = await makeFork(cfg, { name: "i", from: repo }, await ctx());
+  writeFileSync(join(f.path, ".env.local"), "SECRET=1\n");
+  assert.deepEqual((await abandon(cfg, "i", {}, await ctx())).ignored, [".env.local"]);
+  const g = await makeFork(cfg, { name: "j", from: repo }, await ctx());
+  commit(g.path, "j.txt", "j\n");
+  writeFileSync(join(g.path, ".env.local"), "SECRET=1\n");
+  const r = await mergeBack(cfg, "j", {}, await ctx());
+  assert.equal(r.removed, true);
+  assert.deepEqual(r.ignored, [".env.local"]);
 });
