@@ -2,7 +2,7 @@
 // (global, per effort, per project); every word said to an agent about it is in burst.json `texts`.
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
@@ -101,7 +101,8 @@ export interface Layout {
 
 /**
  * Decide where a burst works under the checkout policy. `src` and `useDir` are where the flags and profile point;
- * `blocks` are the session's blocks with roles; `spawned` the state's burst records.
+ * `blocks` are the session's blocks with roles; `elsewhere` the blocks of every other Rex session (read only when a
+ * pinned checkout is otherwise free); `spawned` the state's burst records.
  */
 export function planCheckout(o: {
   c: Bag;
@@ -110,6 +111,7 @@ export function planCheckout(o: {
   src: string;
   useDir: boolean;
   blocks: Bag[];
+  elsewhere?: () => Bag[];
   spawned: Bag;
   name: string;
   worktrees: string;
@@ -125,19 +127,14 @@ export function planCheckout(o: {
   const tops = new Map(live.map((b) => [b, b.top ?? topLevel(b.cwd)]));
   const there = (top: string | null) => (top ? live.filter((b) => tops.get(b) === top).map((b) => b.name) : []);
   const writes = !p.shared;
-  let pinned = false;
-  // A writer with no checkout named reuses a free pinned checkout of the same repository before a new one is made.
-  if (!useDir && writes && !explicit && policy.pinned.length) {
-    const main = repoOf(src)[0];
-    const free = policy.pinned.find((d) => {
-      const top = isDir(d) ? topLevel(real(d)) : null;
-      return top && repoOf(top)[0] === main && !there(top).length && !protectedCheckout(policy, top, repoOf(top)[0] === top);
-    });
-    if (free) [src, useDir, pinned] = [real(free), true, true];
-  }
+  const inUse = new Set(
+    // Every worktree a burst made counts, whatever role its process reads as; a pinned checkout was not made.
+    blocks.filter((b) => spawned[b.id]?.base_commit && spawned[b.id]?.dir && !spawned[b.id].pinned).map((b) => spawned[b.id].dir),
+  ).size;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   let checkout: string, branch: string | null, base: string | null = null, commit: string | null = null;
-  let isMain = false;
+  let isMain = false,
+    pinned = false;
   if (useDir) {
     const top = isDir(src) ? topLevel(real(src)) : null;
     checkout = top || (isDir(src) ? real(src) : src);
@@ -153,19 +150,39 @@ export function planCheckout(o: {
     if (a.base) base = a.base;
     else if (policy.mode === "manual") base = "HEAD";
     else {
-      const d = remoteDefault(main, o.fetch);
+      // No fetch for a burst refused whatever the layout: a pinned checkout may still spare it the cap.
+      const refused = verdict({ policy, explicit, approved, writes: false, protectedTarget: false, newCheckout: !policy.pinned.length, inUse });
+      const d = remoteDefault(main, o.fetch && !refused);
       if (d.warning) o.warn?.(d.warning);
       base = d.ref;
     }
     const at = a.from_orchestrator && !a.repo ? src : main;
     const rev = spawnSync("git", ["-C", at, "rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}"], { encoding: "utf8" });
     commit = rev.status === 0 ? rev.stdout.trim() : null;
+    // A writer with no checkout named reuses a pinned checkout of the same repository before a new one is made, on a
+    // new branch from the base: only when no block in any session works there, it is clean, and its HEAD is in the base.
+    if (writes && !explicit && commit && policy.pinned.length) {
+      let other: string[] | undefined;
+      const busy = (top: string) =>
+        (other ??= (o.elsewhere?.() ?? []).filter((b) => b.cwd).map((b) => real(b.cwd))).some((d) => d === top || d.startsWith(top + sep));
+      const git = (top: string, ...args: string[]) => spawnSync("git", ["-C", top, ...args], { encoding: "utf8" });
+      const free = policy.pinned
+        .map((d) => (isDir(d) ? topLevel(real(d)) : null))
+        .find(
+          (top) =>
+            top &&
+            !jjOnly(top) &&
+            repoOf(top)[0] === main &&
+            !there(top).length &&
+            !protectedCheckout(policy, top, main === top) &&
+            git(top, "status", "--porcelain").stdout === "" &&
+            git(top, "merge-base", "--is-ancestor", "HEAD", commit!).status === 0 &&
+            !busy(top),
+        );
+      if (free) [src, useDir, pinned, checkout] = [free, true, true, free];
+    }
   }
   const others = useDir ? there(checkout) : [];
-  const inUse = new Set(
-    // Every block a burst started counts, whatever role its process reads as.
-    blocks.filter((b) => spawned[b.id]?.base_commit && spawned[b.id]?.dir).map((b) => spawned[b.id].dir),
-  ).size;
   const layout: Layout = {
     policy: policy.mode,
     checkout,
@@ -195,7 +212,7 @@ export function planCheckout(o: {
 /** The layout in plain words, from texts.checkout_layout. */
 export function layoutText(c: Bag, l: Layout, name: string): string {
   const t = c.texts.checkout_layout;
-  return fill(l.new ? t.new : t.join, {
+  return fill(l.new ? t.new : l.pinned ? t.pinned : t.join, {
     name,
     checkout: l.checkout,
     branch: l.branch ?? "(none)",

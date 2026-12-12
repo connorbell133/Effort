@@ -162,7 +162,7 @@ Rex runs the agents and owns their terminal blocks. Effort’s engine tracks the
 | `checkout_policy.mode` | `automatic` (starter), `ask` (a burst that names no checkout waits for your approval of its proposed layout; the orchestrator shows it to you), or `manual` (every burst names its checkout) |
 | `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once. Starter: `0`, no cap |
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout |
-| `checkout_policy.pinned` | Checkouts a writing burst reuses, when free, before a new worktree is made. Starter: none. [Reference](docs/reference.md#checkout-policy) |
+| `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Starter: none. [Reference](docs/reference.md#checkout-policy) |
 
 ## Use it from your phone
 

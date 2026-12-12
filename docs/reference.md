@@ -1036,13 +1036,14 @@ own value wins over its project's), and in Settings → Agents → Checkout poli
 | `mode` | `automatic` (default): a burst that changes code (profile `place` `worktree`) gets a new worktree and branch from the latest remote default branch: `git fetch origin` first, then `origin/HEAD` (else `origin/main`, `origin/master`; `HEAD` with no origin). Read-only profiles (`place` `dir`, `shared`) join a checkout as helpers. `ask`: a burst that names no checkout (`--repo`, `--dir`, or a profile `dir`) is refused with its proposed layout, for the orchestrator to show the human; `--approved` runs it (the app's burst dialog passes it: the human started it). `manual`: a burst that names no checkout is refused; a new worktree's default base is `HEAD`, as before |
 | `max_checkouts` | default `0` (no cap): at most this many worktrees made by this effort's bursts in use by live blocks; a burst that would make another is refused |
 | `protected` | default `["main"]`: checkouts no burst may write in (`--dir` without `--shared`). `main` is each repository's main checkout; other entries are paths |
-| `pinned` | default `[]`: checkout paths a writing burst that names no checkout reuses, when no block works there, before a new worktree is made |
+| `pinned` | default `[]`: checkout paths a writing burst that names no checkout reuses before a new worktree is made, on a new branch from the base (`checkout_layout.pinned`). A pinned checkout is reused only when no block in any Rex session works there, it has no uncommitted changes, and its HEAD is already in the base (no unmerged commits, such as an open PR's); one burst at a time, across efforts, may claim one. A burst that fails to start puts an untouched pinned checkout back on its old branch. The cap does not count it |
 
 A refused burst fails with `texts.checkout_refused` (the mode and the reason from `texts.checkout_reasons`: `protected`,
 `manual`, `ask`, `cap`, each saying what is allowed). A burst's state record carries `base` (the ref), `base_commit`,
 `parent_checkout`, and `approved` or `pinned` when they applied. `burst --check` prints `layout`: `policy`, `checkout`
 (a new worktree's path before it exists), `new`, `role` (`writer` or `helper`), `branch`, `base`, `base_commit`, `others`
-(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`); it does not fetch.
+(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`); it does not fetch. A burst the
+policy refuses whatever the layout (`ask` without `--approved`, or at the cap with nothing pinned) does not fetch either.
 
 **A new effort in its own checkout.** Under the automatic policy (or with `--base REF` under any), `rex-effort new NAME
 --repo CHECKOUT` makes a worktree `<worktrees>/<repo>-<name>` on a new branch named after the effort, from the latest

@@ -65,7 +65,7 @@ import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
-import { effortStart, makeEffortCheckout, ownCheckoutText, planCheckout, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
+import { effortStart, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -460,11 +460,14 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
 export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
+  // Pinned checkouts are shared by every effort: one burst at a time may claim one.
+  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock")) : null;
   const release = await acquireLock(cfg.state + ".burst.lock");
   try {
     return await startBlock(cfg, c, p, a);
   } finally {
     release!();
+    pins?.();
   }
 }
 async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
@@ -492,10 +495,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     names = blocks.map((b) => b.name);
   // Where it works, judged by the Checkout policy before anything is made or named.
   const layout = planCheckout({
-    c, p, a, src, useDir, blocks, spawned: st.spawned, name: name || nextName(structuredClone(st), names),
+    c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned,
+    name: name || nextName(structuredClone(st), names),
     worktrees: expand(c.worktrees), fetch: true, warn: (s) => console.error("warning: " + s),
   });
   if (layout.refused) throw Error(layout.refused);
+  const asked = src;
   ({ src, useDir } = layout);
   name = name || updateState(cfg, (s) => nextName(s, names));
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
@@ -511,6 +516,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
+    pinnedFrom = "",
     sharing: string[] = [];
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
@@ -528,6 +534,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
           (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
           ", or --shared if this block only reads or leaves changes uncommitted.",
       );
+    if (layout.pinned) {
+      // Its own branch from the base, never the branch the last block left in the pinned checkout.
+      [newBranch, baseCommit] = [layout.branch!, layout.base_commit!];
+      pinnedFrom = branch(path) || run("git", "-C", path, "rev-parse", "HEAD").trim();
+      run("git", "-C", path, "switch", "-q", "-c", newBranch, baseCommit);
+    }
   } else {
     [main] = repoOf(src);
     if (!main) throw Error(src + " is not a git checkout");
@@ -618,7 +630,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: layout.base || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(baseCommit ? { base: layout.base || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(asked) } : {}),
       ...(layout.pinned ? { pinned: true } : {}),
       ...(a.approved ? { approved: true } : {}),
       at: new Date().toISOString(),
@@ -632,6 +644,17 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   } catch (e) {
     if (thread) await interruptThread(thread.session_id);
     if (bid) rex("block", "close", "-s", sid, bid);
+    if (pinnedFrom) {
+      // Put an untouched pinned checkout back where it was.
+      try {
+        if (run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit && !run("git", "-C", path, "status", "--porcelain").trim()) {
+          run("git", "-C", path, "checkout", "-q", pinnedFrom);
+          run("git", "-C", path, "update-ref", "-d", "refs/heads/" + newBranch, baseCommit);
+        }
+      } catch {
+        /* Git retains a branch that changed during cleanup. */
+      }
+    }
     if (main && newBranch) {
       // A failed agent may already have edited or committed. Only discard our untouched checkout
       // and delete its ref if it still points at the original commit.
@@ -669,6 +692,9 @@ async function ticketText(cfg: Bag, id: string) {
   if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
+/** The blocks of every Rex session but this effort's own, as a pinned checkout's other possible writers. */
+const otherBlocks = (cfg: Bag, sid: string) => () =>
+  sessions().filter((s) => s.session_id !== sid).flatMap((s) => rawBlocks(s.session_id, cfg));
 function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
   if (a.dir && a.repo) throw Error("give --dir or --repo, not both");
   const path = expand(a.dir || a.repo || p.dir || "");
@@ -815,7 +841,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
         const st = loadState(cfg),
           blocks = blocksNow();
         const { useDir: _u, src: _s, ...plan } = planCheckout({
-          c, p, a, src: at, useDir: located.useDir, blocks, spawned: st.spawned,
+          c, p, a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
           name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)), worktrees: expand(c.worktrees), fetch: false,
         });
         layout = plan;

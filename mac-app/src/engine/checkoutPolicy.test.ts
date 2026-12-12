@@ -139,6 +139,7 @@ test("planCheckout: a writer gets a new worktree from origin's latest; ask, manu
     const busy = { blocks: [{ id: "b1", name: "A", role: "agent", cwd: "/w/a", top: "/w/a" }], spawned: { b1: { dir: "/w/a", base_commit: "x" } } };
     assert.match(plan(c({ max_checkouts: 1 }), busy).refused!, /1 checkouts made by bursts are in use, the most this policy allows \(1\)/);
     assert.equal(plan(c({ max_checkouts: 2 }), busy).refused, null);
+    assert.equal(plan(c({ max_checkouts: 1 }), { ...busy, spawned: { b1: { ...busy.spawned.b1, pinned: true } } }).refused, null, "a pinned checkout was not made by a burst");
 
     const intoMain = plan(starter, { useDir: true, a: { dir: f.repo } });
     assert.match(intoMain.refused!, /is protected: no burst may write there/);
@@ -152,19 +153,50 @@ test("planCheckout: a writer gets a new worktree from origin's latest; ask, manu
   }
 });
 
-test("planCheckout reuses a free pinned checkout of the same repository before making one", () => {
+test("planCheckout reuses a pinned checkout only when it is free in every session, clean and already in the base", () => {
   const f = fixture();
   try {
     const pinned = join(f.tmp, "pinned");
     git(f.repo, "worktree", "add", "-q", "-b", "pinned", pinned);
     const conf = c({ pinned: [pinned] });
-    const free = planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
+    const plan = (o: object = {}) =>
+      planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false, ...o });
+    const free = plan();
     assert.equal(free.useDir, true);
     assert.equal(free.pinned, true);
     assert.equal(free.checkout, pinned);
     assert.equal(free.role, "writer");
-    const taken = planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [{ id: "x", name: "X", role: "agent", cwd: pinned }], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
-    assert.equal(taken.new, true);
+    // Its own branch from the base, never the branch the last block left there.
+    assert.equal(free.branch, "b");
+    assert.equal(free.base, "origin/main");
+    assert.equal(free.base_commit, f.local);
+    assert.equal(layoutText(conf, free, "B"), "B writes in the pinned checkout " + pinned + " on a new branch b, from origin/main (" + f.local.slice(0, 10) + ")");
+    assert.equal(plan({ blocks: [{ id: "x", name: "X", role: "agent", cwd: pinned }] }).new, true);
+    // A block of another effort's Rex session works there.
+    assert.equal(plan({ elsewhere: () => [{ id: "y", name: "Y", cwd: join(pinned, "sub") }] }).new, true);
+    assert.equal(plan({ elsewhere: () => [{ id: "y", name: "Y", cwd: f.repo }] }).pinned, true);
+    // Left with uncommitted work.
+    writeFileSync(join(pinned, "left.txt"), "x");
+    assert.equal(plan().new, true);
+    rmSync(join(pinned, "left.txt"));
+    // Left on a branch with commits the base does not have (an open PR).
+    git(pinned, "commit", "--allow-empty", "-qm", "feat-a");
+    assert.equal(plan().new, true);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("planCheckout does not fetch for a burst the policy refuses whatever the layout", () => {
+  const f = fixture();
+  const plan = (conf: object, o: object = {}) =>
+    planCheckout({ c: conf, p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: true, ...o });
+  const busy = { blocks: [{ id: "b1", name: "A", role: "agent", cwd: "/w/a", top: "/w/a" }], spawned: { b1: { dir: "/w/a", base_commit: "x" } } };
+  try {
+    assert.ok(plan(c({ mode: "ask" })).refused);
+    assert.ok(plan(c({ max_checkouts: 1 }), busy).refused);
+    assert.equal(git(f.repo, "rev-parse", "origin/main"), f.local, "refused without a fetch");
+    assert.equal(plan(c({ mode: "ask" }), { a: { approved: true } }).base_commit, f.ahead);
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
   }

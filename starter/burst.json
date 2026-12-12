@@ -123,6 +123,7 @@
     },
     "checkout_layout": {
       "new": "{name} writes in a new worktree {checkout} on a new branch {branch}, from {base} ({commit})",
+      "pinned": "{name} writes in the pinned checkout {checkout} on a new branch {branch}, from {base} ({commit})",
       "join": "{name} works in {checkout} as a {role}{others}",
       "others": ", alongside {blocks}"
     },
