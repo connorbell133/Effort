@@ -346,6 +346,11 @@ export function problems(c: Bag): Bag {
   const cap = c.checkout_policy?.max_checkouts;
   if (cap !== undefined && !(Number.isInteger(cap) && cap >= 0))
     out["checkout_policy.max_checkouts"] = "expected a whole number, 0 for no cap";
+  for (const k of ["protected", "pinned"]) {
+    const v = c.checkout_policy?.[k];
+    if (v !== undefined && typeof v !== "string" && !(Array.isArray(v) && v.every((s) => typeof s === "string")))
+      out["checkout_policy." + k] = "expected a list of checkout paths";
+  }
   try {
     promptFile(c, c.conventions);
   } catch (e) {

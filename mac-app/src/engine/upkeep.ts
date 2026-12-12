@@ -16,7 +16,7 @@ import {
 import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
-import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
+import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, portfolio } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 
@@ -241,7 +241,8 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         continue;
       }
       const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
-      pins ??= new Set(policyOf(loadBurst(cfg)).pinned.map(real));
+      // As a burst reads them: a pin may name a folder inside its checkout.
+      pins ??= new Set(policyOf(loadBurst(cfg)).pinned.map((d) => topLevel(real(d)) ?? real(d)));
       if (pins.has(real(path))) {
         // A pinned checkout stays, free for the next burst.
         const why = `pinned: ${did}detach it at the base and delete branch ${br} (#${pr.n} merged)`;

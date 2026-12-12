@@ -209,7 +209,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   no checkout is refused with its proposed layout: tell the human in plain words which checkout each block works in, who
   writes and who only reads, and what it starts from, wait for their yes, then run it again with `--approved` (never add
   `--approved` yourself without it). `manual`: every burst names its checkout (`--repo` or `--dir`). In every mode no burst
-  writes in a protected checkout (default: each repository's main checkout) and `max_checkouts` caps the worktrees bursts
+  writes in a protected checkout (default: each repository's main checkout, its submodules included) and `max_checkouts` caps the worktrees bursts
   make. A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
   checkout, `writer` or `helper`, base commit and who else is there.
 - A new effort (`rex-effort new NAME --repo CHECKOUT`) under the automatic policy starts its orchestrator in a worktree of
@@ -253,7 +253,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
-| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch when nothing is lost (a pinned checkout stays, detached at the base), and update the checkouts |
+| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch when nothing is lost (a checkout this effort's policy pins stays, detached at the base), and update the checkouts |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |

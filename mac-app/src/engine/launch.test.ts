@@ -102,6 +102,63 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
   }
 });
 
+test("a burst into a pinned checkout works on its own branch, and a failed start puts the checkout back", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-pin-")));
+  const repo = join(dir, "app"), pin = join(dir, "pin"), bin = join(dir, "bin"), config = join(dir, "effort.json"), seen = join(dir, "seen");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  try {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(dir, "origin.git")]);
+    execFileSync("git", ["clone", "-q", join(dir, "origin.git"), repo], { stdio: "pipe" });
+    git(repo, "commit", "--allow-empty", "-qm", "one");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    git(repo, "worktree", "add", "-q", "-b", "left", pin);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: "session:fixture",
+        state: join(dir, "state.json"),
+        burst: {
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture", place: "worktree" } },
+          default: "fixture",
+          worktrees: join(dir, "worktrees"),
+          checkout_policy: { pinned: [pin] },
+        },
+      }),
+    );
+    mkdirSync(bin);
+    // The window is where the block would start: note the pin's branch there, then fail the start.
+    writeFileSync(
+      join(bin, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      if(args[0]==="window"){
+        const at=args[args.indexOf("-c")+1];
+        require("node:fs").writeFileSync(${JSON.stringify(seen)},at+" "+require("node:child_process").execFileSync("git",["-C",at,"branch","--show-current"],{encoding:"utf8"}));
+        process.exit(1);
+      }
+      console.log(JSON.stringify(args[0]==="do"?{blocks:[],view:{windows:[]}}:{sessions:[]}));`,
+    );
+    chmodSync(join(bin, "rex"), 0o700);
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Fix it",name:"Fix"},loadConfig(${JSON.stringify(config)}),true);`;
+    await assert.rejects(
+      promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+        cwd: repo,
+        env: { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+      }),
+      /rex: exit 1/,
+    );
+    assert.equal(readFileSync(seen, "utf8").trim(), pin + " fix");
+    assert.equal(git(pin, "branch", "--show-current"), "left");
+    assert.throws(() => git(repo, "show-ref", "-q", "--verify", "refs/heads/fix"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Mac burst check and launch use the selected orchestrator and the profile's place", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-place-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -56,6 +56,12 @@ test("policy defaults: automatic, main protected, no cap, nothing pinned; malfor
     pinned: ["/h/p"],
   });
   assert.deepEqual(policyOf({ checkout_policy: { protected: [] } }).protected, []);
+  // A list given as one plain path (config set KEY ~/repo) is that one checkout, not the default.
+  assert.deepEqual(policyOf({ checkout_policy: { protected: "~/b", pinned: "~/p" } }, "/h"), { mode: "automatic", max_checkouts: 0, protected: ["/h/b"], pinned: ["/h/p"] });
+  const bad = problems({ ...c({ protected: 5, pinned: ["a", 3] }), _home: "/unused" });
+  assert.equal(bad["checkout_policy.protected"], "expected a list of checkout paths");
+  assert.equal(bad["checkout_policy.pinned"], "expected a list of checkout paths");
+  assert.equal(problems({ ...c({ protected: "~/b", pinned: [] }), _home: "/unused" })["checkout_policy.protected"], undefined);
   assert.equal(problems({ ...c({ mode: "sometimes" }), _home: "/unused" })["checkout_policy.mode"], "no mode 'sometimes'; modes: automatic, ask, manual");
 });
 
@@ -68,9 +74,10 @@ test("an effort's own Checkout policy wins over the global one", () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test("an explicit checkout choice is a named repo, directory, fork, checkout or role, or a profile's own folder", () => {
+test("an explicit checkout choice is a named repo or directory, or a profile's own folder", () => {
   assert.equal(explicitChoice({}, {}), false);
-  for (const a of [{ repo: "/r" }, { dir: "/d" }, { in: "X" }, { fork: "Y" }, { as: "helper" }]) assert.equal(explicitChoice({}, a), true);
+  for (const a of [{ repo: "/r" }, { dir: "/d" }]) assert.equal(explicitChoice({}, a), true);
+  assert.equal(explicitChoice({}, { in: "X", fork: "Y", as: "helper" }), false);
   assert.equal(explicitChoice({ dir: "~/.rex-effort/proofs" }, {}), true);
   assert.equal(explicitChoice({ place: "dir" }, {}), false);
 });
@@ -112,6 +119,42 @@ test("the default base is the latest remote default branch, fetched first; HEAD 
     assert.equal(git(f.repo, "rev-parse", "origin/main"), f.ahead);
     git(f.repo, "remote", "remove", "origin");
     assert.deepEqual(remoteDefault(f.repo, true), { ref: "HEAD", warning: "" });
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("a default branch renamed on the remote: the stale origin/HEAD is not trusted, a new effort still starts", () => {
+  const f = fixture();
+  try {
+    git(f.repo, "remote", "set-head", "origin", "main");
+    git(join(f.tmp, "origin.git"), "branch", "-m", "main", "trunk");
+    git(f.repo, "fetch", "-q", "--prune");
+    assert.equal(git(f.repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"), "origin/main");
+    assert.deepEqual(remoteDefault(f.repo, false), { ref: "HEAD", warning: "origin has no default branch fetched: starting from HEAD" });
+    const plan = planCheckout({ c: c(), p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
+    assert.equal(plan.base_commit, f.local);
+    assert.equal(makeEffortCheckout(c(), f.repo, "Renamed", {}, f.worktrees)?.base_commit, f.local);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("a submodule inside a protected main checkout is protected with it", () => {
+  const f = fixture();
+  try {
+    git(f.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", join(f.tmp, "other"), "sub");
+    const plan = (dir: string, policy: object = {}) =>
+      planCheckout({ c: c(policy), p: {}, a: { dir }, src: dir, useDir: true, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
+    assert.match(plan(join(f.repo, "sub")).refused!, /protected/);
+    assert.match(plan(f.repo).refused!, /protected/);
+    assert.equal(plan(join(f.repo, "sub"), { protected: [] }).refused, null);
+    // The same submodule in a linked worktree is not in the main checkout.
+    const wt = join(f.tmp, "wt");
+    git(f.repo, "commit", "-qm", "sub");
+    git(f.repo, "worktree", "add", "-q", "-b", "wt", wt);
+    git(wt, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+    assert.equal(plan(join(wt, "sub")).refused, null);
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
   }
