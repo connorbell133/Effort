@@ -44,7 +44,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     description: "Merge what this checkout's base gained into it. Conflicts are listed and nothing changes.",
     confirm: true,
     // Something to catch up with that Effort knows: a fork's parent, or the base a burst or the effort recorded.
-    applies: (c) => !c.missing && c.kind === "worktree" && !!c.base,
+    applies: (c) => !c.missing && (c.kind === "worktree" || c.kind === "jj") && !!c.base,
     args: (c) => ["catch-up", c.path],
   },
   {

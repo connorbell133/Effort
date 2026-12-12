@@ -14,6 +14,7 @@ export function burstCheckArgs(effort: string, req: Omit<BurstRequest, "task">):
 }
 
 export function burstArgs(effort: string, req: BurstRequest): string[] {
+  if (req.after && (req.repo || req.dir || req.base)) throw Error("A dependent burst uses the preceding burst's checkout.");
   const flags: [string, string | undefined][] = [
     ["--profile", req.profile],
     ["--repo", req.repo],
@@ -25,7 +26,7 @@ export function burstArgs(effort: string, req: BurstRequest): string[] {
   return effortArgs(
     effort,
     "burst",
-    "--from-orchestrator",
+    ...(req.after ? [`--after=${req.after}`] : ["--from-orchestrator"]),
     // A burst started from the app is the human's own: its layout needs no further approval (the ask Checkout policy).
     "--approved",
     ...flags.flatMap(([f, v]) => (v ? [f, v] : [])),

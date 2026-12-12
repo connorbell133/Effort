@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,8 @@ import { promisify } from "node:util";
 import { parse } from "./args.ts";
 import { starter } from "./burst.ts";
 import { assemble, checkoutLines } from "./checkouts.ts";
-import { loadState } from "./core.ts";
+import { loadState, updateState } from "./core.ts";
+import { jj, jjChangePaths, revision } from "./jjCheckouts.ts";
 import {
   abandon,
   baseOf,
@@ -53,6 +54,158 @@ const commit = (cwd: string, file: string, text: string, msg = "change") => {
   git(cwd, "add", ".");
   git(cwd, "commit", "-qm", msg);
 };
+
+test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget with a recoverable bookmark", {
+  skip: spawnSync("jj", ["--no-integrate-operation", "version"]).status !== 0,
+}, async () => {
+  const { dir, cfg, ctx } = setup();
+  const old = process.cwd();
+  const config = process.env.JJ_CONFIG;
+  try {
+    const repo = join(dir, "native");
+    const settings = join(dir, "jj.toml");
+    writeFileSync(settings, '[user]\nname = "Test"\nemail = "test@example.com"\n');
+    process.env.JJ_CONFIG = settings;
+    jj(dir, "git", "init", "--no-colocate", repo);
+    process.chdir(repo);
+    writeFileSync(join(repo, "base.txt"), "base\n");
+    const point = await checkpoint(cfg, "start", await ctx());
+    assert.equal(point.backend, "jj");
+    assert.equal(jj(repo, "file", "show", "-r", point.commit, "base.txt"), "base");
+
+    const f = await makeFork(cfg, { name: "side", from: repo }, await ctx());
+    assert.equal(f.backend, "jj");
+    const row = (await ctx()).rows.find((r) => r.path === f.path);
+    assert.deepEqual([row?.kind, row?.parent, row?.fork], ["jj", repo, "side"]);
+    writeFileSync(join(f.path, "from-fork.txt"), "fork\n");
+    revision(f.path); // Record the fork's edit before the parent advances.
+    writeFileSync(join(repo, "from-parent.txt"), "parent\n");
+    await checkpoint(cfg, "more parent work", await ctx());
+    assert.equal((await catchUp(cfg, f.path, {}, await ctx())).backend, "jj");
+    assert.equal(readFileSync(join(f.path, "from-parent.txt"), "utf8"), "parent\n");
+    const merged = await mergeBack(cfg, "side", {}, await ctx());
+    assert.equal(merged.state, "merged");
+    assert.equal(readFileSync(join(repo, "from-fork.txt"), "utf8"), "fork\n");
+
+    const extra = await makeFork(cfg, { name: "recoverable", from: repo }, await ctx());
+    writeFileSync(join(extra.path, "unsquashed.txt"), "keep me\n");
+    const left = await abandon(cfg, "recoverable", {}, await ctx());
+    assert.equal(left.backend, "jj");
+    assert.equal(revision(repo, left.branch), left.commit);
+    assert.equal(jj(repo, "file", "show", "-r", left.branch, "unsquashed.txt"), "keep me");
+    assert.equal((await ctx()).rows.some((r) => r.path === extra.path), false);
+    assert.ok(existsSync(join(extra.path, "unsquashed.txt")));
+
+    const conflicting = await makeFork(cfg, { name: "conflict", base: point.commit }, await ctx());
+    writeFileSync(join(conflicting.path, "base.txt"), "fork edit\n");
+    writeFileSync(join(repo, "base.txt"), "parent edit\n");
+    const parentBefore = revision(repo);
+    const conflict = await mergeBack(cfg, "conflict", {}, await ctx());
+    assert.equal(conflict.state, "conflicts");
+    assert.equal(revision(repo), parentBefore);
+    assert.equal(readFileSync(join(repo, "base.txt"), "utf8"), "parent edit\n");
+    assert.equal(readFileSync(join(conflicting.path, "base.txt"), "utf8"), "fork edit\n");
+  } finally {
+    process.chdir(old);
+    if (config === undefined) delete process.env.JJ_CONFIG;
+    else process.env.JJ_CONFIG = config;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const nativeJj = { skip: spawnSync("jj", ["--no-integrate-operation", "version"]).status !== 0 };
+
+function setupNative(t: import("node:test").TestContext) {
+  const fixture = setup();
+  const cwd = process.cwd(), config = process.env.JJ_CONFIG;
+  t.after(() => {
+    process.chdir(cwd);
+    if (config === undefined) delete process.env.JJ_CONFIG;
+    else process.env.JJ_CONFIG = config;
+    rmSync(fixture.dir, { recursive: true, force: true });
+  });
+  const repo = join(fixture.dir, "native"), settings = join(fixture.dir, "jj.toml");
+  writeFileSync(settings, '[user]\nname = "Test"\nemail = "test@example.com"\n');
+  process.env.JJ_CONFIG = settings;
+  jj(fixture.dir, "git", "init", "--no-colocate", repo);
+  process.chdir(repo);
+  return { ...fixture, repo };
+}
+
+test("Jujutsu recovery keeps bookmarked work in scope for catch-up and merge-back", nativeJj, async (t) => {
+  const { cfg, ctx, repo } = setupNative(t);
+  writeFileSync(join(repo, "base"), "base");
+  await checkpoint(cfg, "base", await ctx());
+  const original = await makeFork(cfg, { name: "original", from: repo, bootstrap: null }, await ctx());
+  writeFileSync(join(original.path, "recovered"), "existing fork work");
+  revision(original.path);
+  writeFileSync(join(repo, "parent-one"), "first update");
+  await checkpoint(cfg, "first update", await ctx());
+  assert.equal((await catchUp(cfg, original.path, {}, await ctx())).state, "caught up");
+  const kept = await abandon(cfg, "original", {}, await ctx());
+  writeFileSync(join(repo, "parent-two"), "second update");
+  await checkpoint(cfg, "second update", await ctx());
+
+  const bookmark = revision(repo, kept.branch);
+  const restored = await makeFork(cfg, { name: "restored", base: kept.branch, bootstrap: null }, await ctx());
+  assert.equal(restored.base_commit, bookmark);
+  assert.equal((await catchUp(cfg, restored.path, {}, await ctx())).state, "caught up");
+  assert.equal(readFileSync(join(restored.path, "parent-two"), "utf8"), "second update");
+  assert.equal(readFileSync(join(restored.path, "recovered"), "utf8"), "existing fork work");
+  assert.equal((await mergeBack(cfg, "restored", {}, await ctx())).state, "merged");
+  assert.equal(readFileSync(join(repo, "recovered"), "utf8"), "existing fork work");
+});
+
+test("Jujutsu forks bootstrap their workspace and retain the result", nativeJj, async (t) => {
+  const { cfg, ctx, repo } = setupNative(t);
+  writeFileSync(join(repo, ".gitignore"), ".env\n");
+  await checkpoint(cfg, "ignore configuration", await ctx());
+  writeFileSync(join(repo, ".env"), "configuration");
+  const f = await makeFork(cfg, {
+    name: "boot", from: repo, bootstrap: { copy: [".env"], setup: "cat .env > setup.log" },
+  }, await ctx());
+  assert.equal(readFileSync(join(f.path, ".env"), "utf8"), "configuration");
+  assert.equal(readFileSync(join(f.path, "setup.log"), "utf8"), "configuration");
+  assert.deepEqual([f.bootstrap.source, f.bootstrap.copied, f.bootstrap.passed], [repo, [".env"], true]);
+  assert.deepEqual(loadState(cfg).forks.boot.bootstrap, f.bootstrap);
+  const failed = await makeFork(cfg, {
+    name: "setup-failed", from: repo, bootstrap: { setup: "exit 7" },
+  }, await ctx());
+  assert.deepEqual([failed.bootstrap.passed, failed.bootstrap.code], [false, 7]);
+  assert.equal(loadState(cfg).forks["setup-failed"].path, failed.path);
+  const disabled = await makeFork(cfg, { name: "plain", from: repo, bootstrap: null }, await ctx());
+  assert.equal(disabled.bootstrap, undefined);
+  assert.equal(existsSync(join(disabled.path, ".env")), false);
+});
+
+test("Jujutsu checkpoint keeps other areas in the working copy and treats changed paths literally", nativeJj, async (t) => {
+  const { cfg, ctx, repo } = setupNative(t);
+  mkdirSync(join(repo, "src"));
+  mkdirSync(join(repo, "docs"));
+  const owned = 'src/name * | "quote"\nfile\b';
+  const unowned = "docs/notes";
+  writeFileSync(join(repo, owned), "before");
+  writeFileSync(join(repo, unowned), "before");
+  const base = await checkpoint(cfg, "base", await ctx());
+  const members = {
+    W: { name: "writer", role: "writer", owns: ["src"] },
+    D: { name: "docs", role: "writer", owns: ["docs"] },
+  };
+  updateState(cfg, (st) => { st.checkout_policy = { [repo]: members }; });
+  const blocks = Object.entries(members).map(([id, member]) => ({ id, name: member.name, role: "agent", cwd: repo, top: repo, state: "idle", spawn: {} }));
+  writeFileSync(join(repo, owned), "writer's edit");
+  writeFileSync(join(repo, unowned), "other writer's edit");
+  const cp = await asBlock("W", repo, async () => checkpoint(cfg, "src is safe", await ctx(blocks)));
+  assert.equal(cp.files, 1);
+  assert.deepEqual(cp.left, [unowned]);
+  assert.notEqual(cp.commit, base.commit);
+  assert.deepEqual(jjChangePaths(repo, cp.commit), [owned]);
+  const remaining = revision(repo);
+  assert.deepEqual(jjChangePaths(repo, remaining), [unowned]);
+  const again = await asBlock("W", repo, async () => checkpoint(cfg, "again", await ctx(blocks)));
+  assert.deepEqual([again.files, again.commit, again.left], [0, null, [unowned]]);
+  assert.equal(revision(repo), remaining);
+});
 
 test("a fork starts now from a clean parent, else asks a working writer, else refuses unless forced", () => {
   assert.equal(forkPlan({ dirty: 0, writer: null }), "now");
