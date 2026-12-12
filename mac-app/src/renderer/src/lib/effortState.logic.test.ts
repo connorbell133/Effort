@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeEffort, EFFORT_STATE_LABEL, effortState, goneReason } from "./effortState.logic.ts";
+import { activeEffort, EFFORT_STATE_LABEL, effortState, emptyEffortLine, goneReason } from "./effortState.logic.ts";
 
 test("an effort whose session is gone has one state, is not active, and says why", () => {
   const study = { session: "Effort project onboarding study", live: false, archived: null,
@@ -13,4 +13,11 @@ test("an effort whose session is gone has one state, is not active, and says why
   assert.equal(effortState({ live: false, archived: "2026-12-10T10:00:00Z" }), "archived");
   assert.equal(effortState({ live: true, archived: null }), "live");
   assert.equal(activeEffort({ live: true, archived: null }), true);
+});
+
+test("an archived effort's empty sidebar line says Archived, not Session gone", () => {
+  assert.equal(emptyEffortLine({ live: false, archived: "2026-12-12T21:00:00Z" }, []), "Archived · no chats were recorded");
+  assert.equal(emptyEffortLine({ live: false, archived: null }, []), "Session gone · no chats were recorded");
+  assert.equal(emptyEffortLine({ live: false, archived: null }, null), "Session gone");
+  assert.equal(emptyEffortLine({ live: true, archived: null }, []), "No blocks");
 });

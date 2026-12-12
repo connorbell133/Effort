@@ -18,3 +18,10 @@ export function goneReason(e: Pick<EffortSummary, "session" | "problems">): stri
 
 /** An effort that counts as active: live and not archived. A gone effort is not active. */
 export const activeEffort = (e: Pick<EffortSummary, "live" | "archived">): boolean => effortState(e) === "live";
+
+/** The sidebar's line for an effort with no blocks to list: its state, and whether any chats were recorded. */
+export function emptyEffortLine(e: Pick<EffortSummary, "live" | "archived">, chats: readonly unknown[] | null | undefined): string {
+  const state = effortState(e);
+  if (state === "live") return "No blocks";
+  return chats ? `${EFFORT_STATE_LABEL[state]} · no chats were recorded` : EFFORT_STATE_LABEL[state];
+}

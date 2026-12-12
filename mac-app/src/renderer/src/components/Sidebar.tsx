@@ -1,4 +1,4 @@
-import { effortState, goneReason } from "~/lib/effortState.logic";
+import { effortState, emptyEffortLine, goneReason } from "~/lib/effortState.logic";
 import { RexIcon } from "./RexIcon";
 import { openInRex } from "~/lib/openInRex";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
@@ -319,7 +319,7 @@ function EffortFolderRows({
       ];
     return [
       <li key="empty" className="list-none px-2.5 ps-9 py-2 text-xs text-sidebar-muted-foreground">
-        {effort.live ? "No blocks" : chats ? "Session gone · no chats were recorded" : "Session gone"}
+        {emptyEffortLine(effort, chats)}
       </li>,
       makeEffort,
     ];
