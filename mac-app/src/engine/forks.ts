@@ -105,10 +105,19 @@ const fetched = (path: string, ref: string) => {
   if (ref.startsWith("origin/")) tryGit(path, "fetch", "-q", "origin", ref.slice(7));
   return ref;
 };
-/** Forks made from a fork that merged back and is gone now follow where it went: its parent and that branch. */
+const activeChildren = (s: Bag, f: Bag) =>
+  Object.values<Bag>(s.forks ?? {}).filter((c) => c.parent === f.path && !c.removed && !c.abandoned);
+
+/** Forks made from a fork that merged back and is gone now follow where it went. */
 function adopt(s: Bag, f: Bag, into: string) {
-  for (const c of Object.values<Bag>(s.forks ?? {}))
-    if (c.parent === f.path && !c.removed && !c.abandoned) Object.assign(c, { parent: f.parent, base: into });
+  for (const c of activeChildren(s, f)) Object.assign(c, { parent: f.parent, base: into });
+}
+
+function jjAdoptionBase(s: Bag, f: Bag): string | null {
+  if (!activeChildren(s, f).length) return null;
+  if (!f.parent || !isDir(f.parent) || backendOf(f.parent) !== "jj" || repoOf(f.parent)[0] !== f.main)
+    throw Error("its child forks have no surviving parent workspace");
+  return workspaceName(f.parent) + "@";
 }
 /** A full or abbreviated commit id, not a branch name. */
 const isSha = (ref: string) => /^[0-9a-f]{7,64}$/.test(ref || "");
@@ -172,7 +181,8 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
       }
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
-  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned });
+  const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
 }
 const callerId = () => process.env.REX_BLOCK || "";
@@ -767,8 +777,10 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
   f = f!;
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
-  // A pinned checkout (Checkout policy) is never removed: sweep frees it for the next burst once its PR merged.
   const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
+  if (cfg.own_checkout?.path && real(cfg.own_checkout.path) === real(f.path))
+    throw Error(f.path + " is the effort's own checkout: never abandoned");
+  // A pinned checkout (Checkout policy) is never removed: sweep frees it for the next burst once its PR merged.
   if (policyOf(ctx.conf).pinned.some((p) => inside(real(f!.path), real(expand(p)))))
     throw Error(f.path + " is a pinned checkout: it is never removed. Sweep frees it for the next burst once its PR merged");
   const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
@@ -830,17 +842,22 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
         const workspace = workspaceName(f.path);
         if (workspace !== f.workspace) throw Error("its workspace name changed");
         if (dry) {
+          jjAdoptionBase(st, f);
           out.push(`would archive fork ${f.name} (${f.path}) with its files and a recovery bookmark`);
           got.forks.push({ name: f.name, path: f.path, backend: "jj" });
           continue;
         }
-        const recovery = archiveJjWorkspace(f);
-        updateState(cfg, (s) => {
+        const recovery = updateState(cfg, (s) => {
           const cur = s.forks?.[f.name];
-          if (cur?.path === f.path) {
-            cur.removed = recovery.at;
-            cur.abandoned = recovery;
-          }
+          if (cur?.path !== f.path || !cur.merged || cur.removed || cur.abandoned)
+            throw Error("its fork record changed during sweep");
+          const into = jjAdoptionBase(s, cur);
+          const saved = archiveJjWorkspace(cur);
+          // The historical base commit still marks the boundary of each child's work.
+          if (into) adopt(s, cur, into);
+          cur.removed = saved.at;
+          cur.abandoned = saved;
+          return saved;
         });
         record(cfg, "sweep-fork", { name: f.name, path: f.path, backend: "jj", ...recovery });
         out.push(`forgot fork ${f.name} (${f.path}); files at ${recovery.recoveryPath}, change at bookmark ${recovery.branch}`);
