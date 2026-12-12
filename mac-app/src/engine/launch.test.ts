@@ -750,3 +750,76 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("burst flags from every workstream meet in one launch: a bad area makes no worktree, manual policy takes --in as the choice, the part is recorded", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-flags-")));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    repo = join(dir, "repo"),
+    side = join(dir, "side");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const commit = (cwd: string) => git(cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "c");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "trunk");
+    commit(repo);
+    git(repo, "worktree", "add", "-qb", "feat", side);
+    const settings = (mode: string) =>
+      writeFileSync(
+        config,
+        JSON.stringify({
+          session: sid,
+          state: join(dir, "state.json"),
+          burst: {
+            worktrees: join(dir, "trees"),
+            agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+            profiles: { fixture: { agent: "fixture" } },
+            default: "fixture",
+            checkout_policy: { mode },
+          },
+        }),
+      );
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+      { mode: 0o700 },
+    );
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const burst = (a: Bag) =>
+      promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "-e", `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",${JSON.stringify({ prompt: "Do the task", name: "tester", ...a })},loadConfig(${JSON.stringify(config)}),true);`],
+        { env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "" }, cwd: repo },
+      );
+    settings("automatic");
+    // --owns is read before the worktree is made: a bad area leaves no worktree and no branch behind.
+    await assert.rejects(burst({ repo: side, owns: ["../elsewhere"] }), /an area stays inside the checkout/);
+    assert.equal(existsSync(join(dir, "trees")) ? readdirSync(join(dir, "trees")).length : 0, 0);
+    assert.equal(git(repo, "branch", "--list", "tester"), "");
+    // Two ways to name the checkout, from two workstreams' flags.
+    await assert.rejects(burst({ in: side, repo: side }), /give one of --in, --dir or --repo/);
+    await assert.rejects(burst({ fork: true, in: side }), /give --fork, or --in, not both/);
+    settings("manual");
+    await assert.rejects(burst({}), /Checkout policy manual refuses this burst: it names no checkout/);
+    // --in with a part is the explicit choice manual asks for; the block is the writer of its area there.
+    await burst({ in: side, as: "writer", owns: ["src/api", "docs/"] });
+    const st = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")),
+      sp = st.spawned[bid];
+    assert.deepEqual([sp.dir, sp.checkout_role, sp.owns], [side, "writer", ["src/api", "docs"]]);
+    assert.deepEqual(st.checkout_policy[side][bid], { name: "tester", role: "writer", owns: ["src/api", "docs"] });
+    assert.equal(sp.base_commit, undefined, "it made no worktree");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

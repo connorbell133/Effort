@@ -1335,6 +1335,15 @@ A refused burst fails with `texts.checkout_refused` (the mode and the reason fro
 (blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`); it does not fetch. A burst the
 policy refuses whatever the layout (`ask` without `--approved`, or at the cap with nothing pinned) does not fetch either.
 
+**With the other burst flags.** A burst names its checkout one way: `--in`, `--dir` or `--repo`, else `--fork`, else
+`--replace` (the replaced block's checkout) or `--after` (the checkout of the block it waits for); two of them are
+refused before anything is made. Each is the explicit choice `manual` and `ask` want, and so is `--as`. The policy
+judges the part the block will have: `--as helper` (or the helper a `--replace` replaces) is no writer and may join a
+protected checkout; `--as writer` writes even with a shared profile, so a protected checkout refuses it; a replacement
+keeps the part its predecessor had. `burst --fork` makes a checkout, so it counts against `max_checkouts` and is
+refused at the cap before the fork is made. Then the [area](#shared-checkouts) is checked (`--owns` is read before a
+worktree is made), then `--holds` (again after a worktree's setup).
+
 **A new effort in its own checkout.** Under the automatic policy (or with `--base REF` under any), `rex-effort new NAME
 --repo CHECKOUT` makes a worktree `<worktrees>/<repo>-<name>` on a new branch named after the effort, from the latest
 remote default branch or `--base`, and starts the orchestrator there (in the same folder of it when CHECKOUT is a
