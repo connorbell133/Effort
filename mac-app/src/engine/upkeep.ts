@@ -17,6 +17,7 @@ import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
+import { removeGuards } from "./sharedCheckouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
@@ -156,12 +157,16 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
     out.push(
       `${did}file ${gone.length} burst${gone.length === 1 ? "" : "s"} whose block is already gone: ${gone.map((k) => st.spawned[k].name || k.slice(-8)).join(", ")}`,
     );
+  const guarded = Object.keys(st.checkout_policy ?? {});
+  if (guarded.length) out.push(did + "put back the Git hooks of " + guarded.join(", ") + " (its checkout guard)");
   if (d.sid) out.push(did + "write the final handoff", did + "kill the Rex session " + cfg.session);
   else out.push(did + "mark it archived (its Rex session is already gone)");
   if (!dry) {
     if (d.sid) await handoffText(cfg, d);
     for (const b of keep) archive(cfg, b, saveScreen(cfg, b));
+    removeGuards(cfg);
     updateState(cfg, (cur) => {
+      delete cur.checkout_policy;
       for (const id of gone) if (!cur.archived[id] && cur.spawned[id]) cur.archived[id] = archiveEntry({ id }, cur);
       cur.closed = new Date().toISOString();
     });
@@ -275,7 +280,8 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       }
       if (head && branch(main) === head) {
         try {
-          run("git", "-C", main, "pull", "-q", "--ff-only");
+          // Upkeep, not the caller's own change: a shared checkout's guard would refuse a helper's pull halfway.
+          run("env", "-u", "REX_BLOCK", "git", "-C", main, "pull", "-q", "--ff-only");
           out.push(main + ": " + head + " is up to date");
         } catch (e) {
           out.push(main + ": pull failed: " + String(e).slice(-120));

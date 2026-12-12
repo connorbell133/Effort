@@ -6,6 +6,22 @@
           { "type": "command", "command": "ELECTRON_RUN_AS_NODE=1 \"${REX_EFFORT_NODE:-node}\" \"${CLAUDE_PLUGIN_ROOT}/bin/rex-effort\" transcript", "timeout": 10 }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "[ -n \"$REX_BLOCK\" ] || exit 0; case \"$(git config --get core.hooksPath 2>/dev/null) $(git -C \"${CLAUDE_PROJECT_DIR:-.}\" config --get core.hooksPath 2>/dev/null)\" in */guards/*) ;; *) exit 0;; esac; ELECTRON_RUN_AS_NODE=1 \"${REX_EFFORT_NODE:-node}\" \"${CLAUDE_PLUGIN_ROOT}/bin/rex-effort\" touched --check", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "[ -n \"$REX_BLOCK\" ] || exit 0; case \"$(git config --get core.hooksPath 2>/dev/null) $(git -C \"${CLAUDE_PROJECT_DIR:-.}\" config --get core.hooksPath 2>/dev/null)\" in */guards/*) ;; *) exit 0;; esac; ELECTRON_RUN_AS_NODE=1 \"${REX_EFFORT_NODE:-node}\" \"${CLAUDE_PLUGIN_ROOT}/bin/rex-effort\" touched", "timeout": 10 }
+        ]
+      }
     ]
   }
 }

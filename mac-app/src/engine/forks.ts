@@ -141,7 +141,7 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
       }
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
-  const rows = await checkoutsOf(blocks, [], forks);
+  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
 }
 const callerId = () => process.env.REX_BLOCK || "";

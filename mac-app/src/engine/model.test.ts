@@ -163,6 +163,45 @@ test("sweep protects checked-out blocks, dirty worktrees, and unpublished commit
   assert.equal(sweepable(true, "", []), null);
 });
 
+test("sweep pulls a shared main checkout even when the orchestrator running it is a helper there", async () => {
+  const { installGuard } = await import("./ownership.ts");
+  const { execFileSync } = await import("node:child_process");
+  const { realpathSync } = await import("node:fs");
+  const tmp = realpathSync(mkdtempSync(join(scratch, "sweep-")));
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
+  const up = join(tmp, "up"), main = join(tmp, "main");
+  execFileSync("git", ["init", "-q", "-b", "main", up]);
+  writeFileSync(join(up, "f"), "1");
+  git(up, "add", "-A");
+  git(up, "commit", "-qm", "init");
+  execFileSync("git", ["clone", "-q", up, main]);
+  writeFileSync(join(up, "f"), "2");
+  writeFileSync(join(up, "g"), "new");
+  git(up, "add", "-A");
+  git(up, "commit", "-qm", "upstream");
+  installGuard({
+    stateDir: join(tmp, "state"),
+    checkout: main,
+    effort: "t",
+    state: join(tmp, "state", "state.json"),
+    texts: { ...defaults.texts },
+    members: { O: { name: "Lead", role: "helper", owns: [] }, A: { name: "wa", role: "writer", owns: [] } },
+  });
+  const fixture = { ...cfg, state: join(tmp, "effort/state.json") };
+  const was = process.env.REX_BLOCK;
+  process.env.REX_BLOCK = "O";
+  try {
+    const out = await sweep(fixture, { sid: null, retire: [], blocks: [{ id: "O", name: "Lead", cwd: main }] }, false);
+    assert.ok(out.some((l) => l.includes("is up to date")), out.join("\n"));
+  } finally {
+    if (was === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = was;
+  }
+  assert.equal(git(main, "rev-parse", "HEAD"), git(up, "rev-parse", "HEAD"));
+  assert.equal(git(main, "status", "--porcelain"), "", "nothing of upstream is left staged");
+});
+
 test("portfolio activity projects working and completion candidates from collected blocks", () => {
   const lead = { ...base, id: "lead", name: "Lead", role: "orchestrator", state: "working" };
   const burst = { ...base, id: "nested", name: "Check", spawn: { profile: "ui", parent: "idle" } };

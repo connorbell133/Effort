@@ -137,6 +137,8 @@ export interface Block {
   checkout_role?: "writer" | "helper" | null;
   /** The orchestrator's last verdict on its work (`rex-effort accept` / `reject`); absent from an older CLI. */
   verdict?: Verdict | null;
+  /** A writer's file area in a shared checkout (`burst --owns`, `rex-effort writer`); absent: the whole checkout. */
+  owns?: string[];
   harness: string | null; // the agent harness it runs: its burst's harness kind, else Rex's status: "claude", "codex", "opencode", …; null for a shell
   since: string | null; // ISO time of the block's last activity (Rex's updated_at)
 }
@@ -170,6 +172,13 @@ export interface Checkout {
   orphan: boolean; // a worktree with no block and no PR
   missing: boolean; // the folder is gone
   queued?: string[]; // names of the bursts queued to start here (`burst --after`); absent from an older CLI
+  /** Checkout policy (absent from an older CLI): each writer's file area by block name; [] is the whole checkout. */
+  areas?: Record<string, string[]>;
+  overlap?: boolean; // writers whose areas overlap: two blocks may commit the same file
+  /** Uncommitted files two blocks changed, as far as rex-effort saw (harness edits, the engine's timeline). */
+  collisions?: { path: string; blocks: string[] }[];
+  /** Files a block with an area changed outside it. */
+  outside?: { path: string; block: string; owns: string[] }[];
 }
 
 export interface InboxItem {

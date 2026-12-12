@@ -215,8 +215,16 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
   checkout holds changes it made. Revert only your own edits, file by file (never checkout, restore, reset or stash), and
   put them in the report for a writer; a change that is not yours goes in `rex-effort ask`.
-- One writer per checkout: `--dir` refuses a checkout another block works in; use `--repo`, or `--shared` for a block that
-  must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
+- Writers split a checkout by file area. `--in CHECKOUT` (a path, or a block working there) or `--dir` into a checkout
+  another block works in is refused unless the new block joins as a helper (`--as helper` or `--shared`: edits, never
+  commits, switches branch, stashes or resets) or gets an area no writer there has (`--owns src/api`, repeatable;
+  the orchestrator writes all of its checkout until given an area). Else use `--repo` for a worktree of its own.
+  `rex-effort writer CHECKOUT BLOCK [--owns AREA]` moves or splits the writer role (overlapping writers become
+  helpers); tell the blocks concerned. Git hooks only that worktree uses refuse a helper's commit, a writer's commit
+  outside its area and a stash, and report a branch switch, a reset, or a writer's merge or rebase to you (`CHECKOUT name: …`); Claude edits outside
+  an area are refused. `CHANGED TWICE` means two blocks changed one uncommitted file: decide who keeps it.
+  In a block: `rex-effort changed` lists the paths you changed (what rex-effort saw, your area, your commits) for
+  your report. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). `rex-effort board` ends with
   the same checkouts as a map (a fork under its parent, the rest under the main checkout; ● working, ▲ needs you,
@@ -304,7 +312,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, report so far, branch and what is left |
 | `rex-effort burst … --brief -` | read the brief from stdin |
 | `rex-effort tickets [PARENT] [--json]` | the effort's tickets or PARENT's subtickets: status, PRs, and the burst on each |
-| `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
+| `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans; for a shared one each writer's area, files changed twice and outside an area |
+| `rex-effort writer CHECKOUT BLOCK [--owns AREA]` | make BLOCK a writer there (in AREA, default all of it); writers it overlaps become helpers |
+| `rex-effort changed [BLOCK] [--json]` | the paths a block changed (default: the calling block), and how rex-effort knows |
 | `rex-effort pr [--draft] [--title T]` | in a burst's block: push the branch it was started on and open (or update) its PR on its recorded base, titled with its name or ticket; refused for a helper or the wrong branch |
 | `rex-effort checks [--wait]` | in a burst's block: its PR's checks with failing jobs' log tails, then exactly what the engine judges left |
 | `rex-effort proof post FILE\|URL [--pr N]` | post proof of the PR's head commit, from a checkout at that commit, in the format the proof check reads (`proof_marker` must be in it) |
