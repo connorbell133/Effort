@@ -368,7 +368,7 @@ export function removeEffortCheckout(own: OwnCheckout) {
   if (at(own.path, "rev-parse", "HEAD").stdout?.trim() !== own.base_commit) return;
   // Ignored files are the agent's unless the bootstrap put them there: then only they are lost, and they are copies.
   if (at(own.path, "status", "--porcelain", ...(own.bootstrap ? [] : ["--ignored"])).stdout?.trim()) return;
-  at(own.main, "worktree", "remove", ...(own.bootstrap ? ["--force"] : []), own.path);
+  at(own.main, "worktree", "remove", own.path);
   at(own.main, "update-ref", "-d", "refs/heads/" + own.branch, own.base_commit);
 }
 

@@ -264,7 +264,7 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       // Ignored files (a bootstrap's .env, build output) go with the worktree: said, as merge-back and abandon say it.
       const ignored = ignoredIn(path);
       if (!dry) {
-        run("git", "-C", main, "worktree", "remove", ...(ignored.length ? ["--force"] : []), path);
+        run("git", "-C", main, "worktree", "remove", path);
         // The expected old value protects commits added after the checks.
         run("git", "-C", main, "update-ref", "-d", "refs/heads/" + br, tip);
       }

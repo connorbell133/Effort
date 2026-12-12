@@ -351,7 +351,7 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
       // A pinned checkout (Checkout policy) is never removed: it is freed for the next burst.
       if (sp.pinned) freePinned(dir, sp.branch, sp.base_commit);
       else {
-        run("git", "-C", main!, "worktree", "remove", ...(sp.bootstrap ? ["--force"] : []), dir);
+        run("git", "-C", main!, "worktree", "remove", dir);
         if (sp.branch) run("git", "-C", main!, "update-ref", "-d", "refs/heads/" + sp.branch, sp.base_commit);
       }
     } catch {
