@@ -13,7 +13,7 @@ import type { PendingSend } from "~/lib/chat.logic";
 import { T, useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { deriveTimelineRows, elapsed, reuseRows, withoutHint, type TimelineRow } from "./MessagesTimeline.logic";
+import { deriveTimelineRows, elapsed, historyMarker, reuseRows, withoutHint, type TimelineRow } from "./MessagesTimeline.logic";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import { AssistantTimelineRow } from "./TimelineAssistantRows";
@@ -34,6 +34,7 @@ export function MessagesTimeline({
   contentInsetEnd,
   earlier = 0,
   onEarlier,
+  marker = false,
   pending = NO_PENDING,
   onRetry,
   onDiscard,
@@ -51,6 +52,8 @@ export function MessagesTimeline({
   earlier?: number;
   /** Load the page before; resolves once it is held. */
   onEarlier?: () => Promise<void>;
+  /** Mark the top once everything is loaded: where the conversation starts, or that earlier history is missing. */
+  marker?: boolean;
   /** Sent from here, not in the transcript yet. */
   pending?: ReadonlyArray<PendingSend>;
   onRetry?: (key: string) => void;
@@ -95,6 +98,7 @@ export function MessagesTimeline({
     anchor.current = f ? { el: f, top: f.getBoundingClientRect().top } : null;
   };
   const loading = messages === null;
+  const top = marker ? historyMarker(earlier, messages) : null;
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -146,6 +150,11 @@ export function MessagesTimeline({
               <T>Earlier messages</T>
             </Button>
           </div>
+        ) : null}
+        {top ? (
+          <p data-timeline-start className="pb-4 text-center text-xs text-muted-foreground">
+            {top}
+          </p>
         ) : null}
         {rows.map((row) => (
           <div key={row.id} className="messages-timeline-row-frame">
