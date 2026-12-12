@@ -1,13 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble } from "./checkouts.ts";
-import { dueCheckoutNotices } from "./acting.ts";
-import { installGuard } from "./ownership.ts";
-import { changedRows, readTouches, timeline, touchedCommand } from "./sharedCheckouts.ts";
+import { fileURLToPath } from "node:url";
+
+// Machine-independent settings and state: the guard's wording comes from the starter, never ~/.rex-effort.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "shared-checkouts-test-")));
+process.env.REX_EFFORT_HOME = join(scratch, "config");
+process.env.REX_EFFORT_STATE = join(scratch, "state");
+test.after(() => rmSync(scratch, { recursive: true, force: true }));
+const { assemble } = await import("./checkouts.ts");
+const { dueCheckoutNotices } = await import("./acting.ts");
+const { guardOf, installGuard } = await import("./ownership.ts");
+const { updateState, loadState } = await import("./core.ts");
+const { changedRows, keepCheckouts, readTouches, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
 
 test("the timeline puts a changed file down to the one block working there, never to a guess", () => {
   const at = new Date("2026-01-01T00:10:00Z");
@@ -121,4 +129,89 @@ test("touched: Claude's edit hooks refuse a file outside the block's area and re
     else process.env.REX_BLOCK = block;
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+const repoIn = (dir: string) => {
+  const repo = join(dir, "r");
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"]);
+  return repo;
+};
+const members = (dir: string) => JSON.parse(readFileSync(join(dir, "policy.json"), "utf8")).members;
+
+test("keepCheckouts drops blocks that left a checkout, rewrites its guard, and removes it when nothing is left to guard", () => {
+  const tmp = realpathSync(mkdtempSync(join(scratch, "keep-")));
+  const repo = repoIn(tmp);
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  const pol = {
+    A: { name: "a", role: "writer" as const, owns: [] },
+    B: { name: "b", role: "helper" as const, owns: [] },
+    C: { name: "c", role: "helper" as const, owns: [] },
+  };
+  updateState(cfg, (s) => void (s.checkout_policy = { [repo]: pol }));
+  syncGuard(cfg, repo, pol);
+  const dir = guardOf(repo)!;
+  assert.ok(dir);
+  const look = (...ids: string[]) =>
+    keepCheckouts(cfg, [{ path: repo, blocks: ids }], ids.map((id) => ({ id, name: id.toLowerCase(), state: "idle" })), new Map([[repo, []]]));
+  look("A", "B", "C");
+  assert.deepEqual(Object.keys(loadState(cfg).checkout_policy[repo]), ["A", "B", "C"], "no one left: nothing changes");
+  look("A", "B");
+  assert.deepEqual(loadState(cfg).checkout_policy[repo], { A: pol.A, B: pol.B });
+  assert.equal(guardOf(repo), dir, "two blocks still share it: the guard stays");
+  assert.deepEqual(Object.keys(members(dir)), ["A", "B"]);
+  look("A");
+  assert.deepEqual(loadState(cfg).checkout_policy[repo], { A: pol.A });
+  assert.equal(guardOf(repo), null, "one writer of the whole checkout: no guard");
+  look();
+  assert.equal(loadState(cfg).checkout_policy[repo], undefined, "everyone left: the policy goes");
+});
+
+test("writer: overlapping writers become helpers, a writer of a separate area stays a writer, and the guard follows", () => {
+  const tmp = realpathSync(mkdtempSync(join(scratch, "writer-")));
+  const repo = repoIn(tmp);
+  const home = join(tmp, "home");
+  mkdirSync(join(home, "efforts"), { recursive: true });
+  writeFileSync(join(home, "efforts/target.json"), JSON.stringify({ session: "session:s", orchestrators: ["Lead"] }));
+  const block = (id: string, label: string) => ({
+    block: { creator_name: "com.superlogical.terminal", block_id: id, label },
+    status: { records: [{ app: "claude-code" }] },
+    process: { foreground: { cwd: repo } },
+  });
+  const snapshot = { blocks: [block("block:lead", "Lead"), block("block:a", "a"), block("block:b", "b"), block("block:c", "c")] };
+  writeFileSync(join(tmp, "rex"), `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(JSON.stringify(snapshot))});\n`, { mode: 0o700 });
+  const env = { ...process.env, PATH: tmp + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(tmp, "state") };
+  delete env.REX_BLOCK;
+  const cfg = { name: "target", state: join(tmp, "state", "target", "state.json") };
+  updateState(cfg, (s) => {
+    s.checkout_policy = {
+      [repo]: {
+        "block:lead": { name: "Lead", role: "writer", owns: ["docs"] },
+        "block:a": { name: "a", role: "writer", owns: ["src/api"] },
+        "block:b": { name: "b", role: "writer", owns: ["src-old"] },
+        "block:c": { name: "c", role: "helper", owns: [] },
+      },
+    };
+    s.spawned["block:a"] = { name: "a", dir: repo, checkout_role: "writer", owns: ["src/api"] };
+  });
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const out = execFileSync(process.execPath, [cli, "-e", "target", "writer", repo, "c", "--owns", "src"], { env, encoding: "utf8" });
+  assert.match(out, /c writes .*src.*now helpers: a\./);
+  const pol = loadState(cfg).checkout_policy[repo];
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(pol).map(([id, m]: [string, any]) => [id, [m.role, m.owns]])),
+    {
+      "block:lead": ["writer", ["docs"]],
+      "block:a": ["helper", ["src/api"]],
+      "block:b": ["writer", ["src-old"]],
+      "block:c": ["writer", ["src"]],
+    },
+  );
+  assert.deepEqual(
+    [loadState(cfg).spawned["block:a"].shared, loadState(cfg).spawned["block:a"].checkout_role],
+    [true, "helper"],
+    "a's burst record follows",
+  );
+  assert.equal(members(guardOf(repo)!)["block:c"].role, "writer");
+  assert.equal(members(guardOf(repo)!)["block:a"].role, "helper");
 });
