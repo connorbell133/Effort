@@ -607,7 +607,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
       ...(a.replaces ? { replaces: a.replaces.id, ...a.replaces.origin } : {}),
       // A read-only profile: what the checkout held when it started, so done can tell what it changed.
-      ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { head: null, dirty: [] } } : {}),
+      ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {

@@ -85,10 +85,12 @@ test("read-only: alone everything since start counts, shared only what its own t
     "torn {",
   ].join("\n");
   assert.deepEqual(editedIn(transcript).sort(), ["/r/src/x.ts", "/r/y.ts"]);
-  const base = { top: "/r", baseline: { head: "aaaa1111", dirty: ["was.ts"] }, head: "aaaa1111" };
+  const base = { top: "/r", baseline: { dirty: ["was.ts"] } };
   assert.deepEqual(readonlyChanges({ ...base, dirty: ["was.ts"], alone: true, edited: null }), []);
   assert.deepEqual(readonlyChanges({ ...base, dirty: ["was.ts", "new.ts"], alone: true, edited: null }), ["new.ts"]);
-  assert.deepEqual(readonlyChanges({ ...base, head: "bbbb", dirty: [], alone: true, edited: [] }), ["commits since aaaa1111"]);
+  // A path already changed when it started is someone else's work, even if its transcript tried to edit it.
+  assert.deepEqual(readonlyChanges({ ...base, dirty: ["was.ts"], alone: false, edited: ["/r/was.ts"] }), []);
+  assert.deepEqual(readonlyChanges({ ...base, dirty: ["was.ts"], alone: true, edited: ["/r/was.ts"] }), []);
   // Shared with a writer: the writer's new.ts is not the helper's; its own edit of src/x.ts is.
   assert.deepEqual(
     readonlyChanges({ ...base, dirty: ["new.ts", "src/x.ts"], alone: false, edited: editedIn(transcript) }),
@@ -101,6 +103,7 @@ test("read-only: alone everything since start counts, shared only what its own t
   assert.deepEqual(readonlyChanges({ ...base, cwd: "/r/app", dirty: ["app/y.ts", "y.ts"], alone: false, edited: ["y.ts"] }), ["app/y.ts"]);
   assert.equal(starter.profiles.researcher.readonly, true);
   assert.match(starter.texts.readonly_changed, /\{paths\}/);
+  assert.match(starter.texts.readonly_changed, /never checkout, restore, reset/);
 });
 
 test("a replacement brief carries the old brief without its footer, the report, the branch and what is left", () => {

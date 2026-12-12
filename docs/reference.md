@@ -593,10 +593,11 @@ names BLOCK's checkout. It writes to the same report; its state records `replace
 checkout's `base`, `base_commit` and `parent_checkout`.
 
 A profile with `readonly: true` (the starter `researcher`) may not change its checkout: `rex-effort done` is refused
-with `texts.readonly_changed` while the checkout holds changes the block made. Alone in its checkout, that is every
-path changed since it started (and any commit); sharing the checkout, only the files its own transcript edited (Claude's
-Edit / Write, Codex's patches) that are still changed. Its state records the checkout's `HEAD` and changed paths when it
-started (`readonly`). Only `rex-effort done` is checked: a `DONE:` line read off the screen (Signals) is not.
+with `texts.readonly_changed` while the checkout holds changes the block made. Alone in its checkout (no block of any
+Rex session works there), that is every path changed since it started; sharing the checkout, only the files its own
+transcript edited (Claude's Edit / Write, Codex's patches) that are still changed. A path already changed when it started
+and a commit are never charged: they may be the human's or another block's. Its state records the checkout's changed
+paths when it started (`readonly`). Only `rex-effort done` is checked: a `DONE:` line read off the screen (Signals) is not.
 
 The block lands in this effort's session, or in the standing `Burst` session (made with a Board on first use) when
 the current session is not an effort. It is detached into its folder and recorded in state; `--holds db:x,…`

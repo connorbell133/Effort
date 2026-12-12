@@ -2,7 +2,7 @@
 // profiles and the ticket list. The pure parts are exported for the tests; the Rex calls are thin around them.
 import { readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { actions, findBlock, loadState, rawBlocks, rex, run, sessionId, successor, type Bag } from "./core.ts";
+import { actions, findBlock, loadState, rawBlocks, rex, run, sessionId, sessions, successor, type Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -149,29 +149,23 @@ export function editedIn(transcript: string): string[] {
 export interface ReadonlyInput {
   top: string; // the checkout's top level
   cwd?: string; // the block's directory, which a relative transcript path is relative to; default top
-  baseline: { head: string | null; dirty: string[] }; // when the block started
-  head: string | null;
+  baseline: { dirty: string[] }; // when the block started
   dirty: string[]; // now
   alone: boolean; // no other block works in the checkout
   edited: string[] | null; // from its transcript; null when unreadable
 }
-/** What a read-only block changed. Alone: everything since it started. Shared: what its own transcript edited. */
+/** What a read-only block changed. Alone: every path changed since it started. Shared: what its own transcript edited.
+ * Never a path already changed when it started, nor a commit: it may not undo work it cannot be sure is its own. */
 export function readonlyChanges(i: ReadonlyInput): string[] {
   const rel = (p: string) => relative(i.top, resolve(i.cwd ?? i.top, p));
   const edited = (i.edited ?? []).map(rel);
   // An untracked directory is one status entry ("dir/"): a file edited inside it is in it.
-  const mine = (p: string) => edited.some((e) => e === p || (p.endsWith("/") && e.startsWith(p)));
-  const out = new Set(i.dirty.filter(mine));
-  if (i.alone) {
-    for (const p of i.dirty) if (!i.baseline.dirty.includes(p)) out.add(p);
-    if (i.baseline.head && i.head && i.head !== i.baseline.head) out.add("commits since " + i.baseline.head.slice(0, 8));
-  }
-  return [...out].sort();
+  const mine = (p: string) => i.alone || edited.some((e) => e === p || (p.endsWith("/") && e.startsWith(p)));
+  return i.dirty.filter((p) => !i.baseline.dirty.includes(p) && mine(p)).sort();
 }
-export function readonlyBaseline(dir: string): { head: string | null; dirty: string[] } | null {
+export function readonlyBaseline(dir: string): { dirty: string[] } | null {
   try {
-    const head = run("git", "-C", dir, "rev-parse", "HEAD").trim();
-    return { head, dirty: statusPaths(run("git", "-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal")) };
+    return { dirty: statusPaths(run("git", "-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal")) };
   } catch {
     return null; // not a Git checkout: nothing to compare
   }
@@ -185,7 +179,8 @@ export function readonlyRefusal(cfg: Bag, st: Bag, bid: string, texts: Bag): str
   const top = run("git", "-C", sp.dir, "rev-parse", "--show-toplevel").trim();
   let alone = true;
   try {
-    alone = !rawBlocks(sessionId(cfg.session), cfg).some((b) => b.id !== bid && b.cwd && runTop(b.cwd) === top && b.app);
+    // Every Rex session: a block of another effort in this checkout is someone else's writer too.
+    alone = !sessions().some((s) => rawBlocks(s.session_id, cfg).some((b) => b.id !== bid && b.cwd && b.app && runTop(b.cwd) === top));
   } catch {
     /* outside Rex: judge it alone */
   }
@@ -196,7 +191,7 @@ export function readonlyRefusal(cfg: Bag, st: Bag, bid: string, texts: Bag): str
   } catch {
     /* unreadable */
   }
-  const changed = readonlyChanges({ top, cwd: sp.dir, baseline: sp.readonly, head: now.head, dirty: now.dirty, alone, edited });
+  const changed = readonlyChanges({ top, cwd: sp.dir, baseline: sp.readonly, dirty: now.dirty, alone, edited });
   return changed.length
     ? fill(texts.readonly_changed, { name: sp.name, profile: sp.profile || "", checkout: sp.dir, paths: changed.join(", ") })
     : "";

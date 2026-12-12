@@ -200,7 +200,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them.
 - A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
-  checkout holds changes it made. Undo them and put them in the report for a writer.
+  checkout holds changes it made. Revert only your own edits, file by file (never checkout, restore, reset or stash), and
+  put them in the report for a writer; a change that is not yours goes in `rex-effort ask`.
 - One writer per checkout: `--dir` refuses a checkout another block works in; use `--repo`, or `--shared` for a block that
   must not commit there. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
