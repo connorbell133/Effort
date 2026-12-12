@@ -65,6 +65,7 @@ import { discoverable, recorded, requireAvailable, selectSkills } from "./skills
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
+import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
 import { effortStart, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
@@ -144,6 +145,7 @@ async function newEffort(name: string, a: Bag) {
   const checkout = realpathSync(repo),
     project = a.project || projectIdentity({ checkout }),
     c = loadBurst({ project });
+  if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
   // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
   const own = a.projectLead ? null : makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s));
   // A --repo inside the repository (a package of a monorepo) starts the orchestrator in that folder of its worktree.
@@ -158,16 +160,34 @@ async function newEffort(name: string, a: Bag) {
 }
 async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: Bag | null, path: string, own: OwnCheckout | null) {
   const context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
-    first = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
+    first0 = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
       "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator + "\n\n" + policyText(c)) +
       (own ? "\n\n" + ownCheckoutText(c, own) : "") + (context ? "\n\n" + context : ""),
     p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
+  let first = first0;
+  // A kickoff is in the child's state before its orchestrator starts, and its first message names it.
+  let kickoff: string | null = null,
+    madeState = "";
+  if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
+  if (a.kickoff !== undefined) {
+    const text = kickoffText(a.kickoff), source = kickoffSource(a.from), state = join(stateDir, slug, "state.json");
+    if (!existsSync(dirname(state))) madeState = dirname(state);
+    kickoff = writeKickoff(state, text, source);
+    first += "\n\n" + kickoffLine(c.texts, kickoff, source, name);
+  }
   const leadKind = a.projectLead && kind(c, p);
   if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
   const receipt = a.journal && { label: name, project, generation: a.generation, agent: a.agent, thread: null as Bag | null };
   if (receipt) writeJson(a.journal, receipt);
-  const [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex",
-    receipt ? session => { receipt.thread = session; writeJson(a.journal, receipt); } : undefined);
+  const unwrite = () => madeState && rmSync(madeState, { recursive: true, force: true });
+  let thread: Bag | null, cmd: string[];
+  try {
+    [thread, cmd] = await serverStart(c, p, "claude", path, first, command(c, p, first), leadKind === "codex",
+      receipt ? session => { receipt.thread = session; writeJson(a.journal, receipt); } : undefined);
+  } catch (error) {
+    unwrite();
+    throw error;
+  }
   let created: Bag;
   try {
     created = JSON.parse(
@@ -194,6 +214,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     );
   } catch (error) {
     if (thread) await interruptThread(thread.session_id);
+    unwrite();
     throw error;
   }
   const orchestrator = created.initial_windows?.[0]?.block_ids?.[0] ?? null;
@@ -223,7 +244,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     } catch {
       /* outside an effort */
     }
-  record(here, "new", { effort: made.name, session: name, path: config, repo: own?.parent_checkout ?? path, ...(own && { checkout: path }) });
+  record(here, "new", { effort: made.name, session: name, path: config, repo: own?.parent_checkout ?? path, ...(own && { checkout: path }), ...(kickoff && { kickoff }) });
   const result = { name: basename(config, ".json"), session: name, path: config, host: "local", ...(a.projectLead ? { orchestrator } : {}) };
   if (a.json) json(result);
   else if (!a.quiet) console.log(config);

@@ -373,7 +373,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   }
   const free = rc?.auto && rc.setup === "self" ? idle(recorders) : [];
   const sent = rc
-    ? todo.slice(0, free.length).map((p, i) => [free[i].name, requestProof(rc, p, free[i], st, true)])
+    ? todo.slice(0, free.length).map((p, i) => [free[i].name, requestProof(rc, p, free[i], st, true, loadBurst(cfg).texts)])
     : [];
   const queued = rc?.auto && rc.setup === "self" ? todo.slice(free.length).map((p) => p.n) : [];
   annotateState(bl, st);

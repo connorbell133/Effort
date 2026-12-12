@@ -141,7 +141,7 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
           continue;
         }
         try {
-          d.sent.push([r.name, requestProof(rc, p, r, st)]);
+          d.sent.push([r.name, requestProof(rc, p, r, st, false, d.conf?.texts, cfg)]);
         } catch (error) {
           console.error(String(error));
         }

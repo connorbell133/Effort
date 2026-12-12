@@ -10,7 +10,7 @@ import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
 import { agentText, mapLanes, mapRows, originText, tipParts, treePrefix, TROUBLE_LABEL } from "../shared/checkoutMap.ts";
-import { covers, history, idle, requestProof, viaOrchestrator } from "./recorder.ts";
+import { covers, history, idle, recorderLog, requestRecording } from "./recorder.ts";
 import { checks } from "./gitinfo.ts";
 import { briefs } from "./tickets.ts";
 
@@ -455,7 +455,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
               badge = next;
             }
             if (page === "Recorders" && d.recorder)
-              historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs);
+              historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs, recorderLog(cfg));
             if (page === "PR" && modal) modal = d.prs.find((p: Bag) => label(p) === label(modal!)) || modal;
             if (!watch) listen();
             status = d.prs_stale || "Updated " + new Date().toLocaleTimeString();
@@ -686,7 +686,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     }
     if (text === "Q") {
       if (!d.recorder) throw Error("No recorder configured for this effort");
-      historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs);
+      historyRows = history(d.recorder, d.recorders, (id) => rex("capture", "-b", id, "--unwrap"), d.prs, recorderLog(cfg));
       switchPage("Recorders");
     }
     if (page === "Recorders" && text === "A") {
@@ -698,17 +698,14 @@ export async function tuiCommand(initial: Bag): Promise<void> {
       if (url && /^https?:\/\//.test(url)) rex("open", url);
     }
     if (text === "R" && p) {
-      const rc = d.recorder,
-        free = idle(d.recorders),
-        target = free.find((b) => b.id === selectedRecorder) || free[0];
-      if (!rc || !covers(rc, p) || !p.worktree || !target)
-        throw Error("Recording needs a matching idle recorder and a local worktree");
-      if (rc.setup === "self") message(updateState(cfg, (st) => requestProof(rc, p, target, st)));
-      else {
-        const o = orch();
-        sendText(o.id, viaOrchestrator(rc, p, target), o.app);
-        message("Recording requested through " + o.name);
-      }
+      if (!d.recorder) throw Error("No recorder configured for this effort");
+      const named = d.recorders.find((b: Bag) => b.id === selectedRecorder);
+      message(
+        requestRecording(cfg, d, p, {
+          recorder: named && idle([named]).length ? named.id : undefined,
+          direct: d.recorder.setup === "self",
+        }),
+      );
       await refresh();
     }
     draw();

@@ -37,8 +37,20 @@ and **folder**, which is a label prefix, not a Rex primitive.
   toggles auto-record in the effort config, `o` opens the proof or PR, `j` opens the recorder block.
   `recorder.setup` decides how: `"self"` (default) recorders boot
   each PR's worktree on their own isolated server, so `R` and auto-record send `RECORD` straight to them;
-  `"orchestrator"` recorders film a shared dev server, so `R` asks the orchestrator to point it first and
-  auto-record stays off. `rex-effort recorder-add` starts a recorder: a burst of the `recorder` profile (`-p` picks another), so its
+  `"orchestrator"` recorders film a shared dev server, so `R` asks the orchestrator (`texts.record_via_orchestrator`) to
+  point it first and then run `rex-effort record PR --recorder NAME`, and auto-record stays off.
+  `rex-effort record PR [--recorder NAME]` (PR: `N`, `#N` or `owner/repo#N`) is the same request from the command line:
+  `R`, auto-record and `record` share one path (`requestProof` in `recorder.ts`), which types `recorder.request` into the
+  recorder, notes it in `state.json` `requested` (the PR's head, the recorder) and records a `record` action. It needs an
+  idle recorder (the named one, else the first that holds no other PR's proof) and the PR's local worktree. With
+  `"orchestrator"`, `record` also holds the recorder (`proof:owner/repo#N`, shown by `holds`) until it answers, and
+  refuses another PR while it holds one. A `RECORDED #N` / `RECORDER BLOCKED ... #N` line printed on its screen after
+  the request counts as the answer and drops the hold too.
+  A recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"` in its block: a
+  `recorded` / `record_blocked` action, the request marked answered (the PR column shows `recorded` or `BLOCKED`), the
+  hold dropped. The history reads those actions first, and falls back to the recorder's screen (`RECORDED #N URL` /
+  `RECORDER BLOCKED …` after a typed `RECORD` line, under a Codex `›` or a Claude `>` / `❯` prompt) for requests typed by
+  hand and recorders that print instead. `rex-effort recorder-add` starts a recorder: a burst of the `recorder` profile (`-p` picks another), so its
   harness, prompt (`prompts/recorder.md`), proof skill and folder are yours to change.
 
 Everything is inferred from the session: roles from processes and Rex program status, folders and
@@ -93,6 +105,12 @@ answering its trust dialog does.
     rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L]   # session + config + Orchestrator
                                # (+ Board with board_window); the orchestrator runs that burst.json harness (default
                                # claude) with its flags, as a burst would; a raw command also works as --agent
+                               # --kickoff FILE|TEXT [--from BLOCK]: the kickoff and its source in the new effort's state
+                               # before its orchestrator starts (Kickoff below)
+    rex-effort kickoff [--json]          # this effort's kickoff, where it came from, whether it was acknowledged
+    rex-effort kickoff --ack "goal; first action"   # the reply, sent to the block the kickoff came from
+    rex-effort record PR [--recorder NAME]          # ask a recorder for proof of a PR (Recorders above)
+    rex-effort recorded PR URL / record-blocked PR "why"   # a recorder's answer, in its block
     rex-effort serve --install # a launchd agent keeps the engine (serve --daemon) running with the Mac app closed
     rex-effort serve --http    # the bridge over HTTP with no Mac app, for browsers and other hosts (Remote hosts);
                                # with --install, its own launchd agent
@@ -166,7 +184,9 @@ card belongs in that chat), or in the new effort's own log when run from outside
 | `sweep` | `sweep --yes` | `retired` [{`block`, `name`}], `removed` [{`path`, `branch`, `pr`}], `kept` [{`path`, `reason`}], `forgotten` [{`block`, `name`}] |
 | `archive` | `archive` / `close --yes` | `session`, `closed` [{`block`, `name`}] |
 | `note` | `note TEXT`, `note --clear N` | `text`, or `cleared` (N) |
-| `new` | `new NAME` | `session`, `path` (its config), `repo` (the project's checkout), `checkout` (its own worktree, when it has one) |
+| `new` | `new NAME` | `session`, `path` (its config), `repo` (the project's checkout), `checkout` (its own worktree, when it has one), `kickoff` (the kickoff's path, with `--kickoff`) |
+| `record` | `record PR`, the Board's `R`, auto-record | `block`, `name` (the recorder), `pr` (`owner/repo#N`), `head`, `text` (the request typed) |
+| `recorded` / `record_blocked` | `recorded PR URL` / `record-blocked PR WHY`, run by a recorder in its block | `block`, `name`, `pr`, `url` / `text` |
 | `done` / `ask` | `done [TEXT]` / `ask QUESTION`, run by an agent in its block; the engine, for a printed marker (below) | `block`, `name`, `text` (report path or one line; the question), `via` (`"screen"`: read off its screen) |
 | `accept` / `reject` | `accept BLOCK [NOTE]` / `reject BLOCK "what is missing"` | `block`, `name`, `text` (the note; what is missing), `done` (the time of the DONE it judged, when there was one) |
 | `queue` | `burst --after BLOCK` | `name` (the queued burst), `after` (the block id or queued name it waits for), `text` |
@@ -738,7 +758,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), `follows` (a queued burst's brief: `{after}`, `{checkout}`, `{branch}`, `{report}`), `rejected` (what `rex-effort reject` types into the block: `{name}`, `{missing}`), `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`), `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`), the checkout commands' `fork_checkpoint_request`, `fork_helper_note`, `fork_brief`, `fork_left_out`, `merged_back`, `merge_back_resolve`, `merge_back_resolve_here`, `merge_back_commit`, `checkpoint_commit` and `abandon_commit` (Checkouts), and the Checkout policy's `checkout_policy`, `checkout_policy_rules`, `checkout_main`, `checkout_cap`, `checkout_refused`, `checkout_reasons`, `checkout_layout` and `effort_checkout` |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), `follows` (a queued burst's brief: `{after}`, `{checkout}`, `{branch}`, `{report}`), `rejected` (what `rex-effort reject` types into the block: `{name}`, `{missing}`), `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`), `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`), the checkout commands' `fork_checkpoint_request`, `fork_helper_note`, `fork_brief`, `fork_left_out`, `merged_back`, `merge_back_resolve`, `merge_back_resolve_here`, `merge_back_commit`, `checkpoint_commit` and `abandon_commit` (Checkouts), the Checkout policy's `checkout_policy`, `checkout_policy_rules`, `checkout_main`, `checkout_cap`, `checkout_refused`, `checkout_reasons`, `checkout_layout` and `effort_checkout`, a new effort's `new_orchestrator_kickoff` (`{kickoff}`, `{source}`, `{session}`) and `kickoff_ack` (`{effort}`, `{session}`, `{text}`), and the recorder's `record_via_orchestrator` (`{pr}`, `{repo}`, `{n}`, `{recorder}`, `{worktree}`, `{head}`) and `record_retake` (`{since}`, `{head}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `fork_checkpoint_seconds` | how long `fork` (and `burst --fork`) waits for a working writer's checkpoint before it forks from the parent's last commit, default `90` |
 | `checkout_policy` | where bursts and a new effort's orchestrator work: `mode` (`automatic`, `ask`, `manual`), `max_checkouts`, `protected`, `pinned`. Starter: automatic, no cap, the main checkout protected, nothing pinned. See [Checkout policy](#checkout-policy) |
@@ -885,20 +905,31 @@ and first useful milestone are clear. It uses `rex-effort burst` for worker task
 
 The lead labels the original human request separately from scope, milestones, acceptance evidence, and constraints
 it adds. It quotes only available human wording, labels paraphrases and inferences, and includes its source host,
-effort name, and full Rex block ID. After `rex-effort new CHILD --repo CHECKOUT --json` returns, the lead runs
-`rex-effort -e CHILD config` with the returned child name and writes `briefs/team-lead-kickoff.md` beside the
-resolved `state` file. It resolves the child's orchestrator from `rex-effort -e CHILD board --json` and
-immediately sends the absolute path and source identity with
-`rex-effort -e CHILD send CHILD_BLOCK_ID "…"`. The handoff is pending until the child replies with its goal and first
-action. Launch and delivery are separate steps, so the child may start before the kickoff arrives.
+effort name, and full Rex block ID. It writes the kickoff to a file and runs
+`rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json` in its own block. The handoff is pending until the
+child replies with its goal and first action.
+
+### Kickoff
+
+`new --kickoff FILE|TEXT` (a file's contents, else the text) writes the kickoff to `briefs/team-lead-kickoff.md`
+beside the new effort's `state` file, and `state.json` `kickoff` = `{path, source, at}`, before its orchestrator
+starts. `source` is `{host, effort, session, block, name}`: the effort whose session `new` runs in and its block
+`--from BLOCK` (a name or id), default `$REX_BLOCK`; null when `new` runs outside an effort. The orchestrator's first
+message ends with `texts.new_orchestrator_kickoff` (`{kickoff}` the path, `{source}`, `{session}`). Launch and delivery
+are one step, so the child cannot start before its kickoff exists. A failed launch removes the state it wrote.
+`rex-effort kickoff` prints the kickoff, its source and whether it was acknowledged (`--json`:
+`{path, text, source, at, acked}` or null); a kickoff file written by hand is read too, with no source.
+`rex-effort kickoff --ack "goal; first action"` sends `texts.kickoff_ack` (`{effort}`, `{session}`, `{text}`) to the
+source block through `send` (recorded in both efforts' action logs, with the child as sender) and notes `acked`
+`{at, text}` in the child's state. A kickoff without a recorded source block is answered with
+`rex-effort -e SOURCE send SOURCE_BLOCK_ID "…"`.
 
 The child reads a supplied absolute kickoff path first, then uses explicit kickoff text if supplied without a path.
-With neither, it runs `rex-effort -e "SESSION_LABEL" config` before asking for an objective. Once the result has
-`_path`, it checks for `briefs/team-lead-kickoff.md` beside the resolved `state` file. The child replies to the
-identified source and preserves attribution in acknowledgments, worker briefs, and reports. Parent coordination
+With neither, it runs `rex-effort -e "SESSION_LABEL" kickoff` and `config` before asking for an objective. The child
+replies to the source and preserves attribution in acknowledgments, worker briefs, and reports. Parent coordination
 keeps its source attribution even when delivered with the user role. The child honors newer human steering and
-work already under way. If a delegated kickoff is missing or unreadable, including while the config is being
-created, the child requests it from the explicit source if available and waits for the handoff. A manually
+work already under way. If a delegated kickoff is missing or unreadable, the child requests it from the explicit
+source if available and waits for the handoff. A manually
 created effort without a kickoff or objective waits for the human.
 
 | Effort config | Purpose |

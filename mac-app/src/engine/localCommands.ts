@@ -127,11 +127,18 @@ export function finishTexts(cfg: Bag, path?: string): Bag {
   }
 }
 
-/** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
-export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
+/** The effort's block this command runs in ($REX_BLOCK, across switches and reopens): its id and name. */
+export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg)): { id: string; name: string; rec: Bag | null } {
+  if (!process.env.REX_BLOCK) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
   const { id, rec } = callerBurst(cfg, texts);
   const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);
+  return { id, name, rec };
+}
+
+/** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
+export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
+  const { id, name, rec } = callerBlock(cfg, kind, texts);
   if (kind === "done" && rec?.readonly) {
     const refusal = readonlyRefusal(cfg, loadState(cfg), id, loadBurst(cfg).texts);
     if (refusal) throw Error(refusal);
