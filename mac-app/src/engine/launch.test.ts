@@ -695,7 +695,8 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
       run.child.stdin!.end(); // an empty stdin, as a failed producer leaves it
       return run;
     };
-    const burst = (a: Bag) => invoke(`import {launchCommand} from ${url("./launch.ts")}; await launchCommand("burst",${JSON.stringify(a)},cfg,true);`);
+    const burst = (a: Bag, block = "") =>
+      invoke(`import {launchCommand} from ${url("./launch.ts")}; await launchCommand("burst",${JSON.stringify(a)},cfg,true);`, block);
     const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l) as string[]) : []);
     const closed = () => calls().filter((c) => c[1] === "close").length;
     const state = () => JSON.parse(readFileSync(statePath, "utf8"));
@@ -715,6 +716,10 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
       invoke(`import {blockCommand} from ${url("./localCommands.ts")}; await blockCommand("send",cfg,{name:"E",text:"hi"});`),
       /E has unsent text/,
     );
+
+    // A block that replaces itself would close the block this command runs in, before any successor exists.
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }, old), /A can't replace itself/);
+    assert.equal(closed(), 0);
 
     // A name already taken fails before the old block is retired.
     await assert.rejects(burst({ replace: "A", name: "E", prompt: "carry on" }), /a block named E already exists/);

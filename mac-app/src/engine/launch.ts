@@ -872,6 +872,9 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
   const d = await collect(cfg);
   const st = loadState(cfg);
   const old = findBlock(d.blocks.filter((b: Bag) => st.spawned[b.id] || b.role === "agent"), successor(st, a.replace));
+  // Closing the block this command runs in would end the command before the successor exists.
+  if (old.id === successor(st, process.env.REX_BLOCK || ""))
+    throw Error(old.name + " can't replace itself: this command runs in it. Ask the orchestrator to run burst --replace " + old.name + ".");
   const sp = st.spawned[old.id];
   if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
   const checkout = sp.dir || old.cwd;

@@ -583,7 +583,7 @@ For agents (the orchestrator):
   (NEEDS YOU, the finish mode's paragraph, report path `<state>/reports/NAME.md`, the shared-checkout rule, what
   other blocks hold).
 
-`--replace BLOCK` replaces a block that stopped, looped or ran out of context. Once the profile, its skills, the new
+`--replace BLOCK` replaces a block that stopped, looped or ran out of context. A block cannot replace itself (the command runs in it): another block, usually the orchestrator, runs it. Once the profile, its skills, the new
 block's name and `--parent` check out, it retires BLOCK (its screen archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a
 block of the same name and profile in the same checkout (no new worktree; `--repo` / `--dir` are refused), its writer if
 BLOCK was, a helper if BLOCK was one, holding what BLOCK held unless `--holds` says otherwise. If the new block then
