@@ -168,7 +168,10 @@ export function checkGitCommand(argv: string[], block: string | undefined): void
     if (!changesCheckout.includes(cmd)) return;
   }
   if (cmd === "stash" && ["list", "show"].includes(args[0] || "")) return;
-  if (cmd === "rebase" && args[0] === "--abort") return;
+  if (cmd === "rebase" && args.length === 1 && args[0] === "--abort") {
+    process.exitCode = 11; // Git must be able to run its own stash apply during recovery.
+    return;
+  }
   const top = tryGit(process.cwd(), ...globals, "rev-parse", "--show-toplevel");
   const dir = top && guardOf(top);
   const reg = dir && readRegistry(dir);
