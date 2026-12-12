@@ -82,19 +82,30 @@ export function archived(cfg: Bag, liveIds?: Set<string>): Bag[] {
     if (lead) lead.role = "orchestrator";
   }
   if (liveIds) {
-    // A lost Rex session never ran archive. Its dedicated lead can have a transcript without a spawn record.
+    // A lost Rex session never ran archive. Its orchestrator (a dedicated lead, or any effort's once its session is
+    // gone) can have a transcript without a spawn record.
     const ids = new Set(Object.keys(st.spawned));
-    if (cfg.project_lead) {
+    const gone = !liveIds.size;
+    const unspawned: string[] = [];
+    if (cfg.project_lead || gone) {
       for (const [id, tr] of Object.entries<Bag>(st.transcripts))
-        if (tr.transcript_path || tr.previous?.length) ids.add(id);
+        if ((tr.transcript_path || tr.previous?.length) && !ids.has(id)) {
+          ids.add(id);
+          unspawned.push(id);
+        }
     }
+    // With the session gone, the one recorded conversation no burst started is its orchestrator's.
+    const orchestrator = !cfg.project_lead && gone && cfg.orchestrator && unspawned.length === 1
+      && !out.some((b) => b.role === "orchestrator") ? unspawned[0] : null;
     for (const id of ids) {
       if (liveIds.has(id) || id in st.archived || prior.has(id)) continue;
       const t = st.transcripts[id]?.transcript_path,
         at = t && statSync(t, { throwIfNoEntry: false })?.mtime.toISOString();
       const block = st.project_lead?.block === id
         ? { id, name: cfg.orchestrator, role: "orchestrator", cwd: cfg.project?.root }
-        : { id };
+        : id === orchestrator
+          ? { id, name: cfg.orchestrator, role: "orchestrator" }
+          : { id };
       const activity = at || st.spawned[id]?.at || st.closed || statSync(cfg.state).mtime.toISOString();
       out.push({ id, ...archiveEntry(block, st, null, activity) });
     }

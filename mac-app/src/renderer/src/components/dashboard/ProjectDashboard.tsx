@@ -22,6 +22,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { useLeadRecovery } from "../LeadRecovery";
 import { ProjectSetup } from "./ProjectSetup";
 import { projectMembers } from "./projectDashboard.logic";
+import { goneReason } from "~/lib/effortState.logic";
 import type { EffortSummary } from "../../../../shared/effort";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import {
@@ -212,7 +213,7 @@ function ProjectContent({
                   ? "Archived · handoff and chats retained"
                   : e.live
                     ? `${e.live_bursts} bursts · ${attentionCount(e)} need attention`
-                    : "Stopped"
+                    : goneReason(e)
               }
               control={
                 <Button

@@ -22,7 +22,7 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 
     pnpm --dir mac-app typecheck
     pnpm --dir mac-app test
-    uv run python -m unittest discover tests
+    uv run --with lupa python -m unittest discover tests   # lupa runs rex_effort/snap.lua against a fake Rex
 
 The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
 with a regression test next to the TypeScript module. Keep them machine-independent (temp dirs, mocked Rex).

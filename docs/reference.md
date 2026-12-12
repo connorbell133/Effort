@@ -290,7 +290,11 @@ observer you started with `rex-effort live serve`.
   screen (`patchHome` / `patchSummaries` in `mac-app/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
   checked) and the engine (Running = serve, Board, or Stopped). An effort whose session is gone gets an empty board from
-  the model, which the app shows as closed. While serve is down the app takes the process path, slowly and uncached.
+  the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
+  "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
+  archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
+  back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
+  that is gone with no blocks (`gone`), not a Lua error. While serve is down the app takes the process path, slowly and uncached.
 
 It holds ONE Rex connection, a `rex do --all rex_effort/link.lua` child, so requests share a live connection, and its events never include the client join / leave lines `rex events --all` is full of.
 Writes that happen once (send, send-key, burst, sweep, open in Rex) stay `rex` / `rex-effort` processes. When serve is
@@ -530,7 +534,8 @@ drawer work the same way. A failed lead launch leaves existing work in place and
 Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): an effort row has Open in Rex, Sweep
 finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by
 file; the bridge's `closeEffort` runs `archive`; it works on an effort whose session is already gone too). Archived
-efforts move to an Archived section at the bottom of the sidebar. A block row has Open in Rex, Mark read / unread, Copy block id, and
+efforts move to an Archived section at the bottom of the sidebar; expanded, an archived effort or one whose session is
+gone lists its orchestrator and block chats, read only. A block row has Open in Rex, Mark read / unread, Copy block id, and
 Retire (agents, recorders) or Stop (services, shells), which runs `retire BLOCK` through `closeBlock`; never on the
 orchestrator. Cmd-click and shift-click select rows (Select in the Bursts menu does it on touch) for Retire and Mark
 read in bulk; the Bursts menu also has Retire finished (done, no open PR) and Mark all read. The right panel's

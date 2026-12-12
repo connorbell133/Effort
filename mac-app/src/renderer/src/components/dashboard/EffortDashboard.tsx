@@ -33,7 +33,6 @@ import { cn } from "~/lib/utils";
 import { isElectron } from "../../env";
 import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
-import { NoActiveThreadState } from "../NoActiveThreadState";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { HarnessIcon } from "../HarnessIcon";
 import { useSeenVersion, visitedAt } from "../../lib/blockSeen";
@@ -58,6 +57,7 @@ import { HeaderActions } from "./DashboardActions";
 import { useProfiles } from "~/hooks/useProfiles";
 import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
+import { ClosedEffortPage } from "./ClosedEffortPage";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
 import { agentRows, effortKpis, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
@@ -587,36 +587,9 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const pageToggle = orchestrator && !summary?.isProjectLead;
   usePageTitle(label);
 
-  if (summary?.archived)
-    return (
-      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-            <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">
-              <WorkspaceBreadcrumbItem className="shrink">
-                <WorkspaceBreadcrumbText title={host === "local" ? "This Mac" : host}>{label}</WorkspaceBreadcrumbText>
-              </WorkspaceBreadcrumbItem>
-              <WorkspaceBreadcrumbSeparator />
-              <WorkspaceBreadcrumbItem current>
-                <h1>
-                  <WorkspaceBreadcrumbText>Archived</WorkspaceBreadcrumbText>
-                </h1>
-              </WorkspaceBreadcrumbItem>
-            </WorkspaceBreadcrumb>
-          </WorkspacePageHeader>
-          <SettingsPageContainer width="expanded">
-            <p className="px-3 text-sm text-muted-foreground sm:px-4">
-              Archived {new Date(summary.archived).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Its chats stay
-              readable under the effort in the sidebar.
-            </p>
-            <HandoffSection effort={effort} archived />
-          </SettingsPageContainer>
-        </div>
-      </SidebarInset>
-    );
-  // Gone from the portfolio too (a plain session that ended): closed as well.
-  if (home && home.blocks.length === 0 && !summary?.live)
-    return <NoActiveThreadState title="Effort closed" description="This effort's Rex session is gone." />;
+  // Archived, or its Rex session is gone: one state, what it left behind, and a way out.
+  if (summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live))
+    return <ClosedEffortPage host={host} effort={effort} label={label} home={home ?? null} summary={summary} />;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">

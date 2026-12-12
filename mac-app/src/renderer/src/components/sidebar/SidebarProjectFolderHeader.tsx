@@ -14,6 +14,7 @@ const FOLDER_DOT_CLASS_NAME = {
   failed: "bg-error",
   unread: "bg-success",
   working: "bg-info",
+  gone: "bg-muted-foreground/50",
 } as const;
 
 const FOLDER_DOT_LABEL = {
@@ -21,6 +22,7 @@ const FOLDER_DOT_LABEL = {
   failed: msg({ context: "project folder status, read after its name" })`, has problems`,
   unread: msg({ context: "project folder status, read after its name" })`, unread completions`,
   working: msg({ context: "project folder status, read after its name" })`, working`,
+  gone: msg({ context: "project folder status, read after its name" })`, session gone`,
 } as const;
 
 /** The folder's sidebar tree row; its block rows name it as their parent. */
@@ -41,6 +43,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   live?: boolean;
   dot?: keyof typeof FOLDER_DOT_CLASS_NAME | null;
   problems?: readonly string[];
+  /** The dot's tooltip: why it shows (a gone session's reason, its problems). */
+  dotTitle?: string;
   summary?: AttentionSummary;
   collapsed: boolean;
   /** The effort's dashboard is the open page. */
@@ -100,7 +104,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           {title}
         </span>
         {dot && (!hasSummary || dot === "failed") ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
+          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}
+            title={props.dotTitle ?? (dot === "failed" ? props.problems?.join("\n") : undefined)}>
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
           </span>
         ) : null}
