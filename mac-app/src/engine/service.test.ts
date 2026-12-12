@@ -252,8 +252,10 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
     );
     assert.equal(home.result?.engine, "serve", JSON.stringify(home));
     assert.equal(home.result.orchestrator, "block:c");
-    assert.equal(relay.messages().find((m) => m.id === 2)?.result.pid, daemon.child.pid);
-    assert.ok(relay.messages().find((m) => m.id === 3)?.error);
+    // The daemon answers each request as it finishes, in no fixed order: the board's answer does not mean the others are in.
+    const answer = (id: number) => until(() => relay.messages().find((m) => m.id === id), daemon.errors);
+    assert.equal((await answer(2)).result.pid, daemon.child.pid);
+    assert.ok((await answer(3)).error);
     assert.ok(relay.messages().some((m) => m.engine === "typescript" && m.link));
     if (round === 0) {
       appendFileSync(
