@@ -6,8 +6,8 @@
 export const LEAD_UNREACHABLE_TITLE = "Team Lead can’t be reached";
 /** What happened. */
 export const LEAD_UNREACHABLE_CAUSE = "The current Codex daemon doesn’t hold this conversation.";
-/** One line on what happened and what is kept. */
-export const LEAD_UNREACHABLE_SUMMARY = `${LEAD_UNREACHABLE_CAUSE} Your history and draft are kept.`;
+/** The one line after the status. The composer says the draft is kept. */
+export const LEAD_UNREACHABLE_SUMMARY = LEAD_UNREACHABLE_CAUSE;
 /** Why Send and Attach are off while the lead is unreachable. */
 export const LEAD_UNREACHABLE_COMPOSER = "Messages send once the Team Lead reconnects. Your draft is kept.";
 
