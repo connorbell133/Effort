@@ -966,13 +966,15 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (clash) throw Error(clash);
   }
   const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
+  const modelOverride = a.model ?? replacing?.run?.model;
+  const levelOverride = a.level ?? replacing?.run?.level;
   const skillsExtra = a.skill?.length ? a.skill : replacing?.run?.skills ?? [];
   const skillsWithout = a.without_skill?.length ? a.without_skill : replacing?.run?.without ?? [];
   const p = resolveProfile(
     c,
     a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
     skillsExtra,
-    { agent: a.agent ?? replacing?.run?.agent, model: a.model ?? replacing?.run?.model, effort: a.level ?? replacing?.run?.level, until: a.until ?? replacing?.run?.until, shared: a.shared },
+    { agent: a.agent ?? replacing?.run?.agent, model: modelOverride, effort: levelOverride, until: a.until ?? replacing?.run?.until, shared: a.shared },
     skillsWithout,
   );
   if (a.check) {
@@ -1001,7 +1003,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       layout,
       agent: p.agent || fallback,
       kind: kind(c, p, fallback),
-      ...modelChoice(c, p, a.model, fallback),
+      ...modelChoice(c, p, modelOverride, fallback),
       checkout: where,
       skills: list,
       unavailable: list.filter((s) => !s.available).map((s) => s.name),
@@ -1076,6 +1078,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   try {
     started = await spawnBlock(cfg, c, p, {
       ...a,
+      model: modelOverride,
+      level: levelOverride,
       skill: skillsExtra,
       without_skill: skillsWithout,
       ...(forked

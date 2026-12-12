@@ -1105,7 +1105,14 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.ok(!text.includes("first report line"), "does not copy the report");
 
     // A move keeps the old checkout and associates the continuation with the same agent.
-    Object.assign(reopened.spawned[old], { agent: "codex", skills_extra: ["inherited"], skills_without: ["profile-omit"] });
+    Object.assign(reopened.spawned[old], {
+      agent: "codex",
+      model: "gpt-move-fixture",
+      model_source: "override",
+      level: "high",
+      skills_extra: ["inherited"],
+      skills_without: ["profile-omit"],
+    });
     writeFileSync(statePath, JSON.stringify(reopened));
     const target = join(dir, "target");
     git("worktree", "add", "-qb", "target", target);
@@ -1126,6 +1133,7 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.equal(closed(), 3);
     const thread = randomUUID();
     const turns: { closed: number; archived: boolean }[] = [];
+    const startedWith: { model: string; level: string }[] = [];
     const socketDir = join(env.CODEX_HOME, "app-server-control");
     mkdirSync(socketDir, { recursive: true, mode: 0o700 });
     daemon.on("connection", (peer) => {
@@ -1146,6 +1154,7 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
           const m = JSON.parse(payload.toString());
           if (m.id === undefined) continue;
           if (m.method === "turn/start") turns.push({ closed: closed(), archived: !!state().archived?.[old] });
+          if (m.method === "thread/start") startedWith.push({ model: m.params.model, level: m.params.config?.model_reasoning_effort });
           const result = m.method === "thread/start" ? { thread: { id: thread, path: join(dir, "rollout.jsonl") } } : {};
           const reply = Buffer.from(JSON.stringify({ id: m.id, result }));
           const head = reply.length < 126 ? Buffer.from([0x81, reply.length]) : Buffer.from([0x81, 126, reply.length >> 8, reply.length & 255]);
@@ -1161,19 +1170,30 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
       [cli, "-e", config, "burst", "--replace", "A", "--move-to", target, "--as", "helper", ...args],
       { env: { ...env, REX_BLOCK: "" } },
     );
-    const skills = (result: { stdout: string }) => JSON.parse(result.stdout).skills.map((s: Bag) => s.name);
-    assert.deepEqual(skills(await move("--check")), ["profile-keep", "inherited"]);
-    assert.deepEqual(skills(await move("--skill=override", "--without-skill=profile-keep", "--check")), ["profile-omit", "override"]);
+    const check = async (...args: string[]) => JSON.parse((await move(...args, "--check")).stdout);
+    const skills = (preview: Bag) => preview.skills.map((s: Bag) => s.name);
+    const inherited = await check();
+    assert.deepEqual(skills(inherited), ["profile-keep", "inherited"]);
+    assert.deepEqual([inherited.model, inherited.model_source], ["gpt-move-fixture", "override"]);
+    const explicit = await check("--skill=override", "--without-skill=profile-keep", "--model=gpt-explicit-fixture", "--effort-level=medium");
+    assert.deepEqual(skills(explicit), ["profile-omit", "override"]);
+    assert.deepEqual([explicit.model, explicit.model_source], ["gpt-explicit-fixture", "override"]);
     await assert.rejects(move("--skill=missing-move-skill", "--", "carry on"), /skill 'missing-move-skill': no SKILL.md/);
     assert.equal(closed(), 3);
     assert.deepEqual(turns, []);
     await move("--", "carry on");
     assert.deepEqual(turns, [{ closed: 4, archived: true }], "retirement finishes before the successor's Codex turn");
+    assert.deepEqual(startedWith, [{ model: "gpt-move-fixture", level: "high" }]);
     const moved = state();
     assert.equal(moved.predecessors[next], old);
     assert.equal(moved.spawned[next].dir, target);
     assert.equal(moved.spawned[next].moved_from, repo);
     assert.equal(moved.transcripts[next].session_id, thread);
+    assert.deepEqual(
+      [moved.spawned[next].model, moved.spawned[next].model_source, moved.spawned[next].level],
+      ["gpt-move-fixture", "override", "high"],
+      "the next continuation can inherit the overrides from the current block",
+    );
     assert.deepEqual(moved.spawned[next].skills.map((s: Bag) => s.name), ["profile-keep", "inherited"]);
     assert.deepEqual(moved.spawned[next].skills_extra, ["inherited"]);
     assert.deepEqual(moved.spawned[next].skills_without, ["profile-omit"]);
