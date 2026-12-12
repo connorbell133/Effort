@@ -27,6 +27,18 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
 with a regression test next to the TypeScript module. Keep reference parity tests in `tests/test_logic.py`. Keep them machine-independent (temp dirs, mocked `rexapi`).
 
+## Running it while developing
+
+Develop in the browser, not the desktop window. From the checkout, run the bridge and the rebuild watcher, then open
+http://127.0.0.1:5199 and reload the page after a change:
+
+    bin/rex-effort serve --http              # the bridge on 5199 (REX_EFFORT_HTTP_PORT changes it)
+    node mac-app/scripts/build-watch.mjs     # rebuilds mac-app/out/ on every change, about 1.5 s
+
+A renderer change needs only a page reload; an engine or main-process change needs the bridge restarted. Asked to
+"start the server", start these two, not the Electron app (`pnpm dev`, `pnpm live`). Only one bridge can hold the
+port: the desktop app serves it too while open.
+
 ## Design rules
 
 - The built-in defaults live in `starter/burst.json`. They are read every run underneath the user's
