@@ -14,6 +14,8 @@ export interface CheckoutAction {
   confirm?: boolean;
   /** Removes work: shown as destructive. */
   destructive?: boolean;
+  /** Acts on the burst that made the checkout: runs in that burst's effort. */
+  maker?: boolean;
   /** Whether it applies to this checkout at all. */
   applies: (c: Checkout) => boolean;
   /** The CLI arguments after `-e EFFORT`; null when this checkout does not give what the command needs. */
@@ -35,6 +37,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
   {
     id: "merge-back",
     label: "Merge back",
+    maker: true,
     description: "Merge this fork into its parent's branch, locally.",
     confirm: true,
     applies: (c) => made(c) && !!c.parent && !c.missing,
@@ -43,6 +46,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
   {
     id: "abandon",
     label: "Abandon",
+    maker: true,
     description: "Drop this fork: its checkout and branch.",
     confirm: true,
     destructive: true,

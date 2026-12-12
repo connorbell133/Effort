@@ -34,6 +34,7 @@ export interface Lane {
   checkout: Checkout;
   name: string; // the checkout's folder name
   efforts: string[]; // the efforts whose blocks or bursts know this checkout
+  madeIn: string | null; // the effort whose burst made it: the one that can merge it back or abandon it
   parentKey: string | null;
   /** How it hangs under its parent: forked from that checkout, made off a base, or a root (a main checkout). */
   origin: "fork" | "base" | "root";
@@ -59,6 +60,15 @@ export function agentState(state: string, asks: boolean): AgentState {
   return "idle";
 }
 
+/**
+ * The effort a lane's command runs in: the one whose burst made the checkout for a command on that burst (merge-back,
+ * abandon), else the effort on screen when it knows the checkout, else the first that does.
+ */
+export function laneEffort(lane: Lane, home: string, action: { maker?: boolean }): string {
+  if (action.maker && lane.madeIn) return lane.madeIn;
+  return lane.efforts.includes(home) ? home : (lane.efforts[0] ?? home);
+}
+
 /** The lanes of every source's checkouts: the same checkout in two efforts (the main checkout, often) is one lane. */
 export function mapLanes(sources: MapSource[]): Lane[] {
   const lanes = new Map<string, Lane>();
@@ -72,12 +82,13 @@ export function mapLanes(sources: MapSource[]): Lane[] {
       const key = `${host}:${c.path}`;
       let lane = lanes.get(key);
       if (!lane) {
-        lane = { key, host, checkout: { ...c, helpers: [...c.helpers], blocks: [...c.blocks] }, name: base(c.path), efforts: [], parentKey: null,
+        lane = { key, host, checkout: { ...c, helpers: [...c.helpers], blocks: [...c.blocks] }, name: base(c.path), efforts: [], madeIn: c.made_by ? s.effort : null, parentKey: null,
           origin: "root", agents: [], pr: null, trouble: [], finished: false };
         lanes.set(key, lane);
       } else {
         // What one effort knows and another does not: a burst's record, the PR, the uncommitted count.
         const k = lane.checkout;
+        if (k.made_by == null && c.made_by != null) lane.madeIn = s.effort;
         for (const f of ["branch", "head", "base", "base_commit", "parent", "made_by", "writer", "changes", "pr"] as const)
           if (k[f] == null && c[f] != null) (k as unknown as Record<string, unknown>)[f] = c[f];
         k.helpers = [...new Set([...k.helpers, ...c.helpers])];

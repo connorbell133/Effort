@@ -9,7 +9,7 @@ import { useMemo, useState, type CSSProperties } from "react";
 
 import type { EffortHome } from "../../../../shared/effort";
 import { laneActions, type CheckoutAction } from "../../../../shared/checkoutActions";
-import { agentText, mapLanes, mapRows, originText, TROUBLE_LABEL, type Lane, type MapAgent, type MapRow } from "../../../../shared/checkoutMap";
+import { agentText, laneEffort, mapLanes, mapRows, originText, TROUBLE_LABEL, type Lane, type MapAgent, type MapRow } from "../../../../shared/checkoutMap";
 import { api, useEfforts, useEffortHomes, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { prStatus } from "../PrStatusIcon.logic";
@@ -191,8 +191,6 @@ function LaneMenu({ lane, home, available, openChat, act }: {
   act: (p: NonNullable<Pending>) => void;
 }) {
   const writer = lane.agents.find((a) => a.role === "writer");
-  // A lane's commands run in the effort that knows it; this one when it does.
-  const effort = lane.efforts.includes(home.name) ? home.name : lane.efforts[0] ?? home.name;
   const actions = laneActions(lane.checkout, available);
   return (
     <Menu>
@@ -234,7 +232,7 @@ function LaneMenu({ lane, home, available, openChat, act }: {
         </MenuItem>
         {actions.length ? <MenuSeparator /> : null}
         {actions.map((a) => (
-          <MenuItem key={a.id} variant={a.destructive ? "destructive" : "default"} onClick={() => act({ lane, effort, action: a })}>
+          <MenuItem key={a.id} variant={a.destructive ? "destructive" : "default"} onClick={() => act({ lane, effort: laneEffort(lane, home.name, a), action: a })}>
             {a.label}
           </MenuItem>
         ))}

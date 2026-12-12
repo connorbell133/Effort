@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Checkout } from "./effort.ts";
-import { agentState, blockChip, mapLanes, mapLines, mapRows, originText, tipParts, treePrefix, type MapSource } from "./checkoutMap.ts";
+import { agentState, blockChip, laneEffort, mapLanes, mapLines, mapRows, originText, tipParts, treePrefix, type MapSource } from "./checkoutMap.ts";
 
 const co = (path: string, over: Partial<Checkout> = {}): Checkout => ({
   path, main: "/r/app", kind: path === "/r/app" ? "main" : "worktree", branch: null, head: null, base: null, base_commit: null,
@@ -84,6 +84,24 @@ test("the same checkout in two efforts is one lane: blocks joined, writers added
   // but an unshared agent of the other effort there is a second writer
   const agent: MapSource = { ...beta, checkouts: [co("/r/app", { writer: "y", writers: 1, blocks: ["b:y"] })] };
   assert.deepEqual(mapLanes([source(), agent]).find((l) => l.checkout.path === "/r/app")!.trouble, ["two-writers"]);
+});
+
+test("a checkout's merge-back and abandon run in the effort whose burst made it", () => {
+  // beta works in alpha's /w/login with a --dir helper: beta made nothing there, and its dashboard lists beta first.
+  const beta: MapSource = {
+    effort: "beta",
+    checkouts: [co("/w/login", { branch: "login", helpers: ["help"], blocks: ["b:h"] })],
+    blocks: [{ id: "b:h", name: "help", role: "agent", state: "idle" }],
+    prs: [],
+    asks: [],
+  };
+  const login = mapLanes([beta, source()]).find((l) => l.checkout.path === "/w/login")!;
+  assert.deepEqual([login.checkout.made_by, login.madeIn], ["login", "alpha"]);
+  assert.equal(laneEffort(login, "beta", { maker: true }), "alpha", "beta's abandon would be refused: beta made nothing here");
+  assert.equal(laneEffort(login, "beta", {}), "beta", "a fork from beta's dashboard starts in beta");
+  assert.equal(laneEffort(login, "gamma", {}), "beta", "an effort that does not know the checkout: the first that does");
+  const main = mapLanes([source()]).find((l) => l.checkout.kind === "main")!;
+  assert.equal(main.madeIn, null);
 });
 
 test("finished lanes fold under their parent until it is expanded", () => {

@@ -1041,7 +1041,8 @@ views):
   A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
   checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none
   otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
-  effort's own checkouts, so the app and the CLI do one operation and refuse the same things.
+  effort's own checkouts, so the app and the CLI do one operation and refuse the same things. `merge-back` and
+  `abandon` run in the effort whose burst made the checkout, even from another effort's dashboard.
 - **`rex-effort board`** ends with a CHECKOUTS section: the map as an indented tree.
 - **The terminal Board**'s page 3 (Checkouts) lists the checkouts with an agent row under each; Enter on an agent jumps to
   it, Enter on `… N finished` opens or folds them.
