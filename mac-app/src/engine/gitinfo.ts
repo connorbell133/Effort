@@ -268,14 +268,7 @@ export async function fetchPrs(
     const found = named(n, bodies.get(n.url));
     if (!found.length && !branches.has(n.headRefName)) continue;
     const o = opened.get(n.url);
-    let rec: null | Bag = null;
-    for (const c of comments.get(n.url) ?? []) {
-      const sha = c.body
-        .trim()
-        .split("\n")[0]
-        .match(/\b[0-9a-f]{40}\b/)?.[0];
-      if (sha && proofMarker && c.body.includes(proofMarker)) rec = { sha, url: c.url };
-    }
+    const rec = proofOf(comments.get(n.url) ?? [], proofMarker);
     result.push({
       repo: n.repository.nameWithOwner,
       n: n.number,
@@ -296,6 +289,18 @@ export async function fetchPrs(
   return result;
 }
 
+/** The newest proof comment: its first line names a full commit SHA and its body holds the proof marker. */
+export function proofOf(comments: Bag[], proofMarker?: string | null): { sha: string; url: string } | null {
+  let rec: null | { sha: string; url: string } = null;
+  for (const c of comments) {
+    const sha = c.body
+      .trim()
+      .split("\n")[0]
+      .match(/\b[0-9a-f]{40}\b/)?.[0];
+    if (sha && proofMarker && c.body.includes(proofMarker)) rec = { sha, url: c.url };
+  }
+  return rec;
+}
 export async function changedSince(pr: Bag, sha: string, cache: Bag): Promise<string[]> {
   if (pr.head === sha) return [];
   const key = `${pr.repo}:${sha}..${pr.head}`;

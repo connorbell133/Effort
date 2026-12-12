@@ -21,6 +21,7 @@ import {
   writeJson,
   type Bag,
 } from "./core.ts";
+import { fill, loadBurst, starter } from "./burst.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 export function config(cfg: Bag, a: Bag) {
@@ -105,15 +106,32 @@ export function note(cfg: Bag, a: Bag) {
   );
 }
 
-export function signal(cfg: Bag, kind: string, text: string) {
-  if (!process.env.REX_BLOCK) throw Error("run rex-effort " + kind + " in the agent's block ($REX_BLOCK is not set)");
+/** The calling block's id and burst record: what it was started on. Null for a block no burst started. */
+export function callerBurst(cfg: Bag, texts: Bag): { id: string; rec: Bag | null } {
+  const env = process.env.REX_BLOCK;
+  if (!env) throw Error(texts.no_block);
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   const st = loadState(cfg),
-    bid = successor(st, process.env.REX_BLOCK);
-  const name = st.spawned[bid]?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === bid)?.name;
-  if (!name) throw Error(bid + " is not in " + cfg.session);
-  record(cfg, kind, { by: bid, block: bid, name, text: text.trim() || "finished" });
-  return kind + " recorded for " + name + ": the engine tells the orchestrator";
+    id = successor(st, env);
+  return { id, rec: st.spawned[id] ?? null };
+}
+
+/** `texts.finish_commands`, or the starter's when the burst settings do not load: `ask` must work even then. */
+export function finishTexts(cfg: Bag, path?: string): Bag {
+  try {
+    return loadBurst(cfg, path).texts.finish_commands;
+  } catch {
+    return starter.texts.finish_commands;
+  }
+}
+
+/** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
+export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
+  const { id, rec } = callerBurst(cfg, texts);
+  const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
+  if (!name) throw Error(id + " is not in " + cfg.session);
+  record(cfg, kind, { by: id, block: id, name, text: text.trim() || "finished" });
+  return fill(texts.recorded, { kind, name });
 }
 export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: ReturnType<typeof scope> = null) {
   const sid = sessionId(cfg.session);
