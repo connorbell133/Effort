@@ -503,8 +503,9 @@ export interface MergeBackOptions {
 /** `merge-back`: merge a fork's branch into its parent's branch locally. Never a PR. */
 export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}, ctx?: Context): Promise<Bag> {
   const c = ctx ?? (await context(cfg));
-  // One merge at a time in a parent checkout: a second rex-effort waits, then merges onto the first one's result.
-  const key = createHash("sha1").update(String(forkNamed(c, name).parent)).digest("hex").slice(0, 12);
+  // One merge at a time in a repository: a second rex-effort waits, then merges onto the first one's result. By
+  // repository, not parent: a fork's parent changes when its parent fork merges back while this one waits.
+  const key = createHash("sha1").update(String(forkNamed(c, name).main)).digest("hex").slice(0, 12);
   return withLock(join(dirname(cfg.state), "merge-" + key + ".lock"), () => {
     Object.assign(c.forks, loadState(cfg).forks); // what a merge-back we waited for recorded
     return merge(cfg, name, o, c);

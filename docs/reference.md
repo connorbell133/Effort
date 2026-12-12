@@ -116,6 +116,9 @@ answering its trust dialog does.
     rex-effort kickoff --ack "goal; first action"   # the reply, sent to the block the kickoff came from
     rex-effort record PR [--recorder NAME]          # ask a recorder for proof of a PR (Recorders above)
     rex-effort recorded PR URL / record-blocked PR "why"   # a recorder's answer, in its block
+                               # text that starts with a dash is text when it has a space in it ("- no server", also
+                               # for ask, done, note and any option's value); one dash-led word (-x) is read as an
+                               # option: put -- before it
     rex-effort serve --install # a launchd agent keeps the engine (serve --daemon) running with the Mac app closed
     rex-effort serve --http    # the bridge over HTTP with no Mac app, for browsers and other hosts (Remote hosts);
                                # with --install, its own launchd agent
@@ -638,7 +641,8 @@ For agents (the orchestrator):
 `--replace BLOCK` replaces a block that stopped, looped or ran out of context. A block cannot replace itself (the command runs in it): another block, usually the orchestrator, runs it. Once the profile, its skills, the new
 block's name and `--parent` check out, it retires BLOCK (its screen archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a
 block of the same name and profile in the same checkout (no new worktree; `--repo` / `--dir` are refused), its writer if
-BLOCK was, a helper if BLOCK was one, holding what BLOCK held unless `--holds` says otherwise. If the new block then
+BLOCK was, a helper if BLOCK was one, holding what BLOCK held unless `--holds` is given (`--holds ""` for none). When two replaces of one block run at
+once, the second finds BLOCK already gone and is refused before it closes or starts anything. If the new block then
 fails to start, BLOCK stays retired: the error names the `rex-effort reopen BLOCK-ID` that brings it back (the id, since
 a successor keeps the name). Its brief is `texts.replace_brief` filled with BLOCK's brief (without its footer), the path
 of its report so far, its branch, PRs and what was left; a `--brief FILE` and a prompt are added after it. With `--check` it changes nothing and
@@ -648,7 +652,8 @@ checkout's `base`, `base_commit` and `parent_checkout`.
 A profile with `readonly: true` (the starter `researcher`) may not change its checkout: `rex-effort done` is refused
 with `texts.readonly_changed` while the checkout holds changes the block made. Alone in its checkout (no block of any
 Rex session works there), that is every path changed since it started (each untracked file counts by itself, also in a folder that was already
-untracked); sharing the checkout, only the files its own
+untracked; an untracked Git repository nested in the checkout is one entry to Git, so a change inside one that was
+already there is not seen); sharing the checkout, only the files its own
 transcript edited (Claude's Edit / Write, Codex's patches) that are still changed. A path already changed when it started
 and a commit are never charged: they may be the human's or another block's. Its state records the checkout's changed
 paths when it started (`readonly`). Only `rex-effort done` is checked: a `DONE:` line read off the screen (Signals) is not.
@@ -1326,7 +1331,9 @@ views):
   dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
   (the orchestrators of several efforts in one main checkout count as one writer, and so do the writers of separate
   areas of a [shared checkout](#shared-checkouts): each shows as a writer, and only overlapping areas are `two writers`). A
-  checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened.
+  checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened; it stays
+  open while a checkout shown under it is still in use (under **This effort**, another effort's fork is not shown and
+  holds nothing open).
   A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
   checkout commands the effort's CLI has (`fork`, `catch-up`, `merge-back`, `abandon`, when commands.json lists them;
   none otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
@@ -1417,7 +1424,8 @@ one still `starting` after 10 minutes. `queue start` refuses a burst that starte
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
 for BLOCK, and keeps BLOCK's worktree and branch when another block works there or they hold ignored files other than the ones its
 [checkout bootstrap](#checkout-bootstrap) copied in (any ignored file when the bootstrap ran a setup command); a pinned
-checkout is freed for the next burst, never removed. The queued burst keeps its profile, harness, model, effort level, extra and excluded skills, finish mode and holds. `accept` starts due bursts itself when
+checkout is freed for the next burst, never removed. A `burst --fork` whose worktree is removed is no fork any more: its
+record goes, its name is free again, and the queued burst starts in OTHER's checkout. The queued burst keeps its profile, harness, model, effort level, extra and excluded skills, finish mode and holds. `accept` starts due bursts itself when
 nothing acts for the effort. `--after` does not go with
 `--repo`, `--dir`, `--in`, `--fork`, `--replace`, `--as helper`, `--branch`, `--base` or `--shared`; the queued burst
 keeps `--owns`, `--holds`, `--approved` and a brief read from stdin until it starts. `queue --json` gives `QueuedBurst[]`, also the effort home's

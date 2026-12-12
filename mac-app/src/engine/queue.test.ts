@@ -413,6 +413,16 @@ test("queue defer closes only an untouched burst, keeps what git would lose, and
   assert.equal(existsSync(wt), false);
   assert.equal(branchGone("x6"), false);
 
+  // A burst --fork: its fork's record goes with the worktree, so the name can be forked again.
+  wt = setup("x8");
+  updateState(cfg, (s) => {
+    s.spawned["block:x8"].fork = "x8";
+    s.forks = { x8: { name: "x8", path: wt, main: repo, branch: "x8", parent: repo, base: "main", base_commit: base, at: "1" }, other: { name: "other", path: "/elsewhere" } };
+  });
+  await deferBurst(cfg, "x8", "W");
+  assert.equal(existsSync(wt), false);
+  assert.deepEqual(Object.keys(loadState(cfg).forks), ["other"]);
+
   // An explicit handoff preserves both committed work and an active burst's unsaved checkout changes.
   wt = setup("x7");
   git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "work");

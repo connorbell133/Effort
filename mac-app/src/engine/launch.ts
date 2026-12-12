@@ -531,6 +531,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     // --replace: the block it replaces is gone by the time its successor starts.
     blocks = readBlocks().filter((b) => b.id !== a.replaces?.id),
     names = blocks.map((b) => b.name);
+  // Two replaces of one block at once: the second finds it gone, and closes and starts nothing.
+  if (a.replaces && !readBlocks().some((b) => b.id === a.replaces.id))
+    throw Error((st.spawned[a.replaces.id]?.name || a.replaces.id) + " is already gone: another burst --replace got there first");
   // Where it works, judged by the Checkout policy before anything is made or named.
   const layout = planCheckout({
     c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned,
@@ -1103,7 +1106,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
             forkBoot: forked.bootstrap ?? null,
           }
         : {}),
-      holds: (a.holds || (!a.move_to ? replacing?.holds.join(",") : "") || "").split(",").filter(Boolean),
+      holds: (a.holds ?? (!a.move_to ? replacing?.holds.join(",") : "") ?? "").split(",").filter(Boolean),
       name: blockName || replacing?.name,
       task,
       ticketText: text,
