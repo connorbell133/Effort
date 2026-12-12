@@ -86,6 +86,7 @@
     "project_context": "Project context (folder prefixes are suggestions, never exclusive ticket ownership):\n{context}",
     "nudge": "You are not finished ({left}). Next: {next}.",
     "next": "make the `{check}` check pass",
+    "finish_no_remote": "This checkout has no GitHub origin, so there is no pull request to open and nothing to push: finish by committing your work on your branch, then write your report to `{report}`, then run `rex-effort done` in your shell (that is how the effort learns you are done; it says what is still left). Do not add a remote or ask for one.",
     "left": {
       "report": "write your report to {report}",
       "pr": "open the pull request with `rex-effort pr`",
@@ -119,6 +120,8 @@
       "no_branch": "{name} has no branch of its own: the engine finds its PR by ticket and judges its pr, green and proof checks",
       "no_block": "run this in the agent's block ($REX_BLOCK is not set)",
       "no_github": "{dir} has no GitHub origin: `rex-effort pr`, `checks` and `proof post` work on a GitHub repository",
+      "no_remote": "{dir} has no GitHub origin, so {name} has no pull request to open: it finishes on its commits and its report",
+      "pr_no_remote": "{dir} has no GitHub origin, so there is no pull request to open and nothing to push. Commit your work, write your report to {report}, then run `rex-effort done`. Do not add a remote or ask for one",
       "recorded": "{kind} recorded for {name}: the engine tells the orchestrator"
     },
     "skills_loaded": "Skills loaded for this burst: {skills}.",

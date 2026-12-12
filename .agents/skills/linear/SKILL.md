@@ -41,9 +41,9 @@ Always read the real list first with `list_issue_statuses` for team `EFT`. The i
 | Done | Completed | Merged. |
 | Canceled / Duplicate | | Won't do / duplicate of another issue. |
 
-GitHub moves issues when a PR names the issue: a draft PR to Building, an opened or ready PR to Merge review, and a
-merged PR to Done. So open the PR as a draft and mark it ready only when review and proof are done. Agent review and
-Proof have no GitHub signal, so move them yourself when those steps start.
+Open every PR ready for review, never as a draft. GitHub moves issues when a PR names the issue: an opened PR to
+Merge review, and a merged PR to Done. Agent review and Proof have no GitHub signal, so when a PR opens while either
+step still runs, move the issue to that step yourself, and back to Merge review once review and proof are done.
 Never set Done by hand for code work: merging does that. The human owns the merge.
 
 ## Labels

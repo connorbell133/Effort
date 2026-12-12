@@ -8,7 +8,7 @@ import { type Bag } from "./core.ts";
 import { branch, changedSince, jjOnly, proofOf, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { recorderConf } from "./recorder.ts";
-import { runCheck, unmet } from "./model.ts";
+import { finishChecks, noRemote, PR_CHECKS, runCheck, unmet } from "./model.ts";
 import { callerBurst } from "./localCommands.ts";
 
 const options = { encoding: "utf8" as const, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 };
@@ -77,8 +77,9 @@ function githubRepo(dir: string, texts: Bag): string {
 const proofMarker = (cfg: Bag): string => (recorderConf(cfg) || cfg).proof_marker;
 
 // A burst with no branch of its own (a detached or jj checkout) has its PR found only by ticket, as the
-// engine finds it: these commands leave its PR checks to the engine.
-const ownChecks = (rec: Bag): string[] => (rec.checks || []).filter((c: string) => rec.branch || !["pr", "green", "proof"].includes(c));
+// engine finds it: these commands leave its PR checks to the engine. One in a checkout with no GitHub origin
+// has no PR checks at all (finishChecks): it finishes on its commits and report.
+const ownChecks = (rec: Bag): string[] => finishChecks(rec).filter((c: string) => rec.branch || !PR_CHECKS.includes(c));
 
 /** What the engine will judge left for this burst, as `[check, text]`: its finish checks, against its PR. */
 export async function judge(cfg: Bag, conf: Bag, name: string, rec: Bag, pr: Bag | null): Promise<[string, string][]> {
@@ -90,7 +91,7 @@ export async function judge(cfg: Bag, conf: Bag, name: string, rec: Bag, pr: Bag
 }
 
 function burstPr(cfg: Bag, rec: Bag, texts: Bag): Bag | null {
-  if (!rec.branch) return null;
+  if (!rec.branch || noRemote(rec.dir)) return null;
   return findPr(githubRepo(rec.dir, texts), { branch: rec.branch, since: rec.at }, proofMarker(cfg));
 }
 
@@ -118,6 +119,7 @@ export function openPr(cfg: Bag, a: Bag, conf = loadBurst(cfg), pushTimeout = 15
   vars.current = current || "(detached)";
   if (!rec.branch || current !== rec.branch || ["main", "master", rec.base].includes(rec.branch))
     throw Error(fill(texts.pr_branch, vars));
+  if (noRemote(rec.dir)) throw Error(fill(texts.pr_no_remote, { dir: rec.dir, report: rec.report || "", name: rec.name }));
   const repo = githubRepo(rec.dir, texts);
   // Before the push: a merged PR's deleted branch is not recreated with commits no PR holds.
   const pr = findPr(repo, { branch: rec.branch, since: rec.at });
@@ -198,7 +200,11 @@ export async function checksReport(cfg: Bag, a: Bag, conf = loadBurst(cfg), poll
       text: JSON.stringify({ pr: pr && { n: pr.n, url: pr.url, state: pr.state, ci: pr.ci, head: pr.head, proof: pr.rec, proof_ok: !!pr.proof_ok }, checks: rows, finish, merge_gates: gates, left: left.map(([, t]) => t) }),
       left: left.length,
     };
-  const out: string[] = [pr ? `#${pr.n} ${pr.state.toLowerCase()}${pr.draft ? " draft" : ""}, checks ${pr.ci.toLowerCase() || "none"}: ${pr.url}` : rec.branch ? texts.no_pr : fill(texts.no_branch, { name: rec.name })];
+  const out: string[] = [
+    pr ? `#${pr.n} ${pr.state.toLowerCase()}${pr.draft ? " draft" : ""}, checks ${pr.ci.toLowerCase() || "none"}: ${pr.url}`
+    : noRemote(rec.dir) ? fill(texts.no_remote, { name: rec.name, dir: rec.dir })
+    : rec.branch ? texts.no_pr : fill(texts.no_branch, { name: rec.name }),
+  ];
   for (const r of rows) {
     out.push(`  ${r.bucket.padEnd(8)} ${r.workflow ? r.workflow + " / " : ""}${r.name}${r.link ? "  " + r.link : ""}`);
     if (r.log) out.push(...r.log.split("\n").map((l: string) => "      " + l));
@@ -214,8 +220,8 @@ export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000
   const texts = conf.texts.finish_commands;
   const { rec } = callerBurst(cfg, texts);
   if (!rec?.report) return "";
-  // Only a check other than the report needs the PR: a report-only burst (or one in a checkout with no
-  // GitHub origin) records without asking GitHub.
+  // Only a check other than the report needs the PR: a report-only burst, or one in a checkout with no
+  // GitHub origin (its PR checks are dropped and burstPr asks nothing), records without asking GitHub.
   const checks = ownChecks(rec);
   const needsPr = checks.some((c: string) => c !== "report") && rec.dir;
   // `green` passes on an empty rollup (a repository with no CI), so CI that has not registered yet is given its minute first.

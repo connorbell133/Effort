@@ -232,7 +232,16 @@ its printed marker (`done_marker` / `ask_marker`, read from its screen as before
 records it once per text with `via: "screen"` and says so on stderr (`a printed DONE: instead of running rex-effort
 done`); a view with no engine shows it without recording it. Once a block has run the command, its screen is not
 read for that kind again. A question a harness asks through its own UI (a permission prompt) is Rex status `blocked`,
-as before.
+as before. For Codex the visible screen decides: Codex's startup **Hooks need review** picker, when the whole picker
+closes the screen (heading, its three numbered choices, its footer last), becomes an ask that says what it asks
+("Codex wants you to trust 2 new or changed hooks …") and carries its choices (Review hooks, Trust all and continue,
+Continue without trusting). A copy printed higher up, with Codex's own composer or approval below it, is not taken
+for it. Needs you shows the choices as buttons (`answerPrompt`): the bridge reads the screen again and presses that
+choice's keys only while the same picker is still on it. Trust all asks once more before it presses anything, and
+nothing is trusted unless you pick it. A Codex block Rex still calls `blocked` with no Codex question on its visible
+screen (no approval, no `request_user_input` question, no hooks picker) is working when
+Codex shows `Working (… esc to interrupt)`, else idle, so it leaves Needs you. Of a block's status records, a
+`blocked` one wins only while it is the block's own or no older than it.
 
 ### Runtime
 
@@ -290,7 +299,11 @@ observer you started with `rex-effort live serve`.
   screen (`patchHome` / `patchSummaries` in `mac-app/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
   checked) and the engine (Running = serve, Board, or Stopped). An effort whose session is gone gets an empty board from
-  the model, which the app shows as closed. While serve is down the app takes the process path, slowly and uncached.
+  the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
+  "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
+  archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
+  back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
+  that is gone with no blocks (`gone`), not a Lua error. While serve is down the app takes the process path, slowly and uncached.
 
 It holds ONE Rex connection, a `rex do --all rex_effort/link.lua` child, so requests share a live connection, and its events never include the client join / leave lines `rex events --all` is full of.
 Writes that happen once (send, send-key, burst, sweep, open in Rex) stay `rex` / `rex-effort` processes. When serve is
@@ -330,15 +343,27 @@ chat stays readable. `close` also marks the effort closed: doctor then takes its
 config stays, so the app lists the effort as closed with its archive.
 
 The Project dashboard (`/projects/<projectKey>`, using the raw backend project key) opens without creating a lead.
-The project sidebar lists Team lead first, Dashboard second, then the Efforts and Bursts folds. Dashboard opens without creating a lead and only its route selects that row. Team lead selects only its conversation. Shared main uses the sidebar Team lead and Dashboard leaves instead of a project header toggle; named efforts keep Dashboard | Orchestrator. The picker also offers a separate Dashboard link before a lead exists. Chooser synchronization never starts a lead; explicit item presses, including keyboard commits, do.
+The project sidebar lists Team lead first, Dashboard second, then the Efforts and Bursts folds. The eye beside Efforts (Show active efforts only / Show all efforts, with `aria-pressed`) keeps only the efforts that are working, need you, have problems or have an unread report, each opened so its bursts show; the Bursts fold stays. Dashboard opens without creating a lead and only its route selects that row. Team lead selects only its conversation. Shared main uses the sidebar Team lead and Dashboard leaves instead of a project header toggle; named efforts keep Dashboard | Orchestrator. The picker also offers a separate Dashboard link before a lead exists. Chooser synchronization never starts a lead; explicit item presses, including keyboard commits, do.
 It shows project-wide asks and merge decisions separately from unread completion reports, plus named effort links.
 Project setup edits the project name, context folders with optional repository and Linear prefixes, Linear project mappings,
 and shared burst profiles/default through `projectConfig` / `projectConfigUpdate`. The profile model picker and Reset
 operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
 not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
 
+The Project dashboard's Needs you lists every effort of the project, the Team Lead included, that has an open ask, a
+merge decision or a problem (a lost connection, a failed collect, a session that is gone), with its first problem; its
+**Problems** count says how many have one. It says "Nothing needs you" only when no effort has either.
+
 The Effort dashboard keeps one effort's current work, asks, unread reports, bursts, linked tickets and PRs. It links back
-to its Project dashboard for shared setup; effort settings retain execution controls. Archive effort is an explicit action
+to its Project dashboard for shared setup; effort settings retain execution controls.
+
+Every view reads one status per block (`mac-app/src/shared/blockStatus.ts`): the sidebar, the dashboard's Blocks table
+and At a glance counts, the checkout map, the right panel's Bursts tab and the handoff. **Needs you** means an open ask
+or merge decision for it is in the inbox; Rex's blocked state alone is not (the engine makes it an ask unless that
+question was answered). Then **Working**, **Accepted** (the orchestrator accepted it and nothing new has happened since),
+**Unfinished** (finish checks unmet), **Done** (Rex's state or a DONE report), **Exited** and idle. **Done** counts Done
+and Accepted bursts; **Live bursts** counts the rest that have not exited. A block row shows its open PR only (a merged
+one is under Work), and a **Changes** link points only at a block the Blocks table lists. Archive effort is an explicit action
 in More actions, with the existing preview and confirmation. No completion automatically archives an effort.
 
 The effort dashboard ends with its Handoff: the notes (newest first, add one inline) and the handoff as markdown, with
@@ -530,7 +555,8 @@ drawer work the same way. A failed lead launch leaves existing work in place and
 Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): an effort row has Open in Rex, Sweep
 finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by
 file; the bridge's `closeEffort` runs `archive`; it works on an effort whose session is already gone too). Archived
-efforts move to an Archived section at the bottom of the sidebar. A block row has Open in Rex, Mark read / unread, Copy block id, and
+efforts move to an Archived section at the bottom of the sidebar; expanded, an archived effort or one whose session is
+gone lists its orchestrator and block chats, read only. A block row has Open in Rex, Mark read / unread, Copy block id, and
 Retire (agents, recorders) or Stop (services, shells), which runs `retire BLOCK` through `closeBlock`; never on the
 orchestrator. Cmd-click and shift-click select rows (Select in the Bursts menu does it on touch) for Retire and Mark
 read in bulk; the Bursts menu also has Retire finished (done, no open PR) and Mark all read. The right panel's
@@ -786,7 +812,7 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), `follows` (a queued burst's brief: `{after}`, `{checkout}`, `{branch}`, `{report}`), `rejected` (what `rex-effort reject` types into the block: `{name}`, `{missing}`), `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`), `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`), the checkout commands' `fork_checkpoint_request`, `fork_helper_note`, `fork_brief`, `fork_left_out`, `merged_back`, `merge_back_resolve`, `merge_back_resolve_here`, `merge_back_commit`, `checkpoint_commit` and `abandon_commit` (Checkouts), the Checkout policy's `checkout_policy`, `checkout_policy_rules`, `checkout_main`, `checkout_cap`, `checkout_refused`, `checkout_reasons`, `checkout_layout` and `effort_checkout`, a new effort's `new_orchestrator_kickoff` (`{kickoff}`, `{source}`, `{session}`) and `kickoff_ack` (`{effort}`, `{session}`, `{text}`), the recorder's `record_via_orchestrator` (`{pr}`, `{repo}`, `{n}`, `{recorder}`, `{worktree}`, `{head}`) and `record_retake` (`{since}`, `{head}`), for shared checkouts the guard's `guard_helper_commit`, `guard_outside`, `guard_stash`, `guard_reset`, `guard_moved`, `guard_switch` and `edit_outside` (`{name}`, `{checkout}`, `{owns}`, `{others}`, `{paths}`, `{ref}`, `{was}`, `{now}`, `{path}`, `{owner}`; copied into the guard when it is written), and `collision` and `outside` (to the orchestrator and the blocks concerned) and `notice_guard` (`{name}`, `{text}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`, and for a checkout with no GitHub origin `no_remote` and `pr_no_remote`; Finishing), `finish_no_remote` (the brief's finish line in a checkout with no GitHub origin, `{report}`), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, `runtime` (how an agent gets a port, a service and a hold), the bootstrap lines `bootstrap_copied` (`{source}`, `{files}`), `bootstrap_passed` and `bootstrap_failed` (`{setup}`, `{code}`, `{tail}`), `follows` (a queued burst's brief: `{after}`, `{checkout}`, `{branch}`, `{report}`), `rejected` (what `rex-effort reject` types into the block: `{name}`, `{missing}`), `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`), `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`), the checkout commands' `fork_checkpoint_request`, `fork_helper_note`, `fork_brief`, `fork_left_out`, `merged_back`, `merge_back_resolve`, `merge_back_resolve_here`, `merge_back_commit`, `checkpoint_commit` and `abandon_commit` (Checkouts), the Checkout policy's `checkout_policy`, `checkout_policy_rules`, `checkout_main`, `checkout_cap`, `checkout_refused`, `checkout_reasons`, `checkout_layout` and `effort_checkout`, a new effort's `new_orchestrator_kickoff` (`{kickoff}`, `{source}`, `{session}`) and `kickoff_ack` (`{effort}`, `{session}`, `{text}`), the recorder's `record_via_orchestrator` (`{pr}`, `{repo}`, `{n}`, `{recorder}`, `{worktree}`, `{head}`) and `record_retake` (`{since}`, `{head}`), for shared checkouts the guard's `guard_helper_commit`, `guard_outside`, `guard_stash`, `guard_reset`, `guard_moved`, `guard_switch` and `edit_outside` (`{name}`, `{checkout}`, `{owns}`, `{others}`, `{paths}`, `{ref}`, `{was}`, `{now}`, `{path}`, `{owner}`; copied into the guard when it is written), and `collision` and `outside` (to the orchestrator and the blocks concerned) and `notice_guard` (`{name}`, `{text}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `fork_checkpoint_seconds` | how long `fork` (and `burst --fork`) waits for a working writer's checkpoint before it forks from the parent's last commit, default `90` |
 | `checkout_policy` | where bursts and a new effort's orchestrator work: `mode` (`automatic`, `ask`, `manual`), `max_checkouts`, `protected`, `pinned`. Starter: automatic, no cap, the main checkout protected, nothing pinned. See [Checkout policy](#checkout-policy) |
@@ -839,13 +865,27 @@ A profile is harness-neutral: change `agent` and `model` and the rest still appl
 ### Finishing
 
 A burst is finished when its checks pass, not when it says so. A block that prints DONE with checks unmet shows
-`unfinished: …` (`LEFT` in `blocks`) and stays out of the Inbox. While serve (or a Board) runs, an unfinished burst that has
+`unfinished: …` (`LEFT` in `blocks`) and stays out of the Inbox. Once the orchestrator accepts it (`rex-effort accept`),
+it is finished whatever its checks say: nothing is left, nothing nudges it, and only a question it asks after the
+acceptance needs you, until new work (a send, its next DONE) makes the acceptance stale. While serve (or a Board) runs, an unfinished burst that has
 sat idle for `nudge_after` seconds (default 60) is told what is left ("fix the failing checks on #12 …"), once per
 state and at most `nudge_max` times (default 3); pending checks are waited for. After that it becomes an ask in the
 Inbox. The nudge texts are yours (`nudges`), and so are the checks: a finish mode can name a `check_commands`
 entry, for example `"check_commands": {"preview": "gh pr checks $REX_EFFORT_PR | grep -q 'preview.*pass'"}` with
 `"checks": {"green": ["pr", "green", "preview", "report"]}`. A check name that is neither built in nor in
 `check_commands` never passes. A PR from a block's own branch shows on the Board even without a ticket id in its title.
+
+A burst in a checkout with no GitHub origin (no remote, or one that is not GitHub) cannot open a PR, so its `pr`,
+`green` and `proof` checks are dropped: on the default `until green` profile it finishes on its commits and its report.
+Its brief says so (`texts.finish_no_remote` instead of the mode's `finish` text), `rex-effort pr` refuses with
+`texts.finish_commands.pr_no_remote` and pushes nothing, `checks` says `no_remote`, and `done` records the report
+without asking GitHub. The Start a burst dialog warns when the profile's finish mode needs a PR and the checkout has no
+GitHub origin (`burst --check` gives `pr_without_remote`). A remote added after the engine first looks at a checkout
+counts once the engine restarts.
+
+An accepted block (`rex-effort accept`, until a send or a later DONE makes the acceptance stale) has nothing left: it
+is not unfinished, is not nudged, and does not become a "still unfinished after N nudges" ask. When the human takes a
+burst's local commit as its handoff ("no PR"), the orchestrator accepts it.
 
 A burst finishes through rex-effort, not raw `git` / `gh` (the starter's finish texts, nudges and prompts say so). Each
 command runs in the burst's block and reads what the burst recorded: its checkout, branch, base, report and checks.
@@ -1332,8 +1372,9 @@ views):
 - **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
   **This effort** to show one effort's checkouts (and the checkouts above them). A fork made from another checkout (a burst started from what that checkout has checked out, not from a named `--base`) hangs under
   it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
-  Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots: a filled dot working
-  (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
+  Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots, in the status every
+  view shows: a filled dot working (it pulses unless the system reduces motion), an amber triangle needing you or
+  unfinished, a hollow ring idle, a tick done (accepted and exited too), and a
   dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
   (the orchestrators of several efforts in one main checkout count as one writer, and so do the writers of separate
   areas of a [shared checkout](#shared-checkouts): each shows as a writer, and only overlapping areas are `two writers`). A
@@ -1411,7 +1452,7 @@ The dashboard Burst dialog previews a proposed checkout using the same plan chec
 
 The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
 `accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
-inbox. `rex-effort reject BLOCK "what is missing"` records `rejected`, types `texts.rejected` into the block, answers its
+inbox, and ends what is left for it: an accepted block is not unfinished and is not nudged (Finishing). `rex-effort reject BLOCK "what is missing"` records `rejected`, types `texts.rejected` into the block, answers its
 DONE and resets its nudge count. `blocks` shows `ACC` / `REJ` until the block says DONE again; the handoff lists each
 verdict; `board --json` gives each block's `verdict` (`Verdict`); a DONE after a verdict carries it in its inbox row.
 

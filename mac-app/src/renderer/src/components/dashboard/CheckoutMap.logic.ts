@@ -3,8 +3,9 @@
 // Pure, so it is tested without a DOM.
 import type { EffortHome, EffortSummary } from "../../../../shared/effort";
 import type { AgentState, MapAgent, MapRow, MapSource } from "../../../../shared/checkoutMap";
+import { inboxFlags } from "../../../../shared/blockStatus.ts";
 
-/** One effort's board as a map source: its checkouts, blocks, PRs (for checks) and the blocks an open ask names. */
+/** One effort's board as a map source: its checkouts, blocks, PRs (for checks), and the blocks Needs you names or that reported done. */
 export function homeSource(home: EffortHome): MapSource {
   return {
     effort: home.name,
@@ -12,9 +13,14 @@ export function homeSource(home: EffortHome): MapSource {
     checkouts: home.checkouts ?? [],
     blocks: home.blocks,
     prs: home.prs,
-    asks: home.inbox.flatMap((i) => (i.kind === "ask" && i.block ? [i.block] : [])),
+    asks: blocksWith(home, "asks"),
+    reported: blocksWith(home, "reported"),
   };
 }
+
+/** The blocks the inbox names that need you (an actionable ask or merge decision), or that reported done. */
+const blocksWith = (home: EffortHome, flag: "asks" | "reported") =>
+  [...new Set(home.inbox.flatMap((i) => (i.block ? [i.block] : [])))].filter((id) => inboxFlags(home.inbox, id)[flag]);
 
 /**
  * The efforts the map reads: every live effort of this one's project on the same host (the whole project), else this
@@ -60,6 +66,7 @@ export function dot(agent: Pick<MapAgent, "state" | "role">): { shape: DotShape;
     working: { shape: "circle", tone: "text-info", label: "working" },
     "needs-you": { shape: "triangle", tone: "text-warning", label: "needs you" },
     idle: { shape: "ring", tone: "text-muted-foreground", label: "idle" },
+    unfinished: { shape: "triangle", tone: "text-warning", label: "unfinished" },
     done: { shape: "check", tone: "text-success", label: "done" },
   };
   const l = look[agent.state];

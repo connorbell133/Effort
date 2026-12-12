@@ -345,6 +345,14 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   assert.equal(checked.checkout, checkout);
   assert.equal(checked.skills[0].path, join(checkout, skill));
   const launchedAt = (dir: string) => (e: Error) => e.message.includes("launch directory " + dir + "\n");
+  // The repo has no remote: a profile that finishes on a PR is flagged for the Start a burst dialog, and its
+  // brief tells the agent to finish on its commits and report instead of pushing.
+  assert.equal(checked.pr_without_remote, false, "until report needs no PR");
+  assert.equal(check({ profile: "backend" }).pr_without_remote, true);
+  assert.throws(() => run(burstArgs("target", { profile: "backend", name: "Local", task: "Do the task" })), launchedAt(join(trees, "repo-local")));
+  const brief = execFileSync("find", [root, "-name", "Local.md", "-path", "*briefs*"], { encoding: "utf8" }).trim();
+  assert.match(readFileSync(brief, "utf8"), /no GitHub origin, so there is no pull request to open/);
+  assert.doesNotMatch(readFileSync(brief, "utf8"), /rex-effort checks --wait/);
   assert.throws(() => launch("tree"), launchedAt(join(trees, "repo-tester")));
   assert.throws(() => run(burstArgs("target", { profile: "read", repo: checkout, name: "Explicit", task: "task" })),
     /launch directory .*repo-explicit\nhas repo skill false/);

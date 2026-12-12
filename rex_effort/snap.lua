@@ -3,6 +3,7 @@
 --   name=N block=B session=S  ->  { sid = the session N names, here = the caller's session (B, else S) }
 --   sid=ID                    ->  { view = session.view, blocks = { {block, status, process, screen, ports} per terminal } }
 --   sid=ID only=BLOCK         ->  { blocks = { that one block, if it is a terminal } } (no view: serve patches one block)
+--   a session that is gone    ->  { blocks = {}, gone = true }
 local function snap(a)
   if a.name then
     local me
@@ -29,7 +30,11 @@ local function snap(a)
 
   local sid = a.sid
   local out = {}
-  for _, b in ipairs(rex.call("session.list_blocks", { session_id = sid }).blocks or {}) do
+  -- A session that is gone (no sid, or Rex answers nothing for it) has no blocks: say so instead of failing every tick.
+  local ok, listed = false, nil
+  if sid then ok, listed = pcall(rex.call, "session.list_blocks", { session_id = sid }) end
+  if not ok or type(listed) ~= "table" then return { blocks = out, gone = true } end
+  for _, b in ipairs(listed.blocks or {}) do
     if b.creator_name == "com.superlogical.terminal" and (a.only == nil or a.only == b.block_id) then
       local function m(method, args)
         local ok, r = pcall(rex.call, "block.method", { session_id = sid, block_id = b.block_id, method = method, args = args or {} })
@@ -40,7 +45,8 @@ local function snap(a)
     end
   end
   if a.only then return { blocks = out } end
-  return { view = rex.call("session.view", { session_id = sid }), blocks = out }
+  local ok, view = pcall(rex.call, "session.view", { session_id = sid })
+  return { view = ok and view or nil, blocks = out }
 end
 
 if ... == "lib" then return snap end

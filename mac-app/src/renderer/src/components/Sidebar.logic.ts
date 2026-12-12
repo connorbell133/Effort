@@ -2,6 +2,8 @@
 import type { ActivityBlock, Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
 
 import { doneReport, unreadCompletion, type CompletionVisit } from "../lib/blockSeen.logic.ts";
+import { effortAttentionSummary } from "../lib/notifications.logic.ts";
+import { doneStatus, inboxFlags, statusIn, type BlockStatus } from "../../../shared/blockStatus.ts";
 import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
 
 export type GroupKey = "services" | "shells" | "recorders";
@@ -49,9 +51,8 @@ export function unreadAgentIds(
   }).map((b) => b.id));
 }
 
-/** A block needs you: it asks or is blocked, or has an ask or merge-ready PR. */
-export const needsYou = (b: Pick<Block, "state" | "id">, inbox: readonly InboxItem[]) =>
-  b.state === "blocked" || b.state === "asking" || inbox.some((i) => i.block === b.id && i.kind !== "done");
+/** A block needs you: an actionable ask or merge decision for it is in the inbox (shared/blockStatus). */
+export const needsYou = (b: Pick<Block, "id">, inbox: readonly InboxItem[]) => inboxFlags(inbox, b.id).asks;
 
 export type AgentShow = "active" | "needs-you" | "all";
 export type AgentSort = "status" | "recent" | "name";
@@ -59,9 +60,9 @@ export type AgentRow = { block: Block; depth: number; receded: boolean };
 
 export const burstRestFoldKey = (sectionKey: string, show: AgentShow) => JSON.stringify([sectionKey, show]);
 
-/** Status order: needs you, working, other (idle, unknown), done, exited. */
-const statusRank = (b: Block, ny: boolean) =>
-  ny ? 0 : b.state === "working" ? 1 : b.state === "done" ? 3 : b.state === "exited" ? 4 : 2;
+/** Status order: needs you, working, other (idle, unfinished), done, exited. */
+const STATUS_RANK: Record<BlockStatus, number> = { "needs-you": 0, working: 1, unfinished: 2, idle: 2, done: 3, accepted: 3, exited: 4 };
+const statusRank = (b: Block, inbox: readonly InboxItem[]) => STATUS_RANK[statusIn(b, inbox)];
 const time = (iso: string | null) => (iso ? Date.parse(iso) : 0);
 
 /**
@@ -85,7 +86,7 @@ export function agentRows(
   const { parentOf, childrenOf } = blockHierarchy(agents);
   const ny = new Map(agents.map((b) => [b.id, needsYou(b, opts.inbox)]));
   const completed = new Set(finishedAgents(agents, opts.inbox).map((b) => b.id));
-  const active = (b: Block) => !!opts.unread?.(b) || (!completed.has(b.id) && !finished(b));
+  const active = (b: Block) => !!opts.unread?.(b) || (!completed.has(b.id) && !finished(b, opts.inbox));
   const selfShown = (b: Block, show: AgentShow) =>
     opts.query
       ? b.name.toLowerCase().includes(opts.query)
@@ -102,7 +103,7 @@ export function agentRows(
       ? (a, b) => a.name.localeCompare(b.name)
       : opts.sort === "recent"
         ? (a, b) => time(b.since) - time(a.since)
-        : (a, b) => statusRank(a, ny.get(a.id)!) - statusRank(b, ny.get(b.id)!);
+        : (a, b) => statusRank(a, opts.inbox) - statusRank(b, opts.inbox);
   const rows: AgentRow[] = [];
   const walk = (parent: string | null, depth: number) => {
     const kids = childrenOf(parent).filter((b) => kept.has(b.id)).sort(compare);
@@ -120,15 +121,9 @@ export function agentRows(
 export const closeVerb = (b: Pick<Block, "role">): "Retire" | "Stop" | null =>
   b.role === "agent" || b.role === "recorder" ? "Retire" : b.role === "service" || b.role === "shell" ? "Stop" : null;
 
-/** Agents that finished and have nothing left for you: done (Rex's state or a DONE line), no open PR, no unmet check. */
+/** Agents that finished and have nothing left for you: Done or Accepted (shared/blockStatus) with no open PR. */
 export const finishedAgents = (agents: readonly Block[], inbox: readonly InboxItem[]) =>
-  agents.filter(
-    (b) =>
-      b.role === "agent" &&
-      (b.state === "done" || inbox.some((i) => i.kind === "done" && i.block === b.id)) &&
-      !b.unfinished &&
-      !b.prs.some((p) => p.state === "open"),
-  );
+  agents.filter((b) => b.role === "agent" && doneStatus(statusIn(b, inbox)) && finished(b, inbox));
 
 /** Project identity is host-qualified; summaries without an identity stay ungrouped. */
 export type SidebarProject = { key: string; host: string; name: string; lead: EffortSummary | null; efforts: EffortSummary[] };
@@ -154,28 +149,25 @@ export function projectGroups(efforts: readonly EffortSummary[]) {
   return { projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key)), ungrouped };
 }
 
-/** The project portfolio already contains these blocks. Reading a completion only filters its row. */
-export function projectActivity(project: SidebarProject, visitedAt: CompletionVisit, query: string) {
-  const rows: { effort: EffortSummary; block: ActivityBlock; report?: InboxItem }[] = [];
-  const seen = new Set<string>();
-  const unavailable: string[] = [];
-  for (const effort of [project.lead, ...project.efforts]) {
-    if (!effort?.live) continue;
-    if (!effort.activity) {
-      unavailable.push(effort.session);
-      continue;
-    }
-    const effortMatches = [project.name, effort.session, effort.name].some(name => name.toLowerCase().includes(query));
-    for (const block of effort.activity) {
-      if (seen.has(block.id) || (!effortMatches && !block.name.toLowerCase().includes(query))) continue;
-      const report = doneReport(effort.inbox ?? [], block.id);
-      if (block.state !== "working" && !unreadCompletion(block, report, visitedAt(block.id, report))) continue;
-      seen.add(block.id);
-      rows.push({ effort, block, report });
-    }
-  }
-  return { rows, unavailable };
+/** Why an effort stays under Active only, or null: it has a problem, needs you, has a block working, or an unread report. */
+export function effortActivity(effort: EffortSummary, visitedAt: CompletionVisit): "problems" | "needs-you" | "working" | "unread" | null {
+  if (effort.archived) return null;
+  if (effort.problems.length) return "problems";
+  const attention = effortAttentionSummary(effort, visitedAt);
+  if (attention.actionable > 0) return "needs-you";
+  if (effort.activity?.some((b) => b.state === "working")) return "working";
+  if (attention.unread > 0) return "unread";
+  // A block Rex marks done without a DONE report is an unread completion too, until you look at it.
+  const inbox = effort.inbox ?? [];
+  return effort.activity?.some((b) => {
+    const report = doneReport(inbox, b.id);
+    return !report && unreadCompletion(b, report, visitedAt(b.id, report));
+  }) ? "unread" : null;
 }
+
+/** The efforts the Active only filter keeps: anything working, needing you or with a problem (and unread reports). */
+export const activeEfforts = (efforts: readonly EffortSummary[], visitedAt: CompletionVisit) =>
+  efforts.filter((e) => effortActivity(e, visitedAt) !== null);
 
 /** Deep links select their host-qualified project, or the shelf that owns an ungrouped/archived session. */
 export function sidebarScopeForRoute(efforts: readonly EffortSummary[], host: string | undefined, name: string | undefined, projectKey?: string) {

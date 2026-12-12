@@ -81,6 +81,8 @@ export interface Verdict {
   at: string; // ISO time recorded
   done: string | null; // the DONE it judged (its signal time), when there was one
   by: string | null; // block id of whoever recorded it
+  /** An acceptance ends when the block gets new work (a send, its next DONE): when that happened. */
+  stale_at?: string | null;
 }
 
 /** `rex-effort queue --json`, the effort home's `queue`: a burst queued with `burst --after BLOCK`, in queue order. */
@@ -195,6 +197,16 @@ export interface InboxItem {
   confirmed_at?: string | null;
   /** done: the block's earlier verdict, when it says DONE again after one (what was missing then). */
   verdict?: Verdict;
+  /** ask: a prompt the harness shows in its terminal (Codex's "Hooks need review"): its choices, answered by keys. */
+  prompt?: TerminalPrompt;
+}
+
+/** A prompt a harness shows in its terminal that Rex only sees as "blocked": what it asks, and the keys of each choice. */
+export interface TerminalPrompt {
+  kind: "codex-hooks";
+  text: string;
+  /** trust: the choice trusts code to run outside the sandbox; the app asks before pressing it. */
+  choices: { label: string; keys: TerminalKey[]; trust?: boolean }[];
 }
 
 export interface Ticket {
@@ -566,6 +578,11 @@ export interface Bridge extends EffortActions {
    * permission question). Only TERMINAL_KEYS are taken.
    */
   key?(effort: string, blockId: string, key: TerminalKey): Promise<void>;
+  /**
+   * Answers a prompt the block's terminal shows (a TerminalPrompt) with the choice of that label. The bridge reads the
+   * screen again and presses the keys only while the same kind of prompt is still on it, and only that prompt's keys.
+   */
+  answerPrompt?(effort: string, blockId: string, kind: string, label: string): Promise<void>;
   /** What the block asks (approvals) and writes (streamed text) now, over its harness's server. Optional: older bridges. */
   live?(blockId: string): Promise<BlockLive>;
   /** The block's current harness session: tokens, context, limits, subagents. null: it records none (a shell, opencode). */
@@ -734,6 +751,7 @@ export interface SkillCheck {
   discoverable: SkillOffer[];
   from?: "launch" | "profile" | "none"; // switch: the block's launched skills, or (an old block) its profile's current ones
   layout?: BurstLayout | null; // burst --check: where it would work under the Checkout policy
+  pr_without_remote?: boolean; // burst --check: the profile finishes on a PR, but the checkout has no GitHub origin
 }
 
 /** `burst --check`: the checkout a burst would work in, its part there, and whether the Checkout policy refuses it. */

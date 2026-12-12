@@ -24,7 +24,7 @@ import { useState, type ComponentType, type CSSProperties, type ReactNode } from
 
 import { usePageTitle } from "~/hooks/usePageTitle";
 
-import type { Block, EffortHome, InboxItem, PR } from "../../../../shared/effort";
+import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../../../shared/effort";
 import { api, useEffortHomeState, useEfforts } from "~/lib/api";
 import { actionable, staleLabel } from "~/lib/notifications.logic";
 import { FileLinksContext, FilePathText } from "~/lib/fileLinks";
@@ -33,7 +33,6 @@ import { cn } from "~/lib/utils";
 import { isElectron } from "../../env";
 import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
-import { NoActiveThreadState } from "../NoActiveThreadState";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { HarnessIcon } from "../HarnessIcon";
 import { useSeenVersion, visitedAt } from "../../lib/blockSeen";
@@ -58,9 +57,13 @@ import { HeaderActions } from "./DashboardActions";
 import { useProfiles } from "~/hooks/useProfiles";
 import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
+import { ClosedEffortPage } from "./ClosedEffortPage";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
-import { agentRows, effortKpis, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { agentRows, effortKpis, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { STATUS_LABEL, statusIn, statusLine } from "../../../../shared/blockStatus";
+import { needsYou as needsYouIn } from "../Sidebar.logic";
+import { rowPr } from "~/lib/blocks";
 import { type Stage, type WorkParent, workTree } from "~/lib/effortWork";
 
 export const ROLE_ICON: Record<Block["role"], ComponentType<{ className?: string }>> = {
@@ -116,9 +119,10 @@ function Kpis({ home, lastActivity }: { home: EffortHome; lastActivity: string |
   );
 }
 
-export function StatePill({ block, report }: { block: Block; report?: InboxItem }) {
-  const status = useBlockTopStatus(block, false, report);
-  if (!status) return <span className="text-xs text-muted-foreground capitalize">{block.state}</span>;
+/** A block's status, as the sidebar shows it; a status the sidebar leaves blank (idle, read Done) is spelled out. */
+export function StatePill({ block, inbox }: { block: Block; inbox: readonly InboxItem[] }) {
+  const status = useBlockTopStatus(block, needsYouIn(block, inbox), doneReport(inbox, block.id));
+  if (!status) return <span className="text-xs text-muted-foreground">{STATUS_LABEL[statusIn(block, inbox)]}</span>;
   return (
     <span className={cn("inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap", status.className)}>
       <TopStatusIcon
@@ -225,6 +229,39 @@ function ReplyBox({ home, block }: { home: EffortHome; block: Block }) {
   );
 }
 
+/**
+ * A prompt the harness shows in its terminal (Codex's "Hooks need review"): its choices. The bridge presses a choice's
+ * keys only while that prompt is still on the block's screen. A choice that trusts code asks once more before it presses anything.
+ */
+function PromptChoices({ home, block, prompt }: { home: EffortHome; block: Block; prompt: TerminalPrompt }) {
+  const [arming, setArming] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const press = async (choice: TerminalPrompt["choices"][number]) => {
+    if (choice.trust && arming !== choice.label) return setArming(choice.label);
+    setArming(null);
+    setBusy(true);
+    try {
+      await api.answerPrompt!(home.name, block.id, prompt.kind, choice.label);
+      toastManager.add({ type: "success", title: `${choice.label}: sent to ${block.name}` });
+    } catch (e) {
+      toastManager.add({ type: "error", title: `Could not answer ${block.name}`, description: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!api.answerPrompt) return <p className="text-xs text-muted-foreground">Answer it in {block.name}'s Terminal.</p>;
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`${block.name}'s choices`}>
+      {prompt.choices.map((c) => (
+        <Button key={c.label} size="xs" variant={c.trust && arming === c.label ? "destructive" : "outline"} disabled={busy} onClick={() => void press(c)}>
+          {c.trust && arming === c.label ? `Confirm: ${c.label.toLowerCase()}` : c.label}
+        </Button>
+      ))}
+      <span className="text-xs text-muted-foreground">or answer it in its Terminal.</span>
+    </div>
+  );
+}
+
 function InboxSection({ home, reports = false }: { home: EffortHome; reports?: boolean }) {
   const navigate = useNavigate();
   useSeenVersion();
@@ -261,7 +298,7 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
                   </Link>
                 ) : null}
                 <span className="flex-1" />
-                {item.kind === "merge" && item.block ? (
+                {item.kind === "merge" && listed(home, item.block) ? (
                   <Button
                     size="xs"
                     variant="outline"
@@ -289,7 +326,9 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
                   <FilePathText effort={home.name} blockId={item.block} text={item.text} />
                 </FileLinksContext.Provider>
               </p>
-              {block && item.kind === "ask" ? <ReplyBox home={home} block={block} /> : null}
+              {block && item.kind === "ask" ? (
+                item.prompt ? <PromptChoices home={home} block={block} prompt={item.prompt} /> : <ReplyBox home={home} block={block} />
+              ) : null}
             </div>
           </div>
         );
@@ -312,9 +351,10 @@ function BlocksSection({ home }: { home: EffortHome }) {
       {rows.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">No orchestrator or bursts.</p> : null}
       {rows.map(({ block: b, depth }) => {
         const Icon = ROLE_ICON[b.role];
-        const pr = b.prs[0];
+        const pr = rowPr(b);
         const holds = [...b.ports.map((p) => `:${p}`), ...b.holds.filter((h) => !b.ports.some((p) => h === `:${p}`))];
-        const now = b.unfinished ? `Unfinished: ${b.unfinished}` : b.now || b.task;
+        const status = statusIn(b, home.inbox);
+        const now = statusLine(b, status);
         return (
           <div
             key={b.id}
@@ -340,10 +380,10 @@ function BlocksSection({ home }: { home: EffortHome }) {
               </Link>
               {b.profile ? <span className="shrink-0 text-xs text-muted-foreground">{b.profile}</span> : null}
             </div>
-            <StatePill block={b} report={doneReport(home.inbox, b.id)} />
+            <StatePill block={b} inbox={home.inbox} />
             {/* Phones: name, state and PR on the first line; what it is doing below, under the name. */}
             <div className="col-span-full row-start-2 min-w-0 space-y-0.5 ps-[calc(var(--depth)+1.5rem)] sm:col-span-1 sm:row-start-auto sm:ps-0">
-              <p className={cn("truncate text-xs", b.unfinished ? "text-warning-foreground" : "text-foreground/80")} title={now}>
+              <p className={cn("truncate text-xs", status === "unfinished" ? "text-warning-foreground" : "text-foreground/80")} title={now}>
                 {now || "—"}
               </p>
               {b.ticket || holds.length || b.checkout ? (
@@ -416,7 +456,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
           </Badge>
         ) : null}
       </a>
-      {pr.block ? (
+      {listed(home, pr.block) ? (
         <Link
           to="/$host/$effort/$block"
           params={blockParams(home, pr.block)}
@@ -547,7 +587,7 @@ function ServicesSection({ home }: { home: EffortHome }) {
                 >
                   {b.name}
                 </Link>
-                <StatePill block={b} report={doneReport(home.inbox, b.id)} />
+                <StatePill block={b} inbox={home.inbox} />
               </div>
               {b.now ? (
                 <p className="truncate text-xs text-muted-foreground" title={b.now}>
@@ -587,36 +627,9 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const pageToggle = orchestrator && !summary?.isProjectLead;
   usePageTitle(label);
 
-  if (summary?.archived)
-    return (
-      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-            <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">
-              <WorkspaceBreadcrumbItem className="shrink">
-                <WorkspaceBreadcrumbText title={host === "local" ? "This Mac" : host}>{label}</WorkspaceBreadcrumbText>
-              </WorkspaceBreadcrumbItem>
-              <WorkspaceBreadcrumbSeparator />
-              <WorkspaceBreadcrumbItem current>
-                <h1>
-                  <WorkspaceBreadcrumbText>Archived</WorkspaceBreadcrumbText>
-                </h1>
-              </WorkspaceBreadcrumbItem>
-            </WorkspaceBreadcrumb>
-          </WorkspacePageHeader>
-          <SettingsPageContainer width="expanded">
-            <p className="px-3 text-sm text-muted-foreground sm:px-4">
-              Archived {new Date(summary.archived).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Its chats stay
-              readable under the effort in the sidebar.
-            </p>
-            <HandoffSection effort={effort} archived />
-          </SettingsPageContainer>
-        </div>
-      </SidebarInset>
-    );
-  // Gone from the portfolio too (a plain session that ended): closed as well.
-  if (home && home.blocks.length === 0 && !summary?.live)
-    return <NoActiveThreadState title="Effort closed" description="This effort's Rex session is gone." />;
+  // Archived, or its Rex session is gone: one state, what it left behind, and a way out.
+  if (summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live))
+    return <ClosedEffortPage host={host} effort={effort} label={label} home={home ?? null} summary={summary} />;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">

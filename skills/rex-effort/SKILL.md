@@ -55,7 +55,7 @@ Effort titles open their orchestrators; each effort's fold keeps its bursts. Pro
 and descendants only. **Mark all read** beside a Bursts count clears unread completions for that group on this
 device, including bursts hidden by filters. Completions detected from a printed `DONE:` marker stay read across
 refresh and recording. The lead's Dashboard keeps services and other lead blocks reachable.
-The **Show active only** eye beside **Efforts** lists the project's working orchestrators and bursts at one level, including nested bursts, plus unread completions. Each row opens its original block. Reading a completion clears the row. Each project remembers its eye setting and the normal hierarchy keeps its folds.
+The eye beside **Efforts** (**Show active efforts only**; **Show all efforts** while it is on) keeps the efforts that are working, need you, have problems or have an unread report, opened so their bursts show; the **Bursts** group stays. Reading the last report of an otherwise quiet effort hides it. Each project remembers its eye setting and the normal hierarchy keeps its folds.
 Each **Completed** group starts collapsed and remembers its own disclosure setting across navigation and parent folds.
 Tiny muted Bot, parallelogram, lightning and terminal marks identify the lead, real efforts, bursts and plain sessions respectively;
 group labels have no glyph.
@@ -70,6 +70,9 @@ When Rex lost the lead's session, the command reopens it in the same effort, res
 A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
 Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
 be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
+An effort whose Rex session is gone shows **Session gone** in the sidebar, the project dashboard and its own page.
+Its page and sidebar row list its recorded chats read only (the orchestrator's first), with its last handoff,
+**Archive effort** and **Back to project**. `rex-effort archived` lists the same chats.
 
 **Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
 `agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
@@ -213,7 +216,9 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
-  the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them.
+  the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
+  A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). When the
+  human takes a burst's local commit as the handoff ("no PR"), accept it.
 - A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
   checkout holds changes it made. Revert only your own edits, file by file (never checkout, restore, reset or stash), and
   put them in the report for a writer; a change that is not yours goes in `rex-effort ask`.
@@ -230,7 +235,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). `rex-effort board` ends with
   the same checkouts as a map (a fork under its parent, the rest under the main checkout; ● working, ▲ needs you,
-  ○ idle, ✓ done, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Holds are exclusive: `rex-effort hold ITEM…` claims a thing (`db:x`, a file) for your own block (`$REX_BLOCK`; `hold BLOCK ITEM…` or `--for` for another) and is refused while another block holds it (`--wait` waits); `burst --holds db:x` claims at start. Need a server? `rex-effort port` leases a free port (held as `port:N`), and `rex-effort service start NAME -- CMD` runs CMD in a service block in your checkout with that port in `$PORT` (CMD is one shell line: quote it whole, `-- 'npm start --port $PORT'`); `rex-effort retire NAME` stops it and frees the port. A block's holds are released when it is retired. A new worktree (`burst --repo`, a fork, a new effort's own checkout) gets the project's checkout bootstrap (`bootstrap.copy` files such as `.env`, then `bootstrap.setup`); `burst` and the brief say what was copied and whether setup passed.
+  ! unfinished, ○ idle, ✓ done or accepted, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Holds are exclusive: `rex-effort hold ITEM…` claims a thing (`db:x`, a file) for your own block (`$REX_BLOCK`; `hold BLOCK ITEM…` or `--for` for another) and is refused while another block holds it (`--wait` waits); `burst --holds db:x` claims at start. Need a server? `rex-effort port` leases a free port (held as `port:N`), and `rex-effort service start NAME -- CMD` runs CMD in a service block in your checkout with that port in `$PORT` (CMD is one shell line: quote it whole, `-- 'npm start --port $PORT'`); `rex-effort retire NAME` stops it and frees the port. A block's holds are released when it is retired. A new worktree (`burst --repo`, a fork, a new effort's own checkout) gets the project's checkout bootstrap (`bootstrap.copy` files such as `.env`, then `bootstrap.setup`); `burst` and the brief say what was copied and whether setup passed.
 - Checkouts change only through rex-effort, so it knows each one's parent and base. **Never run `git worktree add` /
   `remove`, or switch branches (`git checkout BRANCH`, `git switch`) in a checkout yourself.** A checkout made outside
   Effort still shows in `checkouts`, marked `not made by Effort`, but has no parent or base to merge back to.
@@ -290,6 +295,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
+  In a checkout with no GitHub origin there is no PR: its `pr`, `green` and `proof` checks are dropped, so commit, write
+  your report and run `rex-effort done`. Do not add a remote or ask for one.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
   `RECORD #<pr> <worktree> <tickets>` by default and records the request, exactly as the Board's `R` and auto-record do.
   The request line comes from `texts.record_request` unless the effort defines `recorder.request`. As a

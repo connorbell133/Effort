@@ -52,12 +52,18 @@ test("agents carry their state and part; the PR its checks", () => {
   assert.equal(alt.agents[0]!.state, "needs-you");
 });
 
-test("agentState: an ask wins, then working; done and exited are done", () => {
-  assert.equal(agentState("working", true), "needs-you");
-  assert.equal(agentState("blocked", false), "needs-you");
-  assert.equal(agentState("working", false), "working");
-  assert.equal(agentState("exited", false), "done");
-  assert.equal(agentState("idle", false), "idle");
+test("agentState: the block's one status; an ask wins, then working; accepted and exited are done", () => {
+  const b = (state: string, more: object = {}) => ({ id: "b", state, ...more });
+  assert.equal(agentState(b("working"), true), "needs-you");
+  // Rex's blocked state alone is not Needs you: the engine turns it into an ask unless it was answered.
+  assert.equal(agentState(b("blocked"), false), "idle");
+  assert.equal(agentState(b("working"), false), "working");
+  assert.equal(agentState(b("exited"), false), "done");
+  assert.equal(agentState(b("idle"), false), "idle");
+  assert.equal(agentState(b("done", { unfinished: "open the pull request" }), false), "unfinished");
+  assert.equal(agentState(b("idle"), false, true), "done");
+  const verdict = { verdict: "accepted" as const, text: "", at: "2026-12-12T11:08:00Z", done: null, by: null };
+  assert.equal(agentState(b("done", { unfinished: "open the pull request", verdict }), false), "done");
 });
 
 test("trouble: missing, two writers, orphan", () => {

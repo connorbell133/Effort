@@ -288,6 +288,15 @@ test("a timestamped DONE report remains in the inbox without raising needs_you",
   assert.equal(s.inbox[0].text, "Ready");
 });
 
+test("an ask for Codex's hooks prompt carries its choices into the inbox", () => {
+  const prompt = { kind: "codex-hooks", text: "Codex wants you to trust 2 new or changed hooks before it goes on.", choices: [] };
+  const b = { id: "block:c", name: "cli", question: prompt.text, prompt, since: base.since };
+  const d = { asks: [b, { ...b, id: "block:o", question: "Which origin?" }], done: [], merge: [], blocks: [], agent_blocks: [] };
+  const [hooks, other] = inbox(d);
+  assert.deepEqual([hooks.text, hooks.prompt], [prompt.text, prompt]);
+  assert.equal(other.prompt, undefined, "an ask signal over it is a question of its own");
+});
+
 test("a merge item while PR status is stale says when it was last ready and is not counted", () => {
   const d = { asks: [], done: [], merge: [pr()], blocks: [], agent_blocks: [], prs_stale: null as string | null, prs_at: 1_800_000_000 };
   assert.equal("confirmed_at" in inbox(d)[0], false);
@@ -340,6 +349,15 @@ test("handoff uses the effort's configured orchestrator guidance", async () => {
   assert.doesNotMatch(text, /Delegate substantive/);
 });
 
+test("handoff: a block's status agrees with Needs you, and only the effort's PRs are its open PRs", async () => {
+  const orch: Bag = { ...base, id: "orch-1", name: "Lead", role: "orchestrator", state: "done", tickets: [], shared: [], prs: [] };
+  const mine = pr({ n: 4906, via: "burst", block: orch }), other = pr({ n: 4946, via: null, url: "u/4946" });
+  const text = await handoffText(cfg, { blocks: [orch], prs: [mine, other], asks: [orch], merge: [mine], done: [] });
+  assert.match(text, /### Lead \(orchestrator, needs you, placed\)/);
+  assert.match(text, /## Open PRs\n- owner\/test#4906 .*ready to merge\)\n/);
+  assert.match(text, /## Other open PRs in these repos\n\n- owner\/test#4946 /);
+});
+
 test("a missing project lead keeps its own recorded conversation accessible through the archive", () => {
   const lead = { ...cfg, state: join(scratch, "missing-lead.json"), project_lead: "project" };
   const transcript = join(scratch, "lead.jsonl");
@@ -359,6 +377,38 @@ test("a missing project lead keeps its own recorded conversation accessible thro
     ["block:lead", "orchestrator", transcript, "codex"]);
   assert.deepEqual(rows[0]!.previous, [{ session_id: "previous" }]);
   assert.equal(readFileSync(lead.state, "utf8"), data);
+});
+
+test("an effort whose session is gone lists its orchestrator's chat and its bursts' in the archive", () => {
+  const gone = { ...cfg, state: join(scratch, "gone-effort.json") };
+  const transcript = join(scratch, "orch.jsonl");
+  writeFileSync(transcript, "");
+  writeFileSync(gone.state, JSON.stringify({
+    spawned: { "block:burst": { name: "BURST-1", profile: "backend", at: "2026-12-12T10:00:00Z" } },
+    transcripts: { "block:orch": { transcript_path: transcript, kind: "codex" }, "block:burst": { transcript_path: "/b.jsonl" } },
+  }));
+  const rows = archived(gone, new Set());
+  assert.deepEqual(rows.map((r) => [r.id, r.name, r.role]).sort(),
+    [["block:burst", "BURST-1", "agent"], ["block:orch", "Lead", "orchestrator"]]);
+  // While the session lives, its orchestrator is live too: no guessing.
+  assert.deepEqual(archived(gone, new Set(["block:orch"])).map((r) => r.id), ["block:burst"]);
+});
+
+test("a gone effort still names its orchestrator after a burst switched blocks or a chat was archived", () => {
+  const gone = { ...cfg, state: join(scratch, "gone-switched.json") };
+  writeFileSync(gone.state, JSON.stringify({
+    spawned: { "block:new": { name: "BURST-1", profile: "backend", at: "2026-12-12T10:00:00Z" } },
+    predecessors: { "block:new": "block:old" },
+    archived: { "block:closed": { name: "HELPER", role: "agent", closed_at: "2026-12-12T09:00:00Z" } },
+    transcripts: {
+      "block:orch": { transcript_path: "/orch.jsonl" },
+      "block:old": { transcript_path: "/old.jsonl" },
+      "block:new": { transcript_path: "/new.jsonl" },
+      "block:closed": { transcript_path: "/closed.jsonl" },
+    },
+  }));
+  assert.deepEqual(archived(gone, new Set()).map((r) => [r.id, r.name, r.role]).sort(),
+    [["block:closed", "HELPER", "agent"], ["block:new", "BURST-1", "agent"], ["block:orch", "Lead", "orchestrator"]]);
 });
 
 test("an explicitly archived legacy lead recorded as a service opens its verified chat", () => {
@@ -568,6 +618,30 @@ test("finish checks: what is left, a DONE distrusted until met, escalation after
   assert.deepEqual(triage(cfg, [landed], fresh())[1], [landed]);
   landed.prs = [];
   assert.deepEqual(triage(cfg, [landed], fresh())[1], [landed], "no PR: nothing landed, the DONE stays");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an accepted burst is finished: no unfinished checks, no nudge, no screen question; a later ask still counts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-accepted-"));
+  const st = loadState({ state: join(dir, "state.json") });
+  const verdict = { verdict: "accepted", text: "", at: "2026-12-12T11:08:00Z", done: null, by: "orch-1" };
+  // Done with a PR check it can't meet (no remote), and Codex's screen says it is waiting for approval.
+  const b: Bag = { ...base, id: "block:A", name: "BURST-1", state: "done", done: "DONE: local commit", prs: [],
+    spawn: { checks: ["pr"], profile: "backend" }, question: "waiting for approval", sure: true, verdict };
+  st.nudged[b.id] = { n: cfg.nudge_max, at: "x" };
+  const [asks] = triage(cfg, [b], st);
+  assert.deepEqual([asks, b.unfinished, b.left], [[], "", []]);
+  // "Live bursts" counts only bursts still running: not the accepted one.
+  const c = { ...cfg, state: join(dir, "live/state.json") };
+  const running: Bag = { ...base, id: "block:R", name: "R", state: "working", spawn: {} };
+  updateState(c, (cur: Bag) => Object.assign(cur.spawned, { [b.id]: { name: b.name }, [running.id]: { name: "R" } }));
+  assert.equal(summary(c, true, { asks, done: [], merge: [], agent_blocks: [b, running], blocks: [b, running] }).live_bursts, 1);
+
+  const asked: Bag = { ...b, question: "Which origin?", signal: { action: "ask", at: "2026-12-12T11:09:00Z", text: "Which origin?" } };
+  assert.deepEqual(triage(cfg, [asked], st)[0], [asked], "an ask after the acceptance is a real question");
+  const stale: Bag = { ...b, question: "waiting for approval", verdict: { ...verdict, stale_at: "2026-12-12T11:10:00Z" } };
+  triage(cfg, [stale], st);
+  assert.notEqual(stale.unfinished, "", "a stale acceptance: its checks are judged again");
   rmSync(dir, { recursive: true, force: true });
 });
 

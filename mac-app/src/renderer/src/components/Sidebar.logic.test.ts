@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortSummary, InboxItem } from "../../../shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
-import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, projectActivity, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
+import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, activeEfforts, effortActivity, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
 
 const b = (id: string, role: Block["role"], profile: string | null = null, parent: string | null = null) =>
   ({ id, name: id, role, profile, parent }) as Block;
@@ -73,9 +73,10 @@ test("agentRows nests by parent: orphans and cycle members at the top level", ()
   assert.deepEqual(rows(agents).rows, ["notes:0", "old-orch:0", "a:0", "b:1", "c:2", "orphan:0", "x:0", "y:0"]);
 });
 
-test("needsYou: an asking or blocked state, or an actionable inbox item", () => {
-  assert.equal(needsYou(s("a", "blocked"), []), true);
-  assert.equal(needsYou(s("a", "asking"), []), true);
+test("needsYou: an actionable inbox item only; Rex's blocked state alone (an answered question) is not", () => {
+  assert.equal(needsYou(s("a", "blocked"), []), false);
+  assert.equal(needsYou(s("a", "asking"), []), false);
+  assert.equal(needsYou(s("a", "blocked"), [inboxFor("a")]), true);
   assert.equal(needsYou(s("a", "done", { unfinished: "ci" }), []), false);
   assert.equal(needsYou(s("a", "idle"), [inboxFor("a")]), true);
   assert.equal(needsYou(s("a", "idle"), [inboxFor("b")]), false);
@@ -124,7 +125,8 @@ test("each sort orders siblings and keeps children under their parent", () => {
     s("cal", "idle", { since: "2026-12-07T11:00:00+01:00" }), // 10:00Z: a tie with zed keeps Python's order
     s("dan", "blocked"),
   ];
-  assert.deepEqual(rows(agents, { sort: "status" }).rows, ["dan:0", "amy:0", "cal:0", "zed:0", "kid2:1", "kid1:1", "bob:0"]);
+  // dan is blocked but nothing in the inbox asks: an answered question ranks with the idle ones.
+  assert.deepEqual(rows(agents, { sort: "status" }).rows, ["amy:0", "cal:0", "dan:0", "zed:0", "kid2:1", "kid1:1", "bob:0"]);
   assert.deepEqual(rows(agents, { sort: "recent" }).rows, ["zed:0", "kid1:1", "kid2:1", "cal:0", "amy:0", "bob:0", "dan:0"]);
   assert.deepEqual(rows(agents, { sort: "name" }).rows, ["amy:0", "bob:0", "cal:0", "dan:0", "zed:0", "kid1:1", "kid2:1"]);
 });
@@ -215,38 +217,28 @@ const effort = (name: string, extra: Partial<EffortSummary> = {}): EffortSummary
   live_bursts: 0, merge_ready: 0, last_activity: null, orchestrator: null, ...extra,
 });
 
-test("project activity stays flat and scoped, and follows each completion generation", () => {
-  const lead = s("lead", "working", { name: "Review", role: "orchestrator", profile: null });
-  const direct = s("direct", "working", { name: "Review", parent: lead.id });
-  const nested = s("nested", "working", { name: "Review", parent: "idle" });
-  const member = s("orch", "working", { role: "orchestrator", profile: null });
-  const projectKey = "/a";
-  const a = effort("Lead", { projectKey, isProjectLead: true, activity: [lead, direct] });
-  const b = effort("Member", { projectKey, activity: [nested, member, nested], inbox: [] });
-  const missing = effort("Pending", { projectKey });
-  const closed = effort("Gone", { projectKey, live: false });
-  const other = effort("Other", { projectKey: "/b", activity: [s("foreign", "working")] });
-  const project = projectGroups([a, b, missing, closed, other]).projects.find(p => p.lead === a)!;
-  const read = new Map<string, string>();
-  const list = (query = "") => projectActivity(project, (id, report) =>
-    read.has(id) && read.get(id) === report?.generation ? 1 : undefined, query);
-  const ids = () => list().rows.map(row => row.block.id);
-  assert.deepEqual(ids(), ["lead", "direct", "nested", "orch"]);
-  assert.deepEqual(list().unavailable, ["Pending"]);
-  assert.deepEqual(list("member").rows.map(row => row.effort.name), ["Member", "Member"]);
-  for (const block of [nested, member]) {
-    const report = { ...inboxFor(block.id), kind: "done" as const, generation: "first" };
-    block.state = "idle";
-    b.inbox!.push(report);
-    assert.ok(ids().includes(block.id));
-    read.set(block.id, "first");
-    assert.ok(!ids().includes(block.id));
-    report.generation = "second";
-    assert.ok(ids().includes(block.id));
-  }
-  lead.state = "done";
-  const visited = projectActivity(project, id => id === lead.id ? 1 : undefined, "");
-  assert.ok(!visited.rows.some(row => row.block.id === lead.id));
+test("Active only keeps efforts that are working, need you or have problems, and their bursts", () => {
+  const unread = () => undefined;
+  // P2 beta 5: cli is blocked on Codex's prompt (so Rex does not say working) and store asks a question.
+  const todo = effort("todo-cli", {
+    activity: [s("cli", "blocked", { role: "agent" })],
+    inbox: [inboxFor("store"), { ...inboxFor("cli"), id: "ask:cli" }],
+  });
+  // P1 #15: an effort whose session is gone has problems.
+  const broken = effort("study", { live: false, problems: ["no Rex session named 'study'"], inbox: null });
+  const working = effort("busy", { activity: [s("b", "working")], inbox: [] });
+  const reported = effort("reported", { activity: [s("r", "idle")], inbox: [{ id: "done:r", kind: "done", block: "r", title: "", text: "", at: "2026-12-12T11:00:00Z" }] });
+  const quiet = effort("quiet", { activity: [s("q", "idle")], inbox: [] });
+  const archived = effort("old", { archived: "2026-12-01", problems: ["gone"] });
+  assert.deepEqual([todo, broken, working, reported, quiet, archived].map((e) => effortActivity(e, unread)),
+    ["needs-you", "problems", "working", "unread", null, null]);
+  assert.deepEqual(activeEfforts([todo, broken, working, reported, quiet, archived], unread).map((e) => e.name),
+    ["todo-cli", "study", "busy", "reported"]);
+  assert.equal(effortActivity(reported, () => Date.parse("2026-12-12T12:00:00Z")), null, "a report you read is not active");
+  // A burst Rex marks done without a DONE report is still an unread completion until you look.
+  const rexDone = effort("rex-done", { activity: [s("d", "done", { since: "2026-12-12T11:00:00Z" })], inbox: [] });
+  assert.equal(effortActivity(rexDone, unread), "unread");
+  assert.equal(effortActivity(rexDone, () => Date.parse("2026-12-12T12:00:00Z")), null);
 });
 
 test("projects use host and root identity, never their display name or ordinary effort position", () => {
