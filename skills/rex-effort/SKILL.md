@@ -317,6 +317,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort burst … --brief -` | read the brief from stdin (empty stdin and no prompt: refused) |
 | `rex-effort tickets [PARENT] [--json]` | the effort's tickets or PARENT's subtickets: status, PRs, and the burst on each |
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans; for a shared one each writer's area, files changed twice and outside an area |
+| Terminal Board: `3`, then Enter on a checkout | open the same checkout actions as the desktop map |
 | `rex-effort writer CHECKOUT BLOCK [--owns AREA]` | make BLOCK a writer there (in AREA, default all of it); writers it overlaps become helpers |
 | `rex-effort changed [BLOCK] [--json]` | the paths a block changed (default: the calling block), and how rex-effort knows |
 | `rex-effort pr [--draft] [--force] [--title T]` | in a burst's block: push the branch it was started on and open (or update) its PR on its recorded base, titled with its name or ticket; refused for a helper or the wrong branch |

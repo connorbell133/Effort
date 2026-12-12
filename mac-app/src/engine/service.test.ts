@@ -93,7 +93,7 @@ test("recorder marks a retake once per SHA and recovers completed recordings fro
   );
 });
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -314,6 +314,11 @@ test("the terminal Board runs in a PTY, applies the theme, handles keyboard and 
   const { dir, env } = fixture(),
     entry = new URL("./boardTui.ts", import.meta.url).href,
     core = new URL("./core.ts", import.meta.url).href;
+  const repo = join(dir, "checkout");
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args]);
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base");
+  git("branch", "taken");
   writeFileSync(
     join(dir, "efforts/test.json"),
     JSON.stringify({ session: "Test", theme: "nord", interval: 1000, auto_detach: false }),
@@ -326,6 +331,7 @@ test("the terminal Board runs in a PTY, applies the theme, handles keyboard and 
       placement: "detached",
     },
     status: { records: [{ state: "working", app: "codex" }] },
+    process: { foreground: { cwd: repo } },
     screen: { content: "terminal preview" },
   };
   writeFileSync(
@@ -404,6 +410,14 @@ test("the terminal Board runs in a PTY, applies the theme, handles keyboard and 
   await until(() => out.includes("terminal preview"));
   p.stdin.write("S");
   await until(() => out.includes("edit globally"));
+  p.stdin.write("3");
+  await until(() => out.includes("Enter checkout actions"));
+  p.stdin.write("\r");
+  await until(() => out.includes("Fork…"));
+  p.stdin.write("\r");
+  await until(() => out.includes("New checkout name"));
+  p.stdin.write("taken\r");
+  await until(() => out.includes("branch taken exists: give --branch for another"), () => out.slice(-1200));
   p.stdin.write("q");
   await until(() => out.includes("Press q again"));
   p.stdin.write("q");
