@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import {
   bindable,
   bootstrapCheckout,
@@ -19,6 +21,7 @@ import {
   releaseTarget,
   safePattern,
 } from "./checkoutRuntime.ts";
+import { root } from "./core.ts";
 
 const blocks = [
   { id: "block-aaaaaaaa", name: "web", ports: [5173] },
@@ -83,7 +86,7 @@ test("a port something listens on is not bindable, on any loopback or wildcard a
   }
 });
 
-test("bootstrap copies the missing ignored files, keeps existing ones, runs setup and reports it", () => {
+test("bootstrap copies the missing ignored files, keeps existing ones, runs setup and reports it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "effort-bootstrap-"));
   try {
     const source = join(dir, "main"),
@@ -96,22 +99,34 @@ test("bootstrap copies the missing ignored files, keeps existing ones, runs setu
     writeFileSync(join(source, "apps/web/.env"), "WEB=1\n");
     writeFileSync(join(source, "node_modules/x/.env"), "NO=1\n");
     writeFileSync(join(dest, ".env.local"), "MINE=1\n");
-    assert.equal(bootstrapCheckout(source, dest, null), null);
-    assert.equal(bootstrapCheckout(source, dest, { copy: [] }), null);
-    const r = bootstrapCheckout(source, dest, { copy: [".env*", "**/.env", "../outside"], setup: "test -f .env && echo ready > setup.out" })!;
+    assert.equal(await bootstrapCheckout(source, dest, null), null);
+    assert.equal(await bootstrapCheckout(source, dest, { copy: [] }), null);
+    const r = (await bootstrapCheckout(source, dest, { copy: [".env*", "**/.env", "../outside"], setup: "test -f .env && echo ready > setup.out" }))!;
     assert.deepEqual(r.copied, [".env", "apps/web/.env"]);
     assert.equal(readFileSync(join(dest, ".env.local"), "utf8"), "MINE=1\n", "an existing file is kept");
     assert.equal(existsSync(join(dest, "node_modules")), false);
     assert.equal(r.passed, true);
     assert.equal(readFileSync(join(dest, "setup.out"), "utf8"), "ready\n");
     assert.match(bootstrapLine(r), /copied \.env, apps\/web\/\.env from .*; setup `.*` passed/);
-    const failed = bootstrapCheckout(source, dest, { setup: "echo broken; exit 3" })!;
+    const failed = (await bootstrapCheckout(source, dest, { setup: "echo broken; exit 3" }))!;
     assert.deepEqual([failed.passed, failed.code, failed.tail], [false, 3, "broken"]);
     assert.match(bootstrapLine(failed), /failed \(exit 3\)/);
+    // A folder with tracked files exists in a new worktree: the ignored files beside them are still copied.
+    mkdirSync(join(source, "cfg"));
+    mkdirSync(join(dest, "cfg"));
+    writeFileSync(join(source, "cfg/tracked"), "THEIRS\n");
+    writeFileSync(join(source, "cfg/local.json"), "{}\n");
+    writeFileSync(join(dest, "cfg/tracked"), "MINE\n");
+    assert.deepEqual((await bootstrapCheckout(source, dest, { copy: ["cfg"] }))!.copied, ["cfg"]);
+    assert.equal(readFileSync(join(dest, "cfg/local.json"), "utf8"), "{}\n");
+    assert.equal(readFileSync(join(dest, "cfg/tracked"), "utf8"), "MINE\n", "an existing file in it is kept");
+    const slow = (await bootstrapCheckout(source, dest, { setup: "echo started; sleep 30" }, 300))!;
+    assert.equal(slow.passed, false, "a setup past its time is ended and has failed");
+    assert.match(slow.tail, /^started\ntimed out/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  assert.equal(bootstrapCheckout("/nowhere", "/nowhere", { copy: "*.env", setup: 3 } as never), null, "a hand-edited bad setting is nothing");
+  assert.equal(await bootstrapCheckout("/nowhere", "/nowhere", { copy: "*.env", setup: 3 } as never), null, "a hand-edited bad setting is nothing");
   assert.equal(safePattern(".env"), true);
   for (const bad of ["/etc/passwd", "../x", "a/../../x", "", 3]) assert.equal(safePattern(bad), false, String(bad));
 });
@@ -149,7 +164,7 @@ test("a leased port is held by its block, never leased twice, and other efforts'
   }
 });
 
-test("a bootstrap that fails removes the worktree and branch it was given, and a passing one reports its status", { skip: process.getuid?.() === 0 }, () => {
+test("a bootstrap that fails removes the worktree and branch it was given, and a passing one reports its status", { skip: process.getuid?.() === 0 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "effort-bootstrap-worktree-"));
   const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" });
   try {
@@ -165,13 +180,13 @@ test("a bootstrap that fails removes the worktree and branch it was given, and a
 
     const ok = join(dir, "ok");
     git("-C", main, "worktree", "add", "-q", "-b", "ok", ok, base);
-    const good = bootstrapNewWorktree(main, main, ok, "ok", base, { copy: [".env"] });
+    const good = await bootstrapNewWorktree(main, main, ok, "ok", base, { copy: [".env"] });
     assert.deepEqual(good.boot?.copied, [".env"]);
     assert.equal(good.pristine, "!! .env\n");
 
     const bad = join(dir, "bad");
     git("-C", main, "worktree", "add", "-q", "-b", "bad", bad, base);
-    assert.throws(() => bootstrapNewWorktree(main, main, bad, "bad", base, { copy: [".env", "secret"] }), /checkout bootstrap failed/);
+    await assert.rejects(async () => bootstrapNewWorktree(main, main, bad, "bad", base, { copy: [".env", "secret"] }), /checkout bootstrap failed/);
     assert.equal(existsSync(bad), false, "the failed worktree is removed");
     assert.equal(git("-C", main, "branch", "--list", "bad"), "", "and its branch");
     assert.match(git("-C", main, "branch", "--list", "ok"), /ok/, "another worktree's branch is kept");
@@ -179,6 +194,129 @@ test("a bootstrap that fails removes the worktree and branch it was given, and a
     try {
       chmodSync(join(dir, "main", "secret"), 0o600);
     } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("two efforts leasing at the same moment get different ports, and a port taken during the probe is skipped", () => {
+  const home = mkdtempSync(join(tmpdir(), "effort-port-race-"));
+  try {
+    mkdirSync(join(home, "efforts"));
+    for (const name of ["a", "b"]) writeFileSync(join(home, "efforts", name + ".json"), JSON.stringify({ session: name, port_range: [6000, 6003] }));
+    const program = `import assert from 'node:assert/strict';
+      import {setTimeout as delay} from 'node:timers/promises';
+      import {leasePort} from ${JSON.stringify(new URL("./checkoutRuntime.ts", import.meta.url).href)};
+      import {loadConfig, loadState, updateState} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+      const [a, b] = ['a', 'b'].map((name) => loadConfig(name));
+      const slow = async () => (await delay(60), true);
+      const got = await Promise.all([leasePort(a, [], 'block-a', slow), leasePort(b, [], 'block-b', slow)]);
+      assert.deepEqual(got.sort(), [6000, 6001]);
+      // A service still starting (a placeholder, no live block) took 6002 while it was probed.
+      const taken = async (p) => (p === 6002 && updateState(a, (s) => void (s.holds['service:x'] = ['port:6002'])), true);
+      assert.equal(await leasePort(a, [], 'block-a', taken), 6003);
+      assert.deepEqual(loadState(a).holds, {'block-a': ['port:6000', 'port:6003'], 'service:x': ['port:6002']});
+    `;
+    execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") },
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a burst killed during setup ends the setup and removes its worktree and branch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-bootstrap-killed-"));
+  const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" });
+  try {
+    const main = join(dir, "main"),
+      tree = join(dir, "tree");
+    git("init", "-q", main);
+    git("-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base");
+    const base = git("-C", main, "rev-parse", "HEAD").trim();
+    git("-C", main, "worktree", "add", "-q", "-b", "slow", tree, base);
+    const program = `import {bootstrapNewWorktree} from ${JSON.stringify(new URL("./checkoutRuntime.ts", import.meta.url).href)};
+      await bootstrapNewWorktree(...${JSON.stringify([main, main, tree, "slow", base])}, {setup: 'echo $$ > setup.pid; sleep 30; echo late > setup.out'});
+      console.log('the burst went on');`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", program], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const ended = new Promise<[number | null, string | null]>((done) => child.on("close", (code, signal) => done([code, signal])));
+    while (!existsSync(join(tree, "setup.pid")) || !readFileSync(join(tree, "setup.pid"), "utf8").trim()) await delay(20);
+    const setup = Number(readFileSync(join(tree, "setup.pid"), "utf8"));
+    child.kill("SIGTERM");
+    assert.deepEqual(await ended, [null, "SIGTERM"], "it still ends as the signal asked");
+    assert.equal(out, "");
+    assert.equal(existsSync(tree), false, "the worktree is removed");
+    assert.equal(git("-C", main, "branch", "--list", "slow"), "", "and its branch");
+    let alive = true;
+    for (let i = 0; alive && i < 50; i++, await delay(20))
+      try {
+        process.kill(setup, 0);
+      } catch {
+        alive = false;
+      }
+    assert.equal(alive, false, "the setup is not left running");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("service start leases a port, starts one block per name and cleans up; port, hold, release and retire act on it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-service-"));
+  try {
+    const state = join(dir, "state.json"),
+      cfg = join(dir, "efforts", "svc.json");
+    mkdirSync(join(dir, "efforts"));
+    writeFileSync(cfg, JSON.stringify({ session: "session:svc", state, port_range: [6100, 6105] }));
+    // Rex: `window new` is slow and makes a block the next snapshot lists; one named broken fails.
+    writeFileSync(join(dir, "rex"), `#!${process.execPath}
+      const fs = require("node:fs"), a = process.argv.slice(2), D = ${JSON.stringify(dir)};
+      const made = () => (fs.existsSync(D + "/blocks") ? fs.readFileSync(D + "/blocks", "utf8").trim().split("\\n").map((l) => JSON.parse(l)) : []);
+      fs.appendFileSync(D + "/calls", JSON.stringify(a) + "\\n");
+      let r = {};
+      if (a[0] === "do") r = { blocks: made().map(([id, label]) => ({ block: { creator_name: "com.superlogical.terminal", block_id: id, label }, process: { foreground: { cwd: D } } })), view: { windows: [] } };
+      else if (a[0] === "window" && a[1] === "new") {
+        if (a[2] === "broken") process.exit(1);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+        const id = "block:" + a[2] + "-" + process.pid;
+        fs.appendFileSync(D + "/blocks", JSON.stringify([id, a[2]]) + "\\n");
+        r = { block_ids: [id] };
+      } else if (a[0] === "block" && a[1] === "close") fs.writeFileSync(D + "/blocks", made().filter(([id]) => !a.includes(id)).map((b) => JSON.stringify(b) + "\\n").join(""));
+      console.log(JSON.stringify(r));`, { mode: 0o700 });
+    const env = { PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
+    const run = (...args: string[]) =>
+      promisify(execFile)(process.execPath, [join(root, "bin/rex-effort"), "-e", cfg, ...args], { env }).then(
+        (r) => r.stdout.trim(),
+        (e) => "failed: " + e.stderr.trim(),
+      );
+    const holds = () => JSON.parse(readFileSync(state, "utf8")).holds;
+
+    // One quoted line reaches sh whole; the port is in PORT and is the new block's hold.
+    const web = JSON.parse(await run("service", "start", "web", "--json", "--", "cd api && npm start"));
+    assert.equal(web.port, 6100);
+    assert.ok(readFileSync(join(dir, "calls"), "utf8").includes('"PORT=6100","REX_EFFORT_PORT=6100","sh","-c","cd api && npm start"]'));
+    assert.deepEqual(holds(), { [web.block]: ["port:6100"] });
+    assert.deepEqual([web.cmd, JSON.parse(readFileSync(state, "utf8")).spawned[web.block].port], ["cd api && npm start", 6100]);
+
+    // A start that fails leaves no placeholder holding its port.
+    assert.match(await run("service", "start", "broken", "--", "true"), /^failed/);
+    assert.deepEqual(holds(), { [web.block]: ["port:6100"] });
+
+    // Two starts of one name at the same moment: one block.
+    const both = await Promise.all([run("service", "start", "dup", "--", "sleep 9"), run("service", "start", "dup", "--", "sleep 9")]);
+    assert.deepEqual(both.map((line) => (line.startsWith("failed") ? line : "ok")).sort(), ["failed: a block named dup already exists", "ok"]);
+
+    assert.equal(await run("port", "--for", "web"), "6102");
+    await run("hold", "web", "db:x");
+    assert.match(await run("hold", "dup", "db:x"), /already held: db:x \(held by web\)/);
+    assert.deepEqual(holds()[web.block], ["port:6100", "port:6102", "db:x"]);
+    await run("release", "web", "db:x");
+    assert.deepEqual(holds()[web.block], ["port:6100", "port:6102"]);
+    // Retiring a block frees everything it held.
+    assert.match(await run("retire", "web"), /^retired web/);
+    assert.equal(Object.hasOwn(holds(), web.block), false);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

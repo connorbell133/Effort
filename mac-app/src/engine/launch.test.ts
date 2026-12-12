@@ -700,7 +700,8 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     }));
     // The setup fails while another burst could not take the lock, and, once, makes a block named Late appear.
     // In Fourth's checkout, Other claims db:z meanwhile.
-    writeFileSync(join(dir, "setup.sh"), `touch ${JSON.stringify(join(dir, "late"))}
+    // It writes into the worktree, so a refused burst has more than an empty worktree to remove.
+    writeFileSync(join(dir, "setup.sh"), `touch ${JSON.stringify(join(dir, "late"))}; echo installed > setup.out
       perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 7' ${JSON.stringify(state + ".burst.lock")} || exit
       case "$PWD" in *repo-fourth) ${JSON.stringify(process.execPath)} -e 'const fs = require("node:fs"), s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
         s.holds["block:other"] = [...s.holds["block:other"], "db:z"]; fs.writeFileSync(process.argv[1], JSON.stringify(s))' ${JSON.stringify(state)};; esac`);
@@ -735,6 +736,7 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     assert.equal(first, "ok");
     const st = JSON.parse(readFileSync(state, "utf8"));
     assert.equal(st.spawned[bid].bootstrap.passed, true, "setup ran while the burst lock was free");
+    assert.match(readFileSync(st.spawned[bid].brief, "utf8"), /checkout setup `sh .*setup\.sh` ran here and passed/, "the brief says what the bootstrap did");
     // Other claimed db:x while Third was starting: Third is refused rather than holding it as well.
     assert.match(third, /already held: db:x \(held by Other\)/);
     assert.equal(existsSync(join(dir, "trees", "repo-third")), false);
