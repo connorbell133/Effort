@@ -8,7 +8,9 @@ export function setupAction(id: unknown, kind: string, root: string, home: strin
   const effort = `${quote(join(root, "bin/rex-effort"))}`;
   const install = (binary: string, command: string, website: string) => `if command -v ${binary} >/dev/null 2>&1; then\n  ${binary} --version\nelif command -v brew >/dev/null 2>&1; then\n  ${command}\nelse\n  open ${quote(website)}\nfi`;
   switch (id) {
-    case "rex": return {label:"Set up Rex",command:`if command -v rex >/dev/null 2>&1; then rex version; else open 'https://www.superlogical.com/rex'; fi`};
+    // One statement per line, as in install(): zsh's url-quote-magic escapes a pasted `;` after a URL, so a one-line
+    // `else open URL; fi` waits at `else>` forever.
+    case "rex": return {label:"Set up Rex",command:`if command -v rex >/dev/null 2>&1; then\n  rex version\nelse\n  open 'https://www.superlogical.com/rex'\nfi`};
     case "rex-link": return {label:"Connect Rex",command:`open -a Rex\nenv REX_EFFORT_HOME=${quote(home)} ${effort} serve --install`};
     case "github": return {label:"Set up GitHub CLI",command:install("gh","brew install gh","https://cli.github.com")};
     case "github-auth": return {label:"Sign in to GitHub",command:`gh auth login --hostname ${quote(host)}`};
