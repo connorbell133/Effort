@@ -364,8 +364,9 @@ class Burst(unittest.TestCase):
     def test_finish_modes_and_names(self):
         conf = self.conf(burst={"finish": {"reviewed": "Finish when review is addressed, then `{done} <{report}>`."}})
         f = effort.footer(CFG, "x", "/r.md", finish=burst.finish(conf, burst.resolve(conf, "ui"), "/r.md", "DONE:"))
-        self.assertIn("fix what fails until every check passes", f)
-        self.assertIn("run `rex-effort done /r.md`", f)
+        self.assertIn("run `rex-effort checks --wait`, fix what fails", f)
+        self.assertIn("write your report to `/r.md`, then run `rex-effort done`", f)
+        self.assertNotIn("gh pr checks", f)
         self.assertEqual(rexapi.last_marked(f, "DONE:"), "")
         self.assertEqual(burst.finish(conf, burst.resolve(conf, "ui", until="reviewed"), "/r.md", "DONE:"),
                          "Finish when review is addressed, then `DONE: </r.md>`.")
@@ -584,9 +585,10 @@ class Footer(unittest.TestCase):
     def test_footer_conventions(self):
         f = effort.footer(CFG, "x", "/s/reports/x.md")
         self.assertIn('Run `rex-effort ask "<one-sentence question>"`', f)  # agents are told to run the commands
-        self.assertIn("run `rex-effort done /s/reports/x.md`", f)
+        self.assertIn("write your report to `/s/reports/x.md`, then run `rex-effort done`", f)
         self.assertNotIn("NEEDS YOU:", f)
-        self.assertIn("put `x` in the PR title", f)
+        self.assertIn("Open your PR with `rex-effort pr`", f)
+        self.assertIn("puts `x` in the title", f)
         self.assertNotIn("shared", f)
         self.assertNotIn("Do not touch", f)
         self.assertEqual(rexapi.last_marked(f, "DONE:"), "")  # the footer itself never reads as a DONE line
@@ -594,7 +596,7 @@ class Footer(unittest.TestCase):
     def test_footer_uses_the_users_conventions(self):
         f = effort.footer(CFG, "x", "/r", template="- I am {name} in {session}; ask with {ask}.\n- {finish}")
         self.assertIn("- I am x in S; ask with NEEDS YOU:.", f)  # a user's own text keeps its marker: the fallback reads it
-        self.assertIn("run `rex-effort done /r`", f)
+        self.assertIn("write your report to `/r`, then run `rex-effort done`", f)
         self.assertNotIn("Never merge", f)
         conf = burst.load({}, os.path.join(tempfile.mkdtemp(), "burst.json"))
         self.assertIn("Never merge a PR", burst.conventions(conf))  # no file of the user's: the starter's

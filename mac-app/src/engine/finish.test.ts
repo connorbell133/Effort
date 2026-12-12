@@ -1,0 +1,364 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaults } from "./core.ts";
+import { starter } from "./burst.ts";
+import { proofOf } from "./gitinfo.ts";
+import { checksReport, doneDefault, openPr, postProof, proofComment } from "./finish.ts";
+import { finishTexts, signal } from "./localCommands.ts";
+
+// A fake gh on PATH (as gitinfo.test.ts does) that keeps one PR in world.json, and a real Git
+// checkout whose origin reads as GitHub but pushes to a local bare repository.
+const FAKE_GH = `#!${process.execPath}
+const fs = require("node:fs"), dir = __dirname, path = dir + "/world.json";
+const world = JSON.parse(fs.readFileSync(path, "utf8")), args = process.argv.slice(2);
+fs.appendFileSync(dir + "/calls", JSON.stringify(args) + "\\n");
+const save = () => fs.writeFileSync(path, JSON.stringify(world));
+const node = () => world.pr && { number: 7, url: "https://github.com/owner/r/pull/7", title: world.pr.title, state: world.pr.state, createdAt: world.pr.createdAt || new Date().toISOString(),
+  isDraft: !!world.pr.draft, headRefName: world.pr.branch, headRefOid: world.head, baseRefName: world.pr.base,
+  commits: { nodes: [{ commit: { statusCheckRollup: world.ci ? { state: world.ci } : null } }] },
+  comments: { nodes: world.comments.map((body, i) => ({ body, url: "https://github.com/owner/r/pull/7#c" + i })) } };
+if (args[0] === "api" && args[1] === "graphql") {
+  const q = args.find((a) => a.startsWith("query="));
+  if (q.includes("ref(qualifiedName")) {
+    const ref = args.find((a) => a.startsWith("ref=")).slice("ref=refs/heads/".length);
+    console.log(JSON.stringify({ data: { repository: { ref: (world.branches || ["main"]).includes(ref) ? { name: ref } : null } } }));
+    process.exit(0);
+  }
+  if (world.ciSeq?.length) { world.ci = world.ciSeq.shift(); save(); }
+  const repository = q.includes("pullRequests(") ? { pullRequests: { nodes: world.pr ? [node()] : [] } } : { pullRequest: node() };
+  console.log(JSON.stringify({ data: { repository } }));
+} else if (args[0] === "pr" && args[1] === "create") {
+  const get = (f) => args[args.indexOf(f) + 1];
+  world.pr = { title: get("--title"), branch: get("--head"), base: args.includes("--base") ? get("--base") : "main", state: "OPEN", draft: args.includes("--draft"), body: get("--body") };
+  save();
+  console.log("https://github.com/owner/r/pull/7");
+} else if (args[0] === "pr" && args[1] === "edit") {
+  world.pr.title = args[args.indexOf("--title") + 1];
+  save();
+} else if (args[0] === "pr" && args[1] === "checks") {
+  if (!world.checks.length) { console.error("no checks reported on the 'dev-42' branch"); process.exit(1); }
+  console.log(JSON.stringify(world.checks));
+  if (world.checks.some((c) => c.bucket === "fail")) process.exit(1);
+} else if (args[0] === "run" && args[1] === "view") {
+  console.log(Array.from({ length: 40 }, (_, i) => "log line " + i).join("\\n"));
+} else if (args[0] === "pr" && args[1] === "comment") {
+  world.comments.push(fs.readFileSync(0, "utf8"));
+  save();
+} else process.exit(2);
+`;
+
+function fixture(t: test.TestContext) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-finish-")));
+  const oldPath = process.env.PATH,
+    oldBlock = process.env.REX_BLOCK,
+    oldCwd = process.cwd();
+  t.after(() => {
+    process.env.PATH = oldPath;
+    if (oldBlock === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = oldBlock;
+    process.chdir(oldCwd);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), FAKE_GH);
+  chmodSync(join(bin, "gh"), 0o755);
+  writeFileSync(join(bin, "world.json"), JSON.stringify({ pr: null, head: "", ci: "", checks: [], comments: [] }));
+  process.env.PATH = bin + ":" + oldPath;
+  process.env.REX_BLOCK = "block:me";
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  const main = join(root, "main"),
+    dir = join(root, "wt"),
+    bare = join(root, "origin.git");
+  git(root, "init", "-q", "--bare", bare);
+  git(root, "init", "-q", "-b", "main", main);
+  git(main, "commit", "-q", "--allow-empty", "-m", "base");
+  git(main, "remote", "add", "origin", "https://github.com/owner/r.git");
+  git(main, "config", "remote.origin.pushurl", bare);
+  git(main, "worktree", "add", "-q", "-b", "dev-42", dir);
+  git(dir, "commit", "-q", "--allow-empty", "-m", "fix");
+  const state = join(root, "state.json"),
+    report = join(root, "reports", "DEV-42.md");
+  const rec = { name: "DEV-42", dir, branch: "dev-42", base: "main", report, task: "fix login", checks: ["pr", "green", "report"] };
+  writeFileSync(state, JSON.stringify({ spawned: { "block:me": rec } }));
+  const cfg: Record<string, any> = { ...structuredClone(defaults), _path: join(root, "effort.json"), name: "e", session: "S", state };
+  const conf = structuredClone(starter);
+  const world = () => JSON.parse(readFileSync(join(bin, "world.json"), "utf8"));
+  const setWorld = (patch: object) => writeFileSync(join(bin, "world.json"), JSON.stringify({ ...world(), ...patch }));
+  const setRec = (patch: object) => writeFileSync(state, JSON.stringify({ spawned: { "block:me": { ...rec, ...patch } } }));
+  const calls = () => readFileSync(join(bin, "calls"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  return { root, dir, bare, report, cfg, conf, git, world, setWorld, setRec, calls };
+}
+
+test("pr pushes the burst's own branch and opens its PR on the recorded base, and refuses helpers and the wrong branch", (t) => {
+  const f = fixture(t);
+  f.setRec({ shared: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /helper in a shared checkout/);
+  f.setRec({});
+  f.git(f.dir, "switch", "-q", "-c", "other");
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /on other, not a branch of its own/);
+  f.git(f.dir, "switch", "-q", "dev-42");
+
+  const out = openPr(f.cfg, { draft: true }, f.conf);
+  assert.match(out, /pushed dev-42; opened https:\/\/github.com\/owner\/r\/pull\/7/);
+  assert.equal(f.git(f.bare, "rev-parse", "dev-42"), f.git(f.dir, "rev-parse", "HEAD"));
+  const pr = f.world().pr;
+  assert.deepEqual([pr.title, pr.base, pr.branch, pr.draft], ["DEV-42: fix login", "main", "dev-42", true]);
+  assert.match(pr.body, /fix login\n\nFrom burst DEV-42, onto main\./);
+
+  f.setWorld({ head: f.git(f.dir, "rev-parse", "HEAD") });
+  writeFileSync(join(f.dir, "loose.txt"), "x");
+  const again = openPr(f.cfg, { title: "Fix the login redirect" }, f.conf);
+  assert.match(again, /#7 updated/);
+  assert.match(again, /1 uncommitted paths are not in the PR/);
+  assert.equal(f.world().pr.title, "DEV-42: Fix the login redirect");
+  assert.equal(f.calls().filter((c) => c[1] === "create").length, 1);
+});
+
+test("checks shows failing jobs with log tails and what the engine judges left; done without an argument waits for it", async (t) => {
+  const f = fixture(t);
+  f.setWorld({
+    pr: { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" },
+    head: f.git(f.dir, "rev-parse", "HEAD"),
+    ci: "FAILURE",
+    checks: [
+      { name: "test", bucket: "fail", workflow: "CI", link: "https://github.com/owner/r/actions/runs/1/job/99" },
+      { name: "lint", bucket: "pass", workflow: "CI", link: "https://github.com/owner/r/actions/runs/1/job/98" },
+    ],
+  });
+  f.conf.check_commands = { flag: "test -f flag || { echo no flag here; exit 1; }" };
+  f.setRec({ checks: ["pr", "green", "flag", "report"] });
+  const r = await checksReport(f.cfg, {}, f.conf, 0);
+  assert.equal(r.left, 3);
+  assert.match(r.text, /#7 open, checks failure/);
+  assert.match(r.text, /fail +CI \/ test/);
+  assert.match(r.text, /log line 39/);
+  assert.doesNotMatch(r.text, /log line 10\n/);
+  assert.match(r.text, /✓ pr/);
+  assert.match(r.text, /✗ green: checks are failure on #7/);
+  assert.match(r.text, /✗ flag: the `flag` check does not pass: no flag here/);
+  assert.match(r.text, /left: checks are failure on #7; the `flag` check does not pass: no flag here; write your report to .*DEV-42\.md$/);
+  assert.ok(f.calls().some((c) => c.join(" ") === "run view --job 99 -R owner/r --log-failed"));
+
+  await assert.rejects(doneDefault(f.cfg, f.conf), /not recorded: DEV-42 is not finished \(checks are failure on #7; .*write your report to/);
+  assert.equal(existsSync(join(f.root, "actions.jsonl")), false);
+
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done\n");
+  writeFileSync(join(f.dir, "flag"), "");
+  f.setWorld({ ci: "SUCCESS", checks: [{ name: "test", bucket: "pass" }] });
+  f.conf.check_commands.flag = "test -f flag"; // runCheck keeps an answer for 30 seconds per command
+  const json = JSON.parse((await checksReport(f.cfg, { json: true }, f.conf, 0)).text);
+  assert.deepEqual(json.left, []);
+  assert.equal(json.pr.ci, "SUCCESS");
+  // cli.ts records what doneDefault returns through `signal`, as `done TEXT` does.
+  assert.match(signal(f.cfg, "done", await doneDefault(f.cfg, f.conf), f.conf.texts.finish_commands), /^done recorded for DEV-42: /);
+  const [action] = readFileSync(join(f.root, "actions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual([action.action, action.name, action.text, action.block], ["done", "DEV-42", f.report, "block:me"]);
+  f.setRec({ report: undefined }); // a block no burst briefed: `done` records "finished" as before
+  assert.equal(await doneDefault(f.cfg, f.conf), "");
+});
+
+test("proof post writes the comment the proof check reads, and refuses unpushed heads and proof without the marker", (t) => {
+  const f = fixture(t);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.git(f.dir, "push", "-q", "origin", "dev-42");
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head });
+  process.chdir(f.dir);
+  const url = "https://github.com/user-attachments/assets/1234-abcd";
+  assert.throws(() => postProof(f.cfg, { target: "https://example.com/video.mp4" }, f.conf), /holds `user-attachments\/assets`/);
+  writeFileSync(join(f.root, "clip.bin"), Buffer.from([1, 0, 2]));
+  assert.throws(() => postProof(f.cfg, { target: join(f.root, "clip.bin") }, f.conf), /is not text: upload it to GitHub/);
+
+  assert.match(postProof(f.cfg, { target: url }, f.conf), /proof of [0-9a-f]{7} posted on #7/);
+  const [comment] = f.world().comments;
+  assert.equal(comment, proofComment(head, url));
+  assert.ok(comment.split("\n")[0].includes(head));
+  assert.deepEqual(proofOf([{ body: comment, url: "u" }], f.cfg.proof_marker), { sha: head, url: "u" });
+
+  writeFileSync(join(f.root, "proof.md"), `Login redirect, before and after:\n\n${url}\n`);
+  assert.match(postProof(f.cfg, { target: join(f.root, "proof.md"), pr: 7 }, f.conf), /posted on #7/);
+  assert.match(f.world().comments[1], /^Proof of [0-9a-f]{40}\n\nLogin redirect/);
+
+  f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "more");
+  assert.throws(() => postProof(f.cfg, { target: url }, f.conf), /Push your commits with `rex-effort pr` first/);
+});
+
+test("pr titles a long, multi-line task by its first line only", (t) => {
+  const f = fixture(t);
+  f.setRec({ task: "Fix the login redirect after the session expires and the user is sent back to a page " + "x".repeat(60) + "\n\nThe rest of the brief." });
+  openPr(f.cfg, {}, f.conf);
+  const title = f.world().pr.title;
+  assert.match(title, /^DEV-42: Fix the login redirect/);
+  assert.ok(!title.includes("\n") && !title.includes("rest of the brief"));
+  assert.ok(title.length <= "DEV-42: ".length + 80, title);
+});
+
+test("checks on a PR with no CI at all is not an error; done for a report-only burst never asks GitHub", async (t) => {
+  const f = fixture(t);
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD") });
+  const r = await checksReport(f.cfg, {}, f.conf, 0);
+  assert.match(r.text, /#7 open, checks none/);
+  assert.doesNotMatch(r.text, /gh pr checks failed/);
+
+  // A burst in a checkout whose origin is not GitHub, finishing on its report alone.
+  f.git(f.dir, "remote", "set-url", "origin", f.bare);
+  f.setRec({ checks: ["report"] });
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done\n");
+  const before = existsSync(join(f.root, "bin", "calls")) ? f.calls().length : 0;
+  assert.equal(await doneDefault(f.cfg, f.conf), f.report);
+  assert.equal(existsSync(join(f.root, "bin", "calls")) ? f.calls().length : 0, before);
+});
+
+test("proof post refuses a closed PR and a missing target with the starter's texts", (t) => {
+  const f = fixture(t);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head });
+  process.chdir(f.dir);
+  assert.throws(() => postProof(f.cfg, {}, f.conf), /is not a file or a URL/);
+  assert.throws(() => postProof(f.cfg, { target: join(f.root, "nope.md") }, f.conf), /nope\.md is not a file or a URL/);
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "CLOSED" } });
+  assert.throws(() => postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
+});
+
+test("checks --wait right after a push waits for CI to start, but not forever in a repository with none", async (t) => {
+  const f = fixture(t);
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD"), ciSeq: ["", "", "PENDING", "SUCCESS"] });
+  const r = JSON.parse((await checksReport(f.cfg, { wait: true, json: true }, f.conf, 0)).text);
+  assert.equal(r.pr.ci, "SUCCESS");
+  assert.ok(!r.left.some((l: string) => /checks are/.test(l)));
+
+  f.setWorld({ ci: "", ciSeq: [] });
+  const graphql = () => f.calls().filter((c) => c[1] === "graphql").length;
+  const before = graphql();
+  const none = JSON.parse((await checksReport(f.cfg, { wait: true, json: true }, f.conf, 0)).text);
+  assert.equal(none.pr.ci, "");
+  assert.equal(graphql() - before, 5);
+});
+
+test("pr refuses a merged PR before it pushes, so a deleted branch is not recreated", (t) => {
+  const f = fixture(t);
+  f.setWorld({ pr: { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "MERGED" } });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /#7 is already merged/);
+  assert.throws(() => f.git(f.bare, "rev-parse", "--verify", "-q", "refs/heads/dev-42"));
+});
+
+test("proof post --pr N refuses a detached checkout that is not at the PR's head", (t) => {
+  const f = fixture(t);
+  f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "newer");
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD") });
+  f.git(f.dir, "checkout", "-q", "--detach", "HEAD~1");
+  process.chdir(f.dir);
+  assert.throws(() => postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1", pr: 7 }, f.conf), /#7's head is/);
+  assert.deepEqual(f.world().comments, []);
+});
+
+test("done for a burst with no branch of its own leaves its PR checks to the engine", async (t) => {
+  const f = fixture(t);
+  f.setRec({ branch: null, checks: ["pr", "green", "report"] });
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done\n");
+  assert.equal(await doneDefault(f.cfg, f.conf), f.report);
+  const r = await checksReport(f.cfg, {}, f.conf, 0);
+  assert.equal(r.left, 0);
+  assert.match(r.text, /DEV-42 has no branch of its own/);
+});
+
+test("what finish commands and done say to an agent comes from texts.finish_commands", async (t) => {
+  const f = fixture(t);
+  const texts = f.conf.texts.finish_commands;
+  Object.assign(texts, { no_block: "NO BLOCK", no_github: "NO GITHUB {dir}", recorded: "REC {kind} {name}", pr_opened: "OPENED {branch} {url}", pr_updated: "UPDATED {branch} #{n} {url}", proof_posted: "POSTED {head} #{n} {url}" });
+  assert.match(openPr(f.cfg, {}, f.conf), /^OPENED dev-42 https:\/\/github.com\/owner\/r\/pull\/7$/);
+  f.setWorld({ head: f.git(f.dir, "rev-parse", "HEAD") });
+  assert.match(openPr(f.cfg, {}, f.conf), /^UPDATED dev-42 #7 /);
+  process.chdir(f.dir);
+  assert.match(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /^POSTED [0-9a-f]{7} #7 /);
+  assert.equal(signal(f.cfg, "ask", "ready?", texts), "REC ask DEV-42");
+  const plain = join(f.root, "plain"); // a checkout whose origin is not GitHub (origins are cached per checkout)
+  f.git(f.root, "init", "-q", "-b", "dev-42", plain);
+  f.setRec({ dir: plain });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), new RegExp("^Error: NO GITHUB " + plain + "$"));
+  delete process.env.REX_BLOCK;
+  assert.throws(() => signal(f.cfg, "done", "x", texts), /^Error: NO BLOCK$/);
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO BLOCK$/);
+});
+
+test("ask and done TEXT still record when the burst settings do not load, in the starter's words", (t) => {
+  const f = fixture(t);
+  const broken = join(f.root, "burst.json"); // a hand-edited ~/.rex-effort/burst.json with a typo
+  writeFileSync(broken, "{ oops");
+  assert.equal(signal(f.cfg, "ask", "stuck", finishTexts(f.cfg, broken)), "ask recorded for DEV-42: the engine tells the orchestrator");
+  writeFileSync(broken, JSON.stringify({ texts: { finish_commands: { recorded: "MINE {kind}" } } }));
+  assert.equal(finishTexts(f.cfg, broken).recorded, "MINE {kind}");
+});
+
+test("pr opens a follow-up burst's PR when the same branch name had an earlier, merged PR", async (t) => {
+  const f = fixture(t);
+  f.setWorld({ pr: { title: "DEV-42: first", branch: "dev-42", base: "main", state: "MERGED", createdAt: "2026-01-01T00:00:00Z" } });
+  f.setRec({ at: "2026-02-01T00:00:00.000Z" });
+  assert.match((await checksReport(f.cfg, {}, f.conf, 0)).text, /no pull request yet/);
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
+  assert.match(openPr(f.cfg, {}, f.conf), /pushed dev-42; opened/);
+  assert.equal(f.world().pr.state, "OPEN");
+  // This burst's own PR, merged after it started, is still its PR.
+  f.setWorld({ pr: { ...f.world().pr, state: "MERGED", createdAt: "2026-02-02T00:00:00Z" } });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /#7 is already merged/);
+});
+
+test("pr gives GitHub a base only when it is a branch there", (t) => {
+  const f = fixture(t);
+  for (const base of ["v1.0", "upstream/main", "HEAD~1", "main~1", "local-only", "HEAD", "abc1234"]) {
+    f.setWorld({ pr: null });
+    f.setRec({ base });
+    openPr(f.cfg, {}, f.conf);
+    const create = f.calls().findLast((c) => c[1] === "create");
+    assert.ok(!create.includes("--base"), base + ": " + create.join(" "));
+    assert.match(f.world().pr.body, /onto the default branch\./);
+  }
+  f.setWorld({ pr: null, branches: ["main", "release/2"] });
+  f.setRec({ base: "origin/release/2" });
+  openPr(f.cfg, {}, f.conf);
+  assert.equal(f.world().pr.base, "release/2");
+});
+
+test("pr says so when the push outlasts its limit, and names --force when the push is not a fast-forward", (t) => {
+  const f = fixture(t);
+  const hooks = join(f.root, "hooks");
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nexec sleep 3\n");
+  chmodSync(join(hooks, "pre-push"), 0o755);
+  f.git(f.dir, "config", "core.hooksPath", hooks);
+  assert.throws(() => openPr(f.cfg, {}, f.conf, 300), /^Error: git push did not finish in 0 minutes \(a pre-push hook/);
+  assert.equal(f.world().pr, null);
+  f.git(f.dir, "config", "--unset", "core.hooksPath");
+
+  openPr(f.cfg, {}, f.conf);
+  f.setWorld({ head: f.git(f.dir, "rev-parse", "HEAD") });
+  f.git(f.dir, "commit", "-q", "--amend", "--allow-empty", "-m", "fix, reworded");
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: .*dev-42.*`rex-effort pr --force`/);
+  assert.match(openPr(f.cfg, { force: true }, f.conf), /#7 updated/);
+  assert.equal(f.git(f.bare, "rev-parse", "dev-42"), f.git(f.dir, "rev-parse", "HEAD"));
+});
+
+test("done straight after pr gives CI its minute to register before it judges green", async (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done\n");
+  f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD"), ciSeq: ["", "", "PENDING"] });
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /checks are pending on #7/);
+  f.setWorld({ ci: "", ciSeq: [] }); // a repository with no CI still records
+  assert.equal(await doneDefault(f.cfg, f.conf, 0), f.report);
+});
+
+test("pr keeps a task that mentions {base} or {name} as written in the body", (t) => {
+  const f = fixture(t);
+  f.setRec({ task: "Document the {base} and {name} placeholders" });
+  openPr(f.cfg, {}, f.conf);
+  assert.match(f.world().pr.body, /^Document the \{base\} and \{name\} placeholders\n\nFrom burst DEV-42, onto main\./);
+});

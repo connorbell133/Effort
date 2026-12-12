@@ -1,0 +1,262 @@
+// Finishing a burst through rex-effort: `pr`, `checks`, `done` without an argument, and `proof post`.
+// Each reads the burst's own record (its checkout, branch, base, report and checks) so an agent never
+// needs raw git or gh to finish, and each judges with the engine's own `unmet`.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { type Bag } from "./core.ts";
+import { branch, changedSince, jjOnly, proofOf, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
+import { fill, loadBurst } from "./burst.ts";
+import { recorderConf } from "./recorder.ts";
+import { runCheck, unmet } from "./model.ts";
+import { callerBurst } from "./localCommands.ts";
+
+const options = { encoding: "utf8" as const, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 };
+function run(cmd: string, args: string[], input?: string, keep = false, timeout = options.timeout): string {
+  try {
+    return execFileSync(cmd, args, { ...options, timeout, input, stdio: ["pipe", "pipe", "pipe"] }).trimEnd();
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string; message: string; code?: string };
+    if (keep && err.stdout) return err.stdout.trimEnd();
+    if (err.code === "ETIMEDOUT") throw Object.assign(Error(`${cmd} ${args.slice(0, 2).join(" ")}: timed out`), { timedOut: true });
+    throw Error(`${cmd} ${args.slice(0, 2).join(" ")}: ${(err.stderr || err.message).trim().slice(0, 500)}`);
+  }
+}
+const gh = (...args: string[]) => run("gh", args);
+const git = (cwd: string, ...args: string[]) => run("git", ["-C", cwd, ...args]);
+
+function requireBurst(cfg: Bag, texts: Bag): { id: string; rec: Bag } {
+  const { id, rec } = callerBurst(cfg, texts);
+  if (!rec?.dir) throw Error(texts.not_burst);
+  return { id, rec };
+}
+
+const PR_FIELDS =
+  "number url title state createdAt isDraft headRefName headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state}}}} comments(last:10){nodes{body url}}";
+const BY_BRANCH = `query($owner:String!,$name:String!,$head:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$head,first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{${PR_FIELDS}}}}}`;
+const HAS_BRANCH = "query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){name}}}";
+const BY_NUMBER = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){${PR_FIELDS}}}}`;
+
+// comments(last:10), as fetchPrs reads them: proof the engine does not see is not proof here either.
+/** A PR as the engine sees it: `n`, `state`, `ci` (its head's check rollup), `head`, `rec` (the proof comment). */
+export function findPr(repo: string, by: { branch?: string; n?: number; since?: string }, marker?: string | null): Bag | null {
+  const [owner, name] = repo.split("/");
+  const args = ["api", "graphql", "-f", "query=" + (by.n ? BY_NUMBER : BY_BRANCH), "-f", "owner=" + owner, "-f", "name=" + name];
+  if (by.n) args.push("-F", "n=" + by.n);
+  else args.push("-f", "head=" + by.branch);
+  const data = JSON.parse(gh(...args)).data?.repository;
+  // A closed or merged PR from before the burst started is an earlier burst's, on the same branch name.
+  const since = Date.parse(by.since || "") || 0;
+  const nodes: Bag[] = by.n
+    ? [data?.pullRequest].filter(Boolean)
+    : (data?.pullRequests?.nodes ?? []).filter((p: Bag) => p.state === "OPEN" || !(Date.parse(p.createdAt) < since));
+  const p = nodes.find((p) => p.state === "OPEN") ?? nodes[0];
+  if (!p) return null;
+  return {
+    repo,
+    n: p.number,
+    url: p.url,
+    title: p.title,
+    state: p.state,
+    draft: p.isDraft,
+    branch: p.headRefName,
+    base: p.baseRefName,
+    head: p.headRefOid,
+    ci: p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state || "",
+    rec: proofOf(p.comments?.nodes ?? [], marker),
+  };
+}
+
+function githubRepo(dir: string, texts: Bag): string {
+  const repo = repoOf(dir)[1];
+  if (!repo) throw Error(fill(texts.no_github, { dir }));
+  return repo;
+}
+const proofMarker = (cfg: Bag): string => (recorderConf(cfg) || cfg).proof_marker;
+
+// A burst with no branch of its own (a detached or jj checkout) has its PR found only by ticket, as the
+// engine finds it: these commands leave its PR checks to the engine.
+const ownChecks = (rec: Bag): string[] => (rec.checks || []).filter((c: string) => rec.branch || !["pr", "green", "proof"].includes(c));
+
+/** What the engine will judge left for this burst, as `[check, text]`: its finish checks, against its PR. */
+export async function judge(cfg: Bag, conf: Bag, name: string, rec: Bag, pr: Bag | null): Promise<[string, string][]> {
+  if (pr?.rec) pr.proof_ok = !(await changedSince(pr, pr.rec.sha, {})).length;
+  const left = unmet({ name, spawn: { ...rec, checks: ownChecks(rec) }, prs: pr ? [pr] : [] }, conf.check_commands, conf.texts);
+  if (rec.report && !existsSync(rec.report) && !left.some(([c]) => c === "report"))
+    left.unshift(["report", fill(conf.texts.left.report, { report: rec.report, name })]);
+  return left;
+}
+
+function burstPr(cfg: Bag, rec: Bag, texts: Bag): Bag | null {
+  if (!rec.branch) return null;
+  return findPr(githubRepo(rec.dir, texts), { branch: rec.branch, since: rec.at }, proofMarker(cfg));
+}
+
+// Right after a push GitHub may not have registered any checks yet: an empty rollup is waited on for
+// up to four polls (a minute), so a repository with no CI is not waited on forever.
+async function ciStarted(cfg: Bag, rec: Bag, texts: Bag, poll: number, pending: boolean): Promise<Bag | null> {
+  let pr = burstPr(cfg, rec, texts),
+    starting = 4;
+  while (pr?.state === "OPEN" && ((pending && PENDING.has(pr.ci)) || (!pr.ci && starting-- > 0))) {
+    console.error(fill(texts.checks_waiting, { n: pr.n, ci: pr.ci.toLowerCase() || "not started" }));
+    await delay(poll);
+    pr = burstPr(cfg, rec, texts);
+  }
+  return pr;
+}
+const PENDING = new Set(["PENDING", "EXPECTED"]);
+
+/** `rex-effort pr`: push the burst's branch and open or update its PR, titled with its name or ticket, on its base. */
+export function openPr(cfg: Bag, a: Bag, conf = loadBurst(cfg), pushTimeout = 15 * 60_000): string {
+  const texts = conf.texts.finish_commands;
+  const { rec } = requireBurst(cfg, texts);
+  const vars = { name: rec.name, branch: rec.branch || "", current: "", base: rec.base || "" };
+  if (rec.shared) throw Error(fill(texts.pr_helper, vars));
+  const current = branch(rec.dir);
+  vars.current = current || "(detached)";
+  if (!rec.branch || current !== rec.branch || ["main", "master", rec.base].includes(rec.branch))
+    throw Error(fill(texts.pr_branch, vars));
+  const repo = githubRepo(rec.dir, texts);
+  // Before the push: a merged PR's deleted branch is not recreated with commits no PR holds.
+  const pr = findPr(repo, { branch: rec.branch, since: rec.at });
+  if (pr?.state === "MERGED") throw Error(fill(texts.pr_merged, { n: pr.n, url: pr.url }));
+  const label = ticketIds(cfg.ticket, rec.name.toUpperCase())[0] || rec.name;
+  const has = (t: string) => t.toUpperCase().includes(label.toUpperCase());
+  // A burst's task can be a whole brief: only its first line, clipped, goes in a title.
+  const line = String(rec.task || "").trim().split("\n")[0].trim();
+  const task = line.length > 80 ? line.slice(0, 79).trimEnd() + "…" : line;
+  const title = a.title ? (has(a.title) ? a.title : label + ": " + a.title) : task ? label + ": " + task : label;
+  // GitHub takes only a branch it has as a base: HEAD, a commit, a tag or a local-only branch leaves the repository's default.
+  const base = String(rec.base || "").replace(/^origin\//, "");
+  const onGithub = base && JSON.parse(gh("api", "graphql", "-f", "query=" + HAS_BRANCH, "-f", "owner=" + repo.split("/")[0], "-f", "name=" + repo.split("/")[1], "-f", "ref=refs/heads/" + base));
+  const named = onGithub?.data?.repository?.ref ? base : "";
+  try {
+    run("git", ["-C", rec.dir, "push", "-u", ...(a.force ? ["--force-with-lease"] : []), "origin", rec.branch], undefined, false, pushTimeout);
+  } catch (e) {
+    const err = e as Error & { timedOut?: boolean };
+    if (err.timedOut) throw Error(fill(texts.push_timeout, { minutes: Math.round(pushTimeout / 60_000) }));
+    if (/non-fast-forward|fetch first/.test(err.message)) throw Error(fill(texts.push_rejected, vars));
+    throw err;
+  }
+  const changes = git(rec.dir, "status", "--porcelain").split("\n").filter(Boolean).length;
+  const after = changes ? "\n" + fill(texts.pr_uncommitted, { n: changes }) : "";
+  if (pr?.state === "OPEN") {
+    if (a.title && pr.title !== title) gh("pr", "edit", String(pr.n), "-R", repo, "--title", title);
+    return fill(texts.pr_updated, { branch: rec.branch, n: pr.n, url: pr.url }) + after;
+  }
+  const body = a.body ?? fill(texts.pr_body, { name: rec.name, base: named || "the default branch", task: rec.task || "" });
+  const url = gh(
+    "pr", "create", "-R", repo, "--head", rec.branch, "--title", title, "--body", body,
+    ...(named ? ["--base", named] : []),
+    ...(a.draft ? ["--draft"] : []),
+  ).split("\n").at(-1);
+  return fill(texts.pr_opened, { branch: rec.branch, url }) + after;
+}
+
+/** The PR's GitHub checks: name, bucket, link, and the tail of a failing job's log. */
+export function prChecks(pr: Bag, tail = 25): Bag[] {
+  // gh exits 8 while a check is pending and 1 when one fails, still printing them all; a PR with no
+  // checks at all exits 1 with nothing on stdout ("no checks reported").
+  let rows: Bag[] = [];
+  try {
+    rows = JSON.parse(run("gh", ["pr", "checks", String(pr.n), "-R", pr.repo, "--json", "name,bucket,link,workflow"], undefined, true) || "[]");
+  } catch (e) {
+    if (!/no checks reported/i.test(String((e as Error).message)))
+      rows = [{ name: "gh pr checks failed: " + String((e as Error).message).slice(0, 200), bucket: "fail" }];
+  }
+  for (const r of rows) {
+    const job = r.bucket === "fail" ? String(r.link || "").match(/\/job\/(\d+)/)?.[1] : null;
+    if (!job) continue;
+    try {
+      r.log = gh("run", "view", "--job", job, "-R", pr.repo, "--log-failed").split("\n").slice(-tail).join("\n");
+    } catch (e) {
+      r.log = String((e as Error).message).slice(0, 200);
+    }
+  }
+  return rows;
+}
+
+/** `rex-effort checks`: the burst's PR checks and failing logs, then exactly what the engine judges left. */
+export async function checksReport(cfg: Bag, a: Bag, conf = loadBurst(cfg), poll = 15_000): Promise<{ text: string; left: number }> {
+  const texts = conf.texts.finish_commands;
+  const { rec } = requireBurst(cfg, texts);
+  const pr = a.wait ? await ciStarted(cfg, rec, texts, poll, true) : burstPr(cfg, rec, texts);
+  const rows = pr?.state === "OPEN" ? prChecks(pr) : [];
+  const left = await judge(cfg, conf, rec.name, rec, pr);
+  // The effort's own merge gates that are commands, run as the engine runs them.
+  const gates = (cfg.merge_ready || [])
+    .filter((c: string) => Object.hasOwn(conf.check_commands || {}, c))
+    .map((c: string) => {
+      const [ok, out] = pr ? runCheck(conf.check_commands[c], rec.dir, { REX_EFFORT_PR: String(pr.n), REX_EFFORT_DIR: rec.dir }) : [false, "no PR"];
+      return { name: c, ok, output: out };
+    });
+  const finish = ownChecks(rec).map((c: string) => ({ name: c, ok: !left.some(([k]) => k === c), left: left.find(([k]) => k === c)?.[1] ?? null }));
+  if (a.json)
+    return {
+      text: JSON.stringify({ pr: pr && { n: pr.n, url: pr.url, state: pr.state, ci: pr.ci, head: pr.head, proof: pr.rec, proof_ok: !!pr.proof_ok }, checks: rows, finish, merge_gates: gates, left: left.map(([, t]) => t) }),
+      left: left.length,
+    };
+  const out: string[] = [pr ? `#${pr.n} ${pr.state.toLowerCase()}${pr.draft ? " draft" : ""}, checks ${pr.ci.toLowerCase() || "none"}: ${pr.url}` : rec.branch ? texts.no_pr : fill(texts.no_branch, { name: rec.name })];
+  for (const r of rows) {
+    out.push(`  ${r.bucket.padEnd(8)} ${r.workflow ? r.workflow + " / " : ""}${r.name}${r.link ? "  " + r.link : ""}`);
+    if (r.log) out.push(...r.log.split("\n").map((l: string) => "      " + l));
+  }
+  for (const f of finish) out.push(`${f.ok ? "✓" : "✗"} ${f.name}${f.left ? ": " + f.left : ""}`);
+  for (const g of gates) out.push(`${g.ok ? "✓" : "✗"} ${g.name} (merge gate)${g.output ? ": " + g.output : ""}`);
+  out.push(left.length ? fill(texts.left_summary, { left: left.map(([, t]) => t).join("; ") }) : texts.nothing_left);
+  return { text: out.join("\n"), left: left.length };
+}
+
+/** `rex-effort done` with no argument: the burst's report path to record, once nothing is left ("" for a block no burst briefed). */
+export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000): Promise<string> {
+  const texts = conf.texts.finish_commands;
+  const { rec } = callerBurst(cfg, texts);
+  if (!rec?.report) return "";
+  // Only a check other than the report needs the PR: a report-only burst (or one in a checkout with no
+  // GitHub origin) records without asking GitHub.
+  const checks = ownChecks(rec);
+  const needsPr = checks.some((c: string) => c !== "report") && rec.dir;
+  // `green` passes on an empty rollup (a repository with no CI), so CI that has not registered yet is given its minute first.
+  const pr = !needsPr ? null : checks.includes("green") ? await ciStarted(cfg, rec, texts, poll, false) : burstPr(cfg, rec, texts);
+  const left = await judge(cfg, conf, rec.name, rec, pr);
+  if (left.length) throw Error(fill(texts.done_left, { name: rec.name, left: left.map(([, t]) => t).join("; ") }));
+  return rec.report;
+}
+
+/** The proof comment in the format the proof check reads: the head commit on its first line, the marker in its body. */
+export function proofComment(head: string, proof: string): string {
+  return `Proof of ${head}\n\n${proof.trim()}\n`;
+}
+
+/** `rex-effort proof post FILE|URL [--pr N]`: post proof of the PR's head commit. */
+export function postProof(cfg: Bag, a: Bag, conf = loadBurst(cfg)): string {
+  const texts = conf.texts.finish_commands;
+  let rec: Bag | null = null;
+  try {
+    rec = callerBurst(cfg, texts).rec;
+  } catch {
+    /* a human or script can post proof outside a block */
+  }
+  const dir = topLevel(process.cwd()) || rec?.dir;
+  if (!dir) throw Error(texts.not_burst);
+  const marker = proofMarker(cfg);
+  const repo = githubRepo(dir, texts);
+  const pr = findPr(repo, a.pr ? { n: a.pr } : { branch: branch(dir) }, marker);
+  if (!pr) throw Error(texts.no_pr);
+  if (pr.state !== "OPEN") throw Error(fill(texts.proof_closed, { n: pr.n, state: pr.state.toLowerCase() }));
+  // Whatever the checkout's branch (a recorder's may be detached), proof is of the commit it is at.
+  // shortcut: a jj-only workspace has no Git HEAD to compare, so it is refused; read jj's @- if jj proof is needed.
+  const local = jjOnly(dir) ? "@" : git(dir, "rev-parse", "HEAD");
+  if (local !== pr.head) throw Error(fill(texts.proof_unpushed, { n: pr.n, local: local.slice(0, 7), head: pr.head.slice(0, 7) }));
+  let proof = String(a.target ?? "");
+  if (!/^https?:\/\//.test(proof)) {
+    if (!proof || !statSync(proof, { throwIfNoEntry: false })?.isFile()) throw Error(fill(texts.proof_target, { target: proof }));
+    const bytes = readFileSync(proof);
+    if (bytes.includes(0)) throw Error(fill(texts.proof_binary, { file: proof, marker }));
+    proof = bytes.toString("utf8");
+  }
+  if (marker && !proof.includes(marker)) throw Error(fill(texts.proof_marker, { marker }));
+  const body = proofComment(pr.head, proof);
+  run("gh", ["pr", "comment", String(pr.n), "-R", repo, "--body-file", "-"], body);
+  return fill(texts.proof_posted, { head: pr.head.slice(0, 7), n: pr.n, url: pr.url });
+}
