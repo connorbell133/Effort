@@ -635,8 +635,11 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
         profiles: { fixture: { agent: "fixture" } }, default: "fixture" },
     }));
     // The setup fails while another burst could not take the lock, and, once, makes a block named Late appear.
+    // In Fourth's checkout, Other claims db:z meanwhile.
     writeFileSync(join(dir, "setup.sh"), `touch ${JSON.stringify(join(dir, "late"))}
-      perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 7' ${JSON.stringify(state + ".burst.lock")}`);
+      perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 7' ${JSON.stringify(state + ".burst.lock")} || exit
+      case "$PWD" in *repo-fourth) ${JSON.stringify(process.execPath)} -e 'const fs = require("node:fs"), s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        s.holds["block:other"] = [...s.holds["block:other"], "db:z"]; fs.writeFileSync(process.argv[1], JSON.stringify(s))' ${JSON.stringify(state)};; esac`);
     // Rex: block Other is live, and it claims db:x while Third's window is being made.
     writeFileSync(join(dir, "rex"), `#!${process.execPath}
       const fs = require("node:fs"), a = process.argv.slice(2), D = ${JSON.stringify(dir)};
@@ -659,9 +662,9 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
       import {projectConfigUpdate} from ${JSON.stringify(new URL("./projectConfig.ts", import.meta.url).href)};
       projectConfigUpdate(loadConfig("race"), {"bootstrap.setup": ${JSON.stringify("sh " + join(dir, "setup.sh"))}});
       const burst = (name, holds) => launchCommand("burst", {prompt: "Do it", repo: ${JSON.stringify(repo)}, name, holds}, loadConfig("race"), true).then(() => "ok", (e) => e.message);
-      console.log(JSON.stringify([await burst("Late"), await burst("First"), await burst("Third", "db:x")]));`;
+      console.log(JSON.stringify([await burst("Late"), await burst("First"), await burst("Third", "db:x"), await burst("Fourth", "db:z")]));`;
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env });
-    const [late, first, third] = JSON.parse(stdout.trim().split("\n").at(-1)!);
+    const [late, first, third, fourth] = JSON.parse(stdout.trim().split("\n").at(-1)!);
     // A block of the same name started while Late's setup ran: Late is refused and its worktree removed.
     assert.match(late, /a block named Late already exists/);
     assert.equal(existsSync(join(dir, "trees", "repo-late")), false);
@@ -670,9 +673,14 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     assert.equal(st.spawned[bid].bootstrap.passed, true, "setup ran while the burst lock was free");
     // Other claimed db:x while Third was starting: Third is refused rather than holding it as well.
     assert.match(third, /already held: db:x \(held by Other\)/);
-    assert.deepEqual(st.holds, { "block:other": ["db:x"] });
     assert.equal(existsSync(join(dir, "trees", "repo-third")), false);
-    assert.ok(readFileSync(join(dir, "calls"), "utf8").includes(JSON.stringify(["block", "close", "-s", sid, bid])));
+    const calls = readFileSync(join(dir, "calls"), "utf8");
+    assert.ok(calls.includes(JSON.stringify(["block", "close", "-s", sid, bid])));
+    // Other claimed db:z while Fourth's setup ran: Fourth is refused before its agent starts.
+    assert.match(fourth, /--holds: already held: db:z \(held by Other\)/);
+    assert.ok(!calls.includes('"window","new","Fourth"'), "no agent started for Fourth");
+    assert.equal(existsSync(join(dir, "trees", "repo-fourth")), false);
+    assert.deepEqual(JSON.parse(readFileSync(state, "utf8")).holds, { "block:other": ["db:x", "db:z"] });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });

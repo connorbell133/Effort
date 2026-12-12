@@ -488,8 +488,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
   for (const b of blocks) b.holds = st.holds[b.id] || [];
-  const taken = conflicts(blocks, st.holds, "", a.holds || []);
-  if (taken.length) throw Error("--holds: already held: " + taken.join(", ") + ". Holds are exclusive; wait or pick another.");
+  const refuseHeld = (live: Bag[], holds: Bag) => {
+    const taken = conflicts(live, holds, "", a.holds || []);
+    if (taken.length) throw Error("--holds: already held: " + taken.join(", ") + ". Holds are exclusive; wait or pick another.");
+  };
+  refuseHeld(blocks, st.holds);
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -548,9 +551,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   let thread: Bag | null = null,
     bid = "";
   try {
-    // Another burst may have made a block of this name while the lock was free for the setup.
-    if (main && rawBlocks(sid, cfg).some((b) => b.name === name))
-      throw Error("a block named " + name + " already exists");
+    // While the lock was free for the setup, another block may have taken this name or one of the holds.
+    if (main) {
+      const now = rawBlocks(sid, cfg);
+      if (now.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
+      refuseHeld(now, loadState(cfg).holds);
+    }
     for (const f of [briefPath, report]) mkdirSync(dirname(f), { recursive: true });
     writeFileSync(
       briefPath,
