@@ -56,7 +56,8 @@ export async function serverStart(
   argv: string[],
   projectLead = false,
   recordThread?: (thread: Bag) => void,
-): Promise<[Bag | null, string[]]> {
+  deferTurn = false,
+): Promise<[Bag | null, string[], FirstTurn | null]> {
   const h = harness(conf, p, fallback);
   let c: Conn | null = null;
   try {
@@ -75,19 +76,36 @@ export async function serverStart(
     if (!thread?.id || (projectLead && !thread.path)) throw Error("the daemon did not return a persistent thread and transcript");
     const session = { session_id: thread.id, transcript_path: thread.path ?? null };
     recordThread?.(session);
-    await c.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: first, text_elements: [] }] });
-    return [
-      session,
-      splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => thread.id)),
-    ];
+    const resume = splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => thread.id));
+    const input = { threadId: thread.id, input: [{ type: "text", text: first, text_elements: [] }] };
+    if (deferTurn) {
+      // The caller starts the turn once the thread's block is known (the checkout guard identifies its edits by
+      // it). This connection keeps the thread loaded until then.
+      const held = c;
+      c = null;
+      return [session, resume, {
+        start: async () => {
+          try {
+            await held.request("turn/start", input);
+          } finally {
+            held.close();
+          }
+        },
+        drop: () => held.close(),
+      }];
+    }
+    await c.request("turn/start", input);
+    return [session, resume, null];
   } catch (error) {
     if (error instanceof ProjectLeadError) throw error;
     if (projectLead) throw new ProjectLeadError("codex_daemon", "Codex project lead was not created: " + (error as Error).message, { agent: p.agent });
-    return [null, argv];
+    return [null, argv, null];
   } finally {
     c?.close();
   }
 }
+/** A Codex thread's first turn, held back by `serverStart(..., deferTurn)`: start it, or let the thread go. */
+export type FirstTurn = { start: () => Promise<void>; drop: () => void };
 /** What a Codex block's supervisor holds (`holdThread`): its thread with rex-effort's edit hooks; null without them. */
 export function threadHold(h: Bag, thread: string): Bag | null {
   const hooks = editHooks(h);

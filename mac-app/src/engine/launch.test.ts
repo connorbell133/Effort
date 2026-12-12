@@ -18,6 +18,7 @@ import { address, holdThread, readHold, takeArgv } from "./supervisor.ts";
 import { parse } from "./args.ts";
 import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
+import { guardOf, readRegistry } from "./ownership.ts";
 
 /** The harness argv a supervisor command carries in its private argv file. */
 const harnessArgv = (command: string[]): string[] => {
@@ -1221,7 +1222,7 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     await assert.rejects(burst({ replace: "A", move_to: repo, prompt: "carry on" }), /already works in/);
     assert.equal(closed(), 3);
     const thread = randomUUID();
-    const turns: { closed: number; archived: boolean }[] = [];
+    const turns: { closed: number; archived: boolean; recorded: boolean; guarded: boolean }[] = [];
     const startedWith: { model: string; level: string }[] = [];
     const socketDir = join(env.CODEX_HOME, "app-server-control");
     mkdirSync(socketDir, { recursive: true, mode: 0o700 });
@@ -1242,7 +1243,16 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
           if (op !== 1) continue;
           const m = JSON.parse(payload.toString());
           if (m.id === undefined) continue;
-          if (m.method === "turn/start") turns.push({ closed: closed(), archived: !!state().archived?.[old] });
+          // The first turn waits until the guard can tell its edits are this block's (EFT-99).
+          if (m.method === "turn/start") {
+            const guard = guardOf(target);
+            turns.push({
+              closed: closed(),
+              archived: !!state().archived?.[old],
+              recorded: state().transcripts?.[next]?.session_id === m.params.threadId,
+              guarded: !!(guard && readRegistry(guard)?.members[next]),
+            });
+          }
           if (m.method === "thread/start") startedWith.push({ model: m.params.model, level: m.params.config?.model_reasoning_effort });
           const result = m.method === "thread/start" ? { thread: { id: thread, path: join(dir, "rollout.jsonl") } } : {};
           const reply = Buffer.from(JSON.stringify({ id: m.id, result }));
@@ -1271,7 +1281,8 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.equal(closed(), 3);
     assert.deepEqual(turns, []);
     await move("--", "carry on");
-    assert.deepEqual(turns, [{ closed: 4, archived: true }], "retirement finishes before the successor's Codex turn");
+    assert.deepEqual(turns, [{ closed: 4, archived: true, recorded: true, guarded: true }],
+      "retirement, the successor's transcript and its place in the checkout guard all come before its first Codex turn");
     assert.deepEqual(startedWith, [{ model: "gpt-move-fixture", level: "high" }]);
     const moved = state();
     assert.equal(moved.predecessors[next], old);
