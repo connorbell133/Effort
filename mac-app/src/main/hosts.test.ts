@@ -191,7 +191,8 @@ test("another version is said, and a method the host lacks fails with what to do
   const old = await host(t, { portfolio: async () => [row("main")] }, { version: "0.9.0" });
   const older = await host(t, { portfolio: async () => [row("main")] }, { info: false }); // before /bridge/info
   const r = router(t, { burst: async () => "local" }, { old: old.url, older: older.url });
-  await until(async () => (await r.status("old"))?.state === "outdated" && (await r.status("older"))?.state === "outdated", "outdated");
+  // A host is outdated as soon as its event stream opens; its efforts are read after that.
+  await until(async () => (await Promise.all(["old", "older"].map(r.status))).every((s) => s?.state === "outdated" && s.efforts === 1), "outdated");
   assert.match((await r.status("old"))!.error!, /It runs Effort 0\.9\.0; this is 1\.0\.0/);
   assert.equal((await r.status("older"))!.version, null);
   assert.equal(((await r.handlers.portfolio()) as EffortSummary[]).length, 2); // still used
