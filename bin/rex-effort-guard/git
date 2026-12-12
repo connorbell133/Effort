@@ -11,7 +11,11 @@ if [ -n "$REX_BLOCK" ]; then
     *)
       engine="$(dirname -- "$0")/../../mac-app/src/engine/guard.ts"
       ELECTRON_RUN_AS_NODE=1 PATH="$REX_EFFORT_GIT_PATH" "${REX_EFFORT_NODE:-node}" "$engine" git-command "$@"
-      [ $? -ne 0 ] && exit 1
+      case $? in
+        0) ;;
+        11) export PATH="$REX_EFFORT_GIT_PATH";;
+        *) exit 1;;
+      esac
       ;;
   esac
 fi

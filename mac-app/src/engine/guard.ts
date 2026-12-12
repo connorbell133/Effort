@@ -14,6 +14,7 @@ import {
   readRegistry,
   refVerdict,
   REFUSED,
+  sameDir,
   switchVerdict,
   type GuardContext,
   type Registry,
@@ -98,6 +99,17 @@ export function decide(hook: string, reg: Registry, ctx: GuardContext, args: str
       parents: (c) => (tryGit(cwd, "rev-list", "--parents", "-n", "1", c) ?? "").split(" ").slice(1).filter(Boolean),
       paths: (old, next) => git(cwd, "diff", "--name-only", "-z", old, next).split("\0").filter(Boolean),
       replaying: () => replaying(cwd),
+      origHead: () => {
+        for (const d of ["rebase-merge", "rebase-apply"]) {
+          try {
+            return readFileSync(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", d + "/orig-head").trim(), "utf8").trim();
+          } catch {
+            /* not that kind of rebase */
+          }
+        }
+        return null;
+      },
+      fresh: (c) => !git(cwd, "for-each-ref", "--count=1", "--contains", c),
     });
   if (hook === "post-checkout" && args[2] === "1")
     return switchVerdict(ctx, reg.branch, tryGit(cwd, "branch", "--show-current") || null, replaying(cwd));
@@ -149,13 +161,17 @@ export function checkGitCommand(argv: string[], block: string | undefined): void
   const args = argv.slice(globals.length + 1);
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(cmd) || args[0] === "--help") return;
   // Plain aliases such as "co" and "undo" use the same guard as their built-in command.
-  const changesCheckout = ["switch", "checkout", "reset", "stash", "restore", "commit", "clean"];
+  const changesCheckout = ["switch", "checkout", "reset", "stash", "restore", "commit", "clean", "rebase", "pull"];
   if (!changesCheckout.includes(cmd)) {
     const alias = tryGit(process.cwd(), ...globals, "config", "--get", "alias." + cmd);
     if (alias && !alias.startsWith("!")) cmd = alias.split(/\s+/, 1)[0]!;
     if (!changesCheckout.includes(cmd)) return;
   }
   if (cmd === "stash" && ["list", "show"].includes(args[0] || "")) return;
+  if (cmd === "rebase" && args.length === 1 && args[0] === "--abort") {
+    process.exitCode = 11; // Git must be able to run its own stash apply during recovery.
+    return;
+  }
   const top = tryGit(process.cwd(), ...globals, "rev-parse", "--show-toplevel");
   const dir = top && guardOf(top);
   const reg = dir && readRegistry(dir);
@@ -179,7 +195,9 @@ if (import.meta.main && process.argv[2] === "git-command") {
   try {
     const reg = readRegistry(dir);
     const ctx = reg && load(reg, process.env.REX_BLOCK);
-    if (reg && ctx) {
+    // A worktree made from a guarded main checkout starts with that checkout's guard: it is not this guard's to judge.
+    const top = ctx && tryGit(process.cwd(), "rev-parse", "--show-toplevel");
+    if (reg && ctx && (!top || sameDir(top, reg.checkout))) {
       const input = hook === "reference-transaction" ? readFileSync(0, "utf8") : "";
       const v = decide(hook, reg, ctx, args, input);
       tell(reg, ctx, v);
