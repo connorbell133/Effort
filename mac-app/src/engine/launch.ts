@@ -701,6 +701,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
+    const named = a.base !== "HEAD" && a.base; // the command line's default --base is "HEAD"
     const saved = {
       name,
       dir: path,

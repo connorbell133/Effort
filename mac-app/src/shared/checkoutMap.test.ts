@@ -159,3 +159,20 @@ test("writers who share a checkout by area are its writers on the map, and no tw
   assert.deepEqual(shared({ areas: { api: [] }, overlap: false }).find((l) => l.name === "x")!.trouble, ["two-writers"]);
   assert.deepEqual(shared({ areas: undefined, overlap: undefined }).find((l) => l.name === "x")!.trouble, ["two-writers"]);
 });
+
+test("a fork under a checkout whose PR is merged keeps its row, and its parent's", () => {
+  const lanes = mapLanes([source({
+    checkouts: [
+      co("/r/app", { branch: "main", blocks: ["b:o"] }),
+      co("/w/a", { branch: "a", made_by: "a", pr: { repo: "o/app", n: 3, state: "merged", url: "u3" } }),
+      co("/w/b", { branch: "b", parent: "/w/a", made_by: "alt", writer: "alt", writers: 1, blocks: ["b:a"] }),
+      co("/w/c", { branch: "c", parent: "/w/b", made_by: "c", pr: { repo: "o/app", n: 4, state: "closed", url: "u4" } }),
+    ],
+  })]);
+  // a is not folded while b under it is in use; c, with nothing under it, still is.
+  assert.deepEqual(lanes.map((l) => [l.name, l.finished]), [["app", false], ["a", false], ["b", false], ["c", true]]);
+  const lines = mapLines(lanes);
+  assert.equal(lines.length, 4);
+  assert.match(lines[2]!, /b {2}forked from a .*▲ alt needs you/);
+  assert.match(lines[3]!, /… 1 finished/);
+});
