@@ -716,6 +716,7 @@ export function inbox(d: Bag): Bag[] {
       id: "pr:" + p.url,
       kind: "merge",
       ...(p.head && p.updated ? { generation: JSON.stringify([p.head, p.updated]) } : {}),
+      ...(p.head ? { head: p.head } : {}),
       block: chat(p),
       title: `MERGE ${p.tickets.join(",")} · ${p.repo.split("/")[1]}#${p.n}`,
       text: p.title,

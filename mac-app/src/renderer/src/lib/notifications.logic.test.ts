@@ -129,3 +129,16 @@ test("a stale merge item shows its age but is not counted", () => {
   assert.equal(staleLabel(stale), "Stale · last ready 12m ago");
   assert.equal(staleLabel({ ...merge, confirmed_at: null }), "Stale · last ready unknown");
 });
+
+test("a ready PR that comes back ready with a new head notifies again; the same head after a gap does not (EFT-42)", () => {
+  const ready = (head: string) => ({ ...merge(5), head });
+  // Ready at A, not ready while CI re-runs after a push, ready at B: two notifications.
+  assert.deepEqual(run([[effort("e", [])], [effort("e", [ready("A")])], [effort("e", [])], [effort("e", [ready("B")])]]),
+    [[], ["MERGE · repo#5 · e session"], [], ["MERGE · repo#5 · e session"]]);
+  // Ready at A, missing (a failed collect or reconnect), ready at A again: one.
+  assert.deepEqual(run([[effort("e", [])], [effort("e", [ready("A")])], [effort("e", null)], [effort("e", [ready("A")])]]),
+    [[], ["MERGE · repo#5 · e session"], [], []]);
+  // Asks keep their rule: the same question again does not notify, whatever else changes.
+  assert.deepEqual(run([[effort("e", [])], [effort("e", [ask("a")])], [effort("e", [])], [effort("e", [{ ...ask("a"), head: "B" }])]]),
+    [[], ["ASK a · e session"], [], []]);
+});

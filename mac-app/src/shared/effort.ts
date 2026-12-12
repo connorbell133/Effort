@@ -193,6 +193,8 @@ export interface InboxItem {
   block: string | null; // block id
   title: string;
   text: string;
+  /** merge: the PR's head commit, so a new head notifies again (notifications.logic). */
+  head?: string;
   /** merge: set only while PR status can't be refreshed; when it was last confirmed ready (null: never). Not actionable then. */
   confirmed_at?: string | null;
   /** done: the block's earlier verdict, when it says DONE again after one (what was missing then). */
