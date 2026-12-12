@@ -36,7 +36,8 @@ and **folder**, which is a label prefix, not a Rex primitive.
   each PR's worktree on their own isolated server, so `R` and auto-record send `RECORD` straight to them;
   `"orchestrator"` recorders film a shared dev server, so `R` asks the orchestrator (`texts.record_via_orchestrator`) to
   point it first and then run `rex-effort record PR --recorder NAME`, and auto-record stays off.
-  `rex-effort record PR [--recorder NAME]` (PR: `N`, `#N` or `owner/repo#N`) is the same request from the command line:
+  `rex-effort record PR [--recorder NAME]` (PR: `N` or `owner/repo#N`; not `#N`, which a shell reads as a comment) is the
+  same request from the command line:
   `R`, auto-record and `record` share one path (`requestProof` in `recorder.ts`), which types `recorder.request` into the
   recorder, notes it in `state.json` `requested` (the PR's head, the recorder) and records a `record` action. It needs an
   idle recorder (the named one, else the first that holds no other PR's proof) and the PR's local worktree. With
@@ -45,7 +46,8 @@ and **folder**, which is a label prefix, not a Rex primitive.
   the request counts as the answer and drops the hold too.
   A recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"` in its block: a
   `recorded` / `record_blocked` action, the request marked answered (the PR column shows `recorded` or `BLOCKED`), the
-  hold dropped. The history reads those actions first, and falls back to the recorder's screen (`RECORDED #N URL` /
+  hold dropped. A bare `N` is matched against that recorder's own requests first; pending in two repos, it is refused
+  until the repo is named. The history reads those actions first, and falls back to the recorder's screen (`RECORDED #N URL` /
   `RECORDER BLOCKED …` after a typed `RECORD` line, under a Codex `›` or a Claude `>` / `❯` prompt) for requests typed by
   hand and recorders that print instead. `rex-effort recorder-add` starts a recorder: a burst of the `recorder` profile (`-p` picks another), so its
   harness, prompt (`prompts/recorder.md`), proof skill and folder are yours to change.
@@ -797,7 +799,9 @@ child replies with its goal and first action.
 
 ### Kickoff
 
-`new --kickoff FILE|TEXT` (a file's contents, else the text) writes the kickoff to `briefs/team-lead-kickoff.md`
+`new --kickoff FILE|TEXT` (a file's contents, else the text; one word that looks like a file name, with a `/` or
+ending in `.md` / `.txt`, must be a file that exists; text may start with `-` when it has a space in it, else
+`--kickoff=TEXT`) writes the kickoff to `briefs/team-lead-kickoff.md`
 beside the new effort's `state` file, and `state.json` `kickoff` = `{path, source, at}`, before its orchestrator
 starts. `source` is `{host, effort, session, block, name}`: the effort whose session `new` runs in and its block
 `--from BLOCK` (a name or id), default `$REX_BLOCK`; null when `new` runs outside an effort. The orchestrator's first
