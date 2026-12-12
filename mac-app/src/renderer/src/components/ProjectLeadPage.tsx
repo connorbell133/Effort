@@ -121,11 +121,11 @@ function Opening({ selection }: { selection: Selection }) {
       <h1 ref={title} tabIndex={-1} className="text-sm font-medium outline-none">Team Lead</h1>
       <span className="truncate text-xs text-muted-foreground">{selection.name}</span>
     </WorkspacePageHeader>
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
-      <div className="min-w-0"><p className="break-all text-xs text-muted-foreground">This Mac · {selection.root}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2">
+      <div className="min-w-0 flex-1 basis-80"><p className="break-all text-xs text-muted-foreground">This Mac · {selection.root}</p>
         {phase === "binding" && channel.unreachable ? <div className="mt-1"><LeadUnreachableNotice notice={channel.unreachable} /></div> :
           <p role="status" className="mt-1 break-words text-sm">{heading}</p>}</div>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex shrink-0 flex-wrap gap-2">
         {phase === "paused" || (phase === "failed" && !controls.pending) ? <Button size="sm" onClick={retry}>Retry connection</Button> : null}
         {channel.detached && <Button size="sm" onClick={channel.retry}>Retry connection</Button>}
         {slow && !channel.detached && phase !== "paused" && phase !== "failed" && <Button size="sm" variant="outline"
