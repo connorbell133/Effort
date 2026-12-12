@@ -1,5 +1,5 @@
 // A checkout several blocks share: the file edits rex-effort sees, the commands that change who writes where
-// (`writer`), list what a block changed (`changed`), and record an edit (`touched`, a Claude Code hook).
+// (`writer`), list what a block changed (`changed`), and record an edit (`touched`, a Claude Code or Codex hook).
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -273,31 +273,37 @@ export function changedCommand(cfg: Bag, a: Bag): string {
 }
 
 type EditClaim = { block: string; tool: string; at: number };
+type EditHit = NonNullable<ReturnType<typeof editCheck>>;
 
+const PATCH_FILE = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
 /**
- * `rex-effort touched [--check]`: Claude Code's PreToolUse (--check) and PostToolUse hooks for Edit, Write,
- * MultiEdit and NotebookEdit. Only a checkout with a guard counts. Before the edit, a file outside the block's area
- * is refused; after it, the edit is recorded for collisions and `rex-effort changed`. Never fails the harness.
+ * The files one harness edit writes: Claude's `file_path` (or a notebook's), or every file a Codex `apply_patch`
+ * adds, changes, deletes or moves to. Pure.
  */
-export function touchedCommand(a: Bag, input: string): string {
-  const block = process.env.REX_BLOCK;
-  if (!block) return "";
-  const hook = JSON.parse(input || "{}");
+export function editedFiles(hook: Bag): string[] {
   const ti = hook.tool_input ?? {};
-  const file: string | undefined = ti.file_path ?? ti.notebook_path ?? ti.path;
-  if (!file) return "";
-  const abs = file.startsWith("/") ? file : join(hook.cwd || process.cwd(), file);
-  const hit = editCheck(abs, block);
-  if (!hit) return "";
+  const one = ti.file_path ?? ti.notebook_path ?? ti.path;
+  if (typeof one === "string" && one) return [one];
+  if (hook.tool_name !== "apply_patch" || typeof ti.command !== "string") return [];
+  const out: string[] = [];
+  for (const line of ti.command.split("\n")) {
+    const path = PATCH_FILE.exec(line.trim())?.[1]?.trim();
+    if (path && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+const claimKey = (hit: EditHit) => JSON.stringify([hit.reg.checkout, hit.rel]);
+
+/** One file of an edit: before it (`check`), refuse or reserve it; after it, record it and give up the reservation. */
+function judgeEdit(hit: EditHit, check: boolean, tool: string, failed: boolean): Bag | null {
   const { reg, ctx, rel } = hit;
-  const key = JSON.stringify([reg.checkout, rel]);
-  const tool = typeof hook.tool_use_id === "string" ? hook.tool_use_id : "";
-  const failed = hook.hook_event_name === "PostToolUseFailure";
-  const verdict = updateState({ state: reg.state, name: reg.effort }, (st) => {
+  const key = claimKey(hit);
+  return updateState({ state: reg.state, name: reg.effort }, (st) => {
     const claims: Record<string, EditClaim> = st.editClaims ??= {};
     const claim = claims[key];
     const myBlocks = new Set(blockChain(st, ctx.id));
-    if (!a.check) {
+    if (!check) {
       if (!failed) addTouches(reg.state, [
         { at: new Date().toISOString(), block: ctx.id, name: ctx.member.name, checkout: reg.checkout, path: rel, via: "edit" },
       ]);
@@ -337,10 +343,47 @@ export function touchedCommand(a: Bag, input: string): string {
     claims[key] = { block: ctx.id, tool, at: now };
     return null;
   });
-  if (!verdict?.refuse) return "";
-  tell(reg, ctx, verdict, { blocks: "blocks" in verdict ? verdict.blocks : undefined, path: rel });
-  return JSON.stringify({
-    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.refuse },
-  });
 }
 
+/** Give back what an edit reserved before one of its files was refused: the harness will not write any of them. */
+function release(hits: EditHit[], tool: string) {
+  for (const hit of hits)
+    updateState({ state: hit.reg.state, name: hit.reg.effort }, (st) => {
+      const claims: Record<string, EditClaim> = st.editClaims ?? {};
+      if (claims[claimKey(hit)]?.tool === tool) delete claims[claimKey(hit)];
+    });
+}
+
+/**
+ * `rex-effort touched [--check]`: the PreToolUse (--check) and PostToolUse hooks for Claude Code's Edit, Write,
+ * MultiEdit and NotebookEdit and Codex's apply_patch. The block is the one whose recorded conversation is the hook's
+ * session, else $REX_BLOCK (a Codex daemon's hooks inherit another block's, or none). Only a checkout with a
+ * guard counts. Before the edit, a file outside the block's area or with another block's work in it is refused, and
+ * the whole edit with it; after it, the edit is recorded for collisions and `rex-effort changed`. Never fails the
+ * harness.
+ */
+export function touchedCommand(a: Bag, input: string): string {
+  const hook = JSON.parse(input || "{}");
+  const block = process.env.REX_BLOCK || undefined;
+  const session = typeof hook.session_id === "string" && hook.session_id ? hook.session_id : undefined;
+  if (!block && !session) return "";
+  const tool = typeof hook.tool_use_id === "string" ? hook.tool_use_id : "";
+  const failed = hook.hook_event_name === "PostToolUseFailure";
+  const reserved: EditHit[] = [];
+  for (const file of editedFiles(hook)) {
+    const abs = file.startsWith("/") ? file : join(hook.cwd || process.cwd(), file);
+    const hit = editCheck(abs, block, session);
+    if (!hit) continue;
+    const verdict = judgeEdit(hit, !!a.check, tool, failed);
+    if (!verdict?.refuse) {
+      if (a.check) reserved.push(hit);
+      continue;
+    }
+    release(reserved, tool);
+    tell(hit.reg, hit.ctx, verdict, { blocks: verdict.blocks, path: hit.rel });
+    return JSON.stringify({
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.refuse },
+    });
+  }
+  return "";
+}

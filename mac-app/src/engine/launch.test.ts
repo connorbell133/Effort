@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { recordedLead } from "../main/leadBinding.ts";
 import { canChooseRecoveryAgent, leadFailureMessage, readLeadFailure } from "../shared/leadRecovery.ts";
 import { burstArgs, burstCheckArgs } from "../main/args.ts";
-import { address, takeArgv } from "./supervisor.ts";
+import { address, holdThread, readHold, takeArgv } from "./supervisor.ts";
 import { parse } from "./args.ts";
 import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
@@ -605,7 +605,25 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.match(firstTurn, /gpt-project/);
   assert.match(firstTurn, /ABC/);
   const spec = JSON.parse(created[0][3]);
-  assert.deepEqual(harnessArgv(spec.initial_windows[0].layout.block.options.command).slice(-3), ["codex", "resume", thread]);
+  const leadCommand: string[] = spec.initial_windows[0].layout.block.options.command;
+  const hold = readHold(leadCommand[leadCommand.indexOf("--argv-file") + 1]!)!;
+  assert.deepEqual(harnessArgv(leadCommand).slice(-3), ["codex", "resume", thread]);
+  const leadThread = seen.find((m) => m.method === "thread/start")!.params;
+  assert.deepEqual([leadThread.config.bypass_hook_trust, leadThread.config.hooks.PreToolUse[0].matcher], [undefined, "^apply_patch$"], "the lead's edits are guarded too");
+  assert.ok(leadThread.config.hooks.state["/<session-flags>/config.toml:pre_tool_use:0:0"].trusted_hash, "and trusted without a review prompt");
+  // The block's supervisor holds the thread with those hooks: Codex reloads a thread nobody holds with the TUI's config.
+  assert.deepEqual(hold, { thread, config: { hooks: leadThread.config.hooks } });
+  const codexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = join(dir, "codex-profile");
+  try {
+    const held = await holdThread(hold);
+    assert.ok(held, "held");
+    held!.close();
+  } finally {
+    if (codexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = codexHome;
+  }
+  assert.deepEqual(seen.find((m) => m.method === "thread/resume")!.params, { threadId: thread, excludeTurns: true, config: hold.config });
   const state = JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8"));
   assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
   const again = await invoke();

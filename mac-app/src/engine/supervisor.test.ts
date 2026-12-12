@@ -158,11 +158,14 @@ test("supervisor commands carry the harness argv in a private file, never a long
   try {
     const url = new URL("./supervisor.ts", import.meta.url).href;
     const prompt = "x".repeat(4000) + "\n'quoted' \"text\"";
-    const program = `import {supervisorCommand,takeArgv} from ${JSON.stringify(url)}; import {statSync,existsSync,utimesSync,mkdirSync} from "node:fs"; import {dirname,join} from "node:path";
+    const program = `import {supervisorCommand,takeArgv,readHold} from ${JSON.stringify(url)}; import {statSync,existsSync,utimesSync,mkdirSync} from "node:fs"; import {dirname,join} from "node:path";
       const stale = join(process.env.REX_EFFORT_STATE, ".supervisor-argv", "argv-stale"); mkdirSync(stale, {recursive: true}); utimesSync(stale, 0, 0);
       const command = supervisorCommand(["claude", "--", ${JSON.stringify(prompt)}], "fixture-effort");
       const file = command[command.indexOf("--argv-file") + 1];
       const out = {command, modes: [statSync(file).mode & 0o777, statSync(dirname(file)).mode & 0o777], staleGone: !existsSync(stale), argv: takeArgv(file), left: existsSync(dirname(file))};
+      const held = supervisorCommand(["codex", "resume", "T1"], undefined, {thread: "T1", config: {hooks: {}}});
+      const heldFile = held[held.indexOf("--argv-file") + 1];
+      out.hold = [readHold(heldFile), statSync(join(dirname(heldFile), "hold.json")).mode & 0o777, readHold(file)];
       let refused = ""; try { takeArgv(join(dirname(dirname(file)), "..", "argv-elsewhere", "argv.json")); } catch (e) { refused = e.message; }
       console.log(JSON.stringify({...out, refused}));`;
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env: { ...process.env, REX_EFFORT_STATE: state } });
@@ -174,6 +177,7 @@ test("supervisor commands carry the harness argv in a private file, never a long
     assert.deepEqual(r.argv, ["claude", "--", prompt]);
     assert.equal(r.left, false);
     assert.match(r.refused, /not a supervisor argv file/);
+    assert.deepEqual(r.hold, [{ thread: "T1", config: { hooks: {} } }, 0o600, null], "a Codex thread to hold travels beside the argv");
   } finally {
     rmSync(state, { recursive: true, force: true });
   }

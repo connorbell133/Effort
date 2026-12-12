@@ -14,8 +14,9 @@ test.after(() => rmSync(scratch, { recursive: true, force: true }));
 const { assemble } = await import("./checkouts.ts");
 const { dueCheckoutNotices } = await import("./acting.ts");
 const { guardOf, installGuard } = await import("./ownership.ts");
+const { editHooks, starter } = await import("./burst.ts");
 const { actions, updateState, loadState } = await import("./core.ts");
-const { changedRows, keepCheckouts, readTouches, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
+const { changedRows, editedFiles, keepCheckouts, readTouches, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
 
 test("the timeline puts a changed file down to the one block working there, never to a guess", () => {
   const at = new Date("2026-01-01T00:10:00Z");
@@ -382,4 +383,99 @@ test("keepCheckouts forgets the parts and the guard of a checkout that is gone, 
   keepCheckouts(cfg, [], [], new Map());
   assert.equal(loadState(cfg).checkout_policy[wt], undefined);
   assert.equal(existsSync(dir), false);
+});
+
+test("editedFiles: Claude's file, and every file a Codex patch adds, changes, deletes or moves to", () => {
+  assert.deepEqual(editedFiles({ tool_input: { file_path: "/r/a" } }), ["/r/a"]);
+  const command = [
+    "*** Begin Patch",
+    "*** Add File: src/new.ts",
+    "+x",
+    "*** Update File: src/old.ts",
+    "*** Move to: src/moved.ts",
+    "@@",
+    "-*** Add File: not/a/header",
+    "+y",
+    "*** Delete File: docs/gone.md",
+    "*** Update File: src/new.ts",
+    "*** End Patch",
+  ].join("\n");
+  assert.deepEqual(editedFiles({ tool_name: "apply_patch", tool_input: { command } }), ["src/new.ts", "src/old.ts", "src/moved.ts", "docs/gone.md"]);
+  assert.deepEqual(editedFiles({ tool_name: "exec_command", tool_input: { command } }), []);
+});
+
+test("Codex's apply_patch hook: the block is found by its thread, a collision stops the whole patch and frees the rest", () => {
+  const tmp = mkdtempSync(join(scratch, "codex-edit-"));
+  const repo = repoIn(tmp);
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  syncGuard(cfg, repo, { A: { role: "writer", name: "claude", owns: [] }, C: { role: "writer", name: "codex", owns: ["src"] } });
+  updateState(cfg, (st) => {
+    st.transcripts.C = { session_id: "thread-c", kind: "codex" };
+  });
+  const patch = (...files: string[]) => ["*** Begin Patch", ...files.map((f) => "*** Update File: " + f), "*** End Patch"].join("\n");
+  // The Codex daemon runs every thread's hooks with the $REX_BLOCK of the block that started it: here A's.
+  const codex = (id: string, stage: string, ...files: string[]) => {
+    process.env.REX_BLOCK = "A";
+    try {
+      return touchedCommand({ check: stage === "PreToolUse" }, JSON.stringify({
+        session_id: "thread-c", cwd: repo, tool_name: "apply_patch", tool_use_id: id, hook_event_name: stage, tool_input: { command: patch(...files) },
+      }));
+    } finally {
+      delete process.env.REX_BLOCK;
+    }
+  };
+  const claude = (id: string, stage: string, file: string) => {
+    process.env.REX_BLOCK = "A";
+    try {
+      return touchedCommand({ check: stage === "PreToolUse" }, JSON.stringify({ tool_use_id: id, hook_event_name: stage, tool_input: { file_path: join(repo, file) } }));
+    } finally {
+      delete process.env.REX_BLOCK;
+    }
+  };
+  const old = process.env.REX_BLOCK;
+  delete process.env.REX_BLOCK;
+  try {
+    assert.match(codex("x", "PreToolUse", "README.md"), /permissionDecision.*deny/, "outside its area, as for Claude");
+    assert.equal(claude("a1", "PreToolUse", "src/shared.ts"), "");
+    const denied = JSON.parse(codex("c1", "PreToolUse", "src/mine.ts", "src/shared.ts"));
+    assert.match(denied.hookSpecificOutput.permissionDecisionReason, /codex cannot edit src\/shared.ts.*claude/);
+    const claims = loadState(cfg).editClaims;
+    assert.deepEqual(Object.keys(claims).map((k) => JSON.parse(k)[1]), ["src/shared.ts"], "src/mine.ts is given back");
+    const due = dueCheckoutNotices({ checkouts: [] }, { pushed: {} }, { notice_guard: "{text}" }, actions(cfg));
+    assert.deepEqual(due.map((notice) => notice[1]), [["codex", "claude"]]);
+    assert.equal(codex("c2", "PreToolUse", "src/mine.ts"), "");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src/mine.ts"), "codex");
+    assert.equal(codex("c2", "PostToolUse", "src/mine.ts"), "");
+    assert.deepEqual(readTouches(cfg.state).map((t) => [t.block, t.path]), [["C", "src/mine.ts"]]);
+    assert.match(claude("a2", "PreToolUse", "src/mine.ts"), /permissionDecision.*deny/, "Codex's uncommitted work is protected too");
+    const stranger = JSON.stringify({ session_id: "someone-else", cwd: repo, tool_name: "apply_patch", tool_input: { command: patch("README.md") } });
+    assert.equal(touchedCommand({ check: true }, stranger), "", "a conversation that is no block of the policy is not guarded");
+  } finally {
+    if (old === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = old;
+  }
+});
+
+test("the Codex edit hook rex-effort passes runs `touched` for real, without $REX_BLOCK, only in a guarded checkout", () => {
+  const tmp = realpathSync(mkdtempSync(join(scratch, "codex-hook-")));
+  const plain = repoIn(join(tmp, "plain"));
+  const guarded = repoIn(join(tmp, "guarded"));
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  syncGuard(cfg, guarded, { C: { role: "writer", name: "codex", owns: ["src"] }, A: { role: "writer", name: "other", owns: ["docs"] } });
+  updateState(cfg, (st) => void (st.transcripts.C = { session_id: "thread-c", kind: "codex" }));
+  const command = editHooks(starter.agents.codex)!.PreToolUse[0].hooks[0].command as string;
+  const { REX_BLOCK: _, ...env } = process.env;
+  const run = (cwd: string) =>
+    execFileSync("sh", ["-c", command], {
+      cwd,
+      env,
+      encoding: "utf8",
+      input: JSON.stringify({ session_id: "thread-c", cwd, tool_name: "apply_patch", tool_use_id: "p", hook_event_name: "PreToolUse",
+        tool_input: { command: "*** Begin Patch\n*** Add File: docs/x.md\n+x\n*** End Patch" } }),
+    });
+  assert.equal(run(plain), "", "an unguarded checkout never starts Node");
+  const out = JSON.parse(run(guarded));
+  assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /docs\/x\.md/);
 });

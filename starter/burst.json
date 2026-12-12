@@ -45,7 +45,8 @@
         "approvalPolicy": "never",
         "sandbox": "danger-full-access"
       },
-      "resume": "codex resume {thread}"
+      "resume": "codex resume {thread}",
+      "hooks": "-c hooks={hooks}"
     },
     "opencode": {
       "kind": "opencode",

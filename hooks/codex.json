@@ -1,0 +1,18 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "^apply_patch$",
+      "hooks": [
+        { "type": "command", "command": "case \"$(git config --get core.hooksPath 2>/dev/null)\" in */guards/*) ;; *) exit 0;; esac; {cli} touched --check", "timeout": 10 }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "^apply_patch$",
+      "hooks": [
+        { "type": "command", "command": "case \"$(git config --get core.hooksPath 2>/dev/null)\" in */guards/*) ;; *) exit 0;; esac; {cli} touched", "timeout": 10 }
+      ]
+    }
+  ]
+}

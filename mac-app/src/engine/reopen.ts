@@ -4,6 +4,7 @@ import { loadState, rawBlocks, record, rex, root, sessions, updateState, type Ba
 import { bundle, harness, kind, loadBurst, resumeCommand } from "./burst.ts";
 import { move, selection, settle } from "./switch.ts";
 import { supervisorCommand } from "./supervisor.ts";
+import { threadHold } from "./codex.ts";
 
 /**
  * The agent `spec` names: any Rex block it ever ran in (a full id or its last 6+ characters), its burst name, or the
@@ -59,7 +60,8 @@ export async function reopen(cfg: Bag, spec: string) {
   if (k === "claude" && h.plugin && !p.plugin) p.plugin = root;
   const found = chosen.skills.map((s) => [s.name, s.path] as const);
   const skillsDir = found.length && h.skills ? bundle(found, join(dirname(cfg.state), "skills", name)) : undefined;
-  const argv = supervisorCommand(resumeCommand(c, p, conversation.session_id, "claude", skillsDir), k === "claude" ? cfg.name : undefined);
+  const argv = supervisorCommand(resumeCommand(c, p, conversation.session_id, "claude", skillsDir), k === "claude" ? cfg.name : undefined,
+    k === "codex" ? threadHold(h, conversation.session_id) : null);
   let sid: string, bid: string;
   if (live) {
     sid = live.session_id;

@@ -49,11 +49,21 @@ export function contextFor(reg: Registry, block: string | undefined, st?: Bag): 
   };
 }
 
-function load(reg: Registry, block: string | undefined) {
-  let ctx = contextFor(reg, block);
-  if (!ctx && block) {
+/**
+ * The block a harness conversation is: the one whose recorded transcript is `session`. A Codex thread runs in the
+ * Codex daemon, whose hooks get the $REX_BLOCK of whichever block started the daemon, or none.
+ */
+export function blockOfSession(st: Bag, session: string): string | undefined {
+  return Object.entries<Bag>(st.transcripts ?? {}).find(([, t]) => t?.session_id === session)?.[0];
+}
+
+function load(reg: Registry, block: string | undefined, session?: string) {
+  let ctx = session ? null : contextFor(reg, block);
+  if (!ctx && (block || session)) {
     try {
-      ctx = contextFor(reg, block, loadState({ state: reg.state }));
+      const st = loadState({ state: reg.state });
+      // The recorded conversation decides before $REX_BLOCK, which a daemon's hooks inherit from another block.
+      ctx = contextFor(reg, (session && blockOfSession(st, session)) || block, st);
     } catch {
       /* no state: only the recorded ids count */
     }
@@ -116,8 +126,11 @@ export function decide(hook: string, reg: Registry, ctx: GuardContext, args: str
   return {};
 }
 
-/** A harness edit of `path` (Claude's PreToolUse): the verdict, or null when no guard covers that file. */
-export function editCheck(path: string, block: string | undefined): { reg: Registry; ctx: GuardContext & { id: string }; verdict: Verdict; rel: string } | null {
+/**
+ * A harness edit of `path` (Claude's or Codex's PreToolUse) by `block`, or by the block whose conversation is
+ * `session`: the verdict, or null when no guard covers that file.
+ */
+export function editCheck(path: string, block: string | undefined, session?: string): { reg: Registry; ctx: GuardContext & { id: string }; verdict: Verdict; rel: string } | null {
   let dir = dirname(path);
   let top: string | null = null;
   for (let i = 0; i < 64 && !top; i++) {
@@ -138,7 +151,7 @@ export function editCheck(path: string, block: string | undefined): { reg: Regis
   const gdir = guardOf(top);
   const reg = gdir && readRegistry(gdir);
   if (!reg) return null;
-  const ctx = load(reg, block);
+  const ctx = load(reg, block, session);
   if (!ctx) return null;
   const rel = relative(reg.checkout, real);
   const owners = Object.values(reg.members)

@@ -1,4 +1,4 @@
-import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -6,6 +6,8 @@ import { once, EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { homedir } from "node:os";
+import { connect as connectDaemon, daemonSocket, type Conn } from "../main/harness/appserver.ts";
 import { root, stateDir, type Bag } from "./core.ts";
 
 export function runtimeCommand(entry: string, ...argv: string[]) {
@@ -20,7 +22,7 @@ const argvPrefix = "argv-";
 /** Endpoint security can SIGKILL a Node process whose one argument is long (a kickoff prompt), so the harness argv
  *  reaches the supervisor in a private file it deletes once read. A block that never started leaves its file: drop
  *  those after a day. */
-export function supervisorCommand(argv: string[], effort?: string) {
+export function supervisorCommand(argv: string[], effort?: string, hold?: Bag | null) {
   const parent = join(stateDir, ".supervisor-argv");
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(parent)) {
@@ -29,6 +31,7 @@ export function supervisorCommand(argv: string[], effort?: string) {
   }
   const file = join(mkdtempSync(join(parent, argvPrefix)), "argv.json");
   writeFileSync(file, JSON.stringify(argv), { mode: 0o600 });
+  if (hold) writeFileSync(join(dirname(file), "hold.json"), JSON.stringify(hold), { mode: 0o600 });
   return runtimeCommand(join(root, "mac-app/src/engine/supervisor.ts"), ...(effort ? ["--effort", effort] : []), "--argv-file", file);
 }
 /** Reads and removes an argv file written by supervisorCommand. */
@@ -42,6 +45,25 @@ export function takeArgv(file: string): string[] {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+/**
+ * Subscribes to a thread in the Codex daemon, loading it with `hold.config` when it is not loaded, until closed. Codex
+ * reloads a thread no client holds with the resuming TUI's own config, which has none of rex-effort's edit hooks.
+ */
+export async function holdThread(hold: Bag): Promise<Conn | null> {
+  const c = await connectDaemon(daemonSocket(homedir()), 5000);
+  try {
+    await c?.request("thread/resume", { threadId: hold.thread, excludeTurns: true, config: hold.config });
+    return c;
+  } catch {
+    c?.close();
+    return null;
+  }
+}
+/** The Codex thread a supervisorCommand asked to hold, read before takeArgv removes its folder. */
+export function readHold(argvFile: string): Bag | undefined {
+  const file = join(dirname(argvFile), "hold.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
 }
 export function address(bid: string, create = false) {
   if (!/^block:[\w-]{1,64}$/.test(bid)) throw Error("expected a Rex block ID");
@@ -298,7 +320,7 @@ export function executable(cmd: string, cwd = process.cwd()) {
 
 export const harnessExitedNotice = "Harness exited. Press Enter to restart it, or use rex-effort switch.";
 
-export async function supervise(argv: string[], effort?: string) {
+export async function supervise(argv: string[], effort?: string, hold?: Bag) {
   if (!argv.length) throw Error("usage: rex-effort supervise -- COMMAND [ARG ...]");
   const bid = process.env.REX_BLOCK || "",
     path = address(bid, true),
@@ -308,7 +330,8 @@ export async function supervise(argv: string[], effort?: string) {
     trial: Job | undefined,
     paused = "",
     switching = false,
-    exiting = false;
+    exiting = false,
+    held: Conn | null = null;
   const peers = new Set<Channel>();
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => {
@@ -465,6 +488,7 @@ export async function supervise(argv: string[], effort?: string) {
     switching = true;
     server.listen(path);
     await once(server, "listening");
+    held = hold ? await holdThread(hold) : null;
     active = await start(argv);
     switching = false;
     offerInput();
@@ -473,6 +497,7 @@ export async function supervise(argv: string[], effort?: string) {
     exiting = true;
     for (const p of peers) p.socket.destroy();
     await Promise.all([trial?.end(), active?.end()]);
+    held?.close();
     server.close();
     process.stdin.off("data", input).off("end", exit).pause();
     for (const sig of ignored) process.off(sig, ignore);
@@ -483,7 +508,8 @@ if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
     const effort = args[0] === "--effort" ? args.splice(0, 2)[1] : undefined;
-    await supervise(args[0] === "--argv-file" ? takeArgv(args[1]!) : args[0] === "--" ? args.slice(1) : args, effort);
+    const hold = args[0] === "--argv-file" ? readHold(args[1]!) : undefined;
+    await supervise(args[0] === "--argv-file" ? takeArgv(args[1]!) : args[0] === "--" ? args.slice(1) : args, effort, hold);
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;
