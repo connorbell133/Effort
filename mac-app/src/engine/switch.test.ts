@@ -230,7 +230,12 @@ test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orc
     if (agent === "codex") {
       assert.equal(st.transcripts[bid].session_id, "thr-new");
       assert.deepEqual(started, [["env", "REX_EFFORT_GENERATION=" + st.generation[bid], "/bin/sh", "-c", "exec sleep 60", "stub", "thr-new"]]);
-      assert.equal(daemonSeen.find((r) => r.method === "thread/start")!.params.cwd, work);
+      // rex-effort's edit hooks go with the thread in the daemon; the resume line keeps the TUI a client of it.
+      const params = daemonSeen.find((r) => r.method === "thread/start")!.params;
+      assert.equal(params.cwd, work);
+      assert.equal(params.config.bypass_hook_trust, true);
+      assert.match(params.config.hooks.PreToolUse[0].hooks[0].command, /touched --check$/);
+      assert.equal(params.config.hooks.PreToolUse[0].matcher, "^apply_patch$");
       prompt = daemonSeen.find((r) => r.method === "turn/start")!.params.input[0].text;
     } else {
       prompt = started[0]!.at(-1)!;

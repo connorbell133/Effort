@@ -598,6 +598,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.match(firstTurn, /ABC/);
   const spec = JSON.parse(created[0][3]);
   assert.deepEqual(harnessArgv(spec.initial_windows[0].layout.block.options.command).slice(-3), ["codex", "resume", thread]);
+  const leadThread = seen.find((m) => m.method === "thread/start")!.params;
+  assert.deepEqual([leadThread.config.bypass_hook_trust, leadThread.config.hooks.PreToolUse[0].matcher], [true, "^apply_patch$"], "the lead's edits are guarded too");
   const state = JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8"));
   assert.deepEqual(state.transcripts["block:lead"], { session_id: thread, transcript_path: rollout, kind: "codex" });
   const again = await invoke();

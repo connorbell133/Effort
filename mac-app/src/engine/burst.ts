@@ -16,12 +16,13 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { defaults, effortHome, root, type Bag } from "./core.ts";
 import { selectSkills, type Skill } from "./skills.ts";
+import { nodePath } from "./ownership.ts";
 
 const starterDir = join(root, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
 export const kinds = ["claude", "codex", "opencode"];
 const options = ["model", "effort", "plugin", "skills", "tools"];
-const notFlags = ["cmd", "prompt", "dialogs", "kind", "models", "default_model", "thread", "resume", "continue"];
+const notFlags = ["cmd", "prompt", "dialogs", "kind", "models", "default_model", "thread", "resume", "continue", "hooks"];
 export const expand = (p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 const file = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile();
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
@@ -186,9 +187,35 @@ export function command(conf: Bag, p: Bag, first?: string, fallback = "claude", 
   const argv = splitArgs(h.cmd);
   for (const k of [...options, ...Object.keys(h).filter((k) => !options.includes(k) && !notFlags.includes(k))])
     if (values[k] && h[k]) argv.push(...splitArgs(h[k]).map((t) => fill(t, { [k]: values[k] })));
+  argv.push(...hookArgs(h));
   if (first !== undefined) argv.push(...splitArgs(h.prompt ?? "{prompt}").map((t) => (t === "{prompt}" ? first : t)));
   if (!argv[0]) throw Error("empty harness command");
   return argv;
+}
+/** A value as TOML inline syntax, for a harness's `-c key=value` override. */
+export function inlineToml(v: unknown): string {
+  if (Array.isArray(v)) return "[" + v.map(inlineToml).join(", ") + "]";
+  if (object(v))
+    return "{ " + Object.entries(v).map(([k, x]) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k)) + " = " + inlineToml(x)).join(", ") + " }";
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  throw Error("no TOML for " + JSON.stringify(v));
+}
+/**
+ * The edit hooks rex-effort gives a harness that has no plugin to carry them: `hooks/<kind>.json` (Codex's
+ * PreToolUse and PostToolUse on apply_patch), with `{cli}` naming this rex-effort. Null when the harness has no
+ * `hooks` setting or its kind no hooks file.
+ */
+export function editHooks(h: Bag): Bag | null {
+  const path = join(root, "hooks", String(h.kind) + ".json");
+  if (!h.hooks || !h.kind || h.kind === "claude" || !file(path)) return null;
+  const cli = "ELECTRON_RUN_AS_NODE=1 " + shellJoin([nodePath(), join(root, "bin/rex-effort")]);
+  return JSON.parse(readFileSync(path, "utf8"), (_k, v) => (typeof v === "string" ? v.replaceAll("{cli}", () => cli) : v));
+}
+/** The harness's `hooks` flags with `{hooks}` filled, for a launch on `cmd`. */
+export function hookArgs(h: Bag): string[] {
+  const hooks = editHooks(h);
+  return hooks ? splitArgs(h.hooks).map((t) => fill(t, { hooks: inlineToml(hooks) })) : [];
 }
 /**
  * The harness command that carries on a recorded conversation instead of starting one: the launch command with the
@@ -197,6 +224,7 @@ export function command(conf: Bag, p: Bag, first?: string, fallback = "claude", 
 export function resumeCommand(conf: Bag, p: Bag, conversation: string, fallback = "claude", skillsDir?: string): string[] {
   const h = harness(conf, p, fallback);
   if (h.continue) return [...command(conf, p, undefined, fallback, skillsDir), ...splitArgs(h.continue).map((t) => fill(t, { conversation }))];
+  // No hook flags here: any `-c` would take a resumed Codex TUI out of its daemon, which holds the thread's hooks.
   if (h.resume) return splitArgs(h.resume).map((t) => t.replaceAll("{thread}", () => conversation));
   throw Error(`harness '${p.agent || fallback}' cannot resume a conversation: give it a continue or resume setting`);
 }
