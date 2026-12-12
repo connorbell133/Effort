@@ -960,7 +960,8 @@ test("burst flags from every workstream meet in one launch: a bad area makes no 
 
 
 test("burst --replace, --brief -, a read-only done and the send guard act where the commands run", async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-replace-")));
+  // The fixture daemon also needs a Unix socket path short enough for macOS.
+  const dir = realpathSync(mkdtempSync("/tmp/rex-effort-replace-"));
   const sid = "session:fixture",
     old = "block:" + randomUUID(),
     next = "block:" + randomUUID(),
@@ -970,6 +971,8 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     log = join(dir, "rex-calls"),
     brief = join(dir, "briefs", "A.md"),
     report = join(dir, "reports", "A.md");
+  const env = { ...process.env, HOME: dir, CODEX_HOME: join(dir, "codex"), PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_SESSION: "" };
+  const daemon = createServer();
   const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(next, true), resolve));
   try {
@@ -1033,7 +1036,7 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
       const run = promisify(execFile)(
         process.execPath,
         ["--input-type=module", "-e", `import {loadConfig} from ${url("./core.ts")}; const cfg=loadConfig(${JSON.stringify(config)}); ${body}`],
-        { env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: block, REX_SESSION: "" } },
+        { env: { ...env, REX_BLOCK: block } },
       );
       run.child.stdin!.end(); // an empty stdin, as a failed producer leaves it
       return run;
@@ -1102,9 +1105,18 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.ok(!text.includes("first report line"), "does not copy the report");
 
     // A move keeps the old checkout and associates the continuation with the same agent.
+    Object.assign(reopened.spawned[old], { agent: "codex", skills_extra: ["inherited"], skills_without: ["profile-omit"] });
     writeFileSync(statePath, JSON.stringify(reopened));
     const target = join(dir, "target");
     git("worktree", "add", "-qb", "target", target);
+    for (const skill of ["profile-keep", "profile-omit", "inherited", "override"]) {
+      const path = join(target, ".agents", "skills", skill);
+      mkdirSync(path, { recursive: true });
+      writeFileSync(join(path, "SKILL.md"), "# " + skill);
+    }
+    const settings = JSON.parse(readFileSync(config, "utf8"));
+    settings.burst.profiles.fixture.skills = ["profile-keep", "profile-omit"];
+    writeFileSync(config, JSON.stringify(settings));
     const sourceObserver = row("block:source", "Source", repo);
     const destinationObserver = row("block:destination", "Destination", target);
     writeFileSync(join(dir, "snapshot.json"), JSON.stringify({
@@ -1112,17 +1124,66 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     }));
     await assert.rejects(burst({ replace: "A", move_to: repo, prompt: "carry on" }), /already works in/);
     assert.equal(closed(), 3);
-    await burst({ replace: "A", move_to: target, as: "helper", prompt: "carry on" });
+    const thread = randomUUID();
+    const turns: { closed: number; archived: boolean }[] = [];
+    const socketDir = join(env.CODEX_HOME, "app-server-control");
+    mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    daemon.on("connection", (peer) => {
+      let http = true, buf: Buffer = Buffer.alloc(0);
+      peer.on("data", (data: Buffer) => {
+        buf = Buffer.concat([buf, data]);
+        if (http) {
+          const end = buf.indexOf("\r\n\r\n");
+          if (end < 0) return;
+          buf = buf.subarray(end + 4);
+          http = false;
+          peer.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+        }
+        const { frames, rest } = unframe(buf);
+        buf = rest;
+        for (const [op, payload] of frames) {
+          if (op !== 1) continue;
+          const m = JSON.parse(payload.toString());
+          if (m.id === undefined) continue;
+          if (m.method === "turn/start") turns.push({ closed: closed(), archived: !!state().archived?.[old] });
+          const result = m.method === "thread/start" ? { thread: { id: thread, path: join(dir, "rollout.jsonl") } } : {};
+          const reply = Buffer.from(JSON.stringify({ id: m.id, result }));
+          const head = reply.length < 126 ? Buffer.from([0x81, reply.length]) : Buffer.from([0x81, 126, reply.length >> 8, reply.length & 255]);
+          peer.write(Buffer.concat([head, reply]));
+        }
+      });
+    });
+    await new Promise<void>((resolve, reject) =>
+      daemon.once("error", reject).listen(join(socketDir, "app-server-control.sock"), resolve),
+    );
+    const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+    const move = (...args: string[]) => promisify(execFile)(process.execPath,
+      [cli, "-e", config, "burst", "--replace", "A", "--move-to", target, "--as", "helper", ...args],
+      { env: { ...env, REX_BLOCK: "" } },
+    );
+    const skills = (result: { stdout: string }) => JSON.parse(result.stdout).skills.map((s: Bag) => s.name);
+    assert.deepEqual(skills(await move("--check")), ["profile-keep", "inherited"]);
+    assert.deepEqual(skills(await move("--skill=override", "--without-skill=profile-keep", "--check")), ["profile-omit", "override"]);
+    await assert.rejects(move("--skill=missing-move-skill", "--", "carry on"), /skill 'missing-move-skill': no SKILL.md/);
+    assert.equal(closed(), 3);
+    assert.deepEqual(turns, []);
+    await move("--", "carry on");
+    assert.deepEqual(turns, [{ closed: 4, archived: true }], "retirement finishes before the successor's Codex turn");
     const moved = state();
     assert.equal(moved.predecessors[next], old);
     assert.equal(moved.spawned[next].dir, target);
     assert.equal(moved.spawned[next].moved_from, repo);
+    assert.equal(moved.transcripts[next].session_id, thread);
+    assert.deepEqual(moved.spawned[next].skills.map((s: Bag) => s.name), ["profile-keep", "inherited"]);
+    assert.deepEqual(moved.spawned[next].skills_extra, ["inherited"]);
+    assert.deepEqual(moved.spawned[next].skills_without, ["profile-omit"]);
     assert.equal(moved.holds[next], undefined);
     assert.equal(readFileSync(join(repo, "scratch", "old.md"), "utf8"), "there before the block\n");
     assert.match(readFileSync(moved.spawned[next].brief, "utf8"), /Work already on disk or committed stays in/);
     for (const id of ["block:source", "block:destination"])
       assert.ok(calls().some((c) => c[0] === "send" && c.includes(id) && c.some((arg) => arg.includes("A moved from"))), id);
   } finally {
+    if (daemon.listening) await new Promise<void>((resolve) => daemon.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   }

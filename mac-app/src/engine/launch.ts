@@ -684,9 +684,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       fallback,
       found.length && h.skills ? bundle(found, join(state, "skills", name)) : undefined,
     );
-    [thread, cmd] = await serverStart(c, p, fallback, path, first, cmd);
-    // Keep the original block running through checkout, policy and launch validation.
+    // Validation has passed. Retire the old block before the daemon starts its successor's turn.
     a.replaces?.stop?.();
+    [thread, cmd] = await serverStart(c, p, fallback, path, first, cmd);
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd)),
     );
@@ -966,12 +966,14 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (clash) throw Error(clash);
   }
   const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
+  const skillsExtra = a.skill?.length ? a.skill : replacing?.run?.skills ?? [];
+  const skillsWithout = a.without_skill?.length ? a.without_skill : replacing?.run?.without ?? [];
   const p = resolveProfile(
     c,
     a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
-    a.skill || replacing?.run?.skills || [],
+    skillsExtra,
     { agent: a.agent ?? replacing?.run?.agent, model: a.model ?? replacing?.run?.model, effort: a.level ?? replacing?.run?.level, until: a.until ?? replacing?.run?.until, shared: a.shared },
-    a.without_skill || replacing?.run?.without || [],
+    skillsWithout,
   );
   if (a.check) {
     const fallback = cfg.agent_cmd || "claude";
@@ -1074,6 +1076,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   try {
     started = await spawnBlock(cfg, c, p, {
       ...a,
+      skill: skillsExtra,
+      without_skill: skillsWithout,
       ...(forked
         ? {
             dir: forked.path,
