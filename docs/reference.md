@@ -156,7 +156,8 @@ card belongs in that chat), or in the new effort's own log when run from outside
 |---|---|---|
 | `burst` | `burst`, `recorder-add` | `block` (id), `name`, `profile`, `harness` (its harness `kind`, else the harness name or command), `branch`, `dir`, `brief`, `report`, `task` |
 | `send` | `send` | `block`, `name`, `text` |
-| `retire` | `retire BLOCK`; `retire --yes`, one per block; the Board's retire | `block`, `name`, `screen` (the saved scrollback) |
+| `key` | `key` | `block`, `name`, `keys` (as Rex got them) |
+| `retire` | `retire BLOCK`; `retire --yes`, one per block; the Board's retire; `burst --replace` (with `replaced: true`) | `block`, `name`, `screen` (the saved scrollback) |
 | `sweep` | `sweep --yes` | `retired` [{`block`, `name`}], `removed` [{`path`, `branch`, `pr`}], `kept` [{`path`, `reason`}], `forgotten` [{`block`, `name`}] |
 | `archive` | `archive` / `close --yes` | `session`, `closed` [{`block`, `name`}] |
 | `note` | `note TEXT`, `note --clear N` | `text`, or `cleared` (N) |
@@ -558,7 +559,11 @@ For agents (the orchestrator):
     rex-effort prompt ui.md [--set TEXT | --unset]   # a prompt's text; --set writes your copy in ~/.rex-effort/prompts,
                                                     # --unset removes it so the built-in one is read again;
                                                     # only a bare file name or a path a profile's prompt names
-    rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT
+    rex-effort blocks | capture BLOCK [-n N] | send BLOCK TEXT [--queue [--timeout S] | --force]
+    rex-effort wait BLOCK [--until idle|done|ask] [--timeout S]   # block until then; exit 124 on timeout
+    rex-effort key BLOCK enter|esc|up|down|tab|y|n|1|ctrl+c…     # press keys in a block, e.g. to answer a dialog
+    rex-effort burst --replace BLOCK ["what to do next"]          # retire BLOCK, start its successor in its checkout
+    rex-effort tickets [PARENT] [--json]   # the effort's tickets, or PARENT's subtickets: status, PRs, the burst on each
     rex-effort checkouts [--json]   # every checkout of the effort's repositories and who works in each
     rex-effort hold BLOCK ITEM… | release BLOCK [ITEM…] | holds
     rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
@@ -576,10 +581,26 @@ For agents (the orchestrator):
   (`--branch`, `--base`); `--dir PATH` starts in any existing directory as it is. With neither, the current
   directory is used the way the profile's `place` says (`worktree` or `dir`), or the profile's own `dir`. `--dir` refuses a checkout another
   agent or orchestrator already works in (one writer per checkout) unless the profile or `--shared` allows it.
-- **What, a task**: the prompt and/or `--brief FILE`, or a ticket id alone (the brief is then the ticket's markdown brief
+- **What, a task**: the prompt and/or `--brief FILE` (`--brief -` reads it from stdin), or a ticket id alone (the brief is then the ticket's markdown brief
   in `tickets_dir`, else its Linear title and description with its images saved beside it; the block takes the ticket's name), copied to `<state>/briefs/NAME.md` with a conventions footer
   (NEEDS YOU, the finish mode's paragraph, report path `<state>/reports/NAME.md`, the shared-checkout rule, what
   other blocks hold).
+
+`--replace BLOCK` replaces a block that stopped, looped or ran out of context. Once the profile and its skills check
+out, it retires BLOCK (its screen archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a
+block of the same name and profile in the same checkout (no new worktree; `--repo` / `--dir` are refused), its writer if
+BLOCK was, a helper if BLOCK was one. If the new block then fails to start, BLOCK stays retired: `rex-effort reopen BLOCK`
+brings it back. Its brief is `texts.replace_brief` filled with BLOCK's brief (without its footer), its report so far, its
+branch, PRs and what was left; a `--brief FILE` and a prompt are added after it. With `--check` it changes nothing and
+names BLOCK's checkout. It writes to the same report; its state records `replaces` (the old block id) and keeps the
+checkout's `base`, `base_commit` and `parent_checkout`.
+
+A profile with `readonly: true` (the starter `researcher`) may not change its checkout: `rex-effort done` is refused
+with `texts.readonly_changed` while the checkout holds changes the block made. Alone in its checkout (no block of any
+Rex session works there), that is every path changed since it started; sharing the checkout, only the files its own
+transcript edited (Claude's Edit / Write, Codex's patches) that are still changed. A path already changed when it started
+and a commit are never charged: they may be the human's or another block's. Its state records the checkout's changed
+paths when it started (`readonly`). Only `rex-effort done` is checked: a `DONE:` line read off the screen (Signals) is not.
 
 The block lands in this effort's session, or in the standing `Burst` session (made with a Board on first use) when
 the current session is not an effort. It is detached into its folder and recorded in state; `--holds db:x,…`
@@ -657,14 +678,14 @@ you chose that folder when you started it.
 | `check_commands` | your own checks: name → shell command, met when it exits 0 (within 20 seconds; the answer is kept for 30). When it fails, its last line of output is what the agent is told is left. It runs in the block's directory with `REX_EFFORT_BLOCK`, `REX_EFFORT_DIR`, `REX_EFFORT_REPORT` and `REX_EFFORT_PR` (the PR number, or empty). Name one in a finish mode's `checks`, or in an effort's `merge_ready` |
 | `nudges` | check name → what the Board tells an idle burst whose check is unmet (`{report}`, `{done}`, `{name}`, `{n}` the PR number). A check without one gets "make the `<check>` check pass" |
 | `conventions` | the file (a bare name is in `~/.rex-effort/prompts`) appended to every brief: who the agent is, how to ask, the finish paragraph, the PR rules. Placeholders `{name}`, `{session}`, `{ask}`, `{finish}`. `burst` adds the shared-checkout rule and other blocks' holds after it |
-| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines, and `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`) |
+| `texts` | every sentence rex-effort itself writes to an agent: `nudge` (the wrapper, `{left}` and `{next}`), `next` (for a check without a nudge), `left` (what is left per check: `report`, `pr`, `green`, `proof`, `custom`, `unknown`), `finish_commands` (what `pr`, `checks`, `done`, `ask` and `proof post` say: `pr_body`, the refusals, `pr_opened` / `pr_updated`, `checks_waiting`, `done_left`, `left_summary`, `nothing_left`, `recorded`, `proof_posted`; Finishing), the switch handoffs `switch_agent` (role, name, session, checkout, brief, report, branch, PRs) and `switch_orchestrator` (session, checkout, handoff, skills), the first message's `skills_loaded`, `skills_listed`, `where`, `read`, the brief's `shared` and `held` lines,, `notice_done` / `notice_ask` (how the Board types a DONE / NEEDS YOU line into the orchestrator: `{name}`, `{what}`), `replace_brief` (the brief of a `burst --replace`: `{old}`, `{brief}`, `{report}`, `{branch}`, `{checkout}`, `{prs}`, `{left}`) and `readonly_changed` (why `done` refuses a read-only block: `{name}`, `{profile}`, `{checkout}`, `{paths}`) |
 | `worktrees` | the folder `--repo` makes worktrees in, default `~/worktrees` |
 | `standing` | `{"session", "dir"}`: the session a burst lands in outside an effort's session, and the folder it starts in. Default `Burst`, `~` |
 | `skill_paths` | folders searched for a skill named without a path, after `.agents/skills` (checkout, then `~/.agents/skills`) and `~/.rex-effort/skills`, before the harness's own folders. A folder here does not make a skill usable by a harness that does not read it. Starter: `~/.claude/skills` |
 | `bridgeNames` | names besides localhost and `*.ts.net` this host's bridge answers at (`["effort.example.com", "*.pods.example.com"]`), only while it has a bridge password ([Remote hosts](#remote-hosts)). Global only. Starter: none |
 | `hosts` | connections to other hosts, name → bridge URL (`{"studio": "https://studio.example.ts.net:8445"}`): their efforts join the app's sidebar ([Remote hosts](#remote-hosts)). Global only. Starter: none |
 | `model_favorites` | the Mac app's model favourites, `"kind/model id"` (`["claude/opus"]`): starred in the model picker, shown first there and in the new-effort dialog. Starter: none |
-| `profiles` | name → `agent`, `model`, `effort`, `prompt`, `skills`, `plugin`, `tools`, `until`, `place`, `dir` (the folder it runs in when the burst names none; made if missing), `shared`, `proof` (adds the proof check and makes current proof a merge gate). Starter: `ui`, `backend`, `researcher`, `recorder` (standing, lean, in `~/.rex-effort/proofs`). No starter profile names a skill or requires proof: how you prove a change is yours to add, as `skills` and `proof` on `ui` and `skills` on `recorder` |
+| `profiles` | name → `agent`, `model`, `effort`, `prompt`, `skills`, `plugin`, `tools`, `until`, `place`, `dir` (the folder it runs in when the burst names none; made if missing), `shared`, `proof` (adds the proof check and makes current proof a merge gate), `readonly` (`done` is refused while it has changed its checkout). Starter: `ui`, `backend`, `researcher`, `recorder` (standing, lean, in `~/.rex-effort/proofs`). No starter profile names a skill or requires proof: how you prove a change is yours to add, as `skills` and `proof` on `ui` and `skills` on `recorder` |
 | `default` | the profile used without `-p` |
 
 A profile is harness-neutral: change `agent` and `model` and the rest still applies.
@@ -1032,7 +1053,7 @@ To reproduce native storage verification with isolated synthetic credentials, ru
 | `burst` | this effort's overrides of `~/.rex-effort/burst.json`, see Burst config |
 | `done_marker` | the printed line read off a screen as the fallback for `rex-effort done` (Signals), default `DONE:` |
 | `notify_orchestrator` | default `true`: each new signal of an agent (Signals) is typed into the orchestrator once by the engine (serve, or a Board), as `texts.notice_done` / `notice_ask` (default `DONE {name}: {what}` / `ASK {name}: {what}`; `board --json` gives both as `notices`, so the app's chat shows that line as the signal's card). The engine waits while someone has typed, unsent text in that prompt, and the same goes for nudges |
-| `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty |
+| `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty. The engine never nudges over typed text there, and `send` refuses it (`--queue` waits for it to clear, `--force` sends anyway) |
 
 Linear status appears when `LINEAR_API_KEY` is set: `open` runs every Board under `dev-env --` when
 `~/.rex-effort/.env.onepass` exists (one reference pair for all efforts).

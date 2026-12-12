@@ -16,7 +16,7 @@ import {
 import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
-import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio } from "./model.ts";
+import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
@@ -101,6 +101,7 @@ function archive(cfg: Bag, b: Bag, screen: string | null) {
     st.archived[b.id] = archiveEntry(b, st, screen);
   });
 }
+export { retire as retireBlock };
 function retire(cfg: Bag, b: Bag, sid: string): string | null {
   const screen = saveScreen(cfg, b);
   let window: string | null = null;
@@ -420,6 +421,13 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
         subtitle: row.kind === "merge" ? row.text : row.text.slice(0, 160),
       })),
     );
+  if (cmd === "tickets") {
+    const { ticketLines, ticketTable } = await import("./blockControl.ts");
+    const rows = ticketTable(await ticketRows(d), d.blocks, values.parent);
+    if (json) return asJson(rows);
+    console.log(ticketLines(rows).join("\n") || (values.parent ? "no subtickets of " + values.parent : "no tickets"));
+    return;
+  }
   if (cmd === "checkouts") {
     if (json) return asJson(d.checkouts);
     for (const line of checkoutLines(d.checkouts)) console.log(line);

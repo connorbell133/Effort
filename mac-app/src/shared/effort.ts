@@ -618,6 +618,7 @@ export interface Profile {
   place: "worktree" | "dir";
   dir: string | null;
   shared: boolean;
+  readonly?: boolean; // `done` is refused while it has changed its checkout
   skills: string[];
   prompt: string | null; // the prompt file's name (ui.md) or path; its text: EffortActions.prompt
   /** Where each field's value comes from; fields not listed are built-in. */
@@ -839,7 +840,9 @@ export type EffortAction = { effort: string; at: string; by: string | null; cut?
       task?: string | null;
     }
   | { action: "send"; block: string; name: string; text: string; source?: { host: Host; effort: string; block: string } }
-  | { action: "retire"; block: string; name: string; screen?: string | null }
+  | { action: "retire"; block: string; name: string; screen?: string | null; replaced?: boolean }
+  /** `rex-effort key`: keys pressed in a block, e.g. to answer a dialog. */
+  | { action: "key"; block: string; name: string; keys: string[] }
   | {
       action: "sweep";
       retired: { block: string; name: string }[];

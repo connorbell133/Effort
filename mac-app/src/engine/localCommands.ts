@@ -21,6 +21,7 @@ import {
   writeJson,
   type Bag,
 } from "./core.ts";
+import { keyArgs, readonlyRefusal, sendGuard } from "./blockControl.ts";
 import { fill, loadBurst, starter } from "./burst.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
@@ -130,6 +131,10 @@ export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finish
   const { id, rec } = callerBurst(cfg, texts);
   const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);
+  if (kind === "done" && rec?.readonly) {
+    const refusal = readonlyRefusal(cfg, loadState(cfg), id, loadBurst(cfg).texts);
+    if (refusal) throw Error(refusal);
+  }
   record(cfg, kind, { by: id, block: id, name, text: text.trim() || "finished" });
   return fill(texts.recorded, { kind, name });
 }
@@ -163,7 +168,14 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
       .split(/\r?\n/)
       .slice(-a.n)
       .join("\n");
+  if (cmd === "key") {
+    const keys = keyArgs(a.keys);
+    rex("send-key", "-b", b.id, ...keys);
+    record(cfg, "key", { block: b.id, name: b.name, keys });
+    return "pressed " + keys.join(" ") + " in " + b.name;
+  }
   if (cmd === "send") {
+    await sendGuard(b, cfg.typing_marker, a);
     sendText(b.id, a.text, b.app);
     let actor: { cfg: Bag; block: string } | undefined;
     try {

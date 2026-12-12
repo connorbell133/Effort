@@ -59,6 +59,8 @@ export function actionTitle(a: EffortAction, own = false): string {
       return "Sent";
     case "retire":
       return "Retired";
+    case "key":
+      return "Keys pressed";
     case "sweep":
       return "Swept";
     case "archive":

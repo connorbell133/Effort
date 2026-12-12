@@ -435,6 +435,7 @@ export function profiles(cfg: Bag): Bag[] {
       place: p.place,
       dir: p.dir || null,
       shared: !!p.shared,
+      readonly: !!p.readonly,
       skills: p.skills,
       prompt: p.prompt || null,
       source,

@@ -105,7 +105,7 @@ rex-effort -e first-effort burst "Read the README and setup files. Report a setu
   --profile researcher --dir "$project" --agent "$harness" --until report --check
 ```
 
-Inspect the harness, model, checkout, and `unavailable` list. Remove `--check` and repeat only the burst command to start the worker. Follow it on the dashboard or with `rex-effort -e first-effort board --json`.
+Inspect the harness, model, checkout, and `unavailable` list. Remove `--check` and repeat only the burst command to start the worker. Follow it on the dashboard or with `rex-effort -e first-effort board --json`, or wait for it with `rex-effort -e first-effort wait BURST-1 --until done`. The `researcher` profile is read-only (`readonly: true`): its `rex-effort done` is refused while the checkout holds changes it made.
 
 ## Install Effort skills
 

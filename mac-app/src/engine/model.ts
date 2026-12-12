@@ -687,7 +687,7 @@ export function inbox(d: Bag): Bag[] {
     })),
   ];
 }
-async function ticketRows(d: Bag): Promise<Bag[]> {
+export async function ticketRows(d: Bag): Promise<Bag[]> {
   const urls = new Map<string, string[]>();
   for (const p of d.prs) if (p.via) for (const t of p.tickets) urls.set(t, [...(urls.get(t) || []), p.url]);
   const rows: Bag[] = [];

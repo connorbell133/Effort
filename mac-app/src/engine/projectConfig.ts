@@ -22,7 +22,7 @@ const directory = join(effortHome, "projects");
 const pathOf = (key: string) => join(directory, createHash("sha256").update(key).digest("hex") + ".json");
 const unsafeKeys = ["__proto__", "constructor", "prototype"];
 const profileFields = new Set([
-  "agent", "model", "effort", "until", "place", "dir", "shared", "skills", "prompt", "proof", "plugin", "tools",
+  "agent", "model", "effort", "until", "place", "dir", "shared", "skills", "prompt", "proof", "plugin", "tools", "readonly",
 ]);
 type Resolution = {
   records?: Bag[];
@@ -253,7 +253,7 @@ function validate(data: Bag) {
       if (!profileFields.has(key)) throw Error("unsupported profile field: " + key);
       let valid = typeof value === "string";
       if (key === "skills") valid = Array.isArray(value) && value.every(skill => typeof skill === "string");
-      if (["shared", "proof"].includes(key)) valid = typeof value === "boolean";
+      if (["shared", "proof", "readonly"].includes(key)) valid = typeof value === "boolean";
       if (!valid) throw Error("invalid profile field: " + key);
       if (key === "place" && !["dir", "worktree"].includes(value as string)) throw Error("place: expected dir or worktree");
     }

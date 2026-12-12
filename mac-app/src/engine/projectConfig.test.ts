@@ -64,6 +64,12 @@ test("project settings share legacy profiles across efforts, preserve data and r
       assert.notEqual(projectConfig({project:{host:'remote',root:${JSON.stringify(folder)}}}).key,before.key);
       assert.throws(()=>projectConfigUpdate(a,{'folders':'[{"path":"relative"}]'}),/absolute/);
       assert.throws(()=>projectConfigUpdate(a,{'burst.profiles.backend.api_key':'secret'}),/profile|unsupported/i);
+      // readonly is a profile key a project may set, as shared and proof are.
+      projectConfigUpdate(a,{'burst.profiles.backend.readonly':'true'});
+      assert.equal(profiles(b).find(p=>p.name==='backend').readonly,true);
+      assert.throws(()=>projectConfigUpdate(a,{'burst.profiles.backend.readonly':'"yes"'}),/invalid profile field/);
+      projectConfigUpdate(a,{'burst.profiles.backend.readonly':null});
+      assert.equal(profiles(b).find(p=>p.name==='backend').readonly,false);
       assert.throws(()=>projectConfigUpdate(a,{'__proto__.bad':'bad'}),/unsupported|invalid/i);
       assert.equal(projectConfig(a).name,'Shared');
       projectConfigUpdate(a,{'burst.profiles.backend.model':null});
