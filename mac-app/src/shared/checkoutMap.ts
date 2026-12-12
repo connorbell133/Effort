@@ -141,6 +141,9 @@ export function mapLanes(sources: MapSource[]): Lane[] {
       break;
     }
   }
+  // A folded lane's children are not drawn: a lane is not finished while a lane below it is not.
+  for (const lane of lanes.values())
+    if (!lane.finished) for (let p = lanes.get(lane.parentKey!); p?.finished; p = lanes.get(p.parentKey!)) p.finished = false;
   return [...lanes.values()];
 }
 

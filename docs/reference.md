@@ -573,7 +573,8 @@ For agents (the orchestrator):
   `--check` starts nothing and prints, as JSON, the harness, model and skills the burst would run with, judged for
   that harness, plus the other skills it could add (the Mac app's burst dialog shows this).
 - **Where, a place**: `--repo PATH` makes the worktree `<worktrees>/<repo>-<name>` (`worktrees` in `burst.json`) on a new branch
-  (`--branch`, `--base`); `--dir PATH` starts in any existing directory as it is. With neither, the current
+  (`--branch`, `--base`; without `--base` it starts from what the repository's main checkout has checked out, also
+  when PATH is one of its worktrees, and its checkout is recorded as made from there); `--dir PATH` starts in any existing directory as it is. With neither, the current
   directory is used the way the profile's `place` says (`worktree` or `dir`), or the profile's own `dir`. `--dir` refuses a checkout another
   agent or orchestrator already works in (one writer per checkout) unless the profile or `--shared` allows it.
 - **What, a task**: the prompt and/or `--brief FILE`, or a ticket id alone (the brief is then the ticket's markdown brief
@@ -1037,7 +1038,8 @@ views):
   (it pulses unless the system reduces motion), an amber triangle needing you, a hollow ring idle, a tick done, and a
   dashed outline for a helper; each also says its state in words. `missing`, `two writers` and `orphan` are marked
   (the orchestrators of several efforts in one main checkout count as one writer). A
-  checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened.
+  checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened; not
+  while a checkout forked from it is still in use, so stacked work stays in view after the lower PR merges.
   A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
   checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none
   otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the

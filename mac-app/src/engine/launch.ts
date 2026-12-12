@@ -489,6 +489,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
+    from = src, // the checkout a new worktree's commit is taken from
     sharing: string[] = [];
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
@@ -513,16 +514,19 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (existsSync(path)) throw Error(path + " exists");
     newBranch = a.branch || slug;
+    // --repo names a repository: its main checkout's HEAD. Only a burst placed by the orchestrator starts from its own checkout.
+    if (!a.from_orchestrator || a.repo) from = main;
     baseCommit = run(
       "git",
       "-C",
-      a.from_orchestrator && !a.repo ? src : main,
+      from,
       "rev-parse",
       "--verify",
       "--end-of-options",
       (a.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    path = realpathSync(path); // as `git worktree list` prints it: the checkout finds its burst by this path
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -596,7 +600,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(baseCommit ? { base: (a.base !== "HEAD" && a.base) || branch(from) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(from) } : {}),
       at: new Date().toISOString(),
     };
     updateState(cfg, (s) => {

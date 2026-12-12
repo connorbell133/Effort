@@ -10,7 +10,7 @@ Start one agent block with `rex-effort burst`. The argument is a task in words, 
 1. Run `rex-effort profiles` and pick the profile that fits the work. Use the default (marked `*`) unless another one clearly fits.
 2. Pick where it works:
    - Code change: `--repo <checkout>` (a new worktree) with `--base origin/<default branch>`. Without `--base` the branch
-     starts from whatever the checkout has checked out, which may be someone's unfinished work.
+     starts from whatever the repository's main checkout has checked out, which may be someone's unfinished work.
    - Reading only, or no repo: `--dir <folder>`.
 3. Say what the work is:
    - A ticket id: `rex-effort burst DEMO-123 --repo … --base …`. The brief is the ticket's own text and images, from the

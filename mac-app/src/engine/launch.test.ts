@@ -4,7 +4,7 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,6 +96,73 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
     const logRow: Bag = JSON.parse(readFileSync(join(dir, "actions.jsonl"), "utf8"));
     assert.equal(logRow.action, "burst");
     assert.equal(logRow.block, bid);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("burst --repo of a worktree records the main checkout it really started from, and the real path it made", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-burst-"));
+  const bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    fake = join(dir, "rex"),
+    main = join(dir, "app"),
+    wt = join(dir, "wt-a");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(main);
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "one");
+    git(main, "worktree", "add", "-q", "-b", "a", wt);
+    git(wt, "commit", "-q", "--allow-empty", "-m", "two");
+    // The worktrees folder is reached through a symlink; git lists the worktree by its real path.
+    mkdirSync(join(dir, "real"));
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: "session:fixture",
+        state: join(dir, "state.json"),
+        burst: {
+          worktrees: join(dir, "link"),
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture" } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      fake,
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+    );
+    chmodSync(fake, 0o700);
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    // base "HEAD" is what the command line passes when no --base is given.
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"fork it",name:"b",repo:${JSON.stringify(wt)},base:"HEAD",holds:""},loadConfig(${JSON.stringify(config)}),true);`;
+    const gitDir = execFileSync("/bin/sh", ["-c", "dirname \"$(command -v git)\""], { encoding: "utf8" }).trim();
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, PATH: dir + ":" + gitDir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+    });
+    const sp = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    // What the record says it came from is where its commit came from.
+    assert.equal(sp.base_commit, git(main, "rev-parse", "HEAD"));
+    assert.notEqual(sp.base_commit, git(wt, "rev-parse", "HEAD"));
+    assert.deepEqual([sp.base, sp.parent_checkout], ["main", realpathSync(main)]);
+    assert.equal(git(sp.dir, "rev-parse", "HEAD"), sp.base_commit);
+    // The path git lists the worktree by, so the checkout finds the burst that made it.
+    assert.equal(sp.dir, join(realpathSync(dir), "real", "app-b"));
+    assert.match(git(main, "worktree", "list", "--porcelain"), new RegExp("^worktree " + sp.dir + "$", "m"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
