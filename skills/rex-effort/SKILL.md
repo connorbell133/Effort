@@ -223,8 +223,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   the orchestrator writes all of its checkout until given an area). Else use `--repo` for a worktree of its own.
   `rex-effort writer CHECKOUT BLOCK [--owns AREA]` moves or splits the writer role (overlapping writers become
   helpers); tell the blocks concerned. Supervised Git refuses a helper’s rebase or pull before it runs. The worktree’s Git hooks refuse a helper’s commit and a writer’s commit
-  outside its area and a stash, and report a branch switch, a reset, or a writer's merge or rebase to you (`CHECKOUT name: …`); Claude edits outside
-  an area are refused. `CHANGED TWICE` means two blocks changed one uncommitted file: decide who keeps it.
+  outside its area and a stash, and report a branch switch, a reset, or a writer's merge or rebase to you (`CHECKOUT name: …`); Claude and Codex edits outside
+  an area, or of a file another block has uncommitted work in, are refused before they write. `CHANGED TWICE` means two blocks changed one uncommitted file: decide who keeps it.
   In a block: `rex-effort changed` lists the paths you changed (what rex-effort saw, your area, your commits) for
   your report. `rex-effort checkouts` lists every checkout of the effort's repositories: branch, what a burst
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { connect, daemonSocket, type Conn } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
-import { harness, modelOf, splitArgs } from "./burst.ts";
+import { editHooks, harness, modelOf, splitArgs } from "./burst.ts";
 
 async function openDaemon(h: Bag, cwd: string, start: boolean): Promise<Conn> {
   const socket = daemonSocket(homedir());
@@ -67,6 +67,11 @@ export async function serverStart(
     const model = modelOf(conf, p, fallback)[0];
     if (model) params.model = model;
     if (p.effort) params.config = { ...params.config, model_reasoning_effort: p.effort };
+    // The daemon runs the thread, so the edit hooks go in the thread's config, not on the `codex resume` line (a `-c`
+    // there would take the TUI out of the daemon). They are rex-effort's own, not hooks the user trusted in Codex:
+    // the thread runs them without that review, as the launch flags do for a block started on `cmd`.
+    const hooks = editHooks(h);
+    if (hooks) params.config = { ...params.config, hooks, bypass_hook_trust: true };
     const { thread } = await c.request("thread/start", params);
     if (!thread?.id || (projectLead && !thread.path)) throw Error("the daemon did not return a persistent thread and transcript");
     const session = { session_id: thread.id, transcript_path: thread.path ?? null };
