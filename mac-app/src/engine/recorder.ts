@@ -164,14 +164,16 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
  * A recorder answers a request: `rex-effort recorded PR URL` or `rex-effort record-blocked PR WHY`, run in its block.
  * It is recorded in the action log (`recorded` / `record_blocked`), marks the request answered in state and drops
  * the recorder's proof hold. PR is N, #N or owner/repo#N; N alone is matched against this recorder's requests,
- * and refused when it is pending in two repos.
+ * and refused when it is pending in two repos. Requests still pending come before answered ones, which stay in state.
  */
 export function recorderAnswer(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag) {
   const m = PR_SPEC.exec(spec.trim());
   if (!m) throw Error(spec + ": expected a PR number or owner/repo#N");
   if (!text.trim()) throw Error(kind === "recorded" ? "recorded: give the proof URL" : "record-blocked: say why");
   const key = updateState(cfg, (st) => {
-    const keys = Object.keys(st.requested).filter((k) => (m[1] ? k === m[1] + "#" + m[2] : k.endsWith("#" + m[2])));
+    const all = Object.keys(st.requested).filter((k) => (m[1] ? k === m[1] + "#" + m[2] : k.endsWith("#" + m[2])));
+    const pending = all.filter((k) => !st.requested[k].answered);
+    const keys = pending.length ? pending : all;
     const ours = keys.filter((k) => st.requested[k].block === by.id || st.requested[k].recorder === by.name);
     const hits = ours.length ? ours : keys;
     if (hits.length > 1) throw Error("#" + m[2] + " is in " + hits.join(" and ") + ": name the repo (owner/repo#N)");

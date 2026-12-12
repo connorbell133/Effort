@@ -20,10 +20,12 @@ test("--kickoff takes a file's contents or the text itself, never an empty kicko
     assert.throws(() => kickoffText("  ", dir), /empty/);
     const long = "Goal: ship the login redirect fix.\n".repeat(60); // ~2,000 chars: too long for a file name
     assert.equal(kickoffText(long, dir), long);
-    assert.equal(kickoffText("a\0b", dir), "a\0b");
-    // One word that looks like a file name is a mistyped path, not a kickoff.
+    assert.equal(kickoffText("a \0b", dir), "a \0b");
+    // One word is a file name: a mistyped path, a folder or a bare word is refused, never the kickoff.
     assert.throws(() => kickoffText("briefs/kickof.md", dir), /--kickoff: no file .*briefs\/kickof\.md/);
     assert.throws(() => kickoffText("kickof.txt", dir), /no file/);
+    for (const word of ["kickof", "KICKOF.MD", "notes.markdown", ".", "a\0b"])
+      assert.throws(() => kickoffText(word, dir), /no file/, word);
     assert.equal(kickoffText("Fix docs/reference.md", dir), "Fix docs/reference.md");
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -209,3 +209,21 @@ test("a bare number pending in two repos is refused, not answered to neither", (
     done();
   }
 });
+
+test("a bare number answers the one request still pending, not one already answered in another repo", () => {
+  const { cfg, done } = fixture();
+  try {
+    const web = { ...pr, repo: "a/web" },
+      api = { ...pr, repo: "a/api" };
+    const d = { ...home("self"), prs: [web, api] };
+    requestRecording(cfg, d, web, { direct: true });
+    recorderAnswer(cfg, "recorded", "a/web#12", "https://web", recorder);
+    requestRecording(cfg, d, api, { direct: true });
+    assert.match(recorderAnswer(cfg, "record_blocked", "12", "no server", recorder), /for a\/api#12/);
+    const st = loadState(cfg);
+    assert.equal(st.requested["a/api#12"].result, "blocked");
+    assert.equal(st.requested["a/web#12"].detail, "https://web", "the earlier answer is untouched");
+  } finally {
+    done();
+  }
+});

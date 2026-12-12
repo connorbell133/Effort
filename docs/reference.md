@@ -46,8 +46,8 @@ and **folder**, which is a label prefix, not a Rex primitive.
   the request counts as the answer and drops the hold too.
   A recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"` in its block: a
   `recorded` / `record_blocked` action, the request marked answered (the PR column shows `recorded` or `BLOCKED`), the
-  hold dropped. A bare `N` is matched against that recorder's own requests first; pending in two repos, it is refused
-  until the repo is named. The history reads those actions first, and falls back to the recorder's screen (`RECORDED #N URL` /
+  hold dropped. A bare `N` is matched against requests still pending, that recorder's own first; pending in two
+  repos, it is refused until the repo is named. The history reads those actions first, and falls back to the recorder's screen (`RECORDED #N URL` /
   `RECORDER BLOCKED …` after a typed `RECORD` line, under a Codex `›` or a Claude `>` / `❯` prompt) for requests typed by
   hand and recorders that print instead. `rex-effort recorder-add` starts a recorder: a burst of the `recorder` profile (`-p` picks another), so its
   harness, prompt (`prompts/recorder.md`), proof skill and folder are yours to change.
@@ -799,9 +799,8 @@ child replies with its goal and first action.
 
 ### Kickoff
 
-`new --kickoff FILE|TEXT` (a file's contents, else the text; one word that looks like a file name, with a `/` or
-ending in `.md` / `.txt`, must be a file that exists; text may start with `-` when it has a space in it, else
-`--kickoff=TEXT`) writes the kickoff to `briefs/team-lead-kickoff.md`
+`new --kickoff FILE|TEXT` (a file's contents, else the text; one word is a file name and must be a file that exists; text
+may start with `-`) writes the kickoff to `briefs/team-lead-kickoff.md`
 beside the new effort's `state` file, and `state.json` `kickoff` = `{path, source, at}`, before its orchestrator
 starts. `source` is `{host, effort, session, block, name}`: the effort whose session `new` runs in and its block
 `--from BLOCK` (a name or id), default `$REX_BLOCK`; null when `new` runs outside an effort. The orchestrator's first

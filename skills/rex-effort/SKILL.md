@@ -90,7 +90,7 @@ Label the original human request separately from scope, milestones, acceptance e
 as Team Lead. Quote the human only when their wording is available and label paraphrases or inferences. Include
 your explicit source host, effort name, and full Rex block ID from `rex-effort -e SOURCE board --json`. Write the
 kickoff to a file and run `rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json` in your own block. The
-kickoff (a file, or the text itself; a mistyped file name is refused, not used as the text) is written to `briefs/team-lead-kickoff.md` beside the child's `state` file before
+kickoff (a file, or the text itself; one word is a file name, so a mistyped one is refused, not used as the text) is written to `briefs/team-lead-kickoff.md` beside the child's `state` file before
 its orchestrator starts, its source effort and block (yours; `--from BLOCK` names another block of your effort) are
 recorded in the child's state, and the child's first message names the kickoff path (`texts.new_orchestrator_kickoff`).
 There is no race: nothing has to be sent after launch. Keep the handoff pending until the child replies with its goal

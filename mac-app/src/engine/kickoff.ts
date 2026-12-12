@@ -16,17 +16,17 @@ import {
 /** Where an effort's kickoff lives: briefs/team-lead-kickoff.md beside its state file. */
 export const kickoffPath = (state: string) => join(dirname(state), "briefs", "team-lead-kickoff.md");
 
-/** `--kickoff FILE|TEXT`: an existing file's contents, else the text itself; a missing file is an error. */
+/** `--kickoff FILE|TEXT`: an existing file's contents, else the text itself; one word is a file name and must exist. */
 export function kickoffText(value: string, cwd = process.cwd()): string {
   const file = resolve(cwd, value);
   let isFile = false;
   try {
     isFile = !!value && statSync(file).isFile();
   } catch {
-    /* not a file name (missing, too long, a NUL byte): the text itself */
+    /* not a file (missing, too long, a NUL byte) */
   }
-  // One word that looks like a file name is a mistyped path, not a kickoff.
-  if (!isFile && /^\S*(\/\S*|\.(md|txt))$/.test(value)) throw Error("--kickoff: no file " + file);
+  // One word is a mistyped path, not a kickoff.
+  if (!isFile && /^\S+$/.test(value)) throw Error("--kickoff: no file " + file + " (one word is a file name)");
   const text = isFile ? readFileSync(file, "utf8") : value;
   if (!text.trim()) throw Error("--kickoff: the kickoff is empty");
   return text;
