@@ -58,6 +58,9 @@ test("policy defaults: automatic, main protected, no cap, nothing pinned; malfor
   assert.deepEqual(policyOf({ checkout_policy: { protected: [] } }).protected, []);
   // A list given as one plain path (config set KEY ~/repo) is that one checkout, not the default.
   assert.deepEqual(policyOf({ checkout_policy: { protected: "~/b", pinned: "~/p" } }, "/h"), { mode: "automatic", max_checkouts: 0, protected: ["/h/b"], pinned: ["/h/p"] });
+  // Commas as in Settings: "main" stays protected, never one path called "main, ~/b".
+  assert.deepEqual(policyOf({ checkout_policy: { protected: "main, ~/b", pinned: " ~/p ,~/q," } }, "/h"), { mode: "automatic", max_checkouts: 0, protected: ["main", "/h/b"], pinned: ["/h/p", "/h/q"] });
+  assert.deepEqual(policyOf({ checkout_policy: { protected: " " } }).protected, ["main"]);
   const bad = problems({ ...c({ protected: 5, pinned: ["a", 3] }), _home: "/unused" });
   assert.equal(bad["checkout_policy.protected"], "expected a list of checkout paths");
   assert.equal(bad["checkout_policy.pinned"], "expected a list of checkout paths");

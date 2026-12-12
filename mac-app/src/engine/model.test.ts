@@ -1,6 +1,4 @@
-import { linearCredential } from "../node/linearCredential.ts";
 import { mock as credentialMock } from "node:test";
-credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
@@ -12,7 +10,12 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-model-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
-const { defaults, loadState, updateState } = await import("./core.ts");
+// Imported only now: a static import would read the state directory before it is set above, and sweep's PR cache
+// would be the real one (~/.local/state/rex-effort/.pr-cache).
+const { linearCredential } = await import("../node/linearCredential.ts");
+credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
+const { defaults, loadState, updateState, stateDir } = await import("./core.ts");
+assert.equal(stateDir, join(scratch, "state"));
 const { collect, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {

@@ -26,9 +26,11 @@ const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirecto
 export function policyOf(c: Bag, home = process.env.HOME || ""): Policy {
   const raw: Bag = c.checkout_policy && typeof c.checkout_policy === "object" ? c.checkout_policy : {};
   const mode = MODES.includes(raw.mode) ? raw.mode : "automatic";
-  // One plain path (config set KEY ~/repo) is a list of one.
-  const list = (v: unknown) =>
-    typeof v === "string" && v ? [v] : Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : null;
+  // Plain text (config set KEY main,~/repo) is a comma list, as in Settings; an empty one is unset.
+  const list = (v: unknown) => {
+    const l = (typeof v === "string" ? v.split(",").map((s) => s.trim()) : Array.isArray(v) ? v : []).filter((s): s is string => typeof s === "string" && !!s);
+    return Array.isArray(v) || l.length ? l : null;
+  };
   const max = Number(raw.max_checkouts);
   return {
     mode,
