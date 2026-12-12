@@ -295,6 +295,15 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   }
   // Forks merged back whose worktree stayed (a block still worked there): removed once nothing would be lost.
   out.push(...sweepForks(cfg, live, dry, skip, got));
+  for (const row of (d.checkouts ?? []) as Bag[]) {
+    if (!row.orphan || row.missing || row.own || skip.has(row.path)) continue;
+    const head = row.head ? row.head.slice(0, 9) : "unknown";
+    const work = row.changes == null ? "uncommitted files unknown" : `${row.changes} uncommitted paths`;
+    const path = "'" + String(row.path).replaceAll("'", "'\"'\"'") + "'";
+    const reason = `orphan ${row.kind}, ${row.branch ? row.branch + " at " : ""}${head}, ${work}; keep or run rex-effort abandon ${path}`;
+    out.push(`kept ${row.path}: ${reason}`);
+    got.kept.push({ path: row.path, reason });
+  }
   const ids = new Set(live.map((b) => b.id)),
     stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name)),
     // Holds of a block that is neither live nor a burst: an ad hoc holder that closed, or a killed service start.

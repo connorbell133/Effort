@@ -94,7 +94,33 @@ test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget
     assert.equal(revision(repo, left.branch), left.commit);
     assert.equal(jj(repo, "file", "show", "-r", left.branch, "unsquashed.txt"), "keep me");
     assert.equal((await ctx()).rows.some((r) => r.path === extra.path), false);
-    assert.ok(existsSync(join(extra.path, "unsquashed.txt")));
+    assert.equal(existsSync(extra.path), false);
+    assert.equal(readFileSync(join(left.recoveryPath, "unsquashed.txt"), "utf8"), "keep me\n");
+
+    jj(f.path, "workspace", "update-stale");
+    writeFileSync(join(f.path, ".gitignore"), "*.local\n");
+    writeFileSync(join(f.path, "ignored.local"), "private config\n");
+    writeFileSync(join(f.path, "after-merge.txt"), "still here\n");
+    const operation = () => jj(repo, "--ignore-working-copy", "op", "log", "-n", "1", "--no-graph", "-T", "id");
+    const beforeDry = operation();
+    assert.match(sweepForks(cfg, [], true, new Set(), {}).join("\n"), /would archive fork side/);
+    assert.equal(operation(), beforeDry);
+    assert.ok(existsSync(f.path));
+    assert.match(sweepForks(cfg, [{ cwd: f.path, name: "busy" }], false, new Set(), {}).join("\n"), /busy still works/);
+    const swept = {};
+    assert.match(sweepForks(cfg, [], false, new Set(), swept).join("\n"), /forgot fork side/);
+    const saved = loadState(cfg).forks.side.abandoned;
+    assert.equal(existsSync(f.path), false);
+    assert.equal(readFileSync(join(saved.recoveryPath, "after-merge.txt"), "utf8"), "still here\n");
+    assert.equal(jj(repo, "file", "show", "-r", saved.branch, "after-merge.txt"), "still here");
+    assert.equal(readFileSync(join(saved.recoveryPath, "ignored.local"), "utf8"), "private config\n");
+
+    const orphan = join(dir, "manual workspace");
+    jj(repo, "workspace", "add", "--name", "manual", orphan);
+    writeFileSync(join(orphan, "orphan.txt"), "orphan work\n");
+    assert.equal((await ctx()).rows.find((r) => r.path === orphan)?.orphan, true);
+    const orphaned = await abandon(cfg, orphan, {}, await ctx());
+    assert.equal(jj(repo, "file", "show", "-r", orphaned.branch, "orphan.txt"), "orphan work");
 
     const conflicting = await makeFork(cfg, { name: "conflict", base: point.commit }, await ctx());
     writeFileSync(join(conflicting.path, "base.txt"), "fork edit\n");

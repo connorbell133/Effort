@@ -1347,7 +1347,9 @@ The same commands use Jujutsu for non-colocated workspaces. Colocated checkouts 
 - `checkpoint "what"` records the current change with a description and starts a new working-copy change.
 - `catch-up` refreshes a stale workspace and rebases a fork’s own changes onto its recorded parent. Jujutsu can retain two versions of an edited change when a workspace was stale. In that case, reconcile the divergent changes before continuing.
 - `merge-back NAME` previews a squash into the parent. If it would conflict, the parent files stay as they were. Choose `--resolve fork` to rebase the fork onto the parent or `--resolve parent` to leave the squash conflicts in the parent, then resolve them with `jj resolve`.
-- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Its files remain on disk. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back.
+- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Effort parks the directory next to its old location and prints where the files were saved. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back.
+
+Sweep lists orphan checkouts with their revision and known uncommitted changes. Leave a checkout where it is to keep it, or use its checkout map action or `rex-effort abandon ABSOLUTE_PATH`. An unused, unpinned native fork that has merged back is forgotten after Effort saves a recovery bookmark. The archive includes ignored files. If the move fails, the output names the original location. If Jujutsu cannot snapshot a stale workspace, Effort keeps it for review.
 
 ## Checkout policy
 

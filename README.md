@@ -158,7 +158,7 @@ One effort can start another with its kickoff already in place: `rex-effort new 
 | Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
 
-The checkout commands also work in native Jujutsu workspaces. [Jujutsu checkout commands](docs/reference.md#native-jujutsu-workspaces)
+The checkout commands also work in native Jujutsu workspaces. Sweep archives native merged-back forks, and orphan checkouts can be kept or abandoned by path. [Jujutsu checkout commands](docs/reference.md#native-jujutsu-workspaces)
 
 **Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
 
