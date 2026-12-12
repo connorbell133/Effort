@@ -615,3 +615,74 @@ test("folder inspection works before Rex and a changed owner cannot launch or ad
   await assert.rejects(run("--project-key=" + before.key), (e: {stderr: string}) => JSON.parse(e.stderr).code === "folder_unavailable");
   assert.equal(existsSync(join(env.REX_EFFORT_HOME,"efforts")), false);
 });
+
+test("a repo burst runs its setup outside the burst lock, then checks its name and holds again before it saves", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-burst-race-")));
+  const sid = "session:race",
+    bid = "block:" + randomUUID(),
+    repo = join(dir, "repo"),
+    state = join(dir, "state.json");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    const env = { ...process.env, PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    mkdirSync(join(dir, "efforts"));
+    writeFileSync(join(dir, "efforts", "race.json"), JSON.stringify({
+      session: sid, state, project: { host: "local", root: repo },
+      burst: { worktrees: join(dir, "trees"), agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+        profiles: { fixture: { agent: "fixture" } }, default: "fixture" },
+    }));
+    // The setup fails while another burst could not take the lock, and, once, makes a block named Late appear.
+    // In Fourth's checkout, Other claims db:z meanwhile.
+    writeFileSync(join(dir, "setup.sh"), `touch ${JSON.stringify(join(dir, "late"))}
+      perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 7' ${JSON.stringify(state + ".burst.lock")} || exit
+      case "$PWD" in *repo-fourth) ${JSON.stringify(process.execPath)} -e 'const fs = require("node:fs"), s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        s.holds["block:other"] = [...s.holds["block:other"], "db:z"]; fs.writeFileSync(process.argv[1], JSON.stringify(s))' ${JSON.stringify(state)};; esac`);
+    // Rex: block Other is live, and it claims db:x while Third's window is being made.
+    writeFileSync(join(dir, "rex"), `#!${process.execPath}
+      const fs = require("node:fs"), a = process.argv.slice(2), D = ${JSON.stringify(dir)};
+      const block = (id, label) => ({ block: { creator_name: "com.superlogical.terminal", block_id: id, label }, process: { foreground: { cwd: D } } });
+      let r = {};
+      if (a[0] === "do") r = { blocks: [block("block:other", "Other"), ...(fs.existsSync(D + "/late") ? [block("block:late", "Late")] : [])], view: { windows: [] } };
+      else if (a[0] === "window") {
+        if (a[2] === "Third") {
+          const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
+          s.holds["block:other"] = ["db:x"];
+          fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
+        }
+        r = { block_ids: [${JSON.stringify(bid)}] };
+      } else if (a.includes("process")) r = { foreground: { name: "fake-harness" } };
+      else if (a.includes("format")) r = { content: "" };
+      fs.appendFileSync(D + "/calls", JSON.stringify(a) + "\\n");
+      console.log(JSON.stringify(r));`, { mode: 0o700 });
+    const program = `import {launchCommand} from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
+      import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+      import {projectConfigUpdate} from ${JSON.stringify(new URL("./projectConfig.ts", import.meta.url).href)};
+      projectConfigUpdate(loadConfig("race"), {"bootstrap.setup": ${JSON.stringify("sh " + join(dir, "setup.sh"))}});
+      const burst = (name, holds) => launchCommand("burst", {prompt: "Do it", repo: ${JSON.stringify(repo)}, name, holds}, loadConfig("race"), true).then(() => "ok", (e) => e.message);
+      console.log(JSON.stringify([await burst("Late"), await burst("First"), await burst("Third", "db:x"), await burst("Fourth", "db:z")]));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env });
+    const [late, first, third, fourth] = JSON.parse(stdout.trim().split("\n").at(-1)!);
+    // A block of the same name started while Late's setup ran: Late is refused and its worktree removed.
+    assert.match(late, /a block named Late already exists/);
+    assert.equal(existsSync(join(dir, "trees", "repo-late")), false);
+    assert.equal(first, "ok");
+    const st = JSON.parse(readFileSync(state, "utf8"));
+    assert.equal(st.spawned[bid].bootstrap.passed, true, "setup ran while the burst lock was free");
+    // Other claimed db:x while Third was starting: Third is refused rather than holding it as well.
+    assert.match(third, /already held: db:x \(held by Other\)/);
+    assert.equal(existsSync(join(dir, "trees", "repo-third")), false);
+    const calls = readFileSync(join(dir, "calls"), "utf8");
+    assert.ok(calls.includes(JSON.stringify(["block", "close", "-s", sid, bid])));
+    // Other claimed db:z while Fourth's setup ran: Fourth is refused before its agent starts.
+    assert.match(fourth, /--holds: already held: db:z \(held by Other\)/);
+    assert.ok(!calls.includes('"window","new","Fourth"'), "no agent started for Fourth");
+    assert.equal(existsSync(join(dir, "trees", "repo-fourth")), false);
+    assert.deepEqual(JSON.parse(readFileSync(state, "utf8")).holds, { "block:other": ["db:x", "db:z"] });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

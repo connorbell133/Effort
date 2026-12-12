@@ -61,6 +61,7 @@ export const defaults: Bag = {
   pr_poll_seconds: 45,
   board_window: false,
   dictation_vocabulary: [],
+  port_range: [4100, 4999],
 };
 
 export function run(cmd: string, ...args: string[]): string {

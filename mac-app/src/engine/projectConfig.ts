@@ -16,6 +16,7 @@ import {
 import { topLevel } from "./gitinfo.ts";
 import { projectOf, projectPath } from "./project.ts";
 import type { ProjectConfig } from "../shared/effort.ts";
+import { safePattern, type Bootstrap } from "./checkoutRuntime.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 const directory = join(effortHome, "projects");
@@ -169,6 +170,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
     burst: {},
     linear_projects: saved.linear_projects ?? [],
     conflicts: [],
+    ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   };
   const candidates = new Map<string, Bag[]>();
   const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
@@ -241,6 +243,13 @@ function validate(data: Bag) {
     if (typeof mapping.id !== "string" || !/^[\w-]+$/.test(mapping.id)) throw Error("linear_projects: invalid project id");
     if (mapping.name !== undefined && typeof mapping.name !== "string") throw Error("linear_projects: invalid name");
   }
+  if (data.bootstrap !== undefined) {
+    const b = data.bootstrap;
+    if (!object(b) || Object.keys(b).some(key => !["copy", "setup"].includes(key))) throw Error("bootstrap: expected copy and setup");
+    if (b.copy !== undefined && (!Array.isArray(b.copy) || !b.copy.every(safePattern)))
+      throw Error("bootstrap.copy: expected paths or globs inside the checkout");
+    if (b.setup !== undefined && typeof b.setup !== "string") throw Error("bootstrap.setup: expected a shell command");
+  }
   if (!object(data.burst) || Object.keys(data.burst).some(key => !["default", "profiles"].includes(key))) {
     throw Error("unsupported project burst setting");
   }
@@ -270,7 +279,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
     delete data.conflicts;
     for (const [key, raw] of Object.entries(changes)) {
-      if (!["name", "folders", "linear_projects", "jj_enabled"].includes(key) && !projectOwnedKey(key)) {
+      if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key)) {
         throw Error("unsupported project key: " + key);
       }
       if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
@@ -296,5 +305,15 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     writeJson(path, data);
     invalidateResolution();
     return projectConfig(cfg);
+  });
+}
+
+/** The bootstrap a new checkout of this repository gets: its local project's saved `bootstrap`, if any. */
+export function bootstrapSettings(checkout: string): Bootstrap | null {
+  return withProjectResolution(() => {
+    const owner = projectIdentity({ project: { host: "local", root: checkout } });
+    if (!owner || !existsSync(pathOf(owner.key))) return null;
+    const saved = readJson(pathOf(owner.key)).bootstrap;
+    return object(saved) ? saved : null;
   });
 }

@@ -602,6 +602,8 @@ export interface ProjectConfig {
   burst: { default?: string; profiles?: Record<string, Record<string, unknown>> };
   linear_projects: { id: string; name?: string }[];
   conflicts: { key: string; efforts: string[] }[];
+  /** What a new checkout gets: `copy` globs (ignored files such as .env) from the checkout it is made from, then `setup` run in it. */
+  bootstrap?: { copy?: string[]; setup?: string };
 }
 
 /** `rex-effort -e NAME profiles --json`: the burst profiles as this effort resolves them (built-in < global < effort). */

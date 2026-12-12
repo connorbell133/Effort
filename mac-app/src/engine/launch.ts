@@ -3,7 +3,8 @@ import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
-import { invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapLine, bootstrapNewWorktree, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -428,7 +429,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
-function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[]) {
+function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[], boot: BootstrapResult | null = null) {
   const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
@@ -440,20 +441,26 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
   if (sharing.length) out.push(fill(texts.shared, { blocks: sharing.join(", ") }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
+  if (texts.runtime) out.push(texts.runtime);
+  if (boot) {
+    const values = { source: boot.source, files: boot.copied.join(", ") || "nothing", setup: boot.setup || "", code: boot.code ?? "none", tail: boot.tail };
+    if (boot.copied.length) out.push(fill(texts.bootstrap_copied, values));
+    if (boot.setup) out.push(fill(boot.passed ? texts.bootstrap_passed : texts.bootstrap_failed, values));
+  }
   return out.join("\n") + "\n";
 }
 
 export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
-  const release = await acquireLock(cfg.state + ".burst.lock");
+  const lock = { release: await acquireLock(cfg.state + ".burst.lock") };
   try {
-    return await startBlock(cfg, c, p, a);
+    return await startBlock(cfg, c, p, a, lock);
   } finally {
-    release!();
+    lock.release?.();
   }
 }
-async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
+async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }) {
   let { name } = a;
   let snapshot: Bag[] | undefined, session: string | undefined;
   const sidOf = () => session ??= sessionId(cfg.session);
@@ -487,6 +494,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
   for (const b of blocks) b.holds = st.holds[b.id] || [];
+  const refuseHeld = (live: Bag[], holds: Bag) => {
+    const taken = conflicts(live, holds, "", a.holds || []);
+    if (taken.length) throw Error("--holds: already held: " + taken.join(", ") + ". Holds are exclusive; wait or pick another.");
+  };
+  refuseHeld(blocks, st.holds);
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -495,7 +507,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
-    sharing: string[] = [];
+    sharing: string[] = [],
+    boot: BootstrapResult | null = null,
+    pristine = "";
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
@@ -532,6 +546,13 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       (a.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    // The project's bootstrap: ignored files copied from the checkout it was made from, then its setup command.
+    // It touches only the new worktree, so other bursts go ahead while a long setup runs.
+    lock.release!();
+    lock.release = null;
+    ({ boot, pristine } = bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
+    if (boot) console.error(bootstrapLine(boot));
+    lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -539,6 +560,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   let thread: Bag | null = null,
     bid = "";
   try {
+    // While the lock was free for the setup, another block may have taken this name or one of the holds.
+    if (main) {
+      const now = rawBlocks(sid, cfg);
+      if (now.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
+      refuseHeld(now, loadState(cfg).holds);
+    }
     for (const f of [briefPath, report]) mkdirSync(dirname(f), { recursive: true });
     writeFileSync(
       briefPath,
@@ -552,6 +579,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
           report,
           sharing,
           blocks.filter((b) => held(b)),
+          boot,
         ),
     );
     const h = harness(c, p, fallback),
@@ -609,11 +637,14 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       ...(a.replaces ? { replaces: a.replaces.id, ...a.replaces.origin } : {}),
       // A read-only profile: what the checkout held when it started, so done can tell what it changed.
       ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
+      ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
       at: new Date().toISOString(),
     };
+    const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
     updateState(cfg, (s) => {
       s.spawned[bid] = saved;
-      if (a.holds?.length) s.holds[bid] = a.holds;
+      // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
+      if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
     });
     return { label: fold + "/" + name + " " + bid, bid, saved };
@@ -627,9 +658,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
         if (
           !jjOnly(path) &&
           run("git", "-C", path, "rev-parse", "HEAD").trim() === baseCommit &&
-          !run("git", "-C", path, "status", "--porcelain", "--ignored").trim()
+          run("git", "-C", path, "status", "--porcelain", "--ignored") === pristine
         ) {
-          run("git", "-C", main, "worktree", "remove", path);
+          // Only the bootstrap's own copies and setup output are there: nothing of the agent's is lost.
+          run("git", "-C", main, "worktree", "remove", ...(pristine ? ["--force"] : []), path);
           run("git", "-C", main, "update-ref", "-d", "refs/heads/" + newBranch, baseCommit);
         }
       } catch {
@@ -860,6 +892,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     brief: briefPath,
     report,
     task: saved.task,
+    ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   });
 }
 /** The block --replace names, read before anything changes: its brief, report, branch, what is left, and how to stop it. */

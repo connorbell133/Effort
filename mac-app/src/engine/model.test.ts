@@ -13,7 +13,7 @@ process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
 const { defaults, loadState, updateState } = await import("./core.ts");
-const { collect, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
+const { collect, doctor, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
@@ -374,4 +374,23 @@ test("mapSource and the board's CHECKOUTS section: the checkout map from one col
   const text = boardText(d).replace(/\x1b\[[0-9;]*m/g, "");
   assert.match(text, /CHECKOUTS\n  r  main checkout  main, 2 uncommitted, #1 open · checks pass · ready  ▲ worker needs you/);
   assert.doesNotMatch(boardText({ ...d, checkouts: [] }), /CHECKOUTS/);
+});
+
+test("a service still starting is no lost hold, and sweep frees the holds of blocks that are gone", async () => {
+  const fixture: Bag = { ...cfg, state: join(scratch, "holds/state.json"), _path: undefined };
+  const live = { id: "block:live", name: "live", role: "agent", cwd: "" };
+  updateState(fixture, (st) => {
+    st.holds = { "service:web": ["port:4100"], "block:live": ["db:y"] };
+  });
+  const problems = () => doctor(fixture, new Set([fixture.session]), [live], false).filter((l) => l.includes("holds for a block"));
+  assert.deepEqual(problems(), [], "a service:NAME placeholder belongs to a start in progress");
+  // A start killed before it cleaned up, and an ad hoc holder that closed: neither is a burst sweep forgets.
+  updateState(fixture, (st) => void (st.holds["block:gone"] = ["db:x"]));
+  assert.equal(problems().length, 1);
+  const board = { sid: null, retire: [], blocks: [live] };
+  assert.deepEqual(await sweep(fixture, board, true), ["would free the holds of 2 blocks that are gone"]);
+  assert.deepEqual(loadState(fixture).holds["block:gone"], ["db:x"], "a dry run changes nothing");
+  await sweep(fixture, board, false);
+  assert.deepEqual(loadState(fixture).holds, { "block:live": ["db:y"] });
+  assert.deepEqual(problems(), []);
 });

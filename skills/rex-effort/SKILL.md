@@ -207,7 +207,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   made it from, its writer and helpers, uncommitted changes, PR, and orphans (a worktree with no block and no PR).
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). `rex-effort board` ends with
   the same checkouts as a map (a fork under its parent, the rest under the main checkout; ● working, ▲ needs you,
-  ○ idle, ✓ done, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Declare what a block holds (`--holds db:x`, `rex-effort hold`); ports are found by themselves.
+  ○ idle, ✓ done, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Holds are exclusive: `rex-effort hold ITEM…` claims a thing (`db:x`, a file) for your own block (`$REX_BLOCK`; `hold BLOCK ITEM…` or `--for` for another) and is refused while another block holds it (`--wait` waits); `burst --holds db:x` claims at start. Need a server? `rex-effort port` leases a free port (held as `port:N`), and `rex-effort service start NAME -- CMD` runs CMD in a service block in your checkout with that port in `$PORT` (quote `'$PORT'`); `rex-effort retire NAME` stops it and frees the port. A block's holds are released when it is retired. A new `--repo` worktree gets the project's checkout bootstrap (`bootstrap.copy` files such as `.env`, then `bootstrap.setup`); `burst` and the brief say what was copied and whether setup passed.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
   someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
@@ -240,7 +240,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L]` | new session + config + Orchestrator, a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
 | `rex-effort burst "task" [-p PROFILE] [--name N] --repo\|--dir … [--brief F] [--parent BLOCK]` | new agent block from a profile, briefed and detached; its parent is the block that ran it (none for the orchestrator) |
 | `rex-effort profiles` | burst profiles, harnesses and finish modes (`--json` for the Mac app, as `settings`, `sweep`, `retire`) |
-| `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold`, `release`) |
+| `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold [BLOCK] ITEM… [--wait]`, `release`, `port`, `service start NAME -- CMD`) |
 | `rex-effort init` / `open` | adopt the current session / add a Board window (optional: a viewer while serve runs) |
 | `rex-effort serve --install` | keep the engine running with the Mac app closed (a launchd agent); `doctor` says when nothing acts for an effort |
 | `rex-effort detach` / `place` | detach the blocks this effort started into folders / place each back in its own window |
@@ -261,7 +261,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
-| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch when nothing is lost, and update the checkouts |
+| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch when nothing is lost, free the holds of blocks that are gone, and update the checkouts |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
