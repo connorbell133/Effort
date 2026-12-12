@@ -26,6 +26,8 @@ export function burstArgs(effort: string, req: BurstRequest): string[] {
     effort,
     "burst",
     "--from-orchestrator",
+    // A burst started from the app is the human's own: its layout needs no further approval (the ask Checkout policy).
+    "--approved",
     ...flags.flatMap(([f, v]) => (v ? [f, v] : [])),
     ...skillFlags("--skill", req.skills),
     ...skillFlags("--without-skill", req.without),

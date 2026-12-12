@@ -240,6 +240,18 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
     committed to it first); refused while a block works there or a merge is in progress. Ignored files (`.env.local`,
     a local database) are not kept: they go with the worktree, here and when merge-back or sweep removes a fork, and
     the output names them. `fork NEW --base BRANCH` brings the work back, with the old fork's parent to merge into.
+- **Checkout policy** (burst.json `checkout_policy`, per project or per effort; your first message says which is in effect):
+  `automatic` (default): a burst that changes code gets a new worktree and branch from the latest remote default branch
+  (fetched first; `--base REF` to start elsewhere), read-only profiles join a checkout as helpers. `ask`: a burst that names
+  no checkout is refused with its proposed layout: tell the human in plain words which checkout each block works in, who
+  writes and who only reads, and what it starts from, wait for their yes, then run it again with `--approved` (never add
+  `--approved` yourself without it). `manual`: every burst names its checkout (`--repo` or `--dir`). In every mode no burst
+  writes in a protected checkout (default: each repository's main checkout) and `max_checkouts` caps the worktrees bursts
+  make. A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
+  checkout, `writer` or `helper`, base commit and who else is there.
+- A new effort (`rex-effort new NAME --repo CHECKOUT`) under the automatic policy starts its orchestrator in a worktree of
+  its own, branch named after the effort, from the latest remote default branch (`--base REF` for another; `--in-place` to
+  start in CHECKOUT itself). The project's main checkout is left untouched, and the effort still belongs to its project.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
   someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
@@ -269,8 +281,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 ## Commands
 | | |
 |---|---|
-| `rex-effort new NAME --repo PATH [--agent HARNESS] [--model M] [--effort-level L]` | new session + config + Orchestrator, a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
-| `rex-effort burst "task" [-p PROFILE] [--name N] --repo\|--dir … [--brief F] [--parent BLOCK]` | new agent block from a profile, briefed and detached; its parent is the block that ran it (none for the orchestrator) |
+| `rex-effort new NAME --repo PATH [--base REF \| --in-place] [--agent HARNESS] [--model M] [--effort-level L]` | new session + config + Orchestrator, a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
+| `rex-effort burst "task" [-p PROFILE] [--name N] --repo\|--dir … [--base REF] [--brief F] [--parent BLOCK] [--approved] [--check]` | new agent block from a profile, briefed and detached; its parent is the block that ran it (none for the orchestrator). `--check` starts nothing and prints its layout; `--approved` records the human's approval under the ask Checkout policy |
 | `rex-effort profiles` | burst profiles, harnesses and finish modes (`--json` for the Mac app, as `settings`, `sweep`, `retire`) |
 | `rex-effort handoff` / `note "…"` / `holds` | state after losing context / add a note / ports and holds (`hold [BLOCK] ITEM… [--wait]`, `release`, `port`, `service start NAME -- CMD`) |
 | `rex-effort init` / `open` | adopt the current session / add a Board window (optional: a viewer while serve runs) |
@@ -298,7 +310,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
-| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost, free the holds of blocks that are gone, and update the checkouts |
+| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost (a pinned checkout stays, detached at the base), free the holds of blocks that are gone, and update the checkouts |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |

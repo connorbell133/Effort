@@ -61,6 +61,7 @@ import { ProfileHarnessEditor } from "./ProfileHarnessEditor";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SettingsGroup } from "./SettingsGroup";
+import { valued as valuedOf } from "../../../../shared/harnessSettings";
 
 const AGENT_FIELD_HELP: Record<string, string> = {
   cmd: "The command line that starts it.",
@@ -193,6 +194,49 @@ function TextValueRow(props: {
         </div>
       }
     />
+  );
+}
+
+/** burst.json `checkout_policy`: where bursts and a new effort's orchestrator may work. */
+function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingRow[]; scope: Scope; write: Write }) {
+  const field = (k: string) => {
+    const r = rows.find((row) => row.key === "burst.checkout_policy." + k);
+    return r ? valuedOf(r) : undefined;
+  };
+  const props = (k: string, title: string) => ({ id: "checkout-policy-" + k, title, valued: field(k), scope, write, settingKey: "burst.checkout_policy." + k });
+  return (
+    <SettingsSection
+      id="checkout-policy"
+      title="Checkout policy"
+      description="Where bursts work. Automatic: each burst that changes code gets its own worktree from the latest remote default branch, and a new effort gets one too. Ask: a burst that names no checkout waits for your approval of its layout. Manual: every burst names its checkout. Per project: rex-effort project-config."
+      variant="plain"
+    >
+      <SettingsGroup>
+        <SelectValueRow {...props("mode", "Mode")} fallback="automatic" options={["automatic", "ask", "manual"]} />
+        <TextValueRow
+          {...props("max_checkouts", "Max parallel checkouts")}
+          // Not a number: written as typed, so Settings shows the problem instead of saving null.
+          write={(k, v, what) => write(k, v === undefined || !Number.isFinite(Number(v)) ? v : Number(v), what)}
+          description="Checkouts made by bursts in use at once; 0 for no cap."
+          field="max_checkouts"
+        />
+        <TextValueRow
+          {...props("protected", "Protected checkouts")}
+          description="No burst writes here. main: each repository's main checkout."
+          field="skills"
+          mono
+          wide
+        />
+        <TextValueRow
+          {...props("pinned", "Pinned checkouts")}
+          description="Checkouts a writing burst reuses, when free, before a new worktree is made."
+          field="skills"
+          placeholder="none"
+          mono
+          wide
+        />
+      </SettingsGroup>
+    </SettingsSection>
   );
 }
 
@@ -891,6 +935,8 @@ function AgentsSettings({ effort }: { effort: string }) {
           />
         )}
       </SettingsSection>
+
+      {rows ? <CheckoutPolicySection rows={rows} scope={scope} write={write} /> : null}
 
       {scope === "effort" && summary?.projectKey ? <SettingsSection title="Project burst profiles" description="Reusable profiles and the default are shared by this project's efforts. Edit them on the Project dashboard, or choose Global defaults above to edit inherited defaults.">
         <SettingsRow title={summary.projectName ?? "Project"} control={<Button size="sm" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />

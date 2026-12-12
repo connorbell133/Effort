@@ -80,8 +80,10 @@ export function BurstDialog({
   const checked = useLiveState(open && api.burstCheck ? JSON.stringify([home.name, where]) : null, () => api.burstCheck!(home.name, where), { onFocus: true });
   const plan = skillPlan(checked.value, omitted);
 
-  const ready = plan.ready && (!api.burstCheck || (!!checked.value && !checked.error));
+  const ready = plan.ready && (!api.burstCheck || (!!checked.value && !checked.error && !checked.value.layout?.refused));
   const defaultPath = checked.error ? undefined : checked.value?.checkout;
+  // Where it would work under the Checkout policy; a refusal says why and what is allowed.
+  const layout = checked.error || checked.value?.layout?.error ? null : (checked.value?.layout ?? null);
   const inDirectory = chosen?.dir || chosen?.place === "dir";
 
   const close = (o: boolean) => {
@@ -194,6 +196,14 @@ export function BurstDialog({
                 />
               </div>
             </div>
+            {layout ? (
+              <p className={layout.refused ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
+                {layout.refused ??
+                  (layout.new
+                    ? `Writes in a new worktree ${layout.checkout} from ${layout.base ?? "HEAD"}${layout.base_commit ? ` (${layout.base_commit.slice(0, 10)})` : ""}.`
+                    : `Works in ${layout.checkout} as ${layout.role === "helper" ? "a helper" : "the writer"}${layout.others?.length ? `, alongside ${layout.others.join(", ")}` : ""}.`)}
+              </p>
+            ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="burst-name">Name</Label>
               <Input id="burst-name" size="sm" value={blockName} onChange={(e) => setBlockName(e.currentTarget.value)} placeholder="from the task" />

@@ -389,7 +389,8 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
-  const checkoutRows = await checkoutsOf(bl, allprs, st.forks);
+  const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const checkoutRows = await checkoutsOf(bl, allprs, st.forks, own);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   const queue = queueRows(st, bl);
   attachQueued(checkoutRows, queue);

@@ -72,6 +72,16 @@ test("project settings share legacy profiles across efforts, preserve data and r
       assert.equal(profiles(b).find(p=>p.name==='backend').readonly,false);
       assert.throws(()=>projectConfigUpdate(a,{'__proto__.bad':'bad'}),/unsupported|invalid/i);
       assert.equal(projectConfig(a).name,'Shared');
+      // The Checkout policy is set per project, validated, and an effort's own policy is the more specific one.
+      assert.throws(()=>projectConfigUpdate(a,{'burst.checkout_policy.mode':'sometimes'}),/checkout_policy/);
+      assert.throws(()=>projectConfigUpdate(a,{'burst.checkout_policy.max_checkouts':'-1'}),/checkout_policy/);
+      projectConfigUpdate(a,{'burst.checkout_policy.mode':'manual','burst.checkout_policy.max_checkouts':'3'});
+      assert.equal(loadBurst(b).checkout_policy.mode,'manual');
+      assert.equal(loadBurst(b).checkout_policy.max_checkouts,3);
+      assert.equal(loadBurst({...a,burst:{...a.burst,checkout_policy:{mode:'ask'}}}).checkout_policy.mode,'ask');
+      assert.equal(settings(b).find(r=>r.key==='burst.checkout_policy.mode').source,'project');
+      projectConfigUpdate(a,{'burst.checkout_policy':null});
+      assert.equal(loadBurst(b).checkout_policy.mode,'automatic');
       projectConfigUpdate(a,{'burst.profiles.backend.model':null});
       assert.equal(projectConfig(b).conflicts.length,0);
       assert.notEqual(loadBurst(b).profiles.backend.model,'one');

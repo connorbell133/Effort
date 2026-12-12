@@ -154,6 +154,14 @@ function put(data: Bag, key: string, value: unknown) {
 
 export const projectOwnedKey = (key: string) =>
   key === "burst.default" || key === "burst.profiles" || key.startsWith("burst.profiles.");
+/** The project's Checkout policy: set on the project itself, never promoted from a member effort. */
+export const projectPolicyKey = (key: string) => key === "burst.checkout_policy" || key.startsWith("burst.checkout_policy.");
+const policyFields: Record<string, (v: unknown) => boolean> = {
+  mode: v => ["automatic", "ask", "manual"].includes(v as string),
+  max_checkouts: v => Number.isInteger(v) && (v as number) >= 0,
+  protected: v => Array.isArray(v) && v.every(p => typeof p === "string"),
+  pinned: v => Array.isArray(v) && v.every(p => typeof p === "string"),
+};
 
 export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), includeLegacyFields = false): ProjectConfig {
   if (!identity) throw Error("This effort has no known project checkout");
@@ -250,8 +258,13 @@ function validate(data: Bag) {
       throw Error("bootstrap.copy: expected paths or globs inside the checkout");
     if (b.setup !== undefined && typeof b.setup !== "string") throw Error("bootstrap.setup: expected a shell command");
   }
-  if (!object(data.burst) || Object.keys(data.burst).some(key => !["default", "profiles"].includes(key))) {
+  if (!object(data.burst) || Object.keys(data.burst).some(key => !["default", "profiles", "checkout_policy"].includes(key))) {
     throw Error("unsupported project burst setting");
+  }
+  if (data.burst.checkout_policy !== undefined) {
+    if (!object(data.burst.checkout_policy)) throw Error("checkout_policy: expected an object");
+    for (const [key, value] of Object.entries(data.burst.checkout_policy))
+      if (!Object.hasOwn(policyFields, key) || !policyFields[key]!(value)) throw Error("invalid checkout_policy field: " + key);
   }
   if (data.burst.default !== undefined && typeof data.burst.default !== "string") throw Error("default: expected profile name");
   if (data.burst.profiles !== undefined && !object(data.burst.profiles)) throw Error("profiles: expected an object");
@@ -279,7 +292,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
     delete data.conflicts;
     for (const [key, raw] of Object.entries(changes)) {
-      if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key)) {
+      if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key) && !projectPolicyKey(key)) {
         throw Error("unsupported project key: " + key);
       }
       if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
   api,
@@ -13,8 +13,10 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
+import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
+import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
@@ -195,6 +197,7 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   const dirs = [...d.blocks.map((b: Bag) => b.cwd), ...(Object.values(st.spawned) as Bag[]).map((s) => s.dir)];
   const mains = new Set(dirs.filter((cwd) => !jjOnly(cwd)).map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
+  let pins: Set<string> | undefined; // read only when a checkout is about to go
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
@@ -239,6 +242,16 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
             users,
           );
       if (why) {
+        out.push("kept " + path + ": " + why);
+        got.kept.push({ path, reason: why });
+        continue;
+      }
+      const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
+      pins ??= new Set(policyOf(loadBurst(cfg)).pinned.map(real));
+      if (pins.has(real(path))) {
+        // A pinned checkout stays, free for the next burst.
+        const why = `pinned: ${did}detach it at the base and delete branch ${br} (#${pr.n} merged)`;
+        if (!dry) freePinned(path, br, tip);
         out.push("kept " + path + ": " + why);
         got.kept.push({ path, reason: why });
         continue;

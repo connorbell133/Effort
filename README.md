@@ -156,6 +156,15 @@ Rex runs the agents and owns their terminal blocks. Effort’s engine tracks the
 | Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
 
+**Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
+
+| Setting | What it does |
+| --- | --- |
+| `checkout_policy.mode` | `automatic` (starter), `ask` (a burst that names no checkout waits for your approval of its proposed layout; the orchestrator shows it to you), or `manual` (every burst names its checkout) |
+| `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once. Starter: `0`, no cap |
+| `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout |
+| `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged. Starter: none. [Reference](docs/reference.md#checkout-policy) |
+
 ## Use it from your phone
 
 Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):

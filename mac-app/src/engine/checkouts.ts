@@ -61,6 +61,8 @@ export interface CheckoutInput {
   exists?: (path: string) => boolean;
   /** Forks by name, as `rex-effort fork` recorded them in state. */
   forks?: Bag;
+  /** Checkouts made other than by a burst: the effort's own (its config's own_checkout), made for its orchestrator. */
+  made?: Bag[];
 }
 
 const WORKERS = new Set(["orchestrator", "agent"]);
@@ -76,6 +78,7 @@ export function assemble(input: CheckoutInput): Bag[] {
     if (!sp?.dir || sp.base_commit == null) continue;
     made.set(sp.dir, { ...sp, id: b.id });
   }
+  for (const m of input.made ?? []) if (m.path && !made.has(m.path)) made.set(m.path, { ...m, dir: m.path });
   const forks = Object.values<Bag>(input.forks ?? {});
   const forkAt = new Map<string, Bag>(); // checkout path → the fork living there
   for (const f of forks) if (f.path && !f.removed && !f.abandoned) forkAt.set(f.path, f);
@@ -129,7 +132,7 @@ export function assemble(input: CheckoutInput): Bag[] {
 }
 
 /** Every checkout of the repositories the given blocks work in. */
-export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}): Promise<Bag[]> {
+export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}, made: Bag[] = []): Promise<Bag[]> {
   const mains = new Map<string, string | null>();
   for (const b of blocks) {
     if (!b.cwd) continue;
@@ -165,7 +168,7 @@ export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}): P
       }
     }),
   );
-  return assemble({ trees, changes, blocks, prs, repos: mains, forks });
+  return assemble({ trees, changes, blocks, prs, repos: mains, forks, made });
 }
 
 /** A block's checkout and its part in it, for the block chips. */

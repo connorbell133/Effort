@@ -62,6 +62,8 @@ export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag 
   const mine = structuredClone(cfg.burst || {});
   if (project) { delete mine.profiles; delete mine.default; }
   const conf = merge(merge(merge(starter, read(path)), mine), project?.burst ?? {});
+  // The Checkout policy is per project and per effort: an effort's own setting is the more specific one.
+  if (mine.checkout_policy) conf.checkout_policy = merge(conf.checkout_policy || {}, mine.checkout_policy);
   // Project profiles cannot inherit a different orchestrator harness from each member effort.
   if (project) for (const profile of Object.values<Bag>(conf.profiles)) profile.agent ??= "claude";
   return { ...conf, _home: home, _project: project?.burst ?? {}, _projectKey: project?.key };
@@ -338,6 +340,12 @@ export function problems(c: Bag): Bag {
     const bad = list.filter((s) => !["pr", "proof", "green", "report"].includes(s) && !own(c.check_commands || {}, s));
     if (bad.length) out["checks." + n] = "no check named " + bad.join(", ") + ": it never passes";
   }
+  const mode = c.checkout_policy?.mode;
+  if (mode !== undefined && !["automatic", "ask", "manual"].includes(mode))
+    out["checkout_policy.mode"] = `no mode '${mode}'; modes: automatic, ask, manual`;
+  const cap = c.checkout_policy?.max_checkouts;
+  if (cap !== undefined && !(Number.isInteger(cap) && cap >= 0))
+    out["checkout_policy.max_checkouts"] = "expected a whole number, 0 for no cap";
   try {
     promptFile(c, c.conventions);
   } catch (e) {
@@ -376,7 +384,9 @@ export function settings(cfg: Bag): Bag[] {
       ? "Finishing"
       : top === "texts"
         ? "Wording"
-        : "Burst";
+        : top === "checkout_policy"
+          ? "Checkout policy"
+          : "Burst";
   }
   const burstRows = Object.entries(flat(c)).map(([k, v]) => {
     const problem = bad[k] || "";
@@ -384,7 +394,7 @@ export function settings(cfg: Bag): Bag[] {
     return {
       key: "burst." + k,
       value: v,
-      source: own(project, k) ? "project" : own(mine, k) && !(c._projectKey && (k === "default" || k.startsWith("profiles."))) ? "effort" : own(glob, k) ? "global" : "built-in",
+      source: own(project, k) && !(k.startsWith("checkout_policy.") && own(mine, k)) ? "project" : own(mine, k) && !(c._projectKey && (k === "default" || k.startsWith("profiles."))) ? "effort" : own(glob, k) ? "global" : "built-in",
       problem,
       area: area(k),
     };

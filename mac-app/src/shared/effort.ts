@@ -719,6 +719,23 @@ export interface SkillCheck {
   unavailable: string[]; // names of skills the harness cannot use: the run is refused unless they are left out
   discoverable: SkillOffer[];
   from?: "launch" | "profile" | "none"; // switch: the block's launched skills, or (an old block) its profile's current ones
+  layout?: BurstLayout | null; // burst --check: where it would work under the Checkout policy
+}
+
+/** `burst --check`: the checkout a burst would work in, its part there, and whether the Checkout policy refuses it. */
+export interface BurstLayout {
+  policy?: "automatic" | "ask" | "manual";
+  checkout?: string; // a new worktree's path before it exists
+  new?: boolean;
+  role?: "writer" | "helper";
+  branch?: string | null;
+  base?: string | null;
+  base_commit?: string | null;
+  others?: string[]; // blocks already working there
+  pinned?: boolean;
+  approved?: boolean;
+  refused: string | null; // the reason and what is allowed, or null
+  error?: string;
 }
 
 /** `rex-effort -e NAME handoff --json`: what an orchestrator needs after losing context, as markdown. */
