@@ -91,7 +91,8 @@ export function archived(cfg: Bag, liveIds?: Set<string>): Bag[] {
       for (const [id, tr] of Object.entries<Bag>(st.transcripts))
         if ((tr.transcript_path || tr.previous?.length) && !ids.has(id)) {
           ids.add(id);
-          unspawned.push(id);
+          // A switched burst's old block and an archived chat are not orchestrator candidates.
+          if (!prior.has(id) && !(id in st.archived)) unspawned.push(id);
         }
     }
     // With the session gone, the one recorded conversation no burst started is its orchestrator's.

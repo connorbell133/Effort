@@ -70,6 +70,9 @@ When Rex lost the lead's session, the command reopens it in the same effort, res
 A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
 Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
 be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
+An effort whose Rex session is gone shows **Session gone** in the sidebar, the project dashboard and its own page.
+Its page and sidebar row list its recorded chats read only (the orchestrator's first), with its last handoff,
+**Archive effort** and **Back to project**. `rex-effort archived` lists the same chats.
 
 **Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
 `agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
