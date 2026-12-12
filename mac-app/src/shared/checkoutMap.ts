@@ -128,8 +128,7 @@ export function mapLanes(sources: MapSource[]): Lane[] {
     const [w, o] = writers.get(lane.key)!;
     c.writers = w + Math.min(o, 1);
     lane.trouble = [...(c.missing ? ["missing" as const] : []), ...(c.writers > 1 ? ["two-writers" as const] : []), ...(c.orphan ? ["orphan" as const] : [])];
-    const ended = !!lane.pr && (lane.pr.state === "merged" || lane.pr.state === "closed");
-    lane.finished = c.kind !== "main" && ended && !lane.agents.some((a) => a.state === "working" || a.state === "needs-you") && !c.missing;
+    lane.finished = ended(lane);
   }
   // A fork under the checkout it came from; anything else under its repository's main checkout, off its base.
   for (const lane of lanes.values()) {
@@ -154,10 +153,17 @@ export function mapLanes(sources: MapSource[]): Lane[] {
       break;
     }
   }
-  // A folded lane's children are not drawn: a lane is not finished while a lane below it is not.
+  keepOpen(lanes);
+  return [...lanes.values()];
+}
+/** Its PR is merged or closed and nobody works there any more. */
+const ended = (lane: Lane) =>
+  lane.checkout.kind !== "main" && !!lane.pr && (lane.pr.state === "merged" || lane.pr.state === "closed") &&
+  !lane.agents.some((a) => a.state === "working" || a.state === "needs-you") && !lane.checkout.missing;
+/** A folded lane's children are not drawn: a lane is not finished while a lane below it is not. */
+function keepOpen(lanes: ReadonlyMap<string, Lane>) {
   for (const lane of lanes.values())
     if (!lane.finished) for (let p = lanes.get(lane.parentKey!); p?.finished; p = lanes.get(p.parentKey!)) p.finished = false;
-  return [...lanes.values()];
 }
 
 /** Within a parent: lanes with someone working or waiting first, then by name. */
@@ -186,7 +192,9 @@ export function mapRows(lanes: Lane[], opts: RowOptions = {}): MapRow[] {
     for (const l of lanes)
       if (l.efforts.includes(opts.effort) || l.agents.some((a) => a.effort === opts.effort))
         for (let k: string | null = l.key; k && !keep.has(k); k = byKey.get(k)?.parentKey ?? null) keep.add(k);
-    shown = lanes.filter((l) => keep.has(l.key));
+    // Finished is judged again among the lanes shown: another effort's fork, not shown, holds no lane open here.
+    shown = lanes.filter((l) => keep.has(l.key)).map((l) => ({ ...l, finished: ended(l) }));
+    keepOpen(new Map(shown.map((l) => [l.key, l])));
   }
   const keys = new Set(shown.map((l) => l.key));
   const children = new Map<string | null, Lane[]>();

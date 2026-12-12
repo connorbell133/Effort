@@ -71,6 +71,11 @@ export function parse(cmd: string, raw: string[]): Bag {
     const eq = s.indexOf("=");
     const flag = eq < 0 ? s : s.slice(0, eq);
     const a = specs.find((a) => a.flags?.includes(flag));
+    // Dash-led text with a space in it ("- no server") is text here too, as it is for an option's value.
+    if (!a && /\s/.test(flag)) {
+      positional.push(s);
+      continue;
+    }
     if (!a) throw Error("unknown option: " + flag);
     if (a.boolean) {
       if (eq >= 0) throw Error(flag + " does not take a value");

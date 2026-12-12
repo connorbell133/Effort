@@ -15,6 +15,7 @@ import { recordedLead } from "../main/leadBinding.ts";
 import { canChooseRecoveryAgent, leadFailureMessage, readLeadFailure } from "../shared/leadRecovery.ts";
 import { burstArgs, burstCheckArgs } from "../main/args.ts";
 import { address, takeArgv } from "./supervisor.ts";
+import { parse } from "./args.ts";
 import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
 
@@ -1061,7 +1062,12 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
       `#!${process.execPath}
       const fs=require("node:fs"),args=process.argv.slice(2);
       fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
-      if(args[0]==="do") return process.stdout.write(fs.readFileSync(${JSON.stringify(join(dir, "snapshot.json"))}));
+      if(args[0]==="do"){
+        // snapshot-next.json: what Rex lists from the next read on (a block that goes between two reads).
+        const now=${JSON.stringify(join(dir, "snapshot.json"))},out=fs.readFileSync(now);
+        if(fs.existsSync(now.replace(".json","-next.json"))) fs.renameSync(now.replace(".json","-next.json"),now);
+        return process.stdout.write(out);
+      }
       if(args.includes("--format=vt")) return console.log(args.includes("block:e") ? "❯ half a sentence" : "");
       for(const [verb,flag] of [["window","no-window"],["block","no-close"]])
         if(args[0]===verb&&args[1]!=="capture"&&fs.existsSync(${JSON.stringify(dir)}+"/"+flag)){console.error(flag);process.exit(1)}
@@ -1114,11 +1120,26 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.equal(closed(), 0);
     assert.equal(state().archived?.[old], undefined);
 
+    // Another replace of A, under another name, got there first: A is gone once this one has the burst lock.
+    const listed = readFileSync(join(dir, "snapshot.json"), "utf8");
+    writeFileSync(join(dir, "snapshot-next.json"), JSON.stringify({ blocks: [row("block:e", "E", dir)], view: { windows: [] } }));
+    await assert.rejects(burst({ replace: "A", name: "B", prompt: "carry on" }), /A is already gone: another burst --replace/);
+    assert.equal(closed(), 0);
+    assert.equal(state().archived?.[old], undefined);
+    writeFileSync(join(dir, "snapshot.json"), listed);
+
     // The old block could not be closed (another replace of it won): nothing was retired here, so no reopen advice.
+    // The successor holds what A held, which E holds too here; only --holds "" gets it as far as closing A.
+    const taken = state();
+    taken.holds["block:e"] = ["db:x"];
+    writeFileSync(statePath, JSON.stringify(taken));
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }), /--holds: already held: db:x \(held by E\)/);
     writeFileSync(join(dir, "no-close"), "");
-    await assert.rejects(burst({ replace: "A", prompt: "carry on" }), (e: Error) => /no-close/.test(e.message) && !/reopen/.test(e.message));
+    await assert.rejects(burst(parse("burst", ["--replace", "A", "--holds", "", "carry on"])), (e: Error) => /no-close/.test(e.message) && !/reopen/.test(e.message));
     rmSync(join(dir, "no-close"));
     assert.equal(state().archived?.[old], undefined);
+    delete taken.holds["block:e"];
+    writeFileSync(statePath, JSON.stringify(taken));
 
     // A successor that fails to start: the advice names the retired block's id, which reopen always resolves.
     writeFileSync(join(dir, "no-window"), "");

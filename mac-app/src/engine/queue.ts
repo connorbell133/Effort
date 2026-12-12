@@ -393,6 +393,8 @@ export async function deferBurst(cfg: Bag, spec: string, after: string, preserve
       if (sp.pinned) freePinned(dir, sp.branch, sp.base_commit);
       else {
         run("git", "-C", main!, "worktree", "remove", dir);
+        // A burst --fork: its fork is gone with the worktree, so the record goes too and the name is free again.
+        if (sp.fork) updateState(cfg, (s) => void (s.forks?.[sp.fork]?.path === dir && delete s.forks[sp.fork]));
         if (sp.branch) run("git", "-C", main!, "update-ref", "-d", "refs/heads/" + sp.branch, sp.base_commit);
       }
     } catch {

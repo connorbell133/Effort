@@ -319,7 +319,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort key BLOCK KEY…` | press keys in a block (enter, esc, up, down, tab, y, n, …) to answer a dialog |
 | `rex-effort burst --replace BLOCK --move-to CHECKOUT` | continue a burst in CHECKOUT, notify occupants in both checkouts, and keep the old work in place |
 | `rex-effort queue defer BLOCK --after OTHER --preserve-work` | queue a running burst after OTHER, preserving its original checkout, branch, brief and report |
-| `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, the path of its report so far, branch and what is left; it keeps BLOCK's holds |
+| `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, the path of its report so far, branch and what is left; it keeps BLOCK's holds (`--holds ""` drops them, `--holds X` sets others) |
 | `rex-effort burst … --brief -` | read the brief from stdin (empty stdin and no prompt: refused) |
 | `rex-effort tickets [PARENT] [--json]` | the effort's tickets or PARENT's subtickets: status, PRs, and the burst on each |
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans; for a shared one each writer's area, files changed twice and outside an area |

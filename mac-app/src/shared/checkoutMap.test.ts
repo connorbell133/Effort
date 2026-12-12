@@ -176,3 +176,17 @@ test("a fork under a checkout whose PR is merged keeps its row, and its parent's
   assert.match(lines[2]!, /b {2}forked from a .*▲ alt needs you/);
   assert.match(lines[3]!, /… 1 finished/);
 });
+
+test("one effort's map folds a finished checkout whose only unfinished fork is another effort's and not shown", () => {
+  const merged = co("/w/a", { branch: "a", made_by: "a", pr: { repo: "o/app", n: 3, state: "merged", url: "u3" } });
+  const alpha = source({ checkouts: [co("/r/app", { branch: "main", blocks: ["b:o"] }), merged] });
+  const beta: MapSource = { effort: "beta", checkouts: [co("/r/app"), co("/w/b", { branch: "b", parent: "/w/a", made_by: "b", writer: "b", writers: 1, blocks: ["b:b"] })],
+    blocks: [{ id: "b:b", name: "b", role: "agent", state: "working" }], prs: [], asks: [] };
+  const lanes = mapLanes([alpha, beta]);
+  const names = (effort: string | null) => mapRows(lanes, { effort }).map((r) => (r.kind === "fold" ? `fold ${r.count}` : r.lane.name));
+  // Everyone's map shows a open, for b under it; alpha's own map does not show b, so a is finished there.
+  assert.deepEqual(names(null), ["app", "a", "b"]);
+  assert.deepEqual(names("alpha"), ["app", "fold 1"]);
+  assert.deepEqual(names("beta"), ["app", "a", "b"]);
+  assert.equal(lanes.find((l) => l.name === "a")!.finished, false, "the lanes themselves are not changed");
+});
