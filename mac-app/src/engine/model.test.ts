@@ -370,6 +370,38 @@ test("a missing project lead keeps its own recorded conversation accessible thro
   assert.equal(readFileSync(lead.state, "utf8"), data);
 });
 
+test("an effort whose session is gone lists its orchestrator's chat and its bursts' in the archive", () => {
+  const gone = { ...cfg, state: join(scratch, "gone-effort.json") };
+  const transcript = join(scratch, "orch.jsonl");
+  writeFileSync(transcript, "");
+  writeFileSync(gone.state, JSON.stringify({
+    spawned: { "block:burst": { name: "BURST-1", profile: "backend", at: "2026-12-12T10:00:00Z" } },
+    transcripts: { "block:orch": { transcript_path: transcript, kind: "codex" }, "block:burst": { transcript_path: "/b.jsonl" } },
+  }));
+  const rows = archived(gone, new Set());
+  assert.deepEqual(rows.map((r) => [r.id, r.name, r.role]).sort(),
+    [["block:burst", "BURST-1", "agent"], ["block:orch", "Lead", "orchestrator"]]);
+  // While the session lives, its orchestrator is live too: no guessing.
+  assert.deepEqual(archived(gone, new Set(["block:orch"])).map((r) => r.id), ["block:burst"]);
+});
+
+test("a gone effort still names its orchestrator after a burst switched blocks or a chat was archived", () => {
+  const gone = { ...cfg, state: join(scratch, "gone-switched.json") };
+  writeFileSync(gone.state, JSON.stringify({
+    spawned: { "block:new": { name: "BURST-1", profile: "backend", at: "2026-12-12T10:00:00Z" } },
+    predecessors: { "block:new": "block:old" },
+    archived: { "block:closed": { name: "HELPER", role: "agent", closed_at: "2026-12-12T09:00:00Z" } },
+    transcripts: {
+      "block:orch": { transcript_path: "/orch.jsonl" },
+      "block:old": { transcript_path: "/old.jsonl" },
+      "block:new": { transcript_path: "/new.jsonl" },
+      "block:closed": { transcript_path: "/closed.jsonl" },
+    },
+  }));
+  assert.deepEqual(archived(gone, new Set()).map((r) => [r.id, r.name, r.role]).sort(),
+    [["block:closed", "HELPER", "agent"], ["block:new", "BURST-1", "agent"], ["block:orch", "Lead", "orchestrator"]]);
+});
+
 test("an explicitly archived legacy lead recorded as a service opens its verified chat", () => {
   const lead = { ...cfg, state: join(scratch, "old-service-lead.json"), project_lead: "project" };
   const row = { name: cfg.orchestrator, role: "service", transcript: "/logs/lead.jsonl", kind: "codex" };

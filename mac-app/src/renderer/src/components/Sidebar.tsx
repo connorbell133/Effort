@@ -1,3 +1,4 @@
+import { effortState, emptyEffortLine, goneReason } from "~/lib/effortState.logic";
 import { RexIcon } from "./RexIcon";
 import { openInRex } from "~/lib/openInRex";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
@@ -26,7 +27,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 
 import type { Block, EffortSummary } from "../../../shared/effort";
 import { isElectron } from "../env";
-import { api, refreshEfforts, useEffortHomeState, useEffortsState } from "../lib/api";
+import { api, refreshEfforts, useArchived, useEffortHomeState, useEffortsState } from "../lib/api";
+import { archivedAsBlock } from "../lib/blocks";
 import { markUnread, markVisited } from "../lib/blockSeen";
 import { clearSelection, setSelecting, setSelection, useBlockSelection } from "../lib/blockSelection";
 import { keepOnly, rangeTo, toggle } from "../lib/blockSelection.logic";
@@ -155,6 +157,8 @@ function EffortFolderRows({
   useSeenVersion(); // re-filter when a chat is opened (read) or a block finishes
   const navigate = useNavigate();
   const { value: home, error, retry } = useEffortHomeState(effort.name);
+  // An effort whose session is gone, or archived: its chats, read only, from the archive.
+  const chats = useArchived(effort.live ? null : home ?? null);
   const { selection, selecting } = useBlockSelection();
   const [closing, setClosing] = useState<CloseRequest | null>(null);
   const [making, setMaking] = useState(false);
@@ -296,9 +300,26 @@ function EffortFolderRows({
   );
   const closeDialog = closing ? <CloseBlocksDialog key="close-dialog" request={closing} onClose={() => setClosing(null)} /> : null;
   if (mode !== "quick" && agents.length === 0 && shownGroups.length === 0 && !query) {
+    if (!effort.live && chats?.length)
+      // Orchestrator first, then its blocks, newest first: each opens its chat read only.
+      return [
+        ...[...chats].sort((a, b) => Number(b.role === "orchestrator") - Number(a.role === "orchestrator")).map((a) => (
+          <SidebarThreadRow
+            key={a.id}
+            block={archivedAsBlock(a)}
+            depth={0}
+            receded
+            ownerLabel="read only"
+            isActive={a.id === activeBlockId}
+            navigationParent={folderRow}
+            onActivate={() => open(a.id)}
+          />
+        )),
+        makeEffort,
+      ];
     return [
       <li key="empty" className="list-none px-2.5 ps-9 py-2 text-xs text-sidebar-muted-foreground">
-        {effort.live ? "No blocks" : "Session gone"}
+        {emptyEffortLine(effort, chats)}
       </li>,
       makeEffort,
     ];
@@ -577,7 +598,8 @@ export default function Sidebar() {
         parentRowId={parentRowId}
         live={effort.live}
         colorKey={effort.name}
-        dot={attentionStatus(summary, effort.problems.length > 0)}
+        dot={effortState(effort) === "gone" ? "gone" : attentionStatus(summary, effort.problems.length > 0)}
+        dotTitle={effortState(effort) === "gone" ? goneReason(effort) : undefined}
         summary={summary}
         problems={effort.problems}
         collapsed={!open}
