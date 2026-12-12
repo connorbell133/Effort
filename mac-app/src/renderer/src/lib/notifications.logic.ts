@@ -1,6 +1,7 @@
 // Which inbox items become system notifications: pure, so the rules are tested (notifications.ts shows them).
 import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
 import { unreadReports, type CompletionVisit } from "./blockSeen.logic.ts";
+import { ago } from "../components/chat/SessionSurface.logic.ts";
 
 export type NoteKind = InboxItem["kind"];
 
@@ -66,9 +67,16 @@ export function inboxNotes(
   return { seen: { items, efforts }, show };
 }
 
+/** An ask, or a merge decision whose readiness is current; a stale merge still shows but is not counted. */
+export const actionable = (item: InboxItem): boolean => item.kind !== "done" && item.confirmed_at === undefined;
+
+/** "Stale · last ready 12m ago" for a merge item while PR status can't be refreshed; null otherwise. */
+export const staleLabel = (item: InboxItem, now = Date.now()): string | null =>
+  item.confirmed_at === undefined ? null : `Stale · last ready ${ago(item.confirmed_at, now) ?? "unknown"}`;
+
 /** Needs you across every effort: the dock badge and the tab title's count. */
 export const attentionCount = (effort: EffortSummary): number =>
-  effort.inbox?.filter((item) => item.kind !== "done").length ?? effort.needs_you;
+  effort.inbox?.filter(actionable).length ?? effort.needs_you;
 
 export const needsYouTotal = (efforts: readonly EffortSummary[] | null): number =>
   (efforts ?? []).reduce((n, e) => n + attentionCount(e), 0);

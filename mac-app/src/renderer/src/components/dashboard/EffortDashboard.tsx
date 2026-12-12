@@ -26,6 +26,7 @@ import { usePageTitle } from "~/hooks/usePageTitle";
 
 import type { Block, EffortHome, InboxItem, PR } from "../../../../shared/effort";
 import { api, useEffortHomeState, useEfforts } from "~/lib/api";
+import { actionable, staleLabel } from "~/lib/notifications.logic";
 import { FileLinksContext, FilePathText } from "~/lib/fileLinks";
 import { LoadError } from "../LoadError";
 import { cn } from "~/lib/utils";
@@ -230,10 +231,11 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
   const byId = new Map(home.blocks.map((b) => [b.id, b]));
   const items = reports ? unreadReports(home.inbox, visitedAt) : needsYou(home);
   if (reports && !items.length) return null;
+  const count = reports ? items.length : items.filter(actionable).length;
   return (
     <SettingsSection
       title={reports ? "Unread reports" : "Needs you"}
-      titleAction={items.length ? <Badge variant={reports ? "secondary" : "warning"}>{items.length}</Badge> : null}
+      titleAction={count ? <Badge variant={reports ? "secondary" : "warning"}>{count}</Badge> : null}
     >
       {items.length === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">Nothing needs you.</p> : null}
       {items.map((item) => {
@@ -248,6 +250,7 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex min-w-0 items-center gap-2">
                 <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{item.title}</h3>
+                {staleLabel(item) ? <Badge variant="secondary">{staleLabel(item)}</Badge> : null}
                 {block ? (
                   <Link
                     to="/$host/$effort/$block"

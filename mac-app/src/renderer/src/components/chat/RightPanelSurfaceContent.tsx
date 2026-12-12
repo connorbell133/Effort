@@ -40,6 +40,7 @@ import { InboxCompletion, InboxNotificationActions } from "../InboxCompletion";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useSeenVersion, notificationArchived, notificationRead } from "~/lib/blockSeen";
 import { filterNotifications, type NotificationFilters } from "~/lib/blockSeen.logic";
+import { staleLabel } from "~/lib/notifications.logic";
 import { ThreadDetailsMeta, ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LABEL_CLASS } from "./threadDetailsPanelStyles";
 
@@ -194,6 +195,7 @@ function InboxSurface({ home }: { home: EffortHome }) {
                     </ThreadDetailsMeta>
                     <ThreadDetailsMeta>
                       <span>{notificationRead(home, item) ? "Read" : "Unread"}</span>
+                      {staleLabel(item) ? <span>{staleLabel(item)}</span> : null}
                     </ThreadDetailsMeta>
                     <InboxNotificationActions home={home} item={item} />
                   </div>

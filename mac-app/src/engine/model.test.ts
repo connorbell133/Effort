@@ -287,6 +287,16 @@ test("a timestamped DONE report remains in the inbox without raising needs_you",
   assert.equal(s.inbox[0].text, "Ready");
 });
 
+test("a merge item while PR status is stale says when it was last ready and is not counted", () => {
+  const d = { asks: [], done: [], merge: [pr()], blocks: [], agent_blocks: [], prs_stale: null as string | null, prs_at: 1_800_000_000 };
+  assert.equal("confirmed_at" in inbox(d)[0], false);
+  assert.equal(summary(cfg, true, d).needs_you, 1);
+  d.prs_stale = "PRs from 12m ago: boom";
+  assert.equal(inbox(d)[0].confirmed_at, new Date(1_800_000_000_000).toISOString());
+  assert.equal(summary(cfg, true, d).needs_you, 0);
+  assert.equal(inbox({ ...d, prs_at: null })[0].confirmed_at, null);
+});
+
 test("a screen completion keeps its generation across read-only refreshes and recording", () => {
   const fixture = { ...cfg, state: join(scratch, "screen-done/state.json") };
   const report = (text: string, write = false, since: string | null = null) => {
