@@ -87,7 +87,12 @@ export function assemble(input: CheckoutInput): Bag[] {
     if (!sp?.dir || sp.base_commit == null) continue;
     made.set(sp.dir, { ...sp, id: b.id });
   }
-  for (const m of input.made ?? []) if (m.path && !made.has(m.path)) made.set(m.path, { ...m, dir: m.path });
+  const own = new Set<string>(); // the effort's own checkout: no burst made it, so no burst's name removes it
+  for (const m of input.made ?? [])
+    if (m.path && !made.has(m.path)) {
+      made.set(m.path, { ...m, dir: m.path });
+      own.add(m.path);
+    }
   const forks = Object.values<Bag>(input.forks ?? {});
   const forkAt = new Map<string, Bag>(); // checkout path → the fork living there
   for (const f of forks) if (f.path && !f.removed && !f.abandoned) forkAt.set(f.path, f);
@@ -127,6 +132,7 @@ export function assemble(input: CheckoutInput): Bag[] {
       made_by: rec?.name ?? null,
       by_effort: !!rec, // false: a checkout made outside Effort (or the main checkout)
       fork: fork?.name ?? null,
+      ...(own.has(path) ? { own: true } : {}),
       merged_forks: merged.map((f) => ({ name: f.name, branch: f.branch, into: f.merged.into, commit: f.merged.commit, at: f.merged.at, files: f.merged.files ?? 0 })),
       writer: writer?.name ?? null,
       helpers: helpers.map((b) => b.name),

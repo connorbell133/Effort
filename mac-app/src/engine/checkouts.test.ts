@@ -180,3 +180,20 @@ test("an effort's own checkout says what it was made from, like a burst's", () =
   assert.equal(own.made_by, "Orchestrator");
   assert.equal(own.writer, "Orchestrator");
 });
+
+test("the effort's own checkout is marked own; a burst's worktree and a fork are not", () => {
+  const rows = assemble({
+    trees: new Map([["/r/main", [{ path: "/r/main", branch: "main", head: "a" }, { path: "/w/own", branch: "pay", head: "b" }, { path: "/w/side", branch: "side", head: "c" }]]]),
+    changes: new Map(),
+    blocks: [],
+    prs: [],
+    repos: new Map(),
+    forks: { side: { name: "side", path: "/w/side", branch: "side", base: "pay", base_commit: "b", parent: "/w/own" } },
+    made: [{ path: "/w/own", branch: "pay", base: "origin/main", base_commit: "abc", parent_checkout: "/r/main", name: "Orchestrator" }],
+    exists: () => true,
+  });
+  const at = (p: string) => rows.find((r) => r.path === p)!;
+  assert.equal(at("/w/own").own, true);
+  assert.deepEqual([at("/w/side").own, at("/w/side").fork, at("/w/side").parent], [undefined, "side", "/w/own"]);
+  assert.equal(at("/r/main").own, undefined);
+});

@@ -23,16 +23,29 @@ export interface CheckoutAction {
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-const made = (c: Checkout) => c.kind !== "main" && !!c.made_by;
+/** The name `abandon` takes: the fork's, else the burst's that made the worktree. The effort's own checkout has none. */
+const removable = (c: Checkout) => (c.kind === "main" || c.own ? null : c.fork || c.made_by || null);
 
+// Each entry's arguments are the ones cli.ts parses for that command (commands.json): `fork NAME --from CHECKOUT`,
+// `merge-back FORK`, `catch-up CHECKOUT`, `abandon FORK-OR-BURST`.
 export const CHECKOUT_ACTIONS: CheckoutAction[] = [
   {
     id: "fork",
     label: "Fork…",
-    description: "Start a burst in a new checkout made from this one.",
+    description: "Make a new checkout and branch from this one's last commit. Start a burst there with burst --dir.",
     needsName: true,
     applies: (c) => !c.missing && c.kind !== "folder",
     args: (c, name) => (name && NAME.test(name) ? ["fork", name, `--from=${c.path}`] : null),
+  },
+  {
+    id: "catch-up",
+    label: "Catch up",
+    maker: true,
+    description: "Merge what this checkout's base gained into it. Conflicts are listed and nothing changes.",
+    confirm: true,
+    // Something to catch up with that Effort knows: a fork's parent, or the base a burst or the effort recorded.
+    applies: (c) => !c.missing && c.kind === "worktree" && !!c.base,
+    args: (c) => ["catch-up", c.path],
   },
   {
     id: "merge-back",
@@ -40,18 +53,22 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     maker: true,
     description: "Merge this fork into its parent's branch, locally.",
     confirm: true,
-    applies: (c) => made(c) && !!c.parent && !c.missing,
-    args: (c) => (c.made_by && NAME.test(c.made_by) ? ["merge-back", c.made_by] : null),
+    // Only a fork merges back: a burst's own worktree goes up as a PR.
+    applies: (c) => !!c.fork && !!c.parent && !c.missing,
+    args: (c) => (c.fork && NAME.test(c.fork) ? ["merge-back", c.fork] : null),
   },
   {
     id: "abandon",
     label: "Abandon",
     maker: true,
-    description: "Drop this fork: its checkout and branch.",
+    description: "Remove this checkout and keep its branch, with uncommitted work committed to it first.",
     confirm: true,
     destructive: true,
-    applies: made,
-    args: (c) => (c.made_by && NAME.test(c.made_by) ? ["abandon", c.made_by] : null),
+    applies: (c) => !!removable(c) && !c.missing,
+    args: (c) => {
+      const name = removable(c);
+      return name && NAME.test(name) ? ["abandon", name] : null;
+    },
   },
 ];
 
@@ -81,6 +98,6 @@ export function checkoutActionArgs(
   if (!a.applies(c)) throw new Error(`${a.id} does not apply to ${c.path}`);
   if (name !== undefined && typeof name !== "string") throw new Error(`${a.id}: a name`);
   const args = a.args(c, name as string | undefined);
-  if (!args) throw new Error(a.needsName ? `${a.id}: a name of letters, digits, _ . -` : `${a.id}: no burst made ${c.path}`);
+  if (!args) throw new Error(a.needsName ? `${a.id}: a name of letters, digits, _ . -` : `${a.id}: no fork or burst made ${c.path}`);
   return args;
 }

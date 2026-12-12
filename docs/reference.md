@@ -1303,10 +1303,12 @@ views):
   (the orchestrators of several efforts in one main checkout count as one writer). A
   checkout whose PR is merged or closed and where nobody works fades and folds under its parent until opened.
   A dot opens that agent's chat. A checkout's name opens its menu: its writer's chat and changes, its path, and the
-  checkout commands the effort's CLI has (`fork`, `merge-back`, `abandon`, when commands.json lists them; none
-  otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
-  effort's own checkouts, so the app and the CLI do one operation and refuse the same things. `merge-back` and
-  `abandon` run in the effort whose burst made the checkout, even from another effort's dashboard.
+  checkout commands the effort's CLI has (`fork`, `catch-up`, `merge-back`, `abandon`, when commands.json lists them;
+  none otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
+  effort's own checkouts, so the app and the CLI do one operation and refuse the same things: `fork NAME
+  --from=PATH`, `catch-up PATH`, `merge-back FORK` (a fork with a parent only; a burst's own worktree goes up as a PR)
+  and `abandon FORK` or `abandon BURST` (never the main checkout or the effort's own, `own` in its row). `catch-up`,
+  `merge-back` and `abandon` run in the effort whose burst made the checkout, even from another effort's dashboard.
 - **`rex-effort board`** ends with a CHECKOUTS section: the map as an indented tree.
 - **The terminal Board**'s page 3 (Checkouts) lists the checkouts with an agent row under each; Enter on an agent jumps to
   it, Enter on `… N finished` opens or folds them.
