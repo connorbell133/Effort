@@ -224,9 +224,11 @@ test("the plugin's edit hooks start Node only in a checkout with a guard", () =>
   installGuard({ stateDir: join(tmp, "state"), checkout: guarded, effort: "t", state: join(tmp, "state", "state.json"), texts: {}, members: { H: { name: "h", role: "helper", owns: [] } } });
   const node = join(tmp, "node"), ran = join(tmp, "ran");
   writeFileSync(node, `#!/bin/sh\necho "$PWD $3" >> ${JSON.stringify(ran)}\n`, { mode: 0o700 });
-  for (const cwd of [plain, guarded])
-    for (const command of commands)
-      execFileSync("sh", ["-c", command], { cwd, env: { ...process.env, REX_BLOCK: "H", REX_EFFORT_NODE: node, CLAUDE_PLUGIN_ROOT: tmp } });
-  execFileSync("sh", ["-c", commands[0]!], { cwd: guarded, env: { ...process.env, REX_BLOCK: "", REX_EFFORT_NODE: node, CLAUDE_PLUGIN_ROOT: tmp } });
-  assert.equal(readFileSync(ran, "utf8"), `${guarded} --check\n${guarded} \n`);
+  const hook = (command: string, cwd: string, project: string, block = "H") =>
+    execFileSync("sh", ["-c", command], { cwd, env: { ...process.env, REX_BLOCK: block, REX_EFFORT_NODE: node, CLAUDE_PLUGIN_ROOT: tmp, CLAUDE_PROJECT_DIR: project } });
+  for (const cwd of [plain, guarded]) for (const command of commands) hook(command, cwd, cwd);
+  hook(commands[0]!, guarded, guarded, "");
+  // Claude's cwd can move (a `cd` into an added directory) while the block still works in its guarded checkout.
+  hook(commands[0]!, plain, guarded);
+  assert.equal(readFileSync(ran, "utf8"), `${guarded} --check\n${guarded} \n${plain} --check\n`);
 });
