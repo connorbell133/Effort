@@ -43,7 +43,7 @@ export function policyOf(c: Bag, home = process.env.HOME || ""): Policy {
 
 /** Did the caller say where the burst works? A profile with its own folder counts: that was chosen in config. */
 export function explicitChoice(p: Bag, a: Bag): boolean {
-  return !!(a.repo || a.dir || p.dir);
+  return !!(a.repo || a.dir || a.in || a.fork || a.as || p.dir);
 }
 
 /** Is this checkout one no burst may write in? */
@@ -326,7 +326,7 @@ export interface OwnCheckout {
  * Make a new effort's own worktree when the policy is automatic (or --base is given), unless --in-place. Null when the
  * orchestrator starts in the project's checkout itself: in place, not a Git checkout, a jj workspace, or no commit yet.
  */
-export function makeEffortCheckout(
+export async function makeEffortCheckout(
   c: Bag,
   checkout: string,
   name: string,
@@ -334,7 +334,7 @@ export function makeEffortCheckout(
   worktrees: string,
   warn: (s: string) => void = () => {},
   bootstrap: (main: string) => Bootstrap | null = () => null,
-): OwnCheckout | null {
+): Promise<OwnCheckout | null> {
   if (a.in_place && a.base) throw Error("give --base or --in-place, not both");
   if (a.in_place || (policyOf(c).mode !== "automatic" && !a.base)) return null;
   const main = repoOf(checkout)[0];
@@ -361,7 +361,7 @@ export function makeEffortCheckout(
   const made = git("worktree", "add", "-q", "-b", slug, path, commit);
   if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
   // The project's bootstrap (ignored files such as .env, then its setup command), as a burst's new worktree gets.
-  const { boot } = bootstrapNewWorktree(main, topLevel(checkout) || main, path, slug, commit, bootstrap(main));
+  const { boot } = await bootstrapNewWorktree(main, topLevel(checkout) || main, path, slug, commit, bootstrap(main));
   return { path: realpathSync(path), branch: slug, base, base_commit: commit, parent_checkout: checkout, main, ...(boot ? { bootstrap: boot } : {}) };
 }
 

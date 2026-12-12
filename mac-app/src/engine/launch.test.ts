@@ -1081,6 +1081,13 @@ test("burst --replace, --brief -, a read-only done and the send guard act where 
     assert.equal(closed(), 2);
     rmSync(join(dir, "no-window"));
 
+    // Retirement frees the old holds even when starting its successor failed. Model reopening the
+    // old block and claiming them again before the independent successful replacement below.
+    assert.equal(state().holds[old], undefined);
+    const reopened = state();
+    reopened.holds[old] = ["db:x"];
+    delete reopened.archived[old];
+    writeFileSync(statePath, JSON.stringify(reopened));
     // The successor: retires the old block, keeps its holds, records a read-only baseline, and is pointed at the report.
     await burst({ replace: "A", prompt: "carry on" });
     assert.equal(closed(), 3);

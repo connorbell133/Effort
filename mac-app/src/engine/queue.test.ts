@@ -257,6 +257,7 @@ test("accept starts the first burst queued after a block in its checkout, and th
       session: "session:e2e",
       state: statePath,
       burst: {
+        checkout_policy: { protected: [] },
         agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
         profiles: { fixture: { agent: "fixture", place: "dir" } },
         default: "fixture",
@@ -286,7 +287,8 @@ test("accept starts the first burst queued after a block in its checkout, and th
     assert.match(await cli(["burst", "do c", "--after", "A", "--name", "C"]), /^queued C after A/);
     await assert.rejects(cli(["accept", "A"], { REX_BLOCK: "block:a" }), /a block does not judge its own work/);
     assert.equal(await cli(["accept", "A", "checked"]), "accepted A: checked; starting B");
-    await until(() => !!saved().spawned[bid]);
+    // The burst saves before the queue records its handoff; wait for the completed operation.
+    await until(() => !!saved().spawned[bid] && !saved().queue.some((e: Bag) => e.name === "B"));
     const st = saved(),
       b = st.spawned[bid];
     assert.deepEqual([b.name, b.dir, b.after, b.branch, b.level], ["B", git(repo, "rev-parse", "--show-toplevel"), "A", "feature-a", "high"]);

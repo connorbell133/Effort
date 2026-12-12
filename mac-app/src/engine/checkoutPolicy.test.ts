@@ -80,10 +80,10 @@ test("an effort's own Checkout policy wins over the global one", () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test("an explicit checkout choice is a named repo or directory, or a profile's own folder", () => {
+test("an explicit checkout choice includes shared and fork choices, or a profile's own folder", () => {
   assert.equal(explicitChoice({}, {}), false);
   for (const a of [{ repo: "/r" }, { dir: "/d" }]) assert.equal(explicitChoice({}, a), true);
-  assert.equal(explicitChoice({}, { in: "X", fork: "Y", as: "helper" }), false);
+  for (const a of [{ in: "X" }, { fork: "Y" }, { as: "helper" }]) assert.equal(explicitChoice({}, a), true);
   assert.equal(explicitChoice({ dir: "~/.rex-effort/proofs" }, {}), true);
   assert.equal(explicitChoice({ place: "dir" }, {}), false);
 });
@@ -130,7 +130,7 @@ test("the default base is the latest remote default branch, fetched first; HEAD 
   }
 });
 
-test("a default branch renamed on the remote: the stale origin/HEAD is not trusted, a new effort still starts", () => {
+test("a default branch renamed on the remote: the stale origin/HEAD is not trusted, a new effort still starts", async () => {
   const f = fixture();
   try {
     git(f.repo, "remote", "set-head", "origin", "main");
@@ -140,7 +140,7 @@ test("a default branch renamed on the remote: the stale origin/HEAD is not trust
     assert.deepEqual(remoteDefault(f.repo, false), { ref: "HEAD", warning: "origin has no default branch fetched: starting from HEAD" });
     const plan = planCheckout({ c: c(), p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
     assert.equal(plan.base_commit, f.local);
-    assert.equal(makeEffortCheckout(c(), f.repo, "Renamed", {}, f.worktrees)?.base_commit, f.local);
+    assert.equal((await makeEffortCheckout(c(), f.repo, "Renamed", {}, f.worktrees))?.base_commit, f.local);
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
   }
@@ -256,14 +256,14 @@ test("planCheckout does not fetch for a burst the policy refuses whatever the la
   }
 });
 
-test("a new effort gets its own worktree from origin's latest unless in place; the main checkout is untouched", () => {
+test("a new effort gets its own worktree from origin's latest unless in place; the main checkout is untouched", async () => {
   const f = fixture();
   try {
     const head = git(f.repo, "rev-parse", "HEAD");
-    assert.equal(makeEffortCheckout(starter, f.repo, "Pay-v2", { in_place: true }, f.worktrees), null);
-    assert.equal(makeEffortCheckout(c({ mode: "ask" }), f.repo, "Pay-v2", {}, f.worktrees), null);
-    assert.throws(() => makeEffortCheckout(starter, f.repo, "x", { in_place: true, base: "HEAD" }, f.worktrees), /not both/);
-    const own = makeEffortCheckout(starter, f.repo, "Pay-v2", {}, f.worktrees)!;
+    assert.equal((await makeEffortCheckout(starter, f.repo, "Pay-v2", { in_place: true }, f.worktrees)), null);
+    assert.equal((await makeEffortCheckout(c({ mode: "ask" }), f.repo, "Pay-v2", {}, f.worktrees)), null);
+    await assert.rejects(async () => (await makeEffortCheckout(starter, f.repo, "x", { in_place: true, base: "HEAD" }, f.worktrees)), /not both/);
+    const own = (await makeEffortCheckout(starter, f.repo, "Pay-v2", {}, f.worktrees))!;
     assert.deepEqual(own, {
       path: join(f.worktrees, "app-pay-v2"),
       branch: "pay-v2",
@@ -274,22 +274,22 @@ test("a new effort gets its own worktree from origin's latest unless in place; t
     });
     assert.equal(git(f.repo, "rev-parse", "HEAD"), head);
     assert.equal(git(f.repo, "branch", "--show-current"), "main");
-    assert.throws(() => makeEffortCheckout(starter, f.repo, "Pay-v2", {}, f.worktrees), /exists/);
+    await assert.rejects(async () => (await makeEffortCheckout(starter, f.repo, "Pay-v2", {}, f.worktrees)), /exists/);
     removeEffortCheckout(own);
     assert.equal(existsSync(own.path), false);
     assert.throws(() => git(f.repo, "rev-parse", "--verify", "refs/heads/pay-v2"));
     // --base gives an effort its own checkout under any policy.
-    const based = makeEffortCheckout(c({ mode: "manual" }), f.repo, "fix", { base: "HEAD" }, f.worktrees)!;
+    const based = (await makeEffortCheckout(c({ mode: "manual" }), f.repo, "fix", { base: "HEAD" }, f.worktrees))!;
     assert.equal(based.base_commit, head);
     const plain = join(f.tmp, "plain");
     mkdirSync(plain);
-    assert.equal(makeEffortCheckout(starter, plain, "p", {}, f.worktrees), null);
+    assert.equal((await makeEffortCheckout(starter, plain, "p", {}, f.worktrees)), null);
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
   }
 });
 
-test("a new effort named from a folder inside the repository starts in that folder of its own worktree", () => {
+test("a new effort named from a folder inside the repository starts in that folder of its own worktree", async () => {
   const f = fixture();
   try {
     const pkg = join(f.repo, "packages", "web");
@@ -297,13 +297,13 @@ test("a new effort named from a folder inside the repository starts in that fold
     writeFileSync(join(pkg, "index.ts"), "");
     git(f.repo, "add", ".");
     git(f.repo, "commit", "-qm", "pkg");
-    const own = makeEffortCheckout(starter, realpathSync(pkg), "mono", { base: "HEAD" }, f.worktrees)!;
+    const own = (await makeEffortCheckout(starter, realpathSync(pkg), "mono", { base: "HEAD" }, f.worktrees))!;
     assert.equal(own.path, join(f.worktrees, "app-mono"));
     assert.equal(effortStart(own), join(own.path, "packages", "web"));
     // A folder the base does not have: the worktree's top.
-    const bare = makeEffortCheckout(starter, realpathSync(pkg), "older", { base: "HEAD~1" }, f.worktrees)!;
+    const bare = (await makeEffortCheckout(starter, realpathSync(pkg), "older", { base: "HEAD~1" }, f.worktrees))!;
     assert.equal(effortStart(bare), bare.path);
-    const top = makeEffortCheckout(starter, f.repo, "top", { base: "HEAD" }, f.worktrees)!;
+    const top = (await makeEffortCheckout(starter, f.repo, "top", { base: "HEAD" }, f.worktrees))!;
     assert.equal(effortStart(top), top.path);
   } finally {
     rmSync(f.tmp, { recursive: true, force: true });
@@ -374,7 +374,7 @@ test("burst --fork counts against the cap on checkouts before its fork is made",
   assert.equal(forkRefusal(c({ mode: "ask" }), [], {}, "B", "/w/b"), null);
 });
 
-test("a new effort's own checkout gets the project's bootstrap, and is still undone when the effort does not start", () => {
+test("a new effort's own checkout gets the project's bootstrap, and is still undone when the effort does not start", async () => {
   const f = fixture();
   try {
     writeFileSync(join(f.repo, ".gitignore"), ".env\n");
@@ -383,7 +383,7 @@ test("a new effort's own checkout gets the project's bootstrap, and is still und
     git(f.repo, "push", "-q", "origin", "HEAD:refs/heads/side");
     writeFileSync(join(f.repo, ".env"), "KEY=1\n");
     const seen: string[] = [];
-    const own = makeEffortCheckout(starter, f.repo, "boot", { base: "HEAD" }, f.worktrees, () => {}, (main) => (seen.push(main), { copy: [".env"], setup: "true" }))!;
+    const own = (await makeEffortCheckout(starter, f.repo, "boot", { base: "HEAD" }, f.worktrees, () => {}, (main) => (seen.push(main), { copy: [".env"], setup: "true" })))!;
     assert.deepEqual(seen, [f.repo]);
     assert.equal(readFileSync(join(own.path, ".env"), "utf8"), "KEY=1\n");
     assert.deepEqual([own.bootstrap!.copied, own.bootstrap!.passed], [[".env"], true]);
@@ -392,7 +392,7 @@ test("a new effort's own checkout gets the project's bootstrap, and is still und
     assert.equal(existsSync(own.path), false);
     assert.throws(() => git(f.repo, "rev-parse", "--verify", "refs/heads/boot"));
     // Without a bootstrap an ignored file is someone's work: the checkout is kept.
-    const kept = makeEffortCheckout(starter, f.repo, "keep", { base: "HEAD" }, f.worktrees)!;
+    const kept = (await makeEffortCheckout(starter, f.repo, "keep", { base: "HEAD" }, f.worktrees))!;
     assert.equal(kept.bootstrap, undefined);
     writeFileSync(join(kept.path, ".env"), "mine\n");
     removeEffortCheckout(kept);

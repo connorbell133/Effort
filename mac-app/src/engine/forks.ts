@@ -323,7 +323,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     throw Error("branch " + br + " exists: give --branch for another");
   git(main, "worktree", "add", "-q", "-b", br, path, commit);
   // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
-  const { boot } = bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit, o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main));
+  const { boot } = await bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit, o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main));
   const real = realpathSync(path);
   const f: Bag = {
     name,

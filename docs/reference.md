@@ -1399,8 +1399,7 @@ one still `starting` after 10 minutes. `queue start` refuses a burst that starte
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
 for BLOCK, and keeps BLOCK's worktree and branch when another block works there or they hold ignored files other than the ones its
 [checkout bootstrap](#checkout-bootstrap) copied in (any ignored file when the bootstrap ran a setup command); a pinned
-checkout is freed for the next burst, never removed. `accept` starts due bursts itself when
-The queued burst keeps its profile, harness, model, effort level, extra and excluded skills, finish mode and holds.
+checkout is freed for the next burst, never removed. The queued burst keeps its profile, harness, model, effort level, extra and excluded skills, finish mode and holds. `accept` starts due bursts itself when
 nothing acts for the effort. `--after` does not go with
 `--repo`, `--dir`, `--in`, `--fork`, `--replace`, `--as helper`, `--branch`, `--base` or `--shared`; the queued burst
 keeps `--owns`, `--holds`, `--approved` and a brief read from stdin until it starts. `queue --json` gives `QueuedBurst[]`, also the effort home's

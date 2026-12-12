@@ -150,7 +150,7 @@ async function newEffort(name: string, a: Bag) {
   if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
   // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
   // It gets the project's bootstrap, as every new checkout does.
-  const own = a.projectLead ? null : makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s), bootstrapSettings);
+  const own = a.projectLead ? null : await makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s), bootstrapSettings);
   if (own?.bootstrap) console.error(bootstrapLine(own.bootstrap));
   // A --repo inside the repository (a package of a monorepo) starts the orchestrator in that folder of its worktree.
   const path = own ? effortStart(own) : checkout;
@@ -701,7 +701,6 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
-    const named = a.base !== "HEAD" && a.base; // the command line's default --base is "HEAD"
     const saved = {
       name,
       dir: path,
@@ -731,7 +730,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
         ? {
             base: (layout.base && layout.base !== "HEAD" ? layout.base : branch(madeFrom)) || "HEAD",
             base_commit: baseCommit,
-            parent_checkout: topLevel(layout.pinned ? asked : madeFrom),
+            parent_checkout: topLevel(layout.pinned ? asked : layout.base && layout.base !== "HEAD" ? main! : madeFrom),
           }
         : {}),
       ...(layout.pinned ? { pinned: true } : {}),

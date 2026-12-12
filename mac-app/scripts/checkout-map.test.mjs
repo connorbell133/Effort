@@ -39,7 +39,7 @@ const boards = {
       co("/r/app", { branch: "main", writer: "Orchestrator", writers: 1, blocks: ["block:o1"], changes: 0 }),
       co("/w/payment-form", { branch: "payment-form", base: "main", made_by: "payment-form", writer: "payment-form", helpers: ["reviewer"], writers: 1,
         blocks: ["block:pay", "block:rev"], changes: 4, pr: { repo: "o/app", n: 41, state: "open", url: "https://example.org/pull/41" } }),
-      co("/w/payment-alt", { branch: "payment-alt", base: "payment-form", parent: "/w/payment-form", made_by: "payment-alt", writer: "payment-alt",
+      co("/w/payment-alt", { fork: "payment-alt", branch: "payment-alt", base: "payment-form", parent: "/w/payment-form", made_by: "payment-alt", writer: "payment-alt",
         writers: 1, blocks: ["block:alt"], changes: 1 }),
       co("/w/copy-fix", { branch: "copy-fix", base: "main", made_by: "copy-fix", writer: "copy-fix", helpers: ["copy-second"], writers: 2,
         blocks: ["block:cop", "block:dup"], changes: 7, pr: { repo: "o/app", n: 42, state: "open", url: "https://example.org/pull/42" } }),
