@@ -116,9 +116,9 @@ export function dueCheckoutNotices(d: Bag, st: Bag, texts: Bag, log: Bag[], now 
     }
   }
   for (const a of log) {
-    if (a.action !== "guard" || a.refused || now - Date.parse(a.at) > 3_600_000) continue;
+    if (a.action !== "guard" || (a.refused && a.what !== "edit-collision") || now - Date.parse(a.at) > 3_600_000) continue;
     const key = "GUARD:" + a.at + ":" + a.block;
-    if (!st.pushed[key]) out.push([key, [], fill(texts.notice_guard, { name: a.name, text: a.text })]);
+    if (!st.pushed[key]) out.push([key, a.blocks ?? [], fill(texts.notice_guard, { name: a.name, text: a.text })]);
   }
   return out;
 }

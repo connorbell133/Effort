@@ -1293,7 +1293,7 @@ own Git commands do (lint-staged's backup stash, say) is not the block's doing. 
 | a helper's commit, merge or rebase | refused (`pre-commit`, and `reference-transaction`, which `--no-verify` does not skip); a refused rebase is left for `git rebase --abort` |
 | a writer's commit or amend touching paths outside its area | refused the same way, naming the paths |
 | a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
-| a helper moving the branch (a reset) | refused; for `reset --mixed`/`--hard` Git has already changed the index or files |
+| a helper switching branches, restoring, cleaning or resetting | the supervisor checks Git before it runs, including when the agent uses `git -C CHECKOUT`. The branch, index and files stay intact |
 | a branch switch, a writer's reset, merge or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`). A merge or rebase brings other blocks' and upstream changes, so it is not checked by area; the commits a rebase replays are not checked one by one |
 | a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`; the edit hooks start only when the block works in a guarded checkout, so other edits pay nothing) |
 
@@ -1301,8 +1301,7 @@ Each refusal and report is recorded in the action log (`guard`); the engine type
 once (`texts.notice_guard`). `rex-effort archive` puts every guarded checkout's hooks back, and the engine forgets
 the parts and the guard of a checkout that is gone (merged back, abandoned, swept). Upkeep that is not the calling
 block's own change runs without `$REX_BLOCK`, so it is not judged: `sweep`'s pull and its freeing of a pinned
-checkout, and the commit `abandon` saves work with. A raw command, a
-non-Claude harness or a `git -c core.hooksPath=…` can still get past the hooks: what it changes shows up as below.
+checkout, and the commit `abandon` saves work with. Overlapping Claude edits are stopped before they write, including while another edit is in progress or its work is still uncommitted. Effort sends the refusal to both blocks and the orchestrator. The preflight applies to the supervisor’s Git command and the installed Claude plugin’s edit tools. Direct writes from other tools still rely on the observations below.
 
 **What a block changed.** rex-effort sees edits two ways: the plugin's `PostToolUse` hook records each Claude Code
 `Edit`/`Write` (`rex-effort touched`, in `<state>/touches.jsonl`), and the engine, each time it looks, puts an
