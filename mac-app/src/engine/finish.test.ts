@@ -434,8 +434,5 @@ test("an accepted burst is not unfinished and gets no more nudges, until it does
   b = block(st);
   triage(f.cfg, [b], st, f.conf);
   assert.match(b.unfinished, /open the pull request/);
-  delete st.verdicts["block:me"].stale_at;
-  b = { ...block(st), signal: { action: "done", at: "2026-01-01T00:03:00Z", text: "again" } };
-  triage(f.cfg, [b], st, f.conf);
-  assert.match(b.unfinished, /open the pull request/);
+  assert.equal(b.left.length, 2, "pr and report are left again");
 });

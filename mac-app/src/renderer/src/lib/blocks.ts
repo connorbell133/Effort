@@ -1,4 +1,5 @@
-import type { ArchivedBlock, Block } from "../../../shared/effort";
+import type { ArchivedBlock, Block, InboxItem } from "../../../shared/effort";
+import { settledStatus, statusIn, type StatusBlock } from "../../../shared/blockStatus.ts";
 
 /** A burst is a block `rex-effort burst` started: it has a profile. */
 export const isBurst = (b: Pick<Block, "profile">) => b.profile !== null;
@@ -12,9 +13,12 @@ export const blockTitle = (b: Block, orchestrator: Block | undefined) =>
 
 export const isAgent = (b: Pick<Block, "role">) => b.role === "agent";
 
-/** A burst with nothing left running: exited, or done with no open PR. */
-export const finished = (b: Pick<Block, "state" | "prs">) =>
-  b.state === "exited" || (b.state === "done" && !b.prs.some((p) => p.state === "open"));
+/** A burst with nothing left running or to do (shared/blockStatus): accepted, exited, or done with no open PR. */
+export const finished = (b: StatusBlock & Pick<Block, "prs">, inbox?: readonly InboxItem[] | null) =>
+  settledStatus(statusIn(b, inbox), b);
+
+/** The PR a block row shows: its open one. A merged or closed PR is history, in Work, not the row's PR. */
+export const rowPr = <P extends { state: string }>(b: { prs?: readonly P[] }): P | undefined => b.prs?.find((p) => p.state === "open");
 
 /** Only parents in this list count. Members of a parent cycle become roots, keeping their own children. */
 export function blockHierarchy(blocks: readonly Block[]) {
