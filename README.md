@@ -155,10 +155,11 @@ One effort can start another with its kickoff already in place: `rex-effort new 
 | Settings scope | Where it lives |
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |
+| Proof recording request | `texts.record_request` in burst settings sets the recorder prompt line. An effort's existing `recorder.request` takes precedence. [Recorders](docs/reference.md#use) |
 | Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
 
-Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
+On the terminal Board, press `3` and Enter on a checkout to use the same checkout actions as the desktop map.
 
 **Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
 
@@ -168,6 +169,8 @@ Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`.
 | `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once. Starter: `0`, no cap |
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
 | `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference.md#checkout-policy) |
+
+Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
 
 ## Use it from your phone
 

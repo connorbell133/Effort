@@ -30,8 +30,9 @@ and **folder**, which is a label prefix, not a Rex primitive.
   `c` opens the config box on the selected key for this effort, `g` for every effort.
   `rex-effort settings [FILTER] [--problems]` prints the same.
 - **Checkouts** (`3`) — the checkout map as text (see Checkout map below): each checkout with its branch, changes, PR
-  and trouble, and an agent row under each. Enter on an agent places it in the `Block` window; Enter on `… N finished`
-  opens or folds those checkouts. `1` and `2` go back to Inbox and Status.
+  and trouble, and an agent row under each. Enter on a checkout opens its available actions, using the same commands as
+  the desktop map. Enter on an agent places it in the `Block` window. Enter on `… N finished` opens or folds those checkouts.
+  `1` and `2` go back to Inbox and Status.
 - **Recorders** (`Q`) — what recorder blocks do, which PRs are due for proof and why not yet, every
   request and result. `R` records the selected PR (on the selected recorder if it is idle), `A`
   toggles auto-record in the effort config, `o` opens the proof or PR, `j` opens the recorder block.
@@ -41,8 +42,10 @@ and **folder**, which is a label prefix, not a Rex primitive.
   point it first and then run `rex-effort record PR --recorder NAME`, and auto-record stays off.
   `rex-effort record PR [--recorder NAME]` (PR: `N` or `owner/repo#N`; not `#N`, which a shell reads as a comment) is the
   same request from the command line:
-  `R`, auto-record and `record` share one path (`requestProof` in `recorder.ts`), which types `recorder.request` into the
-  recorder, notes it in `state.json` `requested` (the PR's head, the recorder) and records a `record` action. It needs an
+  `R`, auto-record and `record` use `texts.record_request` for the request sent to the recorder and shown in its starting
+  prompt. An existing `recorder.request` in the effort config takes precedence. Keep the format `VERB #{n} {worktree} {tickets}`
+  if you rely on the screen fallback. Effort notes the request in `state.json` `requested` (the PR's head, the recorder)
+  and records a `record` action. It needs an
   idle recorder (the named one, else the first that holds no other PR's proof) and the PR's local worktree. With
   `"orchestrator"`, `record` also holds the recorder (`proof:owner/repo#N`, shown by `holds`) until it answers, and
   refuses another PR while it holds one. A `RECORDED #N` / `RECORDER BLOCKED ... #N` line printed on its screen after
