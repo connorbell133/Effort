@@ -516,6 +516,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (existsSync(path)) throw Error(path + " exists");
     newBranch = a.branch || slug;
+    if (newBranch!.startsWith("-")) throw Error("a branch name can't start with '-': " + newBranch);
     madeFrom = a.from_orchestrator && !a.repo ? src : main;
     baseCommit = run(
       "git",
@@ -527,6 +528,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       (a.base || "HEAD") + "^{commit}",
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    path = realpathSync(path); // as Git and the blocks name it, so its record is found when `worktrees` goes through a symlink
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -818,6 +820,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   }
   let forked: Bag | null = null;
   const forks = a.fork ? await import("./forks.ts") : null;
+  if (forks && (a.base ?? "HEAD") !== "HEAD") throw Error("--base does not go with --fork: a fork starts from its parent checkout's last commit");
+  if (!forks && (a.from_last_commit || a.ask_writer)) throw Error("--from-last-commit and --ask-writer go with --fork");
   if (forks && !isRecorder) {
     // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
     if (a.repo || a.dir) throw Error("give --fork, or --repo / --dir, not both");

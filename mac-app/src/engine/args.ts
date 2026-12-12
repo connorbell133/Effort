@@ -80,6 +80,7 @@ export function parse(cmd: string, raw: string[]): Bag {
     } else {
       const val = eq < 0 ? raw[++i] : s.slice(eq + 1);
       if (val === undefined || (eq < 0 && /^--?[^0-9]/.test(val))) throw Error(flag + " requires a value");
+      if (a.optional && !val) throw Error(flag + "= needs a value");
       assign(a, val);
     }
   }

@@ -1029,7 +1029,8 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout` and `checkout_role`.
 
-A worktree made outside Effort is marked `not made by Effort` (`by_effort: false`). Agents never run `git worktree`
+A worktree made outside Effort is marked `not made by Effort` (`by_effort: false`); one a burst made keeps its record
+after its block is retired. Agents never run `git worktree`
 or switch branches themselves; they use the commands below. They handle Git checkouts; a jj workspace is refused for
 now. `--json` on each prints its result, with `backend: "git"`.
 
@@ -1043,12 +1044,18 @@ now. `--json` on each prints its result, with `backend: "git"`.
   left out, in the output and in a fork burst's brief (`texts.fork_left_out`). An idle or absent writer (or the caller
   being the writer) is refused with the choice: `--from-last-commit`, or a checkpoint first. `--ask-writer` asks and
   waits even when the writer is idle. Each helper in the parent gets `texts.fork_helper_note` once the fork exists.
+  A name is free again once its fork merged back and was removed, or was abandoned (the old record stays in state
+  for `merged_forks`). A branch name that starts with `-` is refused, here and for `burst --branch`.
 - `burst --fork[=FROM] "task"` is `fork` named after the block, then the burst in it: its brief gets
   `texts.fork_brief`, its finish mode is `report` unless `--until` says otherwise (a fork merges back, no PR), and its
   state records `fork`, `base`, `base_commit` and `parent_checkout`. A burst that fails to start removes its untouched fork.
+  FROM needs the `=` (`--fork main` forks your checkout with the task `main`), and `--fork=` with nothing after it is
+  refused. `--base` does not go with `--fork` (use `fork NAME --base REF`); `--from-last-commit` and `--ask-writer`
+  are refused without it.
 - `checkpoint "what this state is"` commits everything in the caller's checkout (`texts.checkpoint_commit`) and
   records it in state (`checkpoints`). A helper is refused, and so is a checkout with a merge in progress (`MERGE_HEAD`
-  or unmerged paths): committing then would commit the conflict markers.
+  or unmerged paths): committing then would commit the conflict markers. Changes inside a submodule are not
+  committed: with nothing else to commit it says so, and they are committed inside the submodule first.
 - `merge-back NAME` merges the fork's branch into its parent's branch in the parent checkout (`--no-ff`,
   `texts.merge_back_commit`). It never touches a PR. It refuses a fork with uncommitted changes and a parent with
   uncommitted changes to files the fork changed, and a parent now on another branch than the one the fork was made
@@ -1059,8 +1066,11 @@ now. `--json` on each prints its result, with `backend: "git"`.
   what was kept and leaves the merge record and the agents alone. Once merged, the fork's worktree and branch are removed when no block works
   there, nothing is uncommitted and every commit is merged; otherwise `sweep` removes them later. Every agent in the
   parent is sent `texts.merged_back` with the paths that changed. The parent's checkout row lists `merged_forks`, for
-  the PR of that checkout.
-- `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: the branch a fork was made from; else the
+  the PR of that checkout. Merge-backs into one parent run one at a time: a second one waits for the first. A fork
+  made from a fork that merged back and was removed takes that fork's parent and branch as its own, for `merge-back`
+  and `catch-up`.
+- `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: the branch a fork was made from
+  (`origin/BRANCH` is fetched first); else the
   base its burst recorded (the branch its parent checkout was on when the burst used the default `--base HEAD`;
   `origin/BASE` when there is one, fetched); else its upstream or `origin/HEAD`. It says how
   far the base moved since the checkout was made and how many commits it took in. Uncommitted changes are refused
@@ -1068,7 +1078,9 @@ now. `--json` on each prints its result, with `backend: "git"`.
 - `abandon NAME [--force]` removes a fork's (or a burst's) worktree and keeps its branch: uncommitted work is
   committed to it first (`texts.abandon_commit`). Refused while a block works there, unless `--force`, and while a
   merge is in progress. Ignored files are not kept: `git worktree remove` deletes them, here and when `merge-back`
-  or `sweep` removes a fork; the output lists them (`ignored`).
+  or `sweep` removes a fork; the output lists them (`ignored`). Git does not remove a worktree with submodules:
+  `merge-back` and `sweep` keep it and `abandon` stops, each naming `abandon NAME --force`, which removes it. Commits
+  made inside its submodules and not pushed go with it.
   `fork NEW --base BRANCH` brings the work back.
 
 ## Agent conventions

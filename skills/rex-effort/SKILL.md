@@ -212,6 +212,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
     writer: its writer is asked to checkpoint, and the fork waits `fork_checkpoint_seconds`, then starts from the last
     commit and lists the files left out (in the output and the fork's brief). An idle or absent writer: refused, with
     the choice `--from-last-commit` or a checkpoint first (`--ask-writer` asks anyway). Helpers in the parent are told.
+    A fork's name is free again once it merged back and is gone. `--fork` takes FROM only with `=`, and not `--base`.
   - `rex-effort checkpoint "what this state is"` commits your checkout as a safe point to fork from. When a message
     asks you for one, run it at your next safe point (it builds, nothing half-done) and carry on. Writers only;
     refused while a merge is in progress (resolve and commit it first).
@@ -219,13 +220,15 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
     listed first and nothing changes; `--resolve fork` (the fork's agent resolves) or `--resolve parent` (the
     parent's writer resolves) starts the merge, then run merge-back again. The fork's worktree and branch go once
     nothing would be lost; every agent in the parent is told which paths changed. When you open the PR for a checkout,
-    list its `merged_forks` (`checkouts --json`).
+    list its `merged_forks` (`checkouts --json`). Merge-backs into one parent run one at a time. A fork made from a
+    fork that merged back first merges into that fork's parent.
   - `rex-effort catch-up [CHECKOUT]` merges what its base gained (a fork: its parent's branch; a burst: the branch it
     was made from) and says how far it moved.
   - `rex-effort abandon NAME [--force]` removes a fork's or burst's worktree and keeps its branch (uncommitted work
     committed to it first); refused while a block works there or a merge is in progress. Ignored files (`.env.local`,
     a local database) are not kept: they go with the worktree, here and when merge-back or sweep removes a fork, and
     the output names them. `fork NEW --base BRANCH` brings the work back, with the old fork's parent to merge into.
+    A worktree with submodules only goes with `abandon NAME --force`: push commits made inside the submodules first.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`.
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.
 - To answer "how does X work in block Y": capture the block and read its brief/report first. Send it a focused question if

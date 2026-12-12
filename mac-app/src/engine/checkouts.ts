@@ -61,6 +61,8 @@ export interface CheckoutInput {
   exists?: (path: string) => boolean;
   /** Forks by name, as `rex-effort fork` recorded them in state. */
   forks?: Bag;
+  /** Every burst record in state, by block: a retired block's worktree is still one Effort made. */
+  spawned?: Bag;
 }
 
 const WORKERS = new Set(["orchestrator", "agent"]);
@@ -71,6 +73,7 @@ export function assemble(input: CheckoutInput): Bag[] {
   const seen = new Set<string>();
   const made = new Map<string, Bag>(); // checkout path → the burst record that made it
   // The burst that made the worktree (it recorded base_commit), not a later burst --dir --shared into it.
+  for (const s of Object.values<Bag>(input.spawned ?? {})) if (s.dir && s.branch && s.base_commit) made.set(s.dir, s);
   for (const b of input.blocks)
     if (b.spawn?.dir && b.spawn?.branch && (b.spawn.base_commit || !made.has(b.spawn.dir)))
       made.set(b.spawn.dir, { ...b.spawn, id: b.id });
@@ -126,7 +129,7 @@ export function assemble(input: CheckoutInput): Bag[] {
 }
 
 /** Every checkout of the repositories the given blocks work in. */
-export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}): Promise<Bag[]> {
+export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}, spawned: Bag = {}): Promise<Bag[]> {
   const mains = new Map<string, string | null>();
   for (const b of blocks) {
     if (!b.cwd) continue;
@@ -162,7 +165,7 @@ export async function checkoutsOf(blocks: Bag[], prs: Bag[], forks: Bag = {}): P
       }
     }),
   );
-  return assemble({ trees, changes, blocks, prs, repos: mains, forks });
+  return assemble({ trees, changes, blocks, prs, repos: mains, forks, spawned });
 }
 
 /** A block's checkout and its part in it, for the block chips. */
