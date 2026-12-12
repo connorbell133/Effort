@@ -88,7 +88,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - run: uv run --with 'textual>=8,<9' python -m unittest discover tests
+      - run: uv run python -m unittest discover tests
         working-directory: .
       - run: pnpm build
       - name: Recheck release tag before signing

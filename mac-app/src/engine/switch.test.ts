@@ -10,6 +10,8 @@ import { promisify } from "node:util";
 import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
 import { address } from "./supervisor.ts";
+import { actions, record, updateState } from "./core.ts";
+import { move } from "./switch.ts";
 
 test("a switch to a harness that cannot use a launched skill is refused before anything is touched", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-switch-"))),
@@ -265,3 +267,29 @@ function listen(path: string, onPeer: (s: Socket) => void): Promise<Server> {
   const server = createServer(onPeer);
   return new Promise((resolve, reject) => server.once("error", reject).listen(path, () => resolve(server)));
 }
+
+test("a successor block takes over its predecessor's record, children, holds and log entries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-move-"));
+  try {
+    const cfg = { name: "S", state: join(dir, "state.json") },
+      old = "block:old",
+      next = "block:new";
+    updateState(cfg, (st) => {
+      st.spawned[old] = { name: "worker", parent: "block:parent", kind: "claude" };
+      st.spawned["block:kid"] = { parent: old };
+      st.holds[old] = ["db"];
+      st.pushed["DONE:" + old] = "x";
+    });
+    record(cfg, "send", { by: old, block: old, text: "hello" });
+    updateState(cfg, (st) => move(st, old, next));
+    const st = JSON.parse(readFileSync(cfg.state, "utf8"));
+    assert.equal(st.spawned[next].parent, "block:parent");
+    assert.equal(st.spawned["block:kid"].parent, next);
+    assert.deepEqual(st.holds, { [next]: ["db"] });
+    assert.deepEqual(st.pushed, { ["DONE:" + next]: "x" });
+    assert.deepEqual(st.predecessors, { [next]: old });
+    assert.deepEqual([actions(cfg)[0]!.by, actions(cfg)[0]!.block], [next, next]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

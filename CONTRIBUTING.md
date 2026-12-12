@@ -31,16 +31,16 @@ pnpm --dir mac-app typecheck
 pnpm --dir mac-app test
 pnpm --dir mac-app build
 
-uv run --with 'textual>=8,<9' python -m unittest discover tests
+uv run python -m unittest discover tests
 ```
 
-Python, uv, and Textual are needed for the legacy reference tests, not the TypeScript runtime.
+Python and uv are needed only for the release-script tests, not the TypeScript runtime.
 
-CI runs the frozen pnpm install, typecheck, build, full TypeScript suite, and Python reference suite on Linux. Exercise live Mac and Rex behavior separately when it changes.
+CI runs the frozen pnpm install, typecheck, build, full TypeScript suite, and release-script tests on Linux. Exercise live Mac and Rex behavior separately when it changes.
 
 The **macOS preflight gate** workflow runs for mergeable PRs on open, reopen, head updates and edits (including a change of base). GitHub may first require a writer to approve the workflow run. A Linux job compares the full PR diff. Changes confined to the root README, CONTRIBUTING or AGENTS guide, Markdown under `docs/`, and PNG or SVG files directly under `docs/assets/` skip the Apple Silicon runner. All other changes, including version PRs, RC workflows, shared runtime code and bundled skills, run the TypeScript suite and build an ad hoc DMG and ZIP from the exact PR head. The gate requires successful package verification whenever that build is selected. Maintainers can require the gate from the GitHub Actions app after the workflow lands on main and both paths have passed on GitHub.
 
-For a logic change, add a focused regression test beside its TypeScript module. Keep tests independent of the developer’s machine: use temporary directories and mock Rex and external services. Keep relevant reference parity coverage in `tests/test_logic.py`.
+For a logic change, add a focused regression test beside its TypeScript module. Keep tests independent of the developer’s machine: use temporary directories and mock Rex and external services.
 
 ### Local secret scanning
 
@@ -97,7 +97,7 @@ In the PR, say exactly what you ran and what remains unverified. For example, te
 | Rex scripting and terminal integration | `rex/`, `rex_effort/*.lua` |
 | Built-in profiles, prompts, and finish modes | `starter/` |
 | Agent and orchestrator instructions | `skills/` |
-| Python parity reference | `rex_effort/*.py`, `tests/` |
+| Release scripts and their tests | `.github/scripts/`, `tests/` |
 
 Read [AGENTS.md](AGENTS.md) before changing behavior.
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, symlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -7,10 +7,12 @@ import {
   actions,
   engineOf,
   findRollout,
+  loadConfig,
   loadState,
   projectBlocks,
   putTranscript,
   record,
+  recordTranscript,
   updateState,
 } from "./core.ts";
 
@@ -88,6 +90,118 @@ test("Codex rollout matches the physical checkout when Rex knows it through a sy
       session_id: "thread",
       transcript_path: path,
     });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a DONE marker counts only at a line start, the last wins; an ask stands only while nothing came after it", () => {
+  const screen = (content: string) =>
+    projectBlocks({
+      blocks: [{ block: { block_id: "block:a", label: "a", creator_name: "com.superlogical.terminal" }, screen: { content } }],
+    })[0]!;
+  const done = "⏺ DONE: first\nsome text DONE: not at line start\n  ⎿  DONE: tool output\n• DONE: /tmp/r.md\n";
+  assert.equal(screen(done).screen_done, "/tmp/r.md");
+  assert.equal(screen("nothing here").screen_done, "");
+  assert.equal(screen("- End with `DONE: <report>`").screen_done, "");
+  const ask = (rest: string) => screen(top + rest).screen_ask;
+  const top = "⏺ done with the layout\n  NEEDS YOU: Should I update the checkout and restart\n";
+  assert.equal(ask("❯ No: the orchestrator owns that checkout\n⏺ Understood.\n❯ \n"), "", "answered at the prompt");
+  assert.equal(ask("❯ No\n⏺ ok\n  DONE: /tmp/r.md\n❯\n"), "");
+  assert.equal(ask("─".repeat(20) + "\n❯\u00a0\n"), "Should I update the checkout and restart");
+  assert.ok(ask('❯ Try "fix lint errors"\n'), "the live prompt's suggestion is not a reply");
+  assert.equal(ask("  DONE: /tmp/r.md\n"), "", "an ask then a DONE is done only");
+  assert.equal(screen("nothing\n❯ \n").screen_ask, "");
+});
+
+test("an effort file with the old orchestrators list loads its first as the orchestrator", () => {
+  const dir = mkdtempSync("/tmp/rex-config-");
+  try {
+    const path = join(dir, "e.json");
+    writeFileSync(path, '{"session": "S", "orchestrators": ["Main", "Other"]}');
+    const cfg = loadConfig(path);
+    assert.equal(cfg.orchestrator, "Main");
+    assert.ok(!("orchestrators" in cfg));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the action log: one line under the cap and marked cut, by the block else who ran it, two bounded files", () => {
+  const dir = mkdtempSync("/tmp/rex-actions-");
+  const env = { block: process.env.REX_BLOCK, by: process.env.REX_EFFORT_BY };
+  try {
+    const cfg = { name: "e", state: join(dir, "state.json") };
+    process.env.REX_BLOCK = "block:o";
+    process.env.REX_EFFORT_BY = "app";
+    const line = record(cfg, "send", { by: "block:x", block: "block:a", text: "two\nlines" });
+    assert.equal(line.split("\n").length, 1);
+    assert.equal(JSON.parse(line).by, "block:x");
+    assert.ok(!("cut" in JSON.parse(line)));
+    const long = JSON.parse(record(cfg, "sweep", { kept: Array.from({ length: 200 }, (_, i) => ({ path: "/wt/" + i })), text: "é".repeat(5000) }));
+    assert.ok(Buffer.byteLength(JSON.stringify(long)) < 2048);
+    assert.ok(long.cut && long.text.startsWith("é") && long.text.endsWith("…"));
+    record(cfg, "note", { text: "a" });
+    delete process.env.REX_BLOCK;
+    record(cfg, "note", { text: "b" });
+    delete process.env.REX_EFFORT_BY;
+    record(cfg, "note", { text: "c" });
+    assert.deepEqual(actions(cfg).slice(-3).map((a) => a.by), ["block:o", "app", null]);
+    for (let i = 0; i < 140; i++) record(cfg, "note", { text: "n" + i + "x".repeat(1000) });
+    assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort(), ["actions.1.jsonl", "actions.jsonl"]);
+    for (const f of ["actions.jsonl", "actions.1.jsonl"]) assert.ok(statSync(join(dir, f)).size < 128 * 1024 + 2048);
+    appendFileSync(join(dir, "actions.jsonl"), '{"cut off\n["x"]\n');
+    const texts = actions(cfg, null).map((a) => a.text.replace(/x+$/, ""));
+    assert.equal(texts.at(-1), "n139", "the newest kept, in order, nothing but actions");
+    assert.deepEqual(texts.slice(-3), ["n137", "n138", "n139"]);
+    assert.equal(actions(cfg, 5).length, 5);
+  } finally {
+    if (env.block === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = env.block;
+    if (env.by === undefined) delete process.env.REX_EFFORT_BY;
+    else process.env.REX_EFFORT_BY = env.by;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a session hook from before a switch cannot replace the switched thread; a repeated session is kept once", () => {
+  const dir = mkdtempSync("/tmp/rex-transcript-");
+  try {
+    const cfg = { state: join(dir, "state.json") },
+      bid = "block:a";
+    const old = { session_id: "s1", transcript_path: "/t/old.jsonl" },
+      codex = { session_id: "s2", transcript_path: "/t/rollout.jsonl" };
+    updateState(cfg, (st) => putTranscript(st, bid, old));
+    recordTranscript(cfg, bid, codex, "codex");
+    recordTranscript(cfg, bid, codex, "codex");
+    recordTranscript(cfg, bid, { session_id: "s3", transcript_path: "/t/new.jsonl" });
+    assert.deepEqual(loadState(cfg).transcripts[bid], {
+      session_id: "s3",
+      transcript_path: "/t/new.jsonl",
+      previous: [old, { ...codex, kind: "codex" }],
+    });
+    updateState(cfg, (st) => {
+      st.generation = { [bid]: "new" };
+    });
+    const before = loadState(cfg).transcripts[bid];
+    recordTranscript(cfg, bid, { session_id: "exited", transcript_path: "/exited.jsonl" });
+    assert.deepEqual(loadState(cfg).transcripts[bid], before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a state update that changes nothing does not rewrite the file", async () => {
+  const dir = mkdtempSync("/tmp/rex-state-");
+  try {
+    const cfg = { state: join(dir, "state.json") };
+    updateState(cfg, (st) => {
+      st.holds.x = ["db:a"];
+    });
+    const before = statSync(cfg.state).mtimeMs;
+    await new Promise((r) => setTimeout(r, 20));
+    updateState(cfg, (st) => st.holds.x);
+    assert.equal(statSync(cfg.state).mtimeMs, before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

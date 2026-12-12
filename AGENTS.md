@@ -10,22 +10,22 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 - `serve.ts` and `rex_effort/link.lua` — the shared event link, model, GitHub poller and background engine. The app uses `serve --connect`. `boardTui.ts` is the interactive terminal Board.
 - `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` — new efforts, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff.
 - `mac-app/src/main/` — the bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts` and `headless.ts` (`serve --http`), `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts` (the desktop app).
-- `mac-app/src/shared/effort.ts` — the JSON contract for the app and CLI. `hostIds.ts` names another host's efforts and blocks (`main@studio`). `rex_effort/*.py` is the legacy parity reference.
+- `mac-app/src/shared/effort.ts` — the JSON contract for the app and CLI. `hostIds.ts` names another host's efforts and blocks (`main@studio`).
 - `starter/` — `burst.json` (built-in burst defaults) and `prompts/*.md`.
 - `skills/rex-effort/SKILL.md` — the skill agents in an effort load.
 - `skills/effort-*` — the orchestrator's slash commands (burst, status, sweep, unstick, handoff, doctor, close). How one
   person works (proof recording, review) is not here: those skills live with the user's own skills.
-- `tests/test_logic.py` — the unit tests.
+- `tests/` — Python tests for the release scripts in `.github/scripts/`, and shared fixtures.
 - `.claude-plugin/` — Claude Code plugin and marketplace manifests: the plugin is `skills/`, `bin/` and `hooks/` (a `SessionStart` hook that records a block's transcript). Bump `version` in `plugin.json` when skills change.
 
 ## Tests
 
     pnpm --dir mac-app typecheck
     pnpm --dir mac-app test
-    uv run --with 'textual>=8,<9' python -m unittest discover tests
+    uv run python -m unittest discover tests
 
 The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
-with a regression test next to the TypeScript module. Keep reference parity tests in `tests/test_logic.py`. Keep them machine-independent (temp dirs, mocked `rexapi`).
+with a regression test next to the TypeScript module. Keep them machine-independent (temp dirs, mocked Rex).
 
 ## Design rules
 

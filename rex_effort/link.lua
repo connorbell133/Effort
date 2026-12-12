@@ -1,4 +1,4 @@
--- rex-effort serve's one link to Rex: rex do --all link.lua, with args fifo=PATH snap=PATH (rex_effort/serve.py).
+-- rex-effort serve's one link to Rex: rex do --all link.lua, with args fifo=PATH snap=PATH (engine/serve.ts).
 -- Out, one JSON line each on stdout:
 --   {"event": NAME, "session": ID, "block": ID}   every real event (never a client join / leave); block may be absent
 --   {"id": N, "result": ...} | {"id": N, "error": TEXT}   the answer to request N (no result key: nil)

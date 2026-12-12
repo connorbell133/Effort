@@ -131,36 +131,6 @@ exec "$REX_TEST_BIN" -S "$REX_TEST_SERVER" --autostart=false "$@"
     join(home, "efforts", "Runtime.json"),
     JSON.stringify({ session: "Runtime", auto_detach: false, notify_orchestrator: false, tickets_dir: dir }),
   );
-  // An optional reference interpreter is used for parity only. It stays off the runtime's PATH.
-  const reference = process.argv[2];
-  function compare(name, sessionId, sub) {
-    const args = ["-e", name, sub, ...(sub === "config" ? [] : ["--json"])];
-    const old = JSON.parse(
-      execFileSync(reference, ["-m", "rex_effort.cli", ...args], {
-        cwd: join(appDir, ".."),
-        env: { ...env, REX_SESSION: sessionId, REX_TEST_REFERENCE_SID: sessionId, PYTHONDONTWRITEBYTECODE: "1" },
-        encoding: "utf8",
-      }),
-    );
-    const current = JSON.parse(cmd(...args));
-    // Snapshots and the PR cache carry independent clocks.
-    const stable = (_, value) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(
-            Object.entries(value).filter(([key]) => !["at", "age_s", "age", "polled_at", "prs_at"].includes(key)),
-          )
-        : value;
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(current, stable)),
-      JSON.parse(JSON.stringify(old, stable)),
-      name + " " + sub,
-    );
-  }
-  if (reference) {
-    for (const sub of ["config", "profiles", "settings", "board", "portfolio", "archived", "doctor", "note"])
-      compare("Runtime", sid, sub);
-    console.log("The CLI matched the Python reference for eight read commands against the private session.");
-  }
   for (let launch = 1; launch <= 2; launch++) {
     const app = await _electron.launch({ args: [appDir], env });
     try {
@@ -210,8 +180,7 @@ exec "$REX_TEST_BIN" -S "$REX_TEST_SERVER" --autostart=false "$@"
   execFileSync(process.execPath, [join(appDir, "../bin/rex-effort"), "-e", "WriteTest", "done", "sample report"], {
     env: scopedEnv,
   });
-  const writeSid = rex("session", "list").sessions.find((s) => s.label === "WriteTest").session_id;
-  if (reference) compare("WriteTest", writeSid, "board");
+  assert(rex("session", "list").sessions.some((s) => s.label === "WriteTest"));
   assert.match(effort("handoff", "--json"), /sample report|worker/);
   // The replacement shell stands in for a program-status-reporting harness.
   const replacement = join(dir, "replacement");
@@ -226,7 +195,6 @@ exec "$REX_TEST_BIN" -S "$REX_TEST_SERVER" --autostart=false "$@"
   assert.equal(afterSwitch.transcripts[worker].previous[0].session_id, "thread-test");
   assert.match(effort("retire", worker, "--json"), /retired worker/);
   assert(JSON.parse(effort("archived", "--json")).some((b) => b.id === worker));
-  if (reference) compare("WriteTest", writeSid, "archived");
   assert.match(effort("archive", "--json"), /would kill/);
   assert.match(effort("archive", "--yes", "--json"), /kill/);
   assert(!rex("session", "list").sessions.some((s) => s.label === "WriteTest"));

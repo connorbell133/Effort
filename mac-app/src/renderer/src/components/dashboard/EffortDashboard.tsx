@@ -1,7 +1,7 @@
 import { WorkSourceStatus } from "../WorkSourceStatus";
 import { RexIcon } from "../RexIcon";
 import { openInRex } from "~/lib/openInRex";
-// The effort's own page: the Board (rex_effort/tui.py) laid out as a t3code workspace page (UsagePage's header,
+// The effort's own page: the Board (engine/boardTui.ts) laid out as a t3code workspace page (UsagePage's header,
 // breadcrumb and metrics row; settings sections and rows for the groups). Everything comes from `board --json`;
 // a block row opens that block's chat.
 import { Link, useNavigate } from "@tanstack/react-router";

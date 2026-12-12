@@ -63,6 +63,21 @@ test(
     try {
       await until(async () => existsSync(first) && (await running(bid)) === true);
       const original = pid(first);
+      // A candidate that fails its startup check is rolled back and the first process keeps the terminal.
+      await assert.rejects(
+        replace(bid, child(next), async () => (await until(() => existsSync(next))) && false),
+        /failed its startup check/,
+      );
+      process.kill(original, 0);
+      await until(() => {
+        try {
+          process.kill(pid(next), 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      rmSync(next);
       await assert.rejects(
         replace(
           bid,

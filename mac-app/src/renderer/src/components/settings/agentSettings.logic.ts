@@ -7,7 +7,7 @@ export { agentsFrom, executable, type Agent, type Source, type Valued } from "..
 /** Where an edit is written: burst.json (every effort) or the effort's own config. */
 export type Scope = "global" | "effort";
 
-/** A harness's fields in command-line order (rex_effort.burst.OPTIONS), after its command; prompt passes the task. */
+/** A harness's fields in command-line order (`options` in engine/burst.ts), after its command; prompt passes the task. */
 export const AGENT_FIELDS = ["cmd", "model", "effort", "plugin", "skills", "tools", "prompt"] as const;
 export type AgentField = (typeof AGENT_FIELDS)[number];
 
@@ -74,11 +74,11 @@ export function parseDraft(field: string, text: string): unknown {
   return t;
 }
 
-/** The built-in flag fragments (rex_effort.burst.OPTIONS); any other key but cmd, prompt, dialogs and kind is the user's own. */
+/** The built-in flag fragments (`options` in engine/burst.ts); any other key but cmd, prompt, dialogs and kind is the user's own. */
 export const BUILTIN_FLAGS = ["model", "effort", "plugin", "skills", "tools"] as const;
 const NOT_FLAGS = ["cmd", "prompt", "dialogs", "kind", "models", "default_model"];
 
-/** Which agent CLI a harness runs (rex_effort.burst.KINDS), its `kind`. */
+/** Which agent CLI a harness runs (`kinds` in engine/burst.ts), its `kind`. */
 export const KINDS = ["claude", "codex", "opencode"] as const;
 export type Kind = (typeof KINDS)[number];
 export const isKind = (v: unknown): v is Kind => (KINDS as readonly unknown[]).includes(v);
