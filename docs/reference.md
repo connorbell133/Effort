@@ -39,8 +39,10 @@ and **folder**, which is a label prefix, not a Rex primitive.
   `rex-effort record PR [--recorder NAME]` (PR: `N`, `#N` or `owner/repo#N`) is the same request from the command line:
   `R`, auto-record and `record` share one path (`requestProof` in `recorder.ts`), which types `recorder.request` into the
   recorder, notes it in `state.json` `requested` (the PR's head, the recorder) and records a `record` action. It needs an
-  idle recorder (the named one, else the first) and the PR's local worktree. With `"orchestrator"`, `record` also holds
-  the recorder (`proof:owner/repo#N`, shown by `holds`) until it answers, and refuses another PR while it holds one.
+  idle recorder (the named one, else the first that holds no other PR's proof) and the PR's local worktree. With
+  `"orchestrator"`, `record` also holds the recorder (`proof:owner/repo#N`, shown by `holds`) until it answers, and
+  refuses another PR while it holds one. A `RECORDED #N` / `RECORDER BLOCKED ... #N` line printed on its screen after
+  the request counts as the answer and drops the hold too.
   A recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"` in its block: a
   `recorded` / `record_blocked` action, the request marked answered (the PR column shows `recorded` or `BLOCKED`), the
   hold dropped. The history reads those actions first, and falls back to the recorder's screen (`RECORDED #N URL` /

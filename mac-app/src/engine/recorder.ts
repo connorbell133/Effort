@@ -1,4 +1,4 @@
-import { actions, record, sendText, updateState, type Bag } from "./core.ts";
+import { actions, loadState, record, sendText, updateState, type Bag } from "./core.ts";
 import { fill, starter } from "./burst.ts";
 
 export function recorderConf(cfg: Bag): Bag | null {
@@ -50,6 +50,15 @@ export function recorderCell(rc: Bag | null, pr: Bag, st: Bag, recorders: Bag[],
     ];
   }
   return [pr.rec ? "stale: " + changed.length + (changed.length === 1 ? " file" : " files") : "none", true];
+}
+
+/** A proof hold its recorder answered by printing its marker (rex-effort recorded failed): the marker after its last request. */
+function printedAnswer(rc: Bag, r: Bag, hold: string) {
+  const n = hold.slice(hold.lastIndexOf("#") + 1),
+    screen: string = r.screen || "";
+  const asked = screen.lastIndexOf(rc.request.split(/\s+/)[0] + " #" + n);
+  const marker = new RegExp("(?:" + escaped(rc.done) + "|" + escaped(rc.blocked) + ")[^\\n]*#" + n + "\\b");
+  return marker.test(screen.slice(Math.max(asked, 0)));
 }
 
 export const idle = (recorders: Bag[]) =>
@@ -115,6 +124,8 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
   if (!covers(rc, p)) throw Error(prKey(p) + " is not in recorder.repos");
   if (!p.worktree) throw Error(prKey(p) + " has no local worktree to record from");
   const texts = d.conf?.texts || starter.texts;
+  const otherProof = (r: Bag, mine: string[]) =>
+    mine.find((h) => h.startsWith("proof:") && h !== proofHold(prKey(p)) && !printedAnswer(rc, r, h));
   let target: Bag | undefined;
   if (opts.recorder) {
     const spec = opts.recorder;
@@ -123,7 +134,10 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
       throw Error("no recorder " + spec + " (recorders: " + (d.recorders.map((b: Bag) => b.name).join(", ") || "none") + ")");
     if (!idle([target]).length) throw Error(target.name + " is busy: wait until it is idle");
   } else {
-    target = idle(d.recorders)[0];
+    // Prefer a recorder that holds no other PR's proof, so one still held does not block a free one.
+    const holds = rc.setup === "orchestrator" ? loadState(cfg).holds : {};
+    const free = idle(d.recorders);
+    target = free.find((r) => !otherProof(r, holds[r.id] ?? [])) ?? free[0];
     if (!target) throw Error("no idle recorder (rex-effort recorder-add starts one)");
   }
   if (!opts.direct) {
@@ -136,10 +150,11 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
   return updateState(cfg, (st) => {
     if (rc.setup === "orchestrator") {
       const mine: string[] = st.holds[r.id] ?? [];
-      const other = mine.find((h) => h.startsWith("proof:") && h !== proofHold(prKey(p)));
+      const other = otherProof(r, mine);
       if (other)
-        throw Error(r.name + " holds " + other + ": it answers that one first (rex-effort recorded / record-blocked)");
-      st.holds[r.id] = [...new Set([...mine, proofHold(prKey(p))])];
+        throw Error(`${r.name} holds ${other}: it answers that one first (rex-effort recorded / record-blocked in its block), or rex-effort release ${r.name} ${other}`);
+      const answered = (h: string) => h.startsWith("proof:") && printedAnswer(rc, r, h);
+      st.holds[r.id] = [...new Set([...mine.filter((h) => !answered(h)), proofHold(prKey(p))])];
     }
     return "sent to " + r.name + ": " + requestProof(rc, p, r, st, false, texts, cfg);
   });

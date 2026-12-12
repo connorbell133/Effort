@@ -226,7 +226,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   Recorders boot the PR's worktree themselves (own isolated server per PR, repo untouched) when config `recorder.setup` is `self` (default);
   with `orchestrator`, the Board asks the orchestrator (`texts.record_via_orchestrator`) to point the shared dev server at
   the worktree and then run `rex-effort record PR --recorder NAME`, which holds the recorder (`proof:owner/repo#N`) until it
-  answers and refuses a second PR meanwhile. New recorder: `rex-effort recorder-add` (a burst of the `recorder` profile).
+  answers (with the command or its printed marker) and refuses a second PR meanwhile. New recorder: `rex-effort recorder-add` (a burst of the `recorder` profile).
 - **Never merge a PR** (CLI, API or script). Merge is the user's only gate; ready = open, not draft, CI green, approved, proof current.
 - Don't close or relabel other blocks; finished agent blocks are retired from the Board (archives scrollback first).
   Every block rex-effort closes stays in the effort's archive (`rex-effort archived`): its transcript, saved screen,

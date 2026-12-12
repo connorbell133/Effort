@@ -98,6 +98,27 @@ test("on a shared dev server, record holds the recorder until it answers and ref
   }
 });
 
+test("a recorder that printed its marker instead of answering is not held for good", () => {
+  const { cfg, done } = fixture();
+  try {
+    const d = home("orchestrator");
+    requestRecording(cfg, d, pr, { direct: true });
+    const other = { ...pr, n: 13 };
+    // It answered on screen (rex-effort recorded failed): the hold on #12 drops and #13 goes through.
+    d.recorders = [{ ...recorder, screen: "> RECORD #12 /wt/12 AB-1\nRECORDED #12 https://proof\n> " }];
+    requestRecording(cfg, d, other, { direct: true });
+    assert.deepEqual(loadState(cfg).holds, { "block:rec": ["proof:a/b#13"] });
+    // A marker for #13 left over from before the latest #13 request does not answer it.
+    d.recorders = [{ ...recorder, screen: "RECORDED #13 https://old\n> RECORD #13 /wt/12 AB-1\n> " }];
+    assert.throws(() => requestRecording(cfg, d, pr, { recorder: "recorder", direct: true }), /holds proof:a\/b#13/);
+    // With no recorder named, a free recorder is picked over the one still held.
+    d.recorders = [...d.recorders, { ...recorder, id: "block:rec2", name: "recorder-2" }];
+    assert.match(requestRecording(cfg, d, pr, { direct: true }), /^sent to recorder-2:/);
+  } finally {
+    done();
+  }
+});
+
 test("the Board on a shared dev server asks the orchestrator with texts.record_via_orchestrator", () => {
   const { cfg, typed, done } = fixture();
   try {
