@@ -43,7 +43,6 @@ export function changedPaths(out: string): string[] {
   }
   return paths;
 }
-export const countChanges = (out: string): number => changedPaths(out).length;
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await execute("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
@@ -212,9 +211,11 @@ export async function checkoutsOf(
     [...paths].map(async (path) => {
       if (!isDir(path)) return;
       try {
-        const list = changedPaths(await git(path, "status", "--porcelain", "-z", "--untracked-files=all"));
+        const status = (untracked: string) => git(path, "status", "--porcelain", "-z", "--untracked-files=" + untracked);
+        const list = changedPaths(await status("normal")); // an untracked folder counts once
         changes.set(path, list.length);
-        dirty.set(path, list);
+        // Collisions and the timeline need each file, but only where a policy shares the checkout.
+        dirty.set(path, extra.policy?.[path] ? changedPaths(await status("all")) : list);
       } catch {
         /* unreadable: leave unknown */
       }

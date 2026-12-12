@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble, blockCheckout, checkoutLines, checkoutsOf, countChanges, parseWorktrees } from "./checkouts.ts";
+import { assemble, blockCheckout, checkoutLines, changedPaths, checkoutsOf, parseWorktrees } from "./checkouts.ts";
 
 test("worktree porcelain parses branches, detached heads, bare and prunable entries", () => {
   const out = [
@@ -22,8 +22,8 @@ test("worktree porcelain parses branches, detached heads, bare and prunable entr
 });
 
 test("status counts one path per record, and a rename once", () => {
-  assert.equal(countChanges(""), 0);
-  assert.equal(countChanges(" M a.ts\0?? b.ts\0R  new.ts\0old.ts\0"), 3);
+  assert.deepEqual(changedPaths(""), []);
+  assert.deepEqual(changedPaths(" M a.ts\0?? b.ts\0R  new.ts\0old.ts\0"), ["a.ts", "b.ts", "new.ts"]);
 });
 
 test("the writer is the orchestrator or the first unshared block; the rest are helpers; orphans and PRs show", () => {
@@ -96,11 +96,22 @@ test("a real repository lists its worktrees with their uncommitted changes", asy
     git(main, "commit", "-q", "-m", "a");
     git(main, "worktree", "add", "-q", "-b", "side", join(root, "side"));
     writeFileSync(join(root, "side", "b.txt"), "b");
-    const rows = await checkoutsOf([{ id: "x", name: "worker", role: "agent", cwd: join(root, "side"), spawn: {} }], []);
+    mkdirSync(join(root, "side", "coverage"));
+    for (const f of ["x", "y", "z"]) writeFileSync(join(root, "side", "coverage", f), f);
+    const blocks = () => [{ id: "x", name: "worker", role: "agent", cwd: join(root, "side"), spawn: {} }];
+    let dirty = new Map<string, string[]>();
+    const rows = await checkoutsOf(blocks(), [], { dirty });
     const by = Object.fromEntries(rows.map((r) => [r.path, r]));
     assert.deepEqual([by[main].kind, by[main].branch, by[main].changes, by[main].writer], ["main", "main", 0, null]);
     const side = by[join(root, "side")];
-    assert.deepEqual([side.kind, side.branch, side.changes, side.writer, side.orphan], ["worktree", "side", 1, "worker", false]);
+    assert.deepEqual([side.kind, side.branch, side.changes, side.writer, side.orphan], ["worktree", "side", 2, "worker", false]);
+    assert.deepEqual(dirty.get(join(root, "side")), ["b.txt", "coverage/"], "an untracked folder counts once");
+    // A checkout with a policy lists every untracked file, for collisions and the timeline; its count stays the same.
+    dirty = new Map();
+    const policy = { [join(root, "side")]: { x: { name: "worker", role: "writer" as const, owns: ["src"] } } };
+    const shared = await checkoutsOf(blocks(), [], { dirty, policy });
+    assert.equal(shared.find((r) => r.path === join(root, "side"))!.changes, 2);
+    assert.deepEqual(dirty.get(join(root, "side"))!.sort(), ["b.txt", "coverage/x", "coverage/y", "coverage/z"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
