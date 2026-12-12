@@ -66,7 +66,7 @@ import {
 } from "./burst.ts";
 import { discoverable, recorded, requireAvailable, selectSkills } from "./skills.ts";
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
-import { folder, held, roles } from "./model.ts";
+import { folder, held, noRemote, PR_CHECKS, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
@@ -472,9 +472,11 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
 }
 function footer(
   cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[],
-  boot: BootstrapResult | null = null, follows?: Bag, role: CheckoutRole = "helper", owns: string[] = [],
+  boot: BootstrapResult | null = null, follows?: Bag, role: CheckoutRole = "helper", owns: string[] = [], checkout = "",
 ) {
-  const finish = fill(c.finish[p.until], { report, done: cfg.done_marker }),
+  // A checkout with no GitHub origin cannot open a PR: a mode that needs one finishes on the commits and report there.
+  const local = burstChecks(c, p).some((k) => PR_CHECKS.includes(k)) && noRemote(checkout);
+  const finish = fill(local ? c.texts.finish_no_remote : c.finish[p.until], { report, done: cfg.done_marker }),
     texts = c.texts;
   const out = [
     "",
@@ -668,6 +670,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
           a.follows,
           role,
           owns,
+          path,
         ),
     );
     const h = harness(c, p, fallback),
@@ -1014,8 +1017,11 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       } catch (e) {
         layout = { refused: null, error: (e as Error).message };
       }
+    // The Start a burst dialog warns when the profile's finish needs a PR and the checkout has no GitHub origin.
+    const source = layout?.checkout && directory(layout.checkout) ? layout.checkout : at;
     return json({
       layout,
+      pr_without_remote: burstChecks(c, p).some((k) => PR_CHECKS.includes(k)) && noRemote(source),
       agent: p.agent || fallback,
       kind: kind(c, p, fallback),
       ...modelChoice(c, p, modelOverride, fallback),

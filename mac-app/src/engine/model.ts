@@ -175,12 +175,26 @@ export function runCheck(command: string, cwd: string, env: Record<string, strin
   checked.set(key, { at: Date.now(), result });
   return result;
 }
+/** The finish checks that need a pull request. */
+export const PR_CHECKS = ["pr", "green", "proof"];
+/** A Git checkout with no GitHub origin: `rex-effort pr` cannot open a pull request from it. */
+export function noRemote(dir?: string | null): boolean {
+  if (!dir) return false;
+  const [top, repo] = repoOf(dir);
+  return !!top && !repo;
+}
+/** The checks a burst finishes on. In a checkout with no GitHub origin its PR checks cannot be met, so the burst
+ * finishes on its commits and the rest (its report) instead of being held unfinished for a PR it cannot open. */
+export function finishChecks(sp: Bag): string[] {
+  const checks: string[] = sp.checks || [];
+  return checks.some((c) => PR_CHECKS.includes(c)) && noRemote(sp.dir) ? checks.filter((c) => !PR_CHECKS.includes(c)) : checks;
+}
 export function unmet(b: Bag, commands: Bag = {}, texts: Bag = starter.texts): [string, string][] {
   const sp = b.spawn || {},
     ps: Bag[] = b.prs || [],
     pr = ps.find((p) => p.state === "OPEN") || ps[0];
   const left: [string, string][] = [];
-  for (const c of sp.checks || []) {
+  for (const c of finishChecks(sp)) {
     let key = c,
       output = "";
     switch (c) {
