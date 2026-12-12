@@ -204,6 +204,13 @@ function runTop(cwd: string) {
   }
 }
 
+/** The blocks a burst into a checkout shares it with, and whether one writer per checkout refuses it. A replacement
+ * takes over its predecessor's part: the writer's (the helpers left stay helpers), or a helper's. */
+export function checkoutPart(sharing: string[], replaces: { shared?: boolean } | undefined, shared: boolean) {
+  if (replaces) return { sharing: replaces.shared ? sharing : [], refuse: false };
+  return { sharing, refuse: sharing.length > 0 && !shared };
+}
+
 /** The brief as the burst wrote it, without the conventions footer burst adds (a replacement gets a fresh one). */
 export function ownBrief(text: string): string {
   const i = text.indexOf("\n---\n## rex-effort conventions");

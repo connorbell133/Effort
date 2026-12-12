@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   SEND_GRACE_MS,
+  checkoutPart,
   editedIn,
   keyArgs,
   ownBrief,
@@ -139,4 +140,15 @@ test("tickets: subtickets of a parent with status, PRs and the burst on each", (
   const t = ticketTable(rows, blocks, "eft-1");
   assert.deepEqual(t.map((r) => [r.id, r.state, r.burst, r.prs.length]), [["EFT-2", "doing", "EFT-2", 1], ["EFT-3", "todo", null, 0]]);
   assert.equal(ticketTable(rows, blocks).length, 4);
+});
+
+test("burst --replace: the successor takes over its predecessor's part of the checkout", () => {
+  // The writer replaced while helpers stay: the successor is the writer, not one more helper.
+  assert.deepEqual(checkoutPart(["helper"], { shared: false }, false), { sharing: [], refuse: false });
+  // A helper replaced while the writer works there: the successor is a helper, without --shared.
+  assert.deepEqual(checkoutPart(["writer"], { shared: true }, false), { sharing: ["writer"], refuse: false });
+  // No replacement: one writer per checkout.
+  assert.deepEqual(checkoutPart(["writer"], undefined, false), { sharing: ["writer"], refuse: true });
+  assert.deepEqual(checkoutPart(["writer"], undefined, true), { sharing: ["writer"], refuse: false });
+  assert.deepEqual(checkoutPart([], undefined, false), { sharing: [], refuse: false });
 });

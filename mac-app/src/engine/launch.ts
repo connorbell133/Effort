@@ -67,7 +67,7 @@ import { recorderConf } from "./recorder.ts";
 import { brief } from "./tickets.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
-import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
+import { checkoutPart, ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
 const cli = join(root, "bin/rex-effort");
@@ -500,12 +500,13 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     if (!directory(src)) throw Error(src + " is not a directory");
     path = realpathSync(src);
     const top = topLevel(path);
-    sharing = blocks
-      .filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top)
-      .map((b) => b.name);
-    // A replacement takes over its predecessor's part: the writer's (the helpers left stay helpers), or a helper's.
-    if (a.replaces && !a.replaces.shared) sharing = [];
-    if (sharing.length && !p.shared && !a.replaces?.shared)
+    const part = checkoutPart(
+      blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top).map((b) => b.name),
+      a.replaces,
+      !!p.shared,
+    );
+    sharing = part.sharing;
+    if (part.refuse)
       throw Error(
         path +
           " is already the checkout of " +
