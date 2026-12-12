@@ -21,7 +21,7 @@ import {
   writeJson,
   type Bag,
 } from "./core.ts";
-import { fill } from "./burst.ts";
+import { fill, loadBurst, starter } from "./burst.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 export function config(cfg: Bag, a: Bag) {
@@ -116,8 +116,17 @@ export function callerBurst(cfg: Bag, texts: Bag): { id: string; rec: Bag | null
   return { id, rec: st.spawned[id] ?? null };
 }
 
+/** `texts.finish_commands`, or the starter's when the burst settings do not load: `ask` must work even then. */
+export function finishTexts(cfg: Bag, path?: string): Bag {
+  try {
+    return loadBurst(cfg, path).texts.finish_commands;
+  } catch {
+    return starter.texts.finish_commands;
+  }
+}
+
 /** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
-export function signal(cfg: Bag, kind: string, text: string, texts: Bag) {
+export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
   const { id, rec } = callerBurst(cfg, texts);
   const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);

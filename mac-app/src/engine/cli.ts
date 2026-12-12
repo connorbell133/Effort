@@ -15,7 +15,6 @@ import {
   type Bag,
 } from "./core.ts";
 import { blockCommand, config, note, signal } from "./localCommands.ts";
-import { loadBurst } from "./burst.ts";
 
 export async function main(argv: string[]) {
   let effort = "";
@@ -77,10 +76,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
   }
   if (cmd === "done" || cmd === "ask") {
-    const conf = loadBurst(cfg);
     // `done` with no argument records the burst's report, and refuses while a finish check is left.
-    const report = cmd === "done" && !a.text.length ? await (await import("./finish.ts")).doneDefault(cfg, conf) : "";
-    return console.log(signal(cfg, cmd, report || a.text.join(" "), conf.texts.finish_commands));
+    const report = cmd === "done" && !a.text.length ? await (await import("./finish.ts")).doneDefault(cfg) : "";
+    return console.log(signal(cfg, cmd, report || a.text.join(" ")));
   }
   if (cmd === "pr") return console.log((await import("./finish.ts")).openPr(cfg, a));
   if (cmd === "proof") return console.log((await import("./finish.ts")).postProof(cfg, a));

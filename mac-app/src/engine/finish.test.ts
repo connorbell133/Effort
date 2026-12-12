@@ -8,7 +8,7 @@ import { defaults } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
 import { checksReport, doneDefault, openPr, postProof, proofComment } from "./finish.ts";
-import { signal } from "./localCommands.ts";
+import { finishTexts, signal } from "./localCommands.ts";
 
 // A fake gh on PATH (as gitinfo.test.ts does) that keeps one PR in world.json, and a real Git
 // checkout whose origin reads as GitHub but pushes to a local bare repository.
@@ -282,4 +282,13 @@ test("what finish commands and done say to an agent comes from texts.finish_comm
   delete process.env.REX_BLOCK;
   assert.throws(() => signal(f.cfg, "done", "x", texts), /^Error: NO BLOCK$/);
   assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO BLOCK$/);
+});
+
+test("ask and done TEXT still record when the burst settings do not load, in the starter's words", (t) => {
+  const f = fixture(t);
+  const broken = join(f.root, "burst.json"); // a hand-edited ~/.rex-effort/burst.json with a typo
+  writeFileSync(broken, "{ oops");
+  assert.equal(signal(f.cfg, "ask", "stuck", finishTexts(f.cfg, broken)), "ask recorded for DEV-42: the engine tells the orchestrator");
+  writeFileSync(broken, JSON.stringify({ texts: { finish_commands: { recorded: "MINE {kind}" } } }));
+  assert.equal(finishTexts(f.cfg, broken).recorded, "MINE {kind}");
 });
