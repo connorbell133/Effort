@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { parse } from "./args.ts";
 import { starter } from "./burst.ts";
 import { assemble, checkoutLines } from "./checkouts.ts";
 import { loadState } from "./core.ts";
+import { jj, revision } from "./jjCheckouts.ts";
 import {
   abandon,
   baseOf,
@@ -53,6 +54,64 @@ const commit = (cwd: string, file: string, text: string, msg = "change") => {
   git(cwd, "add", ".");
   git(cwd, "commit", "-qm", msg);
 };
+
+test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget with a recoverable bookmark", {
+  skip: spawnSync("jj", ["--no-integrate-operation", "version"]).status !== 0,
+}, async () => {
+  const { dir, cfg, ctx } = setup();
+  const old = process.cwd();
+  const config = process.env.JJ_CONFIG;
+  try {
+    const repo = join(dir, "native");
+    const settings = join(dir, "jj.toml");
+    writeFileSync(settings, '[user]\nname = "Test"\nemail = "test@example.com"\n');
+    process.env.JJ_CONFIG = settings;
+    jj(dir, "git", "init", "--no-colocate", repo);
+    process.chdir(repo);
+    writeFileSync(join(repo, "base.txt"), "base\n");
+    const point = await checkpoint(cfg, "start", await ctx());
+    assert.equal(point.backend, "jj");
+    assert.equal(jj(repo, "file", "show", "-r", point.commit, "base.txt"), "base");
+
+    const f = await makeFork(cfg, { name: "side", from: repo }, await ctx());
+    assert.equal(f.backend, "jj");
+    const row = (await ctx()).rows.find((r) => r.path === f.path);
+    assert.deepEqual([row?.kind, row?.parent, row?.fork], ["jj", repo, "side"]);
+    writeFileSync(join(f.path, "from-fork.txt"), "fork\n");
+    revision(f.path); // Record the fork's edit before the parent advances.
+    writeFileSync(join(repo, "from-parent.txt"), "parent\n");
+    await checkpoint(cfg, "more parent work", await ctx());
+    assert.equal((await catchUp(cfg, f.path, {}, await ctx())).backend, "jj");
+    assert.equal(readFileSync(join(f.path, "from-parent.txt"), "utf8"), "parent\n");
+    const merged = await mergeBack(cfg, "side", {}, await ctx());
+    assert.equal(merged.state, "merged");
+    assert.equal(readFileSync(join(repo, "from-fork.txt"), "utf8"), "fork\n");
+
+    const extra = await makeFork(cfg, { name: "recoverable", from: repo }, await ctx());
+    writeFileSync(join(extra.path, "unsquashed.txt"), "keep me\n");
+    const left = await abandon(cfg, "recoverable", {}, await ctx());
+    assert.equal(left.backend, "jj");
+    assert.equal(revision(repo, left.branch), left.commit);
+    assert.equal(jj(repo, "file", "show", "-r", left.branch, "unsquashed.txt"), "keep me");
+    assert.equal((await ctx()).rows.some((r) => r.path === extra.path), false);
+    assert.ok(existsSync(join(extra.path, "unsquashed.txt")));
+
+    const conflicting = await makeFork(cfg, { name: "conflict", base: point.commit }, await ctx());
+    writeFileSync(join(conflicting.path, "base.txt"), "fork edit\n");
+    writeFileSync(join(repo, "base.txt"), "parent edit\n");
+    const parentBefore = revision(repo);
+    const conflict = await mergeBack(cfg, "conflict", {}, await ctx());
+    assert.equal(conflict.state, "conflicts");
+    assert.equal(revision(repo), parentBefore);
+    assert.equal(readFileSync(join(repo, "base.txt"), "utf8"), "parent edit\n");
+    assert.equal(readFileSync(join(conflicting.path, "base.txt"), "utf8"), "fork edit\n");
+  } finally {
+    process.chdir(old);
+    if (config === undefined) delete process.env.JJ_CONFIG;
+    else process.env.JJ_CONFIG = config;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("a fork starts now from a clean parent, else asks a working writer, else refuses unless forced", () => {
   assert.equal(forkPlan({ dirty: 0, writer: null }), "now");

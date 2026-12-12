@@ -1205,8 +1205,7 @@ A checkout's `queued` names the bursts queued to start there (`burst --after`).
 
 A new effort's own worktree (below) is listed with its base and parent too, made by its orchestrator.
 A worktree made outside Effort is marked `not made by Effort` (`by_effort: false`). Agents never run `git worktree`
-or switch branches themselves; they use the commands below. They handle Git checkouts; a jj workspace is refused for
-now. `--json` on each prints its result, with `backend: "git"`.
+or switch branches themselves; they use the commands below. They handle Git checkouts and non-colocated Jujutsu workspaces. `--json` on each prints its result, including the `git` or `jj` backend.
 
 - `fork NAME [--from CHECKOUT | --base REF] [--branch B]` makes `<worktrees>/<repo>-NAME` on a new branch and records
   the fork in state (`forks`): its `parent` checkout, `base` (the parent's branch, or REF) and `base_commit`. CHECKOUT
@@ -1339,7 +1338,18 @@ views):
 - Every block shows its checkout's folder name, branch and part (writer, or helper outlined) on the dashboard's Blocks
   rows, in its chat's header, and in its sidebar row's tooltip.
 
-### Checkout policy
+#### Native Jujutsu workspaces
+
+The same commands use Jujutsu for non-colocated workspaces. Colocated checkouts keep using Git. Install jj 0.48 or newer for conflict previews.
+
+- `checkouts` lists the registered workspaces and their recorded changes without updating their files.
+- `fork NAME --from CHECKOUT` snapshots the source and creates a workspace on that snapshot. `--base REV` picks a revision in the current Jujutsu repository.
+- `checkpoint "what"` records the current change with a description and starts a new working-copy change.
+- `catch-up` refreshes a stale workspace and rebases a fork’s own changes onto its recorded parent. Jujutsu can retain two versions of an edited change when a workspace was stale. In that case, reconcile the divergent changes before continuing.
+- `merge-back NAME` previews a squash into the parent. If it would conflict, the parent files stay as they were. Choose `--resolve fork` to rebase the fork onto the parent or `--resolve parent` to leave the squash conflicts in the parent, then resolve them with `jj resolve`.
+- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Its files remain on disk. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back.
+
+## Checkout policy
 
 Where bursts work, set in burst.json `checkout_policy` (global, per project with `project-config --update
 '{"burst.checkout_policy.mode":"ask"}'`, or per effort with `config set burst.checkout_policy.mode ask`; an effort's

@@ -1,8 +1,8 @@
 // Forks: a checkout made from another one (its parent) at a known commit, and merged back into the parent's branch
-// locally. Also the checkpoint, catch-up and abandon commands. Git only for now: `backendOf` is the seam for jj.
+// locally. Also the checkpoint, catch-up and abandon commands for Git and native Jujutsu workspaces.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { expand, fill, loadBurst } from "./burst.ts";
 import { bootstrapLine, bootstrapNewWorktree, type Bootstrap } from "./checkoutRuntime.ts";
@@ -12,6 +12,7 @@ import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
 import { loadState, rawBlocks, record, run, sendText, sessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+import { jj, jjApply, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
 const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const short = (sha: string) => (sha || "").slice(0, 9);
@@ -23,13 +24,13 @@ function tryGit(path: string, ...args: string[]) {
 export const slugOf = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-/** Which version control a checkout uses. Only Git is handled here; jj is a later backend. */
+/** Colocated workspaces keep their existing Git behavior. Native Jujutsu workspaces use jj. */
 export function backendOf(path: string): "git" | "jj" {
   return jjOnly(path) ? "jj" : "git";
 }
 function requireGit(path: string) {
   if (backendOf(path) !== "git")
-    throw Error(path + " is a jj workspace: fork, checkpoint, merge-back, catch-up and abandon handle Git checkouts only for now");
+    throw Error(path + " is a Jujutsu workspace: name it directly with --from or use it as the current checkout");
 }
 
 /** The paths `git status --porcelain -z` lists, a rename by its new path. */
@@ -230,6 +231,36 @@ export interface ForkOptions {
   /** The checkout bootstrap to run in the fork; default the project's own (projectConfig bootstrapSettings). */
   bootstrap?: Bootstrap | null;
 }
+
+function saveFork(cfg: Bag, ctx: Context, f: Bag, gone?: string) {
+  const put = (all: Bag) => {
+    if (gone && all[f.name]) all[f.name + "/" + gone] = all[f.name];
+    all[f.name] = f;
+  };
+  updateState(cfg, (s) => put((s.forks ??= {})));
+  put(ctx.forks);
+  record(cfg, "fork", { name: f.name, path: f.path, branch: f.branch, backend: f.backend, parent: f.parent, base: f.base, base_commit: f.base_commit, how: f.how, left_out: f.left_out.length });
+}
+
+function makeJjFork(cfg: Bag, o: ForkOptions, ctx: Context, source: string, slug: string, gone?: string): Bag {
+  if (o.branch || o.askWriter) throw Error("Jujutsu forks create workspaces. Drop --branch and --ask-writer, or use a Git checkout.");
+  const main = repoOf(source)[0]!;
+  const path = join(expand(ctx.conf.worktrees || "~/worktrees"), basename(main) + "-" + slug);
+  if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
+  const base = o.base ?? (o.fromLastCommit ? "@-" : "@");
+  const base_commit = revision(source, base);
+  const recovered = Object.values<Bag>(ctx.forks).find((f) => f.backend === "jj" && f.main === main && o.base && f.abandoned?.branch === o.base);
+  mkdirSync(dirname(path), { recursive: true });
+  jj(source, "workspace", "add", "--name", slug, `--revision=${base_commit}`, "--", path);
+  const f = {
+    name: o.name, backend: "jj", path: realpathSync(path), main, branch: slug, workspace: slug,
+    parent: recovered?.parent ?? source, base, base_commit, how: "snapshot", left_out: o.fromLastCommit ? jjPaths(source, base_commit, snapshot(source)) : [],
+    at: new Date().toISOString(), by: callerId() || null,
+  };
+  saveFork(cfg, ctx, f, gone);
+  return f;
+}
+
 /** Make a fork: a new worktree and branch from a known commit, recorded with its parent, base and base_commit. */
 export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise<Bag> {
   ctx ??= await context(cfg);
@@ -240,6 +271,8 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     gone = old?.removed || old?.abandoned?.at; // merged back and removed, or abandoned: the name is free again
   if (old && !gone) throw Error("there is already a fork named " + name + ": choose another name");
   if (o.from && o.base) throw Error("give --from or --base, not both");
+  const source = o.from ? checkoutSpec(o.from, ctx) : callerCheckout(ctx);
+  if (source && backendOf(source) === "jj") return makeJjFork(cfg, o, ctx, source, slug, gone);
   let parent: string | null,
     src: string | null = null,
     commit: string,
@@ -341,13 +374,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     by: callerId() || null,
   };
   // The old record keeps its merge for the parent's merged_forks, under a key no name can have.
-  const put = (all: Bag) => {
-    if (gone && all[name]) all[name + "/" + gone] = all[name];
-    all[name] = f;
-  };
-  updateState(cfg, (s) => put((s.forks ??= {})));
-  put(ctx.forks);
-  record(cfg, "fork", { name, path: real, branch: br, parent, base, base_commit: commit, how, left_out: leftOut.length });
+  saveFork(cfg, ctx, f, gone);
   const row = parent ? rowOf(ctx, parent) : null;
   if (row?.helpers.length)
     tell(
@@ -359,6 +386,11 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
 }
 /** Remove a fork nobody worked in yet (a burst that failed to start): only while it is untouched. */
 export function undoFork(cfg: Bag, f: Bag) {
+  if (f.backend === "jj") {
+    // A failed agent launch must not delete files from a now active workspace.
+    // Keep the registered fork so it can be opened or deliberately abandoned.
+    return;
+  }
   try {
     if (git(f.path, "rev-parse", "HEAD") === f.base_commit && !uncommitted(f.path).length) {
       git(f.main, "worktree", "remove", f.path);
@@ -393,11 +425,20 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
   if (!what.trim()) throw Error('say what this state is: rex-effort checkpoint "what this state is"');
   const path = callerCheckout(ctx);
   if (!path) throw Error("not in a checkout");
-  requireGit(path);
   const row = rowOf(ctx, path),
     me = ctx.blocks.find((b) => b.id === callerId());
   if (me && row?.helpers.includes(me.name))
     throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
+  if (backendOf(path) === "jj") {
+    const head = snapshot(path);
+    const parents = revisions(path, "@-", "--ignore-working-copy");
+    const files = parents.length === 1 ? jjPaths(path, parents[0]!, head).length : 0;
+    jj(path, "commit", "--message", fill(ctx.conf.texts.checkpoint_commit, { what: what.trim() }));
+    const cp = { commit: revision(path, "@-"), what: what.trim(), at: new Date().toISOString(), by: callerId() || null, files };
+    updateState(cfg, (s) => (s.checkpoints ??= {})[path] = cp);
+    record(cfg, "checkpoint", { path, backend: "jj", ...cp });
+    return { path, backend: "jj", ...cp };
+  }
   refuseMidMerge(path);
   // A writer of one area of a shared checkout commits its area only: the rest is another writer's, left as it is.
   const area: string[] = (me && row?.areas?.[me.name]) || [];
@@ -442,7 +483,6 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context): Bag {
   const parent: string | null = f.parent;
   if (!parent || !isDir(parent))
     throw Error(`${name} has no parent checkout to merge back into (it was forked from ${f.base}); its branch ${f.branch} goes up as a PR instead`);
-  requireGit(parent);
   // The merge is a commit in the parent (or, with --resolve fork, in the fork): a helper there never makes one.
   const me = ctx.blocks.find((b) => b.id === callerId());
   for (const path of [parent, ...(o.resolve === "fork" ? [f.path] : [])]) {
@@ -450,6 +490,8 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context): Bag {
     if (me && row?.helpers.includes(me.name))
       throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} merges ${name} back there. Nothing was changed`);
   }
+  if (f.backend === "jj") return mergeJjFork(cfg, f, parent, o, ctx);
+  requireGit(parent);
   const into = branch(parent);
   if (!into) throw Error(parent + " has no branch checked out: merge-back needs one to merge into");
   // The parent's branch, the one the fork was made from: never whatever the parent has switched to since.
@@ -546,6 +588,43 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context): Bag {
   return out;
 }
 
+function mergeJjFork(cfg: Bag, f: Bag, parent: string, o: MergeBackOptions, ctx: Context): Bag {
+  if (backendOf(parent) !== "jj" || repoOf(parent)[0] !== repoOf(f.path)[0]) {
+    throw Error("Choose a parent workspace in the same Jujutsu repository.");
+  }
+  if (ctx.blocks.some((b) => inside(f.path, b.cwd) && b.id !== callerId() && b.state === "working") ||
+      ctx.blocks.some((b) => inside(parent, b.cwd) && b.id !== callerId() && b.state === "working")) {
+    throw Error("A block is still working in the parent or fork. Wait for it to stop before merging back.");
+  }
+  refreshJjWorkspace(f.path);
+  const before = refreshJjWorkspace(parent);
+  const head = refreshJjWorkspace(f.path);
+  const range = `${f.caught_up?.commit ?? f.base_commit}..${head} & ~::${before}`;
+  const into = workspaceName(parent);
+  const out: Bag = { backend: "jj", parent, into, branch: f.workspace, paths: [], conflicts: [], told: [], ignored: [], removed: false };
+  if (revisions(f.path, range, "--ignore-working-copy").length) {
+    if (o.resolve === "fork") {
+      const applied = jjApply(f.path, ["rebase", `--revisions=${range}`, `--onto=${before}`], true);
+      updateState(cfg, (s) => s.forks[f.name].caught_up = { at: new Date().toISOString(), commit: before });
+      return { ...out, state: applied.conflicts.length ? "resolving in fork" : "caught up in fork", conflicts: applied.conflicts };
+    }
+    const applied = jjApply(parent, ["squash", `--from=${range}`, `--into=${before}`, "--use-destination-message"], o.resolve === "parent");
+    if (!applied.applied) return { ...out, state: "conflicts", conflicts: applied.conflicts };
+    if (applied.conflicts.length) return { ...out, state: "resolving in parent", conflicts: applied.conflicts };
+  }
+  const commit = snapshot(parent);
+  if (revisions(parent, "@ & conflicts()", "--ignore-working-copy").length)
+    throw Error("Resolve the conflicts in the parent with jj resolve before finishing merge-back.");
+  const paths = jjPaths(parent, before, commit);
+  const merged = { at: new Date().toISOString(), into, commit, paths, files: paths.length };
+  updateState(cfg, (s) => s.forks[f.name].merged = merged);
+  record(cfg, "merge-back", { name: f.name, path: f.path, parent, backend: "jj", ...merged });
+  const told = tell(cfg, ctx.blocks.filter((b) => inside(parent, b.cwd)), fill(ctx.conf.texts.merged_back, {
+    name: f.name, fork: f.name, parent, into, paths: paths.join(", "), commit: short(commit),
+  }));
+  return { ...out, state: "merged", paths, commit, told, kept: "its workspace is still registered" };
+}
+
 /** What a checkout catches up with: its fork parent's branch, else what its burst was made from, else its upstream. */
 export function baseOf(path: string, forks: Bag, spawned: Bag): { ref: string; since: string | null } | null {
   const f = Object.values<Bag>(forks).find((f) => f.path === path && !f.removed && !f.abandoned);
@@ -581,10 +660,26 @@ export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConf
   ctx ??= await context(cfg);
   const path = spec ? checkoutSpec(spec, ctx) : callerCheckout(ctx);
   if (!path) throw Error("not in a checkout: name one");
-  requireGit(path);
   const me = ctx.blocks.find((b) => b.id === callerId()),
     row = rowOf(ctx, path);
   if (me && row?.helpers.includes(me.name)) throw Error(`you are a helper in ${path}: its writer ${row.writer} catches it up`);
+  if (backendOf(path) === "jj") {
+    const f = Object.values<Bag>(ctx.forks).find((f) => f.path === path && !f.removed && !f.abandoned);
+    if (!f?.parent || repoOf(f.parent)[0] !== repoOf(path)[0])
+      throw Error("This Jujutsu workspace has no known base. Use rex-effort fork to record its parent.");
+    refreshJjWorkspace(path);
+    const target = refreshJjWorkspace(f.parent);
+    const head = refreshJjWorkspace(path);
+    const behind = revisions(path, `${head}..${target}`, "--ignore-working-copy").length;
+    const out: Bag = { path, backend: "jj", base: f.parent, behind, moved: null, paths: [], conflicts: [] };
+    if (!behind) return { ...out, state: "up to date" };
+    const range = `${f.caught_up?.commit ?? f.base_commit}..${head} & ~::${target}`;
+    const result = jjApply(path, ["rebase", `--revisions=${range}`, `--onto=${target}`], !!o.allowConflicts);
+    if (!result.applied) return { ...out, state: "conflicts", conflicts: result.conflicts };
+    updateState(cfg, (s) => s.forks[f.name].caught_up = { at: new Date().toISOString(), commit: target });
+    record(cfg, "catch-up", { path, backend: "jj", base: f.parent, behind });
+    return { ...out, state: result.conflicts.length ? "resolving" : "caught up", paths: jjPaths(path, head, snapshot(path)), conflicts: result.conflicts };
+  }
   const base = baseOf(path, ctx.forks, ctx.st.spawned);
   if (!base) throw Error(path + " has no known base: it was not made by Effort and has no upstream");
   const target = git(path, "rev-parse", "--verify", base.ref + "^{commit}"),
@@ -638,7 +733,6 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
   if (!f) forkNamed(ctx, name);
   f = f!;
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
-  requireGit(f.path);
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
   // A pinned checkout (Checkout policy) is never removed: sweep frees it for the next burst once its PR merged.
   const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
@@ -646,6 +740,18 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
     throw Error(f.path + " is a pinned checkout: it is never removed. Sweep frees it for the next burst once its PR merged");
   const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
   if (users.length && !o.force) throw Error(`${users.join(", ")} still works in ${f.path}: retire it first, or --force`);
+  if (f.backend === "jj") {
+    const name = workspaceName(f.path);
+    const commit = refreshJjWorkspace(f.path);
+    const branch = `effort-abandoned/${slugOf(f.name)}-${short(commit)}`;
+    jj(f.path, "bookmark", "create", `--revision=${commit}`, "--", branch);
+    jj(f.main, "--ignore-working-copy", "workspace", "forget", "--", name);
+    const abandoned = { at: new Date().toISOString(), branch, commit, saved: 0 };
+    updateState(cfg, (s) => s.forks[f!.name].abandoned = abandoned);
+    record(cfg, "abandon", { name: f.name, path: f.path, backend: "jj", ...abandoned });
+    return { name: f.name, path: f.path, backend: "jj", ...abandoned, ignored: [] };
+  }
+  requireGit(f.path);
   refuseMidMerge(f.path);
   let br = branch(f.path);
   if (!br) {
@@ -739,11 +845,19 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
   if (cmd === "checkpoint") {
     const r = await checkpoint(cfg, a.text.join(" "));
     if (a.json) return asJson(r);
+    if (r.backend === "jj") return console.log(`checkpoint (jj) ${short(r.commit)} in ${r.path}: ${r.what}`);
     return console.log(`checkpoint ${short(r.commit)} in ${r.path}: ${r.what}` + (r.files ? ` (${r.files} files committed)` : " (nothing new to commit)"));
   }
   if (cmd === "merge-back") {
     const r = await mergeBack(cfg, a.name, { resolve: a.resolve });
     if (a.json) return asJson(r);
+    if (r.backend === "jj") {
+      if (r.state === "conflicts") {
+        process.exitCode = 1;
+        return console.log(`${a.name} (jj) would conflict. Run rex-effort merge-back ${a.name} --resolve fork (or --resolve parent), then jj resolve there.`);
+      }
+      return console.log(`${a.name} (jj): ${r.state} in ${r.parent}`);
+    }
     if (r.state === "conflicts") {
       process.exitCode = 1;
       return console.log(
@@ -768,6 +882,10 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
   if (cmd === "catch-up") {
     const r = await catchUp(cfg, a.checkout, { allowConflicts: a.allow_conflicts });
     if (a.json) return asJson(r);
+    if (r.backend === "jj") {
+      if (r.state === "conflicts") process.exitCode = 1;
+      return console.log(`${r.path} (jj): ${r.state}` + (r.state === "conflicts" ? ". Retry with --allow-conflicts to resolve them in the workspace." : ""));
+    }
     const moved = r.moved == null ? "" : `${r.base} moved ${r.moved} commit${r.moved === 1 ? "" : "s"} since this checkout was made; `;
     if (r.state === "conflicts") {
       process.exitCode = 1;
@@ -783,6 +901,7 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
   if (cmd === "abandon") {
     const r = await abandon(cfg, a.name, { force: a.force });
     if (a.json) return asJson(r);
+    if (r.backend === "jj") return console.log(`forgot ${r.path} (jj); bookmark ${r.branch} keeps ${short(r.commit)}. Files remain on disk.`);
     return console.log(
       `removed ${r.path}; branch ${r.branch} keeps the work at ${short(r.commit)}` +
         (r.saved ? ` (${r.saved} uncommitted files committed to it)` : "") +

@@ -5,6 +5,7 @@ import { statSync } from "node:fs";
 import { promisify } from "node:util";
 import type { Bag } from "./core.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+import { jjWorkspaces } from "./jjCheckouts.ts";
 import { inArea, overlaps, policyFor, type Policy } from "./ownership.ts";
 import { sharedByArea } from "../shared/checkoutMap.ts";
 
@@ -16,6 +17,7 @@ export interface TreeEntry {
   branch: string | null; // null when detached
   bare?: boolean;
   prunable?: boolean;
+  workspace?: string;
 }
 
 /** `git worktree list --porcelain -z`: one record per worktree, the first being the main checkout. */
@@ -148,12 +150,12 @@ export function assemble(input: CheckoutInput): Bag[] {
       blocks: here.map((b) => b.id),
       changes: input.changes.has(path) ? input.changes.get(path)! : null,
       pr: pr ? { repo: pr.repo, n: pr.n, state: String(pr.state).toLowerCase(), url: pr.url } : null,
-      orphan: kind === "worktree" && !here.length && !pr && !fork, // a fork waits for merge-back, not a PR
+      orphan: (kind === "worktree" || (kind === "jj" && path !== main)) && !here.length && !pr && !fork,
       missing,
     };
   };
   for (const [main, trees] of input.trees)
-    for (const [i, t] of trees.entries()) if (!t.bare) out.push(row(t.path, main, i === 0 ? "main" : "worktree", t));
+    for (const [i, t] of trees.entries()) if (!t.bare) out.push(row(t.path, main, t.workspace ? "jj" : i === 0 ? "main" : "worktree", t));
   // A block's checkout Git does not list: a jj workspace, or a folder outside the repository's worktrees.
   for (const b of input.blocks) {
     if (!WORKERS.has(b.role) || !b.top || seen.has(b.top)) continue;
@@ -230,13 +232,17 @@ export async function checkoutsOf(
   await Promise.all(
     [...mains.keys()].map(async (main) => {
       try {
-        trees.set(main, parseWorktrees(await git(main, "worktree", "list", "--porcelain", "-z")));
+        if (jjOnly(main)) {
+          trees.set(main, jjWorkspaces(main).map((w) => ({ path: w.path, workspace: w.name, head: w.head, branch: null })));
+        } else {
+          trees.set(main, parseWorktrees(await git(main, "worktree", "list", "--porcelain", "-z")));
+        }
       } catch {
         /* a jj-only repository, or a checkout that disappeared */
       }
     }),
   );
-  const paths = new Set<string>([...[...trees.values()].flat().filter((t) => !t.bare && !t.prunable).map((t) => t.path)]);
+  const paths = new Set<string>([...[...trees.values()].flat().filter((t) => !t.bare && !t.prunable && !t.workspace).map((t) => t.path)]);
   for (const b of blocks) if (b.top && !b.jj) paths.add(b.top);
   const changes = new Map<string, number>();
   const dirty = extra.dirty ?? new Map<string, string[]>();
