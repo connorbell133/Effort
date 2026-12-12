@@ -69,6 +69,16 @@ export function laneEffort(lane: Lane, home: string, action: { maker?: boolean }
   return lane.efforts.includes(home) ? home : (lane.efforts[0] ?? home);
 }
 
+/**
+ * Several writers who share the checkout by area (`burst --owns`, `rex-effort writer`), none overlapping another:
+ * that is the arrangement, not the two-writers trouble.
+ */
+export const sharedByArea = (c: Pick<Checkout, "writers" | "areas" | "overlap">): boolean =>
+  c.writers > 1 && !c.overlap && Object.keys(c.areas ?? {}).length === c.writers;
+/** A block's part in a checkout row: its writer, or one of the writers its areas name; else a helper. */
+export const partIn = (c: Pick<Checkout, "writer" | "areas">, name: string): "writer" | "helper" =>
+  c.writer === name || (!!c.areas && Object.hasOwn(c.areas, name)) ? "writer" : "helper";
+
 /** The lanes of every source's checkouts: the same checkout in two efforts (the main checkout, often) is one lane. */
 export function mapLanes(sources: MapSource[]): Lane[] {
   const lanes = new Map<string, Lane>();
@@ -92,6 +102,7 @@ export function mapLanes(sources: MapSource[]): Lane[] {
         for (const f of ["branch", "head", "base", "base_commit", "parent", "made_by", "writer", "changes", "pr"] as const)
           if (k[f] == null && c[f] != null) (k as unknown as Record<string, unknown>)[f] = c[f];
         k.helpers = [...new Set([...k.helpers, ...c.helpers])];
+        if (c.areas) k.areas = { ...k.areas, ...c.areas };
         k.blocks = [...new Set([...k.blocks, ...c.blocks])];
         k.orphan &&= c.orphan;
         k.missing ||= c.missing;
@@ -100,11 +111,13 @@ export function mapLanes(sources: MapSource[]): Lane[] {
       // Every effort's orchestrator writes in its main checkout; only one of them counts, or the flag is always on.
       const orch = c.blocks.filter((id) => blocks.get(id)?.role === "orchestrator").length;
       const [w, o] = writers.get(key) ?? [0, 0];
-      writers.set(key, [w + c.writers - orch, o + orch]);
+      // Writers of separate areas in one effort count as one: together they write the checkout once.
+      const own = sharedByArea(c) ? 1 : c.writers;
+      writers.set(key, [w + Math.max(0, own - orch), o + orch]);
       for (const id of c.blocks) {
         const b = blocks.get(id);
         if (!b || lane.agents.some((a) => a.id === id)) continue;
-        lane.agents.push({ id, name: b.name, effort: s.effort, host, state: agentState(b.state, asks.has(id)), role: c.writer === b.name ? "writer" : "helper" });
+        lane.agents.push({ id, name: b.name, effort: s.effort, host, state: agentState(b.state, asks.has(id)), role: partIn(c, b.name) });
       }
       const pr = c.pr && (prs.get(c.pr.url) ?? null);
       if (c.pr && (!lane.pr || pr)) lane.pr = { n: c.pr.n, url: c.pr.url, state: c.pr.state, ci: pr?.ci ?? null, merge_ready: !!pr?.merge_ready };

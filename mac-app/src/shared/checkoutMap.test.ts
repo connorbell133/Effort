@@ -141,3 +141,21 @@ test("blockChip: the checkout's folder name, branch and part", () => {
   assert.equal(blockChip({ checkout: null, checkout_role: null, branch: null }, checkouts), null);
   assert.equal(blockChip({ checkout: "/elsewhere/x", checkout_role: null, branch: "b" }, undefined)!.branch, "b");
 });
+
+test("writers who share a checkout by area are its writers on the map, and no two-writers trouble; overlapping ones are", () => {
+  const blocks: MapSource["blocks"] = [
+    { id: "b:s", name: "api", role: "agent", state: "working" },
+    { id: "b:d", name: "docs", role: "agent", state: "idle" },
+    { id: "b:h", name: "review", role: "agent", state: "idle" },
+  ];
+  const shared = (over: Partial<Checkout> = {}) =>
+    mapLanes([source({ blocks, checkouts: [co("/r/app"), co("/w/x", { branch: "x", parent: "/r/app", base: "main", made_by: "api", writer: "api", helpers: ["review"], writers: 2, blocks: ["b:s", "b:d", "b:h"], areas: { api: ["src"], docs: ["docs"] }, overlap: false, ...over })] })]);
+  const lane = shared().find((l) => l.name === "x")!;
+  assert.deepEqual(lane.trouble, []);
+  assert.deepEqual(lane.agents.map((a) => [a.name, a.role]), [["api", "writer"], ["docs", "writer"], ["review", "helper"]]);
+  assert.equal(mapLines(shared()).at(-1), "└─ x  off main  x, clean  ● api working  ○ docs idle  ○ (review) idle");
+  // Areas that overlap, or a second writer no area names (an older CLI, a block that moved in), are the trouble.
+  assert.deepEqual(shared({ overlap: true }).find((l) => l.name === "x")!.trouble, ["two-writers"]);
+  assert.deepEqual(shared({ areas: { api: [] }, overlap: false }).find((l) => l.name === "x")!.trouble, ["two-writers"]);
+  assert.deepEqual(shared({ areas: undefined, overlap: undefined }).find((l) => l.name === "x")!.trouble, ["two-writers"]);
+});

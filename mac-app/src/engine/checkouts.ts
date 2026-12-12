@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { Bag } from "./core.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 import { inArea, overlaps, policyFor, type Policy } from "./ownership.ts";
+import { sharedByArea } from "../shared/checkoutMap.ts";
 
 const execute = promisify(execFile);
 
@@ -286,7 +287,7 @@ export function checkoutLines(checkouts: Bag[], home = process.env.HOME || ""): 
       c.kind !== "main" && !c.by_effort && "not made by Effort",
       c.fork && "fork " + c.fork,
       c.merged_forks?.length && c.merged_forks.length + " merged back",
-      (c.overlap ?? c.writers > 1) && "TWO WRITERS",
+      (c.overlap || (c.writers > 1 && !sharedByArea(c as any))) && "TWO WRITERS",
       c.collisions?.length && c.collisions.length + " changed twice",
       c.outside?.length && c.outside.length + " outside an area",
       c.queued?.length && "queued " + c.queued.join(","),

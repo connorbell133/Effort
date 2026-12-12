@@ -197,3 +197,24 @@ test("the effort's own checkout is marked own; a burst's worktree and a fork are
   assert.deepEqual([at("/w/side").own, at("/w/side").fork, at("/w/side").parent], [undefined, "side", "/w/own"]);
   assert.equal(at("/r/main").own, undefined);
 });
+
+test("checkouts: writers of separate areas are no TWO WRITERS; overlapping areas and unnamed second writers are", () => {
+  const row = (policy: object | undefined) => {
+    const rows = assemble({
+      trees: new Map([["/r/main", [{ path: "/r/main", branch: "main", head: "a" }, { path: "/w/x", branch: "x", head: "b" }]]]),
+      changes: new Map(),
+      blocks: [
+        { id: "A", name: "api", role: "agent", top: "/w/x", spawn: {} },
+        { id: "D", name: "docs", role: "agent", top: "/w/x", spawn: {} },
+      ],
+      prs: [],
+      repos: new Map(),
+      policy: policy ? { "/w/x": policy as any } : undefined,
+      exists: () => true,
+    });
+    return checkoutLines(rows.filter((r) => r.path === "/w/x")).join("\n");
+  };
+  assert.doesNotMatch(row({ A: { name: "api", role: "writer", owns: ["src"] }, D: { name: "docs", role: "writer", owns: ["docs"] } }), /TWO WRITERS/);
+  assert.match(row({ A: { name: "api", role: "writer", owns: ["src"] }, D: { name: "docs", role: "writer", owns: ["src/api"] } }), /TWO WRITERS/);
+  assert.match(row(undefined), /TWO WRITERS/);
+});
