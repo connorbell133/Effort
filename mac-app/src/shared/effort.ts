@@ -155,6 +155,12 @@ export interface Checkout {
   base_commit: string | null;
   parent: string | null; // the checkout it was made from, when Effort made it
   made_by: string | null; // the burst that made it
+  /** Effort made it (a burst --repo or a fork); false for the main checkout and one made outside Effort. */
+  by_effort?: boolean;
+  /** The fork's name when `rex-effort fork` (or `burst --fork`) made it. */
+  fork?: string | null;
+  /** Forks merged back into this checkout's branch with `rex-effort merge-back`, oldest first: list them in its PR. */
+  merged_forks?: { name: string; branch: string; into: string; commit: string; at: string; files: number }[];
   writer: string | null; // block name: the orchestrator, or the first block not started as shared
   helpers: string[]; // the other blocks working there
   writers: number; // blocks that may commit there; more than one is a problem

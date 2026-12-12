@@ -19,6 +19,7 @@ import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitin
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { verdictMark } from "./verdicts.ts";
+import { sweepForks } from "./forks.ts";
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
   mkdirSync(cfg.archive, { recursive: true });
@@ -269,6 +270,8 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       } else out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
     }
   }
+  // Forks merged back whose worktree stayed (a block still worked there): removed once nothing would be lost.
+  out.push(...sweepForks(cfg, live, dry, skip, got));
   const ids = new Set(live.map((b) => b.id)),
     stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name)),
     // Holds of a block that is neither live nor a burst: an ad hoc holder that closed, or a killed service start.

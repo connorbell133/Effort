@@ -102,6 +102,64 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
   }
 });
 
+test("a burst into another worktree of a repository records the branch its new worktree was made from", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-base-")));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    repo = join(dir, "repo"),
+    side = join(dir, "side");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const commit = (cwd: string) => git(cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "c");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "trunk");
+    commit(repo);
+    // The burst's --repo is a second worktree on its own branch; git makes the new worktree from the main checkout.
+    git(repo, "worktree", "add", "-qb", "feat", side);
+    commit(side);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: join(dir, "state.json"),
+        burst: {
+          worktrees: join(dir, "trees"),
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture" } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      console.log(JSON.stringify(result));`,
+      { mode: 0o700 },
+    );
+    const launch = new URL("./launch.ts", import.meta.url).href,
+      core = new URL("./core.ts", import.meta.url).href;
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Do the task",repo:${JSON.stringify(side)},name:"tester"},loadConfig(${JSON.stringify(config)}),true);`;
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+    });
+    const sp = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    assert.equal(sp.base_commit, git(repo, "rev-parse", "HEAD"));
+    assert.equal(sp.base, "trunk");
+    assert.equal(sp.parent_checkout, repo);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Mac burst check and launch use the selected orchestrator and the profile's place", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-place-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

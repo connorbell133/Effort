@@ -129,3 +129,25 @@ test("a real repository lists its worktrees with their uncommitted changes", asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("the burst that made a worktree names it, not a later shared burst into it; a fork is no orphan", () => {
+  const rows = assemble({
+    trees: new Map([["/r", [{ path: "/r", head: "1", branch: "main" }, { path: "/w", head: "2", branch: "w" }, { path: "/f", head: "3", branch: "f" }]]]),
+    changes: new Map(),
+    blocks: [
+      { id: "h", name: "helper", role: "agent", top: "/w", spawn: { dir: "/w", branch: "w", name: "helper", shared: true } },
+      { id: "w", name: "writer", role: "agent", top: "/w", spawn: { dir: "/w", branch: "w", name: "writer", base: "main", base_commit: "1", parent_checkout: "/r" } },
+    ],
+    prs: [],
+    repos: new Map(),
+    forks: { f: { name: "f", path: "/f", parent: "/w", base: "w", base_commit: "2" }, old: { name: "old", parent: "/w", branch: "old", removed: "t", merged: { into: "w", commit: "9", at: "t", files: 3 } } },
+    exists: () => true,
+  });
+  const [, w, f] = rows;
+  assert.equal(w!.made_by, "writer");
+  assert.equal(w!.base, "main");
+  assert.deepEqual(w!.merged_forks.map((m: any) => m.name), ["old"]);
+  assert.equal(f!.fork, "f");
+  assert.equal(f!.parent, "/w");
+  assert.equal(f!.orphan, false);
+});

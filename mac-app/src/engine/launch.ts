@@ -475,6 +475,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     [
       ...(briefText != null ? [briefText.trimEnd()] : []),
       ...(a.task ? [briefText != null ? a.task : "# Task\n\n" + a.task] : []),
+      // A fork's brief says where it came from and what it was started without.
+      ...(a.forkNote ? [a.forkNote] : []),
     ].join("\n\n") + "\n";
   const fallback = cfg.agent_cmd || "claude";
   command(c, p, undefined, fallback);
@@ -508,6 +510,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
+    madeFrom = src,
     sharing: string[] = [],
     boot: BootstrapResult | null = null,
     pristine = "";
@@ -541,10 +544,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (existsSync(path)) throw Error(path + " exists");
     newBranch = a.branch || slug;
+    madeFrom = a.from_orchestrator && !a.repo ? src : main;
     baseCommit = run(
       "git",
       "-C",
-      a.from_orchestrator && !a.repo ? src : main,
+      madeFrom,
       "rev-parse",
       "--verify",
       "--end-of-options",
@@ -639,8 +643,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: a.base || branch(src) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(baseCommit ? { base: (a.base && a.base !== "HEAD" ? a.base : branch(madeFrom)) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(madeFrom) } : {}),
       ...(a.replaces ? { replaces: a.replaces.id, ...a.replaces.origin } : {}),
+      ...(a.forkInfo ?? {}),
       // A read-only profile: what the checkout held when it started, so done can tell what it changed.
       ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
       ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
@@ -870,8 +875,13 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       task = "";
     }
   }
+  let forked: Bag | null = null;
+  const forks = a.fork && !isRecorder ? await import("./forks.ts") : null;
+  if (forks && (a.repo || a.dir)) throw Error("give --fork, or --repo / --dir, not both");
+  if (forks && replacing) throw Error("--replace starts in the replaced block's checkout: drop --fork");
   if (a.after && !isRecorder) {
     if (replacing) throw Error("--after queues a new burst and --replace starts one now: use one of them");
+    if (forks) throw Error("--fork does not go with --after: a queued burst starts in that block's checkout, on its branch");
     const { queueBurst, autoQueue } = await import("./queue.ts");
     const entry = queueBurst(cfg, a, text !== undefined ? blockName : null);
     record(cfg, "queue", { name: entry.name, after: entry.after, text: "after " + entry.after_name });
@@ -883,11 +893,34 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     );
     return;
   }
+  if (forks) {
+    // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
+    const names = rawBlocks(sessionId(cfg.session), cfg).map((b) => b.name);
+    blockName ||= updateState(cfg, (s) => nextName(s, names));
+    if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");
+    forked = await forks.makeFork(cfg, {
+      name: blockName,
+      from: a.fork === true ? undefined : a.fork,
+      branch: a.branch,
+      fromLastCommit: a.from_last_commit,
+      askWriter: a.ask_writer,
+    });
+    if (!a.until) p.until = "report";
+    for (const line of forks.forkLines(forked)) console.log(line);
+  }
   if (replacing) text = [replacing.brief, text].filter(Boolean).join("\n\n");
   let started;
   try {
     started = await spawnBlock(cfg, c, p, {
       ...a,
+      ...(forked
+        ? {
+            dir: forked.path,
+            repo: undefined,
+            forkNote: forks!.forkBrief(c, forked),
+            forkInfo: { base: forked.base, base_commit: forked.base_commit, parent_checkout: forked.parent, fork: forked.name },
+          }
+        : {}),
       holds: (a.holds || "").split(",").filter(Boolean),
       name: blockName || replacing?.name,
       task,
@@ -895,11 +928,16 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       ...(replacing && { dir: replacing.checkout, brief: undefined, replaces: replacing.replaces }),
     });
   } catch (e) {
+    if (forked) forks!.undoFork(cfg, forked);
     if (replacing?.stopped())
       (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.name} brings it back.`;
     throw e;
   }
   const { label, bid, saved } = started;
+  if (forked)
+    updateState(cfg, (s) => {
+      if (s.forks?.[forked!.name]) s.forks[forked!.name].block = bid;
+    });
   const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
   console.log(label);
   record(cfg, "burst", {
