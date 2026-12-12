@@ -692,6 +692,7 @@ export interface BurstRequest {
   base?: string;
   name?: string;
   parent?: string; // block id; default none (the orchestrator)
+  after?: string; // a block id or queued burst name; uses its checkout after acceptance
   skills?: string[]; // run-only: skills added on top of the profile's (names or paths); the profile is not changed
   without?: string[]; // run-only: the profile's skills (by name) left out; the profile is not changed
 }
