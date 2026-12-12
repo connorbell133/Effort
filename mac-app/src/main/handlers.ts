@@ -1,7 +1,7 @@
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig } from "../engine/core.ts";
+import { loadConfig, staleAcceptance } from "../engine/core.ts";
 import { jjDiffProject } from "../engine/projectConfig.ts";
 import { loadBurst } from "../engine/burst.ts";
 import { effortHome } from "./effortPaths.ts";
@@ -358,6 +358,10 @@ export const handlers = {
     recordedLog: (block) => recordedLog(STATE_DIR, block),
     rex: (...args) => cli("rex", ...args),
     changed: (effort, block) => rex.changed({ effort, block }),
+    sent: (effort, block) => {
+      const cfg = loadConfig(checkEffort(effort));
+      if (cfg._path) staleAcceptance(cfg, block);
+    },
   }),
   key: async (effort: string, blockId: string, key: string) => {
     if (!(TERMINAL_KEYS as readonly string[]).includes(key)) throw new Error(`key: one of ${TERMINAL_KEYS.join(", ")}`);
