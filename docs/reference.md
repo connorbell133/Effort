@@ -1047,11 +1047,14 @@ verdict; `board --json` gives each block's `verdict` (`Verdict`); a DONE after a
 can queue after it. Once BLOCK is accepted the engine (serve, or a Board while no serve runs, as with nudges) starts
 it in BLOCK's checkout, on its branch, with `texts.follows` in its brief; BLOCK hands the checkout over (`handed_to`)
 and is a helper there from then on. An acceptance stops counting once `rex-effort send` gives the block new work or it
-says DONE again: accept it again to start what waits for it. Bursts queued after one block wait in line: the next
-starts once the previous is accepted. A start that fails stays in the queue as `failed` with its error, and holds its
-line until `queue start` or `queue cancel`; so does one still `starting` after 10 minutes. `queue start` refuses a burst
-that started less than 10 minutes ago. `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst
-it queues, refuses an OTHER that waits for BLOCK, and keeps BLOCK's worktree and branch when they hold ignored files. `accept` starts due bursts itself when nothing acts for the effort. `--after` does not go with
+says DONE again: accept it again to start what waits for it. A queued burst also does not start while its block is
+working (new work typed in from the app or the Board is not in the action log): the start fails and `queue start`
+retries it. Bursts queued after one block wait in line: the next starts once the previous is accepted. A start that
+fails stays in the queue as `failed` with its error, and holds its line until `queue start` or `queue cancel`; so does
+one still `starting` after 10 minutes. `queue start` refuses a burst that started less than 10 minutes ago.
+`queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
+for BLOCK, and keeps BLOCK's worktree and branch when they hold ignored files. `accept` starts due bursts itself when
+nothing acts for the effort. `--after` does not go with
 `--repo`, `--dir`, `--branch`, `--base` or `--shared`. `queue --json` gives `QueuedBurst[]`, also the effort home's
 `queue`.
 

@@ -160,6 +160,24 @@ test("queue cancel and move work from the CLI without Rex", () => {
   assert.match(readFileSync(join(dir, "e", "actions.jsonl"), "utf8"), /queue_cancel/);
 });
 
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+/** A `rex` on PATH that logs its calls and lists the blocks in `live`. */
+function fakeRex(bin: string, live: string, calls: string) {
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "rex"), `#!${process.execPath}
+    const fs = require("node:fs"), args = process.argv.slice(2);
+    fs.appendFileSync(${JSON.stringify(calls)}, args.join(" ") + "\\n");
+    if (args[0] === "do") console.log(JSON.stringify({ blocks: JSON.parse(fs.readFileSync(${JSON.stringify(live)}, "utf8")) }));
+    else if (args[0] === "capture") console.log("screen");`);
+  chmodSync(join(bin, "rex"), 0o700);
+  process.env.PATH = bin + ":" + process.env.PATH;
+}
+const block = (id: string, name: string, cwd: string, state = "idle") => ({
+  block: { block_id: id, creator_name: "com.superlogical.terminal", label: "q/" + name, placement: "detached" },
+  status: { records: [{ app: "claude", state }] },
+  process: { foreground: { cwd, name: "claude" } },
+});
+
 test("an acceptance stops counting once the block is sent new work or says DONE again", () => {
   const st = state();
   st.verdicts["block:a"] = { verdict: "accepted", at: "2026-03-01T00:00:00Z" };
@@ -169,6 +187,26 @@ test("an acceptance stops counting once the block is sent new work or says DONE 
   assert.deepEqual(dueQueued(st, () => [{ action: "done", by: "block:a", at: "2026-03-02T00:00:00Z" }]), []);
   // A send to another block, or one it made itself, leaves the acceptance standing.
   assert.deepEqual(dueQueued(st, () => [{ action: "send", block: "block:x", by: "block:a", at: "2026-03-02T00:00:00Z" }]).map((e) => e.name), ["B"]);
+  // The action log maps an old id one switch forward; a send before the second switch still counts.
+  Object.assign(st.predecessors, { "block:a2": "block:a", "block:a3": "block:a2" });
+  st.verdicts = { "block:a3": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } };
+  assert.deepEqual(dueQueued(st, () => [{ action: "send", block: "block:a2", at: "2026-03-02T00:00:00Z" }]), []);
+});
+
+test("a queued burst does not start while the accepted block is working again", async () => {
+  const dir = join(scratch, "busy"),
+    live = join(dir, "blocks.json"),
+    calls = join(dir, "calls");
+  fakeRex(join(dir, "bin"), live, calls);
+  // Sent new work from the app or the Board, which the action log does not see: A is working in its checkout again.
+  writeFileSync(live, JSON.stringify([block("block:a", "A", dir, "working")]));
+  writeFileSync(calls, "");
+  const cfg: Bag = { ...defaults, name: "busy", session: "session:busy", _path: join(dir, "busy.json"), state: join(dir, "s/state.json") };
+  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } } }));
+  updateState(cfg, (s) => (s.spawned["block:a"].dir = dir));
+  await assert.rejects(startQueued(cfg, "B"), /A is working again/);
+  assert.equal(loadState(cfg).queue[0].status, "failed");
+  assert.doesNotMatch(readFileSync(calls, "utf8"), /window new|block new/);
 });
 
 test("a harness switch carries the acceptance to the block's new id", async () => {
@@ -200,24 +238,11 @@ test("queue defer closes only an untouched burst, keeps what git would lose, and
     bin = join(dir, "bin"),
     live = join(dir, "blocks.json"),
     calls = join(dir, "calls");
-  mkdirSync(bin, { recursive: true });
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  fakeRex(bin, live, calls);
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   writeFileSync(join(repo, ".gitignore"), "notes\n");
   git(repo, "add", ".");
   git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
-  writeFileSync(join(bin, "rex"), `#!${process.execPath}
-    const fs = require("node:fs"), args = process.argv.slice(2);
-    fs.appendFileSync(${JSON.stringify(calls)}, args.join(" ") + "\\n");
-    if (args[0] === "do") console.log(JSON.stringify({ blocks: JSON.parse(fs.readFileSync(${JSON.stringify(live)}, "utf8")) }));
-    else if (args[0] === "capture") console.log("screen");`);
-  chmodSync(join(bin, "rex"), 0o700);
-  process.env.PATH = bin + ":" + process.env.PATH;
-  const block = (id: string, name: string, cwd: string) => ({
-    block: { block_id: id, creator_name: "com.superlogical.terminal", label: "q/" + name, placement: "detached" },
-    status: { records: [{ app: "claude", state: "idle" }] },
-    process: { foreground: { cwd, name: "claude" } },
-  });
   const cfg: Bag = { ...defaults, name: "d", session: "session:d", _path: join(dir, "d.json"), state: join(dir, "d/state.json"), archive: join(dir, "archive") };
   const base = git(repo, "rev-parse", "HEAD");
   const setup = (name: string) => {

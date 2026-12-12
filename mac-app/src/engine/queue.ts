@@ -68,7 +68,7 @@ export function dueQueued(st: Bag, readLog: () => Bag[] = () => []): QueueEntry[
     const v = st.verdicts?.[id];
     if (v?.verdict !== "accepted") continue;
     const since = Date.parse(v.at);
-    if (!(log ??= readLog()).some((a) => Date.parse(a.at) > since && ((a.action === "send" && a.block === id) || (a.action === "done" && a.by === id))))
+    if (!(log ??= readLog()).some((a) => Date.parse(a.at) > since && ((a.action === "send" && successor(st, a.block) === id) || (a.action === "done" && successor(st, a.by) === id))))
       out.push(e);
   }
   return out;
@@ -250,6 +250,9 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
     if (!id) throw Error("no block " + e.after_name + " to start after");
     const blocks = liveBlocks(cfg, st);
     const live = blocks.find((b) => b.id === id);
+    // New work typed in from the app or the Board is not in the action log; a working block still writes in its checkout.
+    if (live?.state === "working")
+      throw Error(live.name + " is working again since it was accepted: accept it again once it is done, or rex-effort queue start " + e.name);
     const dir: string = live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "";
     const checkout = dir && existsSync(dir) ? topLevel(dir) || dir : null;
     if (!checkout) throw Error("the checkout of " + e.after_name + " (" + (dir || "unknown") + ") is gone");
@@ -321,10 +324,10 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
       writeFileSync(brief, text + "\n");
     }
   }
-  const { retireBlock } = await import("./upkeep.ts");
-  retireBlock(cfg, b, sessionId(cfg.session));
   // `git worktree remove` deletes ignored files too, which status above does not list: keep a worktree that has any.
   const kept = made && !!run("git", "-C", dir, "status", "--porcelain", "--ignored").trim();
+  const { retireBlock } = await import("./upkeep.ts");
+  retireBlock(cfg, b, sessionId(cfg.session));
   if (made && !kept) {
     try {
       const [main] = (await import("./gitinfo.ts")).repoOf(dir);
