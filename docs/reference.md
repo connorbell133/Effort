@@ -855,7 +855,8 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   so a merged PR's deleted branch is not recreated). A closed or merged PR opened before the burst started is an
   earlier burst's on the same branch name, and is not counted by `pr`, `checks` or `done`. After an amend or rebase
   of commits already pushed the push is refused with `texts.finish_commands.push_rejected`; `--force` pushes with
-  `--force-with-lease`. The push has 15 minutes (a pre-push hook may run tests); the other git and gh calls have two. It says how many
+  `--force-with-lease`, which is refused the same way when someone else has moved origin's branch since. A push that fails
+  otherwise says the last 500 characters git and its pre-push hook printed. The push has 15 minutes (a pre-push hook may run tests); the other git and gh calls have two. It says how many
   uncommitted paths are not in the PR. The body is `texts.finish_commands.pr_body` (`{task}`, `{name}`, `{base}`).
 - `rex-effort checks [--wait] [--json]` shows the PR's checks (`gh pr checks`), the last 25 lines of each failing job's
   log, then each of the burst's finish checks as the engine judges it (`report`, `pr`, `green`, `proof` and its
