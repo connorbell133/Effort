@@ -110,7 +110,7 @@ answering its trust dialog does.
     rex-effort reject BLOCK "what is missing" # recorded, and texts.rejected is typed into the block
     rex-effort burst "task" --after BLOCK     # queue it: it starts in BLOCK's checkout, on its branch, once BLOCK is accepted
     rex-effort queue [--json]                 # the queued bursts, in order; queue move NAME N | cancel NAME | start NAME
-    rex-effort queue defer BLOCK --after OTHER  # a burst that has not started (no commits, no changes): close it, queue its brief
+    rex-effort queue defer BLOCK --after OTHER  # a burst that has not started (no commits, no changes): close it, queue it again
     rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree path or burst alone (repeatable; the app's Sweep checklist)
     rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
     rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
@@ -1048,12 +1048,16 @@ can queue after it. Once BLOCK is accepted the engine (serve, or a Board while n
 it in BLOCK's checkout, on its branch, with `texts.follows` in its brief; BLOCK hands the checkout over (`handed_to`)
 and is a helper there from then on. An acceptance stops counting once `rex-effort send` gives the block new work or it
 says DONE again: accept it again to start what waits for it. A queued burst also does not start while its block is
-working (new work typed in from the app or the Board is not in the action log): the start fails and `queue start`
-retries it. Bursts queued after one block wait in line: the next starts once the previous is accepted. A start that
+working (it is finishing its turn, or was given new work from the app or the Board, which is not in the action log): it
+stays `queued` and the engine starts it once the block stops. With no engine, accept the block again then, or run
+`queue start`. Bursts queued after one block wait in line: the next starts once the previous is accepted. A start that
 fails stays in the queue as `failed` with its error, and holds its line until `queue start` or `queue cancel`; so does
 one still `starting` after 10 minutes. `queue start` refuses a burst that started less than 10 minutes ago.
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
-for BLOCK, and keeps BLOCK's worktree and branch when they hold ignored files. `accept` starts due bursts itself when
+for BLOCK, and keeps BLOCK's worktree and branch when another block works in that worktree or it holds ignored
+files. The queued burst is the one that was started: its brief, profile, harness, model, effort level, `--skill` and
+`--without-skill` choices, finish mode and holds (bursts started before this was recorded come back without their extra
+skills and level). `accept` starts due bursts itself when
 nothing acts for the effort. `--after` does not go with
 `--repo`, `--dir`, `--branch`, `--base` or `--shared`. `queue --json` gives `QueuedBurst[]`, also the effort home's
 `queue`.

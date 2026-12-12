@@ -407,7 +407,7 @@ class Live {
     if (acts) {
       if (fromLog) {
         autoNotify(cfg, d);
-        startDue(cfg);
+        startDue(cfg, d.blocks);
       } else autoAct(cfg, d, this.detach, full);
     }
     if (d.blocks.some((b: Bag) => b.role === "agent" && b.done && b.done !== prev.get(b.id))) {

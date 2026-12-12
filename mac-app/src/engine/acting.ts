@@ -127,10 +127,10 @@ export function autoNotify(cfg: Bag, d: Bag) {
   });
 }
 
-/** Start the queued bursts whose block was accepted (`burst --after`). */
-export function startDue(cfg: Bag) {
+/** Start the queued bursts whose block was accepted (`burst --after`) and is not working. */
+export function startDue(cfg: Bag, blocks: Bag[]) {
   try {
-    autoQueue(cfg);
+    autoQueue(cfg, undefined, blocks.filter((b) => b.state === "working").map((b) => b.id));
   } catch (error) {
     console.error("rex-effort: queued bursts: " + error);
   }
@@ -171,7 +171,7 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true) {
     }
   });
   autoNotify(cfg, d);
-  startDue(cfg);
+  startDue(cfg, d.blocks);
   for (const b of dueDetach(cfg, d.blocks, memo)) {
     try {
       api(d.sid, "session.set_block_label", { block_id: b.id, label: b.folder + "/" + b.name });

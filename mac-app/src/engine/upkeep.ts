@@ -162,6 +162,11 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
   }
   return out;
 }
+/** Whether `cwd` is `path` or a folder in it. */
+export function inside(path: string, cwd: string) {
+  const rel = relative(path, cwd);
+  return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/");
+}
 export function sweepable(inPr: boolean, dirty: string, users: string[]): string | null {
   if (users.length) return [...new Set(users)].join(", ") + " still works in it";
   if (dirty) return "it has uncommitted changes";
@@ -218,11 +223,7 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         continue;
       }
       const users = live
-        .filter((b) => {
-          if (!b.cwd) return false;
-          const rel = relative(path, b.cwd);
-          return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/");
-        })
+        .filter((b) => b.cwd && inside(path, b.cwd))
         .map((b) => b.name);
       const git = (...args: string[]) => run("git", "-C", path, ...args).trim();
       const tip = git("rev-parse", "HEAD");
