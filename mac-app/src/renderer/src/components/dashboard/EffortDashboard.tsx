@@ -24,7 +24,7 @@ import { useState, type ComponentType, type CSSProperties, type ReactNode } from
 
 import { usePageTitle } from "~/hooks/usePageTitle";
 
-import type { Block, EffortHome, InboxItem, PR } from "../../../../shared/effort";
+import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../../../shared/effort";
 import { api, useEffortHomeState, useEfforts } from "~/lib/api";
 import { actionable, staleLabel } from "~/lib/notifications.logic";
 import { FileLinksContext, FilePathText } from "~/lib/fileLinks";
@@ -229,6 +229,39 @@ function ReplyBox({ home, block }: { home: EffortHome; block: Block }) {
   );
 }
 
+/**
+ * A prompt the harness shows in its terminal (Codex's "Hooks need review"): its choices, each pressing that choice's
+ * keys in the block. A choice that trusts code asks once more before it presses anything.
+ */
+function PromptChoices({ home, block, prompt }: { home: EffortHome; block: Block; prompt: TerminalPrompt }) {
+  const [arming, setArming] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const press = async (choice: TerminalPrompt["choices"][number]) => {
+    if (choice.trust && arming !== choice.label) return setArming(choice.label);
+    setArming(null);
+    setBusy(true);
+    try {
+      for (const key of choice.keys) await api.key!(home.name, block.id, key);
+      toastManager.add({ type: "success", title: `${choice.label}: sent to ${block.name}` });
+    } catch (e) {
+      toastManager.add({ type: "error", title: `Could not answer ${block.name}`, description: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!api.key) return <p className="text-xs text-muted-foreground">Answer it in {block.name}'s Terminal.</p>;
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`${block.name}'s choices`}>
+      {prompt.choices.map((c) => (
+        <Button key={c.label} size="xs" variant={c.trust && arming === c.label ? "destructive" : "outline"} disabled={busy} onClick={() => void press(c)}>
+          {c.trust && arming === c.label ? `Confirm: ${c.label.toLowerCase()}` : c.label}
+        </Button>
+      ))}
+      <span className="text-xs text-muted-foreground">or answer it in its Terminal.</span>
+    </div>
+  );
+}
+
 function InboxSection({ home, reports = false }: { home: EffortHome; reports?: boolean }) {
   const navigate = useNavigate();
   useSeenVersion();
@@ -293,7 +326,9 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
                   <FilePathText effort={home.name} blockId={item.block} text={item.text} />
                 </FileLinksContext.Provider>
               </p>
-              {block && item.kind === "ask" ? <ReplyBox home={home} block={block} /> : null}
+              {block && item.kind === "ask" ? (
+                item.prompt ? <PromptChoices home={home} block={block} prompt={item.prompt} /> : <ReplyBox home={home} block={block} />
+              ) : null}
             </div>
           </div>
         );

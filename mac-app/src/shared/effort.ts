@@ -197,6 +197,16 @@ export interface InboxItem {
   confirmed_at?: string | null;
   /** done: the block's earlier verdict, when it says DONE again after one (what was missing then). */
   verdict?: Verdict;
+  /** ask: a prompt the harness shows in its terminal (Codex's "Hooks need review"): its choices, answered by keys. */
+  prompt?: TerminalPrompt;
+}
+
+/** A prompt a harness shows in its terminal that Rex only sees as "blocked": what it asks, and the keys of each choice. */
+export interface TerminalPrompt {
+  kind: "codex-hooks";
+  text: string;
+  /** trust: the choice trusts code to run outside the sandbox; the app asks before pressing it. */
+  choices: { label: string; keys: TerminalKey[]; trust?: boolean }[];
 }
 
 export interface Ticket {

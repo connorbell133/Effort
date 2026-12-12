@@ -232,7 +232,13 @@ its printed marker (`done_marker` / `ask_marker`, read from its screen as before
 records it once per text with `via: "screen"` and says so on stderr (`a printed DONE: instead of running rex-effort
 done`); a view with no engine shows it without recording it. Once a block has run the command, its screen is not
 read for that kind again. A question a harness asks through its own UI (a permission prompt) is Rex status `blocked`,
-as before.
+as before. For Codex the visible screen decides: Codex's startup **Hooks need review** picker becomes an ask that says
+what it asks ("Codex wants you to trust 2 new or changed hooks …") and carries its choices (Review hooks, Trust all
+and continue, Continue without trusting). Needs you shows them as buttons that press that choice's keys in the block
+(`key`); Trust all asks once more before it presses anything, and nothing is trusted unless you pick it. A Codex block
+Rex still calls `blocked` with no Codex question on its visible screen (no approval, no hooks picker) is working when
+Codex shows `Working (… esc to interrupt)`, else idle, so it leaves Needs you. Of a block's status records, a
+`blocked` one wins only while it is the block's own or no older than it.
 
 ### Runtime
 

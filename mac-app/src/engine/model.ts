@@ -715,6 +715,8 @@ export function inbox(d: Bag): Bag[] {
       block: b.id,
       title: "ASK " + b.name,
       text: b.question,
+      // Codex's own terminal prompt: what it asks and its choices, so Needs you can answer it.
+      ...(b.prompt && b.question === b.prompt.text ? { prompt: b.prompt } : {}),
     })),
     ...d.done.map((b: Bag) => ({
       id: "done:" + b.id,
