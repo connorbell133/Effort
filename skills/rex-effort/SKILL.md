@@ -90,7 +90,7 @@ Label the original human request separately from scope, milestones, acceptance e
 as Team Lead. Quote the human only when their wording is available and label paraphrases or inferences. Include
 your explicit source host, effort name, and full Rex block ID from `rex-effort -e SOURCE board --json`. Write the
 kickoff to a file and run `rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json` in your own block. The
-kickoff (a file, or the text itself) is written to `briefs/team-lead-kickoff.md` beside the child's `state` file before
+kickoff (a file, or the text itself; one word is a file name, so a mistyped one is refused, not used as the text) is written to `briefs/team-lead-kickoff.md` beside the child's `state` file before
 its orchestrator starts, its source effort and block (yours; `--from BLOCK` names another block of your effort) are
 recorded in the child's state, and the child's first message names the kickoff path (`texts.new_orchestrator_kickoff`).
 There is no race: nothing has to be sent after launch. Keep the handoff pending until the child replies with its goal
@@ -286,9 +286,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
-- Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N`, `#N` or `owner/repo#N`) sends a recorder
+- Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
   `RECORD #<pr> <worktree> <tickets>` and records the request, exactly as the Board's `R` and auto-record do. As a
-  recorder, answer with `rex-effort recorded <pr> <url>` or `rex-effort record-blocked <pr> "<why>"` in your block:
+  recorder, answer with `rex-effort recorded 12 <url>` or `rex-effort record-blocked 12 "<why>"` (the number without `#`) in your block:
   they are recorded in the action log like `done` / `ask`. A printed `RECORDED #<pr> <url>` / `RECORDER BLOCKED ...`
   line is still read off the screen as a fallback.
   Recorders boot the PR's worktree themselves (own isolated server per PR, repo untouched) when config `recorder.setup` is `self` (default);

@@ -79,7 +79,8 @@ export function parse(cmd: string, raw: string[]): Bag {
       out[a.key] = true;
     } else {
       const val = eq < 0 ? raw[++i] : s.slice(eq + 1);
-      if (val === undefined || (eq < 0 && /^--?[^0-9]/.test(val))) throw Error(flag + " requires a value");
+      // A dash-led word is the next option, not a value; dash-led text with a space in it (a markdown list) is a value.
+      if (val === undefined || (eq < 0 && /^--?[^0-9\s]\S*$/.test(val))) throw Error(flag + " requires a value");
       if (a.optional && !val) throw Error(flag + "= needs a value");
       assign(a, val);
     }

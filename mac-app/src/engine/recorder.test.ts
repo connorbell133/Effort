@@ -188,3 +188,42 @@ test("a logged request answered only by a printed marker shows the marker's resu
   const retake = "› RECORD #11 /wt AB-4\nRECORDED #11 https://old\n› RECORD #11 /wt AB-4\nworking\n";
   assert.deepEqual(history(rc, [{ id: "b", name: "Rec" }], () => retake, [], log), [["11", "", "in progress", "Rec", ""]]);
 });
+
+test("a bare number pending in two repos is refused, not answered to neither", () => {
+  const { cfg, done } = fixture();
+  try {
+    const web = { ...pr, repo: "a/web" },
+      api = { ...pr, repo: "a/api" };
+    const d = { ...home("self"), prs: [web, api] };
+    requestRecording(cfg, d, web, { direct: true });
+    requestRecording(cfg, d, api, { direct: true });
+    const before = JSON.stringify(loadState(cfg));
+    assert.throws(
+      () => recorderAnswer(cfg, "recorded", "12", "https://proof", recorder),
+      /#12 is in a\/web#12 and a\/api#12: name the repo \(owner\/repo#N\)/,
+    );
+    assert.equal(JSON.stringify(loadState(cfg)), before, "nothing is marked answered");
+    assert.match(recorderAnswer(cfg, "recorded", "a/api#12", "https://proof", recorder), /recorded a\/api#12/);
+    assert.equal(loadState(cfg).requested["a/api#12"].result, "recorded");
+  } finally {
+    done();
+  }
+});
+
+test("a bare number answers the one request still pending, not one already answered in another repo", () => {
+  const { cfg, done } = fixture();
+  try {
+    const web = { ...pr, repo: "a/web" },
+      api = { ...pr, repo: "a/api" };
+    const d = { ...home("self"), prs: [web, api] };
+    requestRecording(cfg, d, web, { direct: true });
+    recorderAnswer(cfg, "recorded", "a/web#12", "https://web", recorder);
+    requestRecording(cfg, d, api, { direct: true });
+    assert.match(recorderAnswer(cfg, "record_blocked", "12", "no server", recorder), /for a\/api#12/);
+    const st = loadState(cfg);
+    assert.equal(st.requested["a/api#12"].result, "blocked");
+    assert.equal(st.requested["a/web#12"].detail, "https://web", "the earlier answer is untouched");
+  } finally {
+    done();
+  }
+});
