@@ -447,6 +447,8 @@ test("work brought back from an abandoned fork forks with the old parent and mer
   const other = join(dir, "other");
   mkdirSync(other);
   git(other, "init", "-q", "-b", "trunk");
+  git(other, "config", "user.email", "t@example.com"); // its own identity, as setup() gives repo: CI has no global one
+  git(other, "config", "user.name", "T");
   commit(other, "o.txt", "o\n");
   git(other, "branch", "e");
   process.chdir(other);
