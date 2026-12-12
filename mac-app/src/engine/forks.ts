@@ -723,10 +723,7 @@ export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConf
   if (dirty.length) throw Error(`${path} has uncommitted changes (${listPaths(dirty, 10)}): rex-effort checkpoint first`);
   out.conflicts = mergeConflicts(path, head, target);
   if (out.conflicts.length && !o.allowConflicts) return { ...out, state: "conflicts" };
-  // The writer of one area of a shared checkout: a fast-forward by one commit reads to the guard as a commit of its
-  // own, outside its area, and is refused. A merge commit is what it is, and the guard only reports it.
-  const area: string[] = (me && row?.areas?.[me.name]) || [];
-  const m = tryGit(path, "merge", ...(area.length ? ["--no-ff"] : []), "--no-edit", target);
+  const m = tryGit(path, "merge", "--no-edit", target);
   if (m.status !== 0) {
     mergeStarted(path, m, out.conflicts.length > 0);
     record(cfg, "catch-up", { path, base: base.ref, state: "conflicts left to resolve", conflicts: out.conflicts.length });

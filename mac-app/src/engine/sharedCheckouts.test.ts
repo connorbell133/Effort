@@ -343,6 +343,26 @@ test("the plugin's edit hooks start Node only in a checkout with a guard", () =>
   assert.equal(readFileSync(ran, "utf8"), `${guarded} --check\n${guarded} \n${plain} --check\n`);
 });
 
+test("keepCheckouts keeps a part only the policy records while its block is away: an orchestrator made a helper stays one", () => {
+  const tmp = realpathSync(mkdtempSync(join(scratch, "away-")));
+  const repo = repoIn(tmp);
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  const pol = { O: { name: "Lead", role: "helper" as const, owns: [] }, A: { name: "a", role: "writer" as const, owns: [] } };
+  updateState(cfg, (s) => void (s.checkout_policy = { [repo]: pol }));
+  syncGuard(cfg, repo, pol);
+  const all = [{ id: "O", name: "Lead", role: "orchestrator", state: "idle" }, { id: "A", name: "a", role: "agent", state: "idle" }, { id: "V", name: "v", role: "agent", state: "idle" }];
+  const look = (...ids: string[]) => keepCheckouts(cfg, [{ path: repo, blocks: ids }], all, new Map([[repo, []]]));
+  look("O", "A", "V");
+  look("A");
+  assert.deepEqual(loadState(cfg).checkout_policy[repo], pol, "the helper part stays; a visitor with a default part drops");
+  look("O", "A");
+  assert.deepEqual(loadState(cfg).checkout_policy[repo], pol);
+  assert.equal(members(guardOf(repo)!).O.role, "helper");
+  keepCheckouts(cfg, [{ path: repo, blocks: ["A"] }], [all[1]!], new Map([[repo, []]]));
+  assert.deepEqual(loadState(cfg).checkout_policy[repo], { A: pol.A }, "its block is gone: it drops");
+});
+
+
 test("keepCheckouts forgets the parts and the guard of a checkout that is gone, and keeps one it only cannot see", () => {
   const tmp = realpathSync(mkdtempSync(join(scratch, "gone-")));
   const repo = repoIn(tmp);

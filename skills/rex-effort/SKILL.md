@@ -221,7 +221,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   commits, switches branch, stashes or resets) or gets an area no writer there has (`--owns src/api`, repeatable;
   the orchestrator writes all of its checkout until given an area). Else use `--repo` for a worktree of its own.
   `rex-effort writer CHECKOUT BLOCK [--owns AREA]` moves or splits the writer role (overlapping writers become
-  helpers); tell the blocks concerned. Git hooks only that worktree uses refuse a helper's commit, a writer's commit
+  helpers); tell the blocks concerned. Git hooks only that worktree uses refuse a helper's commit or rebase, a writer's commit
   outside its area and a stash, and report a branch switch, a reset, or a writer's merge or rebase to you (`CHECKOUT name: …`); Claude edits outside
   an area are refused. `CHANGED TWICE` means two blocks changed one uncommitted file: decide who keeps it.
   In a block: `rex-effort changed` lists the paths you changed (what rex-effort saw, your area, your commits) for

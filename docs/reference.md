@@ -1248,9 +1248,7 @@ or switch branches themselves; they use the commands below. They handle Git chec
   base its burst recorded (the branch its parent checkout was on when the burst used the default `--base HEAD`;
   `origin/BASE` when there is one, fetched); else its upstream or `origin/HEAD`. It says how
   far the base moved since the checkout was made and how many commits it took in. Uncommitted changes are refused
-  (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused. For
-  the writer of one area of a shared checkout the merge is always a merge commit (`--no-ff`): the guard would take a
-  fast-forward by one commit for a commit of its own outside its area.
+  (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused.
 - `abandon NAME [--force]` removes a fork's (or a burst's) worktree and keeps its branch: uncommitted work is
   committed to it first (`texts.abandon_commit`). Refused while a block works there, unless `--force`, and while a
   merge is in progress, and always for a pinned checkout ([Checkout policy](#checkout-policy)), which is never
@@ -1268,7 +1266,8 @@ where a burst may work at all:
 - a **writer** commits there, only inside its **area**: paths and globs relative to the checkout (`src/api`,
   `docs/**/*.md`; a path owns everything under it; `*` stays in a folder, `**` crosses folders). No area is the
   whole checkout. Writers in one checkout need areas that do not overlap; two globs under the same folder count as
-  overlapping, so split by folder. `burst --owns AREA` (repeatable or comma-separated) gives one;
+  overlapping, so split by folder. `burst --owns AREA` (repeatable or comma-separated) gives one; a brace list
+  (`*.{ts,tsx}`) or a glob that cannot be read is refused there and by `writer`;
 - a **helper** (`--as helper`, `--shared`) edits but does not commit, switch branch, stash or reset; its writer commits.
   A helper with `--owns` keeps its edits to that area.
 
@@ -1276,24 +1275,29 @@ where a burst may work at all:
 it has one. The orchestrator is the writer of its own checkout, over all of it, until it is given an area or the role
 moves: `rex-effort writer CHECKOUT BLOCK [--owns AREA]…` makes BLOCK a writer there (with that area, or all of it)
 and turns every writer whose area overlaps into a helper. Tell the blocks whose part changed: their briefs do not.
+A part only this record holds (the orchestrator's, once `writer` changed it) stays while its block is somewhere else,
+and goes when the block is gone.
 
 **The guard.** Once a checkout has more than one block, a helper or an area, `burst` and `writer` write Git hooks for
 it in `<state>/guards/` and point only that worktree at them (`extensions.worktreeConfig` and a per-worktree
 `core.hooksPath`), so other worktrees and the repository's own hook settings stay as they are.
 `extensions.worktreeConfig` stays on afterwards; turning it on first moves a `core.bare` or `core.worktree` from the
 shared config into the main worktree's own (`config.worktree`), as Git's documentation asks, so a bare repository's
-worktrees keep working. A `push-to-checkout` hook is passed through only when the checkout had one. Every hook first runs
+worktrees keep working. Git copies the main checkout's per-worktree settings into every new worktree (Git 2.36 and
+later), the guard among them: a worktree rex-effort makes is pointed back at once, the guard judges nothing outside
+its own checkout, and removing it puts every worktree that still points at it back too. A `push-to-checkout` hook is passed through only when the checkout had one. Every hook first runs
 the guard for the block running Git (`$REX_BLOCK`, which Rex sets in each block; a block not in the policy, such as
 your own shell, is never checked), then the hook the checkout had before, without `$REX_BLOCK`: what that hook's
-own Git commands do (lint-staged's backup stash, say) is not the block's doing. What it does:
+own Git commands do (lint-staged's backup stash, say) is not the block's doing. Node starts only for a ref update
+that names `HEAD`, a branch or the stash, so a fetch of many remote branches stays quick. What it does:
 
 | What | How |
 |---|---|
-| a helper's commit, merge or rebase | refused (`pre-commit`, and `reference-transaction`, which `--no-verify` does not skip); a refused rebase is left for `git rebase --abort` |
-| a writer's commit or amend touching paths outside its area | refused the same way, naming the paths |
+| a helper's commit, merge or rebase | refused (`pre-commit`, `pre-rebase`, and `reference-transaction`, which `--no-verify` does not skip). A rebase is refused before Git changes anything; one that got past `pre-rebase` (`--no-verify`) stops at its first commit, and the helper undoes it with `git rebase --abort` |
+| a writer's commit, amend or cherry-pick touching paths outside its area | refused the same way, naming the paths |
 | a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
 | a helper switching branches, restoring, cleaning or resetting | the supervisor checks Git before it runs, including when the agent uses `git -C CHECKOUT`. The branch, index and files stay intact |
-| a branch switch, a writer's reset, merge or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`). A merge or rebase brings other blocks' and upstream changes, so it is not checked by area; the commits a rebase replays are not checked one by one |
+| a branch switch, a writer's reset, merge, fast-forward (`pull`) or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`). A merge, fast-forward or rebase brings other blocks' and upstream changes, so it is not checked by area; the commits a rebase replays are not checked one by one |
 | a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`; the edit hooks start only when the block works in a guarded checkout, so other edits pay nothing) |
 
 Each refusal and report is recorded in the action log (`guard`); the engine types each report into the orchestrator

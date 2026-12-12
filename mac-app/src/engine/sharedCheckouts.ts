@@ -104,7 +104,10 @@ export function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty: Map<s
       continue;
     }
     const here = blocks.filter((b) => row.blocks.includes(b.id));
-    const pol = policyFor(old, here);
+    // A part only the policy records (`writer` for a block with no burst record, the orchestrator) stays while its
+    // block is elsewhere: it would come back with its default part, a writer of the whole checkout.
+    const part = (b: Bag, from?: Policy) => JSON.stringify(policyFor(from, [b])[b.id]);
+    const pol = policyFor(old, blocks.filter((b) => here.includes(b) || part(b, old) !== part(b)));
     if (JSON.stringify(pol) !== JSON.stringify(old)) changed[path] = Object.keys(pol).length ? pol : null;
     if (Object.keys(pol).length > 1 && dirty.has(path)) {
       const now = mtimes(path, dirty.get(path)!);

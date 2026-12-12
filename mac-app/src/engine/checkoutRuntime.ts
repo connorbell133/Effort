@@ -21,6 +21,7 @@ import {
   type Bag,
 } from "./core.ts";
 import { folder } from "./model.ts";
+import { dropInheritedGuard } from "./ownership.ts";
 
 export const portItem = (n: number) => "port:" + n;
 const portOf = (item: string) => {
@@ -344,6 +345,7 @@ export async function bootstrapCheckout(
  * failed burst leaves no orphan. `pristine` is the worktree's status after the bootstrap, for later cleanup.
  */
 export async function bootstrapNewWorktree(main: string, source: string, path: string, branch: string, baseCommit: string, settings: Bootstrap | null | undefined) {
+  dropInheritedGuard(path);
   // A burst killed during a long setup (Ctrl-C, a tool's timeout) ends the setup and takes the worktree with it.
   const stop = new AbortController();
   let signal: NodeJS.Signals | undefined;
