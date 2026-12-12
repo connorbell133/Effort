@@ -180,8 +180,7 @@ test("writer: overlapping writers become helpers, a writer of a separate area st
   });
   const snapshot = { blocks: [block("block:lead", "Lead"), block("block:a", "a"), block("block:b", "b"), block("block:c", "c")] };
   writeFileSync(join(tmp, "rex"), `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(JSON.stringify(snapshot))});\n`, { mode: 0o700 });
-  const env = { ...process.env, PATH: tmp + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(tmp, "state") };
-  delete env.REX_BLOCK;
+  const env = { ...process.env, PATH: tmp + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(tmp, "state"), REX_BLOCK: "" };
   const cfg = { name: "target", state: join(tmp, "state", "target", "state.json") };
   updateState(cfg, (s) => {
     s.checkout_policy = {
