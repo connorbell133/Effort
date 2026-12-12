@@ -29,6 +29,7 @@ import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
+import type { InboxItem } from "../shared/effort.ts";
 import { attachQueued, queueRows } from "./queue.ts";
 import { keepCheckouts, readTouches } from "./sharedCheckouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
@@ -848,7 +849,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     activity,
     // Bursts still running: not done, accepted or exited (shared/blockStatus), from the same inbox the effort
     // dashboard reads, so a burst with a merge decision open is live in both.
-    live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned && liveStatus(statusIn(b as StatusBlock, items))).length || 0,
+    live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned && liveStatus(statusIn(b as StatusBlock, items as InboxItem[] | null))).length || 0,
     merge_ready: d?.merge.length || 0,
     last_activity: since[0] || null,
     orchestrator: d?.agent_blocks.find((b: Bag) => b.role === "orchestrator")?.id ?? null,
