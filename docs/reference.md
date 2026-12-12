@@ -30,8 +30,9 @@ and **folder**, which is a label prefix, not a Rex primitive.
   `c` opens the config box on the selected key for this effort, `g` for every effort.
   `rex-effort settings [FILTER] [--problems]` prints the same.
 - **Checkouts** (`3`) — the checkout map as text (see Checkout map below): each checkout with its branch, changes, PR
-  and trouble, and an agent row under each. Enter on an agent places it in the `Block` window; Enter on `… N finished`
-  opens or folds those checkouts. `1` and `2` go back to Inbox and Status.
+  and trouble, and an agent row under each. Enter on a checkout opens its available actions, using the same commands as
+  the desktop map. Enter on an agent places it in the `Block` window. Enter on `… N finished` opens or folds those checkouts.
+  `1` and `2` go back to Inbox and Status.
 - **Recorders** (`Q`) — what recorder blocks do, which PRs are due for proof and why not yet, every
   request and result. `R` records the selected PR (on the selected recorder if it is idle), `A`
   toggles auto-record in the effort config, `o` opens the proof or PR, `j` opens the recorder block.
