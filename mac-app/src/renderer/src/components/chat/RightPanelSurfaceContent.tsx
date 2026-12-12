@@ -25,11 +25,12 @@ import type { ArchivedBlock, Block, EffortHome, InboxItem, PR } from "../../../.
 import { useArchived } from "~/lib/api";
 import { FilePathText } from "~/lib/fileLinks";
 import { workPrs } from "~/lib/effortWork";
-import { blockHierarchy, finished, isAgent } from "~/lib/blocks";
+import { blockHierarchy, finished, isAgent, rowPr } from "~/lib/blocks";
 import { useProfiles } from "~/hooks/useProfiles";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { cn } from "~/lib/utils";
-import { StateDot } from "../BlockStateDot";
+import { StateDot, StatusDot } from "../BlockStateDot";
+import { statusIn, statusLine } from "../../../../shared/blockStatus";
 import { Badge } from "../ui/badge";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -327,20 +328,21 @@ function BlocksSurface({ home, current }: { home: EffortHome; current: string | 
 type BurstChildren = ReturnType<typeof blockHierarchy>["childrenOf"];
 
 function BurstRow({ home, b, depth, current, childrenOf }: { home: EffortHome; b: Block; depth: number; current: string | null; childrenOf: BurstChildren }) {
-  const pr = b.prs[0];
+  const pr = rowPr(b);
   const status = pr ? prStatus(pr) : null;
+  const state = statusIn(b, home.inbox);
   return (
     <>
       <div className="pb-1" style={{ paddingInlineStart: depth * 16 }}>
         <BlockLink home={home} id={b.id} current={b.id === current}>
           <ZapIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
           <span className={cn("min-w-0 flex-1 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>{b.name}</span>
-          <StateDot state={b.state} />
+          <StatusDot status={state} />
         </BlockLink>
         <ThreadDetailsMeta>
           {b.profile ? <span className="shrink-0">{b.profile}</span> : null}
-          <span className={cn("min-w-0 flex-1 truncate", b.unfinished && "text-warning")}>
-            {b.unfinished ? `Unfinished: ${b.unfinished}` : b.now || b.task}
+          <span className={cn("min-w-0 flex-1 truncate", state === "unfinished" && "text-warning")}>
+            {statusLine(b, state)}
           </span>
           {pr && status ? (
             <span className={cn("flex shrink-0 items-center gap-0.5 tabular-nums", status.color)} title={status.label}>
@@ -372,7 +374,7 @@ function BurstDetails({ home, block, childrenOf }: { home: EffortHome; block: Bl
             {block.profile ?? "no profile"}
             {block.until ? <span className="font-normal text-muted-foreground"> · until {block.until}</span> : null}
           </span>
-          <StateDot state={block.state} />
+          <StatusDot status={statusIn(block, home.inbox)} />
         </div>
         {block.checks.length ? (
           <ThreadDetailsMeta className="flex-wrap gap-1 pb-1">
@@ -383,7 +385,7 @@ function BurstDetails({ home, block, childrenOf }: { home: EffortHome; block: Bl
             ))}
           </ThreadDetailsMeta>
         ) : null}
-        {block.unfinished ? (
+        {block.unfinished && statusIn(block, home.inbox) === "unfinished" ? (
           <ThreadDetailsMeta className="items-start pb-1 text-warning">
             <span className="min-w-0 whitespace-normal">Unfinished: {block.unfinished}</span>
           </ThreadDetailsMeta>
@@ -475,7 +477,7 @@ function BurstsSurface({ home, block }: { home: EffortHome; block: Block | null 
   const isBurst = block?.role === "agent";
   const current = block?.id ?? null;
   // A tree is Completed once nothing in it runs; a finished parent of a working child stays up top.
-  const settled = (b: Block): boolean => finished(b) && childrenOf(b.id).every(settled);
+  const settled = (b: Block): boolean => finished(b, home.inbox) && childrenOf(b.id).every(settled);
   const running = topLevel.filter((b) => !settled(b));
   const done = topLevel.filter(settled);
   const completed = done.length + archived.length;

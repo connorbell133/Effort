@@ -2,18 +2,26 @@
 import type { Block, EffortHome, InboxItem } from "../../../../shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
 import { actionable } from "../../lib/notifications.logic.ts";
+import { doneStatus, liveStatus, statusIn } from "../../../../shared/blockStatus.ts";
 
-/** The Board's KPIs: blocks working, everything Needs you lists (the inbox), bursts done, open PRs ready to merge, bursts in the session. */
+/**
+ * The Board's KPIs, from each block's one status (shared/blockStatus): blocks working, everything Needs you lists (the
+ * inbox), bursts done or accepted, open PRs ready to merge, and bursts still live (not done, accepted or exited).
+ */
 export function effortKpis(home: EffortHome) {
+  const status = new Map(home.blocks.map((b) => [b.id, statusIn(b, home.inbox)]));
   const bursts = home.blocks.filter(isAgent);
   return {
-    working: home.blocks.filter((b) => hasChat(b) && b.state === "working").length,
+    working: home.blocks.filter((b) => hasChat(b) && status.get(b.id) === "working").length,
     needsYou: needsYou(home).filter(actionable).length,
-    done: bursts.filter((b) => b.state === "done").length,
+    done: bursts.filter((b) => doneStatus(status.get(b.id)!)).length,
     mergeReady: home.prs.filter((p) => p.state === "open" && p.merge_ready).length,
-    liveBursts: bursts.length,
+    liveBursts: bursts.filter((b) => liveStatus(status.get(b.id)!)).length,
   };
 }
+
+/** Whether a link to a block's chat points at a block the Blocks table lists (a live one), not a closed burst's. */
+export const listed = (home: EffortHome, id: string | null): id is string => !!id && home.blocks.some((b) => b.id === id);
 
 const INBOX_ORDER: InboxItem["kind"][] = ["ask", "merge"];
 

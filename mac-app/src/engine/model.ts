@@ -28,6 +28,7 @@ import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
+import { accepted, blockStatus, liveStatus, STATUS_LABEL, type StatusBlock } from "../shared/blockStatus.ts";
 import { attachQueued, queueRows } from "./queue.ts";
 import { keepCheckouts, readTouches } from "./sharedCheckouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
@@ -227,6 +228,15 @@ export function triage(cfg: Bag, bl: Bag[], st: Bag, conf: Bag = {}): [Bag[], Ba
   for (const b of bl) {
     const left = (b.left = b.role === "agent" ? unmet(b, conf.check_commands, conf.texts) : []);
     const idle = ["idle", "done"].includes(b.state);
+    // The orchestrator accepted this work and nothing new has happened since: it is finished, whatever its checks say,
+    // and only a question it asks after the acceptance needs you (not its screen's "waiting for approval" or a "?").
+    if (accepted(b.verdict)) {
+      // Nothing left, so nothing nudges it either (dueNudges reads b.left).
+      b.left = [];
+      b.unfinished = "";
+      if (!(b.signal?.action === "ask" && Date.parse(b.signal.at) > Date.parse(b.verdict.at))) b.question = "";
+      continue;
+    }
     b.unfinished = idle || b.done ? left.map(([, text]) => text).join("; ") : "";
     if (left.length) {
       b.done = "";
@@ -527,6 +537,9 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
   d ??= await collect(cfg);
   const st = loadState(cfg),
     asks = new Set(d.asks.map((b: Bag) => b.id)),
+    ready = new Set<Bag>(d.merge ?? []),
+    merging = new Set((d.prs_stale ? [] : [...ready]).map(chat).filter(Boolean)),
+    reported = new Set((d.done ?? []).map((b: Bag) => b.id)),
     tick = String.fromCharCode(96);
   const out = [
     `# Handoff: ${cfg.session} (${stamp(new Date())})`,
@@ -550,7 +563,8 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
     if (b.role === "cockpit") continue;
     out.push(
       "",
-      `### ${b.name} (${b.role}, ${b.state || "-"}, ${b.placed ? "placed" : "detached"})`,
+      // Its status as every view shows it (shared/blockStatus), not Rex's raw state: an orchestrator with an ASK needs you.
+      `### ${b.name} (${b.role}, ${STATUS_LABEL[blockStatus(b as StatusBlock, { asks: asks.has(b.id) || merging.has(b.id), reported: reported.has(b.id) })].toLowerCase()}, ${b.placed ? "placed" : "detached"})`,
       `- id ${tick}${b.id}${tick}, dir ${tick}${b.cwd || "-"}${tick}, branch ${tick}${branch(b.cwd) || "-"}${tick}`,
     );
     if (b.tickets.length || b.task)
@@ -567,12 +581,12 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
     if (b.shared.length) out.push("- shares its checkout with " + b.shared.join(", "));
     if (b.prs.length) out.push("- PRs " + b.prs.map((p: Bag) => `${p.repo}#${p.n} ${p.state}`).join(", "));
   }
-  const open = d.prs
-    .filter((p: Bag) => p.state === "OPEN")
-    .map(
-      (p: Bag) =>
-        `- ${p.repo}#${p.n} ${p.tickets.join(",")} ${p.title} (ci ${p.ci || "-"}, review ${p.review || "-"}, block ${p.block?.name || "-"})`,
-    );
+  // The effort's open PRs, marked ready to merge by the same rule as the Board's count (config merge_ready); PRs of
+  // yours in these repos that are not the effort's are listed apart, so neither list reads as the other.
+  const prLine = (p: Bag) =>
+    `- ${p.repo}#${p.n} ${p.tickets.join(",")} ${p.title} (ci ${p.ci || "-"}, review ${p.review || "-"}, block ${p.block?.name || "-"}${ready.has(p) ? ", ready to merge" : ""})`;
+  const open = d.prs.filter((p: Bag) => p.state === "OPEN" && p.via).map(prLine);
+  const others = d.prs.filter((p: Bag) => p.state === "OPEN" && !p.via).map(prLine);
   const queued = (d.queue ?? []).map(
     (q: Bag) => `${q.position}. ${q.name} after ${q.after_name} (${q.status}${q.error ? ": " + q.error : ""}) in ${tick}${q.checkout || "-"}${tick}: ${q.task || "-"}`,
   );
@@ -581,6 +595,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
     "",
     "## Open PRs",
     ...(open.length ? open : ["- none"]),
+    ...(others.length ? ["", "## Other open PRs in these repos", "", ...others] : []),
     "",
     "## Notes",
     ...(st.notes.length ? st.notes.map((n: string, i: number) => `${i + 1}. ${n}`) : ["- none"]),
@@ -622,7 +637,9 @@ export function mapSource(d: Bag): MapSource {
     checkouts: d.checkouts ?? [],
     blocks: d.blocks,
     prs: d.prs.map((p: Bag) => ({ url: p.url, state: String(p.state).toLowerCase(), ci: ci[p.ci] ?? null, merge_ready: ready.has(p) })),
-    asks: d.asks.map((b: Bag) => b.id),
+    // Needs you, as the inbox has it: asks, and merge decisions while PR status is current.
+    asks: [...new Set([...d.asks.map((b: Bag) => b.id), ...(d.prs_stale ? [] : d.merge ?? []).flatMap((p: Bag) => (chat(p) ? [chat(p)] : []))])],
+    reported: (d.done ?? []).map((b: Bag) => b.id),
   };
 }
 function prJson(p: Bag, ready: Set<Bag>): Bag {
@@ -813,7 +830,9 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
     needs_you: (d?.asks.length ?? 0) + (d?.prs_stale ? 0 : d?.merge.length ?? 0),
     inbox: items,
     activity,
-    live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned).length || 0,
+    // Bursts still running: not done, accepted or exited (shared/blockStatus), as the effort dashboard counts them.
+    live_bursts: d?.blocks.filter((b: Bag) => b.id in st.spawned && liveStatus(blockStatus(b as StatusBlock, {
+      asks: d.asks.includes(b), reported: d.done.includes(b) }))).length || 0,
     merge_ready: d?.merge.length || 0,
     last_activity: since[0] || null,
     orchestrator: d?.agent_blocks.find((b: Bag) => b.role === "orchestrator")?.id ?? null,
