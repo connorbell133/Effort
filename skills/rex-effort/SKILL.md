@@ -241,8 +241,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort blocks` / `capture` / `send` | list / read / type into blocks (`send` refuses over unsent typed text: `--queue`, `--force`) |
 | `rex-effort wait BLOCK [--until idle\|done\|ask] [--timeout S]` | block until the block is idle, done or asks; exit 124 on timeout |
 | `rex-effort key BLOCK KEY…` | press keys in a block (enter, esc, up, down, tab, y, n, …) to answer a dialog |
-| `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, report so far, branch and what is left |
-| `rex-effort burst … --brief -` | read the brief from stdin |
+| `rex-effort burst --replace BLOCK ["next"]` | retire BLOCK and start its successor in the same checkout, briefed with its brief, the path of its report so far, branch and what is left; it keeps BLOCK's holds |
+| `rex-effort burst … --brief -` | read the brief from stdin (empty stdin and no prompt: refused) |
 | `rex-effort tickets [PARENT] [--json]` | the effort's tickets or PARENT's subtickets: status, PRs, and the burst on each |
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |

@@ -159,13 +159,12 @@ export interface ReadonlyInput {
 export function readonlyChanges(i: ReadonlyInput): string[] {
   const rel = (p: string) => relative(i.top, resolve(i.cwd ?? i.top, p));
   const edited = (i.edited ?? []).map(rel);
-  // An untracked directory is one status entry ("dir/"): a file edited inside it is in it.
-  const mine = (p: string) => i.alone || edited.some((e) => e === p || (p.endsWith("/") && e.startsWith(p)));
-  return i.dirty.filter((p) => !i.baseline.dirty.includes(p) && mine(p)).sort();
+  return i.dirty.filter((p) => !i.baseline.dirty.includes(p) && (i.alone || edited.includes(p))).sort();
 }
 export function readonlyBaseline(dir: string): { dirty: string[] } | null {
   try {
-    return { dirty: statusPaths(run("git", "-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal")) };
+    // Every untracked file by itself: a new file in a folder that was already untracked is a change too.
+    return { dirty: statusPaths(run("git", "-C", dir, "status", "--porcelain", "-z", "--untracked-files=all")) };
   } catch {
     return null; // not a Git checkout: nothing to compare
   }
@@ -216,12 +215,12 @@ export function ownBrief(text: string): string {
   const i = text.indexOf("\n---\n## rex-effort conventions");
   return (i < 0 ? text : text.slice(0, i)).trimEnd();
 }
-/** The brief of a block that replaces another: config text filled with the old brief, report, branch and what is left. */
+/** The brief of a block that replaces another: config text filled with the old brief, the report's path, branch and what is left. */
 export function replacementBrief(texts: Bag, v: { old: string; brief: string; report: string; branch: string | null; checkout: string; left: string[]; prs: string[] }) {
   return fill(texts.replace_brief, {
     old: v.old,
     brief: v.brief.trim() || "(none)",
-    report: v.report.trim() || "(none yet)",
+    report: v.report || "(none)",
     branch: v.branch || "(none)",
     checkout: v.checkout,
     left: v.left.length ? v.left.join("; ") : "(nothing recorded)",

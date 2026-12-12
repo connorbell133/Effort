@@ -615,3 +615,138 @@ test("folder inspection works before Rex and a changed owner cannot launch or ad
   await assert.rejects(run("--project-key=" + before.key), (e: {stderr: string}) => JSON.parse(e.stderr).code === "folder_unavailable");
   assert.equal(existsSync(join(env.REX_EFFORT_HOME,"efforts")), false);
 });
+
+test("burst --replace, --brief -, a read-only done and the send guard act where the commands run", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-replace-")));
+  const sid = "session:fixture",
+    old = "block:" + randomUUID(),
+    next = "block:" + randomUUID(),
+    repo = join(dir, "repo"),
+    config = join(dir, "effort.json"),
+    statePath = join(dir, "state.json"),
+    log = join(dir, "rex-calls"),
+    brief = join(dir, "briefs", "A.md"),
+    report = join(dir, "reports", "A.md");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(next, true), resolve));
+  try {
+    for (const d of [join(repo, "scratch"), join(dir, "briefs"), join(dir, "reports")]) mkdirSync(d, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "start");
+    writeFileSync(join(repo, "scratch", "old.md"), "there before the block\n");
+    const { readonlyBaseline } = await import("./blockControl.ts");
+    const baseline = readonlyBaseline(repo);
+    writeFileSync(brief, "# Fix login\n\nDo it.\n\n---\n## rex-effort conventions (added by burst)\nfooter\n");
+    writeFileSync(report, "first report line\n");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: statePath,
+        burst: {
+          agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+          profiles: { fixture: { agent: "fixture", place: "dir", readonly: true } },
+          default: "fixture",
+        },
+      }),
+    );
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        spawned: {
+          [old]: { name: "A", dir: repo, brief, report, profile: "fixture", readonly: baseline },
+          "block:e": { name: "E", dir, profile: "fixture" },
+        },
+        holds: { [old]: ["db:x"] },
+      }),
+    );
+    const row = (id: string, label: string, cwd: string) => ({
+      block: { creator_name: "com.superlogical.terminal", block_id: id, label },
+      status: { records: [{ app: "claude", state: "idle" }] },
+      process: { foreground: { cwd, name: "fake-harness" } },
+    });
+    writeFileSync(join(dir, "snapshot.json"), JSON.stringify({ blocks: [row(old, "A", repo), row("block:e", "E", dir)], view: { windows: [] } }));
+    writeFileSync(
+      join(dir, "rex"),
+      `#!${process.execPath}
+      const fs=require("node:fs"),args=process.argv.slice(2);
+      fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
+      if(args[0]==="do") return process.stdout.write(fs.readFileSync(${JSON.stringify(join(dir, "snapshot.json"))}));
+      if(args.includes("--format=vt")) return console.log("❯ half a sentence");
+      for(const [verb,flag] of [["window","no-window"],["block","no-close"]])
+        if(args[0]===verb&&args[1]!=="capture"&&fs.existsSync(${JSON.stringify(dir)}+"/"+flag)){console.error(flag);process.exit(1)}
+      let result={};
+      if(args[0]==="window") result={block_ids:[${JSON.stringify(next)}]};
+      else if(args[0]==="session") result={sessions:[]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      else if(args.includes("format")) result={content:""};
+      console.log(JSON.stringify(result));`,
+    );
+    chmodSync(join(dir, "rex"), 0o700);
+    const url = (f: string) => JSON.stringify(new URL(f, import.meta.url).href);
+    const invoke = (body: string, block = "") => {
+      const run = promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "-e", `import {loadConfig} from ${url("./core.ts")}; const cfg=loadConfig(${JSON.stringify(config)}); ${body}`],
+        { env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: block, REX_SESSION: "" } },
+      );
+      run.child.stdin!.end(); // an empty stdin, as a failed producer leaves it
+      return run;
+    };
+    const burst = (a: Bag) => invoke(`import {launchCommand} from ${url("./launch.ts")}; await launchCommand("burst",${JSON.stringify(a)},cfg,true);`);
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l) as string[]) : []);
+    const closed = () => calls().filter((c) => c[1] === "close").length;
+    const state = () => JSON.parse(readFileSync(statePath, "utf8"));
+
+    // --brief - with nothing on stdin starts nothing.
+    await assert.rejects(burst({ brief: "-", name: "N", dir }), /--brief -: nothing on stdin/);
+
+    // A read-only block's done sees a new file in a folder that was untracked before it started.
+    writeFileSync(join(repo, "scratch", "mine.md"), "written by the read-only block\n");
+    const done = `import {signal} from ${url("./localCommands.ts")}; console.log(signal(cfg,"done","rep"));`;
+    await assert.rejects(invoke(done, old), /A is read-only[\s\S]*scratch\/mine\.md/);
+    rmSync(join(repo, "scratch", "mine.md"));
+    assert.match((await invoke(done, old)).stdout, /done recorded for A/);
+
+    // send refuses a prompt that holds unsent text.
+    await assert.rejects(
+      invoke(`import {blockCommand} from ${url("./localCommands.ts")}; await blockCommand("send",cfg,{name:"E",text:"hi"});`),
+      /E has unsent text/,
+    );
+
+    // A name already taken fails before the old block is retired.
+    await assert.rejects(burst({ replace: "A", name: "E", prompt: "carry on" }), /a block named E already exists/);
+    assert.equal(closed(), 0);
+    assert.equal(state().archived?.[old], undefined);
+
+    // The old block could not be closed (another replace of it won): nothing was retired here, so no reopen advice.
+    writeFileSync(join(dir, "no-close"), "");
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }), (e: Error) => /no-close/.test(e.message) && !/reopen/.test(e.message));
+    rmSync(join(dir, "no-close"));
+    assert.equal(state().archived?.[old], undefined);
+
+    // A successor that fails to start: the advice names the retired block's id, which reopen always resolves.
+    writeFileSync(join(dir, "no-window"), "");
+    await assert.rejects(burst({ replace: "A", prompt: "carry on" }), (e: Error) => e.message.includes("rex-effort reopen " + old + " "));
+    assert.equal(closed(), 2);
+    rmSync(join(dir, "no-window"));
+
+    // The successor: retires the old block, keeps its holds, records a read-only baseline, and is pointed at the report.
+    await burst({ replace: "A", prompt: "carry on" });
+    assert.equal(closed(), 3);
+    const st = state(),
+      sp = st.spawned[next];
+    assert.equal(sp.replaces, old);
+    assert.deepEqual(st.holds[next], ["db:x"]);
+    assert.deepEqual(sp.readonly, { dirty: ["scratch/old.md"] });
+    const text = readFileSync(sp.brief, "utf8");
+    assert.match(text, /Do it\./);
+    assert.ok(text.includes(report), "names the report");
+    assert.ok(!text.includes("first report line"), "does not copy the report");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
