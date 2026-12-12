@@ -692,7 +692,10 @@ block's state (`bootstrap`) and its `burst` action, and tells the agent in its b
 `bootstrap_passed`, `bootstrap_failed` with the end of the setup's output). A failed setup does not stop the burst.
 Setup runs outside the effort's burst lock, so other bursts start meanwhile; the burst then checks again that no
 block took its name or its `--holds`.
-Every path that makes a checkout uses the one function, `bootstrapCheckout` in `checkoutRuntime.ts`.
+Every path that makes a checkout uses the one function, `bootstrapCheckout` in `checkoutRuntime.ts`: `burst --repo`,
+`fork` and `burst --fork` (copied from the fork's parent; `fork` prints the same line and records it on the fork), and a
+new effort's own checkout (its orchestrator's first message says what was copied and whether setup passed). A burst
+queued with `--after` and a pinned checkout start in a checkout that exists, so nothing is copied.
 
 ```sh
 rex-effort -e EFFORT project-config --update '{"bootstrap.copy":"[\".env\",\"apps/*/.env\"]","bootstrap.setup":"pnpm install"}'

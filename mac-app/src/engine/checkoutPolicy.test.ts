@@ -327,3 +327,31 @@ test("burst --fork counts against the cap on checkouts before its fork is made",
   assert.equal(forkRefusal(c({ mode: "manual" }), [], {}, "B", "/w/b"), null);
   assert.equal(forkRefusal(c({ mode: "ask" }), [], {}, "B", "/w/b"), null);
 });
+
+test("a new effort's own checkout gets the project's bootstrap, and is still undone when the effort does not start", () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.repo, ".gitignore"), ".env\n");
+    git(f.repo, "add", ".gitignore");
+    git(f.repo, "commit", "-qm", "ignore");
+    git(f.repo, "push", "-q", "origin", "HEAD:refs/heads/side");
+    writeFileSync(join(f.repo, ".env"), "KEY=1\n");
+    const seen: string[] = [];
+    const own = makeEffortCheckout(starter, f.repo, "boot", { base: "HEAD" }, f.worktrees, () => {}, (main) => (seen.push(main), { copy: [".env"], setup: "true" }))!;
+    assert.deepEqual(seen, [f.repo]);
+    assert.equal(readFileSync(join(own.path, ".env"), "utf8"), "KEY=1\n");
+    assert.deepEqual([own.bootstrap!.copied, own.bootstrap!.passed], [[".env"], true]);
+    // Only the bootstrap's copy is there: the untouched checkout and its branch go.
+    removeEffortCheckout(own);
+    assert.equal(existsSync(own.path), false);
+    assert.throws(() => git(f.repo, "rev-parse", "--verify", "refs/heads/boot"));
+    // Without a bootstrap an ignored file is someone's work: the checkout is kept.
+    const kept = makeEffortCheckout(starter, f.repo, "keep", { base: "HEAD" }, f.worktrees)!;
+    assert.equal(kept.bootstrap, undefined);
+    writeFileSync(join(kept.path, ".env"), "mine\n");
+    removeEffortCheckout(kept);
+    assert.equal(existsSync(kept.path), true);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});

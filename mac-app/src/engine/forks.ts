@@ -4,7 +4,9 @@ import { spawnSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { expand, fill, loadBurst } from "./burst.ts";
+import { bootstrapLine, bootstrapNewWorktree, type Bootstrap } from "./checkoutRuntime.ts";
 import { checkoutsOf } from "./checkouts.ts";
+import { bootstrapSettings } from "./projectConfig.ts";
 import { loadState, rawBlocks, record, run, sendText, sessionId, updateState, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 
@@ -197,6 +199,8 @@ export interface ForkOptions {
   fromLastCommit?: boolean;
   askWriter?: boolean;
   pollMs?: number;
+  /** The checkout bootstrap to run in the fork; default the project's own (projectConfig bootstrapSettings). */
+  bootstrap?: Bootstrap | null;
 }
 /** Make a fork: a new worktree and branch from a known commit, recorded with its parent, base and base_commit. */
 export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise<Bag> {
@@ -287,6 +291,8 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
   if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
     throw Error("branch " + br + " exists: give --branch for another");
   git(main, "worktree", "add", "-q", "-b", br, path, commit);
+  // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
+  const { boot } = bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit, o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main));
   const real = realpathSync(path);
   const f: Bag = {
     name,
@@ -299,6 +305,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     base_commit: commit,
     how,
     left_out: leftOut,
+    ...(boot ? { bootstrap: boot } : {}),
     at: new Date().toISOString(),
     by: callerId() || null,
   };
@@ -646,6 +653,7 @@ export function forkLines(f: Bag): string[] {
     ...(f.left_out.length
       ? [`left out, uncommitted in ${f.parent}${f.how === "timeout" ? " (no checkpoint in time)" : ""}: ${f.left_out.join(", ")}`]
       : []),
+    ...(f.bootstrap ? [bootstrapLine(f.bootstrap)] : []),
   ];
 }
 const asJson = (v: unknown) => console.log(JSON.stringify(v));

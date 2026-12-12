@@ -5,6 +5,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { Bag } from "./core.ts";
 import { fill } from "./burst.ts";
+import { bootstrapNewWorktree, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 
 export const MODES = ["automatic", "ask", "manual"] as const;
@@ -304,6 +305,8 @@ export interface OwnCheckout {
   base_commit: string;
   parent_checkout: string; // the project checkout it was made from
   main: string;
+  /** The project's checkout bootstrap, when it has one: what was copied in and how its setup went. */
+  bootstrap?: BootstrapResult;
 }
 
 /**
@@ -317,6 +320,7 @@ export function makeEffortCheckout(
   a: Bag,
   worktrees: string,
   warn: (s: string) => void = () => {},
+  bootstrap: (main: string) => Bootstrap | null = () => null,
 ): OwnCheckout | null {
   if (a.in_place && a.base) throw Error("give --base or --in-place, not both");
   if (a.in_place || (policyOf(c).mode !== "automatic" && !a.base)) return null;
@@ -343,7 +347,9 @@ export function makeEffortCheckout(
   const commit = rev.stdout.trim();
   const made = git("worktree", "add", "-q", "-b", slug, path, commit);
   if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
-  return { path: realpathSync(path), branch: slug, base, base_commit: commit, parent_checkout: checkout, main };
+  // The project's bootstrap (ignored files such as .env, then its setup command), as a burst's new worktree gets.
+  const { boot } = bootstrapNewWorktree(main, topLevel(checkout) || main, path, slug, commit, bootstrap(main));
+  return { path: realpathSync(path), branch: slug, base, base_commit: commit, parent_checkout: checkout, main, ...(boot ? { bootstrap: boot } : {}) };
 }
 
 /** Where the orchestrator starts in its own worktree: the folder --repo named, at the same place in the worktree. */
@@ -358,8 +364,9 @@ export function effortStart(own: OwnCheckout): string {
 export function removeEffortCheckout(own: OwnCheckout) {
   const at = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
   if (at(own.path, "rev-parse", "HEAD").stdout?.trim() !== own.base_commit) return;
-  if (at(own.path, "status", "--porcelain", "--ignored").stdout?.trim()) return;
-  at(own.main, "worktree", "remove", own.path);
+  // Ignored files are the agent's unless the bootstrap put them there: then only they are lost, and they are copies.
+  if (at(own.path, "status", "--porcelain", ...(own.bootstrap ? [] : ["--ignored"])).stdout?.trim()) return;
+  at(own.main, "worktree", "remove", ...(own.bootstrap ? ["--force"] : []), own.path);
   at(own.main, "update-ref", "-d", "refs/heads/" + own.branch, own.base_commit);
 }
 

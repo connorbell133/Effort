@@ -15,6 +15,7 @@ import {
   checkpoint,
   context,
   forkBrief,
+  forkLines,
   forkPlan,
   makeFork,
   mergeBack,
@@ -479,4 +480,25 @@ test("abandon and merge-back name the ignored files git deletes with the worktre
   const r = await mergeBack(cfg, "j", {}, await ctx());
   assert.equal(r.removed, true);
   assert.deepEqual(r.ignored, [".env.local"]);
+});
+
+test("a fork gets the project's checkout bootstrap, like a burst's new worktree; a bootstrap that fails leaves no fork", async () => {
+  const { repo, cfg, ctx } = setup();
+  commit(repo, ".gitignore", ".env\nsetup.log\n", "ignore");
+  writeFileSync(join(repo, ".env"), "KEY=1\n");
+  const f = await makeFork(cfg, { name: "boot", from: repo, bootstrap: { copy: [".env"], setup: "echo ran > setup.log" } }, await ctx());
+  assert.equal(readFileSync(join(f.path, ".env"), "utf8"), "KEY=1\n");
+  assert.equal(readFileSync(join(f.path, "setup.log"), "utf8"), "ran\n");
+  assert.deepEqual([f.bootstrap.copied, f.bootstrap.passed, f.bootstrap.source], [[".env"], true, repo]);
+  assert.equal(loadState(cfg).forks.boot.bootstrap.setup, "echo ran > setup.log");
+  assert.match(forkLines(f).at(-1)!, /^bootstrap: copied \.env from .*; setup `echo ran > setup\.log` passed$/);
+  // Merging it back removes the worktree and names the ignored files that go with it, the copies included.
+  commit(f.path, "b.txt", "two\n");
+  const r = await mergeBack(cfg, "boot", {}, await ctx());
+  assert.equal(r.removed, true);
+  assert.deepEqual(r.ignored.sort(), [".env", "setup.log"]);
+  // No bootstrap configured: nothing is copied and nothing recorded.
+  const plain = await makeFork(cfg, { name: "plain", from: repo, bootstrap: null }, await ctx());
+  assert.equal(existsSync(join(plain.path, ".env")), false);
+  assert.equal(plain.bootstrap, undefined);
 });

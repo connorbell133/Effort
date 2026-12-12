@@ -4,7 +4,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -149,7 +149,9 @@ async function newEffort(name: string, a: Bag) {
     c = loadBurst({ project });
   if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
   // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
-  const own = a.projectLead ? null : makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s));
+  // It gets the project's bootstrap, as every new checkout does.
+  const own = a.projectLead ? null : makeEffortCheckout(c, checkout, slug, a, expand(c.worktrees), (s) => console.error("warning: " + s), bootstrapSettings);
+  if (own?.bootstrap) console.error(bootstrapLine(own.bootstrap));
   // A --repo inside the repository (a package of a monorepo) starts the orchestrator in that folder of its worktree.
   const path = own ? effortStart(own) : checkout;
   try {
@@ -164,7 +166,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
   const context = project ? fill(c.texts.project_context, { context: JSON.stringify(projectConfig({project})) }) : "",
     first0 = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
       "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator + "\n\n" + policyText(c)) +
-      (own ? "\n\n" + ownCheckoutText(c, own) : "") + (context ? "\n\n" + context : ""),
+      (own ? "\n\n" + [ownCheckoutText(c, own), ...bootstrapNotes(c.texts, own.bootstrap)].join("\n") : "") + (context ? "\n\n" + context : ""),
     p: Bag = { agent: a.agent || "claude", model: a.model, effort: a.level };
   let first = first0;
   // A kickoff is in the child's state before its orchestrator starts, and its first message names it.
@@ -485,11 +487,7 @@ function footer(
     out.push(fill(role === "writer" ? texts.area : texts.shared, { blocks: sharing.join(", "), owns: describeArea(owns) }));
   if (others.length) out.push(texts.held, ...others.map((b) => "  - " + b.name + ": " + held(b)));
   if (texts.runtime) out.push(texts.runtime);
-  if (boot) {
-    const values = { source: boot.source, files: boot.copied.join(", ") || "nothing", setup: boot.setup || "", code: boot.code ?? "none", tail: boot.tail };
-    if (boot.copied.length) out.push(fill(texts.bootstrap_copied, values));
-    if (boot.setup) out.push(fill(boot.passed ? texts.bootstrap_passed : texts.bootstrap_failed, values));
-  }
+  out.push(...bootstrapNotes(texts, boot));
   return out.join("\n") + "\n";
 }
 
@@ -567,7 +565,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     madeFrom = src,
     pinnedFrom = "",
     sharing: string[] = [],
-    boot: BootstrapResult | null = null,
+    // burst --fork: the fork was made, and bootstrapped, before this burst.
+    boot: BootstrapResult | null = a.forkBoot ?? null,
     pristine = "",
     here: Bag[] = [],
     key = "",
@@ -1066,6 +1065,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
             repo: undefined,
             forkNote: forks!.forkBrief(c, forked),
             forkInfo: { base: forked.base, base_commit: forked.base_commit, parent_checkout: forked.parent, fork: forked.name },
+            forkBoot: forked.bootstrap ?? null,
           }
         : {}),
       holds: (a.holds || "").split(",").filter(Boolean),

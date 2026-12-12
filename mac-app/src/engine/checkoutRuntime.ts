@@ -309,6 +309,17 @@ export function bootstrapNewWorktree(main: string, source: string, path: string,
   }
 }
 
+/** What an agent is told about its new checkout's bootstrap (texts.bootstrap_*): what was copied, how setup went. */
+export function bootstrapNotes(texts: Bag, boot: BootstrapResult | null | undefined): string[] {
+  if (!boot) return [];
+  const fill = (text: string, values: Bag) => Object.entries(values).reduce((s, [k, v]) => s.replaceAll("{" + k + "}", () => String(v)), text);
+  const values = { source: boot.source, files: boot.copied.join(", ") || "nothing", setup: boot.setup || "", code: boot.code ?? "none", tail: boot.tail };
+  const out: string[] = [];
+  if (boot.copied.length) out.push(fill(texts.bootstrap_copied, values));
+  if (boot.setup) out.push(fill(boot.passed ? texts.bootstrap_passed : texts.bootstrap_failed, values));
+  return out;
+}
+
 /** One line for a person: what the bootstrap copied and whether setup passed. */
 export function bootstrapLine(r: BootstrapResult): string {
   const parts = [];
