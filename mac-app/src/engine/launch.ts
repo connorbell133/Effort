@@ -541,7 +541,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     // It touches only the new worktree, so other bursts go ahead while a long setup runs.
     lock.release!();
     lock.release = null;
-    ({ boot, pristine } = bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
+    ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
     if (boot) console.error(bootstrapLine(boot));
     lock.release = await acquireLock(cfg.state + ".burst.lock");
   }

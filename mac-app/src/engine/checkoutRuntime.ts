@@ -1,10 +1,11 @@
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, globSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, globSync, mkdirSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  acquireLock,
   api,
   configFiles,
   loadConfig,
@@ -14,6 +15,7 @@ import {
   rex,
   run,
   sessionId,
+  stateDir,
   successor,
   updateState,
   type Bag,
@@ -171,22 +173,28 @@ export function candidates(range: [number, number], blocks: Bag[], holds: Bag, e
 /** Lease a free port to a block: recorded as its hold port:N, released when the block is retired. */
 export async function leasePort(cfg: Bag, blocks: Bag[], self: string, probe = bindable): Promise<number> {
   const range = cfg.port_range as [number, number];
-  const elsewhere = leasedElsewhere(cfg);
-  for (const port of candidates(range, blocks, loadState(cfg).holds, elsewhere)) {
-    if (!(await probe(port))) continue;
-    try {
-      updateState(cfg, (s) => {
-        // Any record of the port, a placeholder's included, means another caller leased it meanwhile.
-        if (Object.values<string[]>(s.holds).some((items) => items.includes(portItem(port))))
-          throw new HeldError([portItem(port)]);
-        claim(s.holds, blocks, self, [portItem(port)]);
-      });
-      return port;
-    } catch (e) {
-      if (!(e instanceof HeldError)) throw e; // taken meanwhile: try the next one
+  // One lease at a time on this machine: another effort's lease is read and this one written under the same lock.
+  const release = (await acquireLock(join(stateDir, "ports.lock")))!;
+  try {
+    const elsewhere = leasedElsewhere(cfg);
+    for (const port of candidates(range, blocks, loadState(cfg).holds, elsewhere)) {
+      if (!(await probe(port))) continue;
+      try {
+        updateState(cfg, (s) => {
+          // Any record of the port, a placeholder's included, means another caller took it meanwhile.
+          if (Object.values<string[]>(s.holds).some((items) => items.includes(portItem(port))))
+            throw new HeldError([portItem(port)]);
+          claim(s.holds, blocks, self, [portItem(port)]);
+        });
+        return port;
+      } catch (e) {
+        if (!(e instanceof HeldError)) throw e; // taken meanwhile: try the next one
+      }
     }
+    throw Error("no free port in port_range " + range.join("-"));
+  } finally {
+    release();
   }
-  throw Error("no free port in port_range " + range.join("-"));
 }
 
 /** `service start NAME -- CMD`: a block in the caller's checkout running CMD with a leased port in PORT. */
@@ -194,11 +202,21 @@ export async function startService(cfg: Bag, name: string, words: string[], cwd 
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   if (!words.length) throw Error("usage: rex-effort service start NAME -- CMD");
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
+  // The lock bursts check their name under, so two starts of one name never both pass the check.
+  const release = (await acquireLock(cfg.state + ".burst.lock"))!;
+  try {
+    return await startLocked(cfg, name, words, cwd);
+  } finally {
+    release();
+  }
+}
+async function startLocked(cfg: Bag, name: string, words: string[], cwd: string) {
   const sid = sessionId(cfg.session),
     blocks = rawBlocks(sid, cfg);
   if (blocks.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
   const st = loadState(cfg),
     caller = process.env.REX_BLOCK ? successor(st, process.env.REX_BLOCK) : "";
+  // CMD is one shell line: the words the caller's shell split are joined with spaces again.
   const cmd = words.join(" ");
   // The port is leased under a placeholder first, so no other caller takes it before the block exists.
   const placeholder = "service:" + name;
@@ -256,12 +274,41 @@ export function safePattern(p: unknown): p is string {
   return typeof p === "string" && !!p.trim() && !isAbsolute(p) && !normalize(p).split("/").includes("..");
 }
 
+/** Run setup under sh in a process group of its own, so a timeout or `stop` ends everything it started. */
+function runSetup(setup: string, cwd: string, timeout: number, stop?: AbortSignal) {
+  return new Promise<{ code: number | null; out: string; error: string }>((done) => {
+    const child = spawn("sh", ["-c", setup], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "",
+      error = "";
+    const kill = (why: string) => {
+      error ||= why;
+      try {
+        process.kill(-child.pid!, "SIGKILL");
+      } catch {
+        /* It already ended. */
+      }
+    };
+    const timer = setTimeout(() => kill("timed out after " + timeout / 1000 + " s"), timeout);
+    stop?.addEventListener("abort", () => kill("interrupted"));
+    const end = (code: number | null) => (clearTimeout(timer), done({ code, out, error }));
+    for (const pipe of [child.stdout, child.stderr]) pipe.on("data", (d) => (out = (out + d).slice(-65536)));
+    child.on("error", (e) => ((error ||= e.message), end(null)));
+    child.on("close", end);
+  });
+}
+
 /**
  * Bring a new checkout to where it runs: copy the files matching `copy` (ignored files such as .env, as globs
  * relative to the checkout it was made from) that the new one lacks, then run `setup` in it. Every code path
  * that makes a checkout (burst --repo, fork) calls this one function.
  */
-export function bootstrapCheckout(source: string, dest: string, settings: Bootstrap | null | undefined, timeout = 600_000): BootstrapResult | null {
+export async function bootstrapCheckout(
+  source: string,
+  dest: string,
+  settings: Bootstrap | null | undefined,
+  timeout = 600_000,
+  stop?: AbortSignal,
+): Promise<BootstrapResult | null> {
   // Project settings are a file a person can edit by hand: anything but a list of patterns and a command is nothing.
   const patterns = Array.isArray(settings?.copy) ? settings.copy.filter(safePattern) : [];
   const setup = typeof settings?.setup === "string" && settings.setup.trim() ? settings.setup : "";
@@ -270,9 +317,11 @@ export function bootstrapCheckout(source: string, dest: string, settings: Bootst
   const skip = (p: string) => ["node_modules", ".git", ".jj"].includes(basename(p));
   for (const pattern of patterns) {
     for (const rel of globSync(pattern, { cwd: source, exclude: skip }).sort()) {
-      if (!safePattern(rel) || existsSync(join(dest, rel))) continue;
-      mkdirSync(dirname(join(dest, rel)), { recursive: true });
-      cpSync(join(source, rel), join(dest, rel), { recursive: true, errorOnExist: false, force: false, verbatimSymlinks: true });
+      const to = join(dest, rel);
+      // A folder the checkout already has (its tracked files) still gets the files it lacks; cpSync keeps the rest.
+      if (!safePattern(rel) || (existsSync(to) && !statSync(to).isDirectory())) continue;
+      mkdirSync(dirname(to), { recursive: true });
+      cpSync(join(source, rel), to, { recursive: true, errorOnExist: false, force: false, verbatimSymlinks: true });
       copied.push(rel);
     }
   }
@@ -280,23 +329,29 @@ export function bootstrapCheckout(source: string, dest: string, settings: Bootst
     code: number | null = null,
     tail = "";
   if (setup) {
-    const p = spawnSync("sh", ["-c", setup], { cwd: dest, encoding: "utf8", timeout, maxBuffer: 64 << 20 });
-    code = p.status;
-    passed = !p.error && p.status === 0;
-    const out = ((p.stdout || "") + (p.stderr || "")).trimEnd() + (p.error ? "\n" + String(p.error.message) : "");
-    tail = out.split("\n").slice(-15).join("\n");
+    const p = await runSetup(setup, dest, timeout, stop);
+    if (stop?.aborted) throw Error("interrupted");
+    code = p.code;
+    passed = !p.error && p.code === 0;
+    tail = (p.out.trimEnd() + (p.error ? "\n" + p.error : "")).split("\n").slice(-15).join("\n");
   }
   return { source, copied, setup: setup || null, passed, code, tail };
 }
 
 /**
  * Bootstrap a worktree `git worktree add` has just made on `branch` at `baseCommit`. When the bootstrap itself
- * fails (a file it can't copy), nothing else has touched the worktree yet: it and its branch are removed, so a
+ * fails (a file it can't copy) or the burst is killed, nothing else has touched the worktree yet: it and its branch are removed, so a
  * failed burst leaves no orphan. `pristine` is the worktree's status after the bootstrap, for later cleanup.
  */
-export function bootstrapNewWorktree(main: string, source: string, path: string, branch: string, baseCommit: string, settings: Bootstrap | null | undefined) {
+export async function bootstrapNewWorktree(main: string, source: string, path: string, branch: string, baseCommit: string, settings: Bootstrap | null | undefined) {
+  // A burst killed during a long setup (Ctrl-C, a tool's timeout) ends the setup and takes the worktree with it.
+  const stop = new AbortController();
+  let signal: NodeJS.Signals | undefined;
+  const onSignal = (s: NodeJS.Signals) => ((signal = s), stop.abort());
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const s of signals) process.once(s, onSignal);
   try {
-    const boot = bootstrapCheckout(source, path, settings);
+    const boot = await bootstrapCheckout(source, path, settings, undefined, stop.signal);
     return { boot, pristine: boot ? run("git", "-C", path, "status", "--porcelain", "--ignored") : "" };
   } catch (e) {
     try {
@@ -306,6 +361,9 @@ export function bootstrapNewWorktree(main: string, source: string, path: string,
       /* Git keeps what it could not remove. */
     }
     throw Error("checkout bootstrap failed: " + (e instanceof Error ? e.message : String(e)));
+  } finally {
+    for (const s of signals) process.off(s, onSignal);
+    if (signal) process.kill(process.pid, signal); // now end as the signal asked
   }
 }
 

@@ -607,10 +607,14 @@ What a checkout runs is held, so two blocks never fight over it:
 - **`port [--for BLOCK]`** leases a free TCP port in `port_range` (default 4100–4999) to a block, the caller's by
   default: one no block listens on or holds, no other effort on this machine has leased, and nothing on this machine
   is listening on (on 127.0.0.1, ::1, 0.0.0.0 or ::). It is recorded as the block's hold `port:N` and released when the block is retired. Each call
-  leases another one.
+  leases another one. Leases are made one at a time on the machine (`ports.lock` in the state directory), so two
+  efforts that ask at the same moment get different ports.
 - **`service start NAME -- CMD`** starts a service block named NAME in the caller's checkout (the current directory,
   or `--dir`), detached into its folder (`role_folders.service`), running CMD under `sh` with a leased port in
-  `PORT` and `REX_EFFORT_PORT`. Quote `'$PORT'` so your own shell leaves it to the service's. The port is the
+  `PORT` and `REX_EFFORT_PORT`. CMD is one shell line: its words are joined with spaces, so the quoting between them is
+  lost. Put the whole line in one pair of single quotes when a word has spaces, shell operators or `$PORT`
+  (`service start api -- 'cd api && npm start --port $PORT'`). A name a block already has is refused, also when two
+  starts ask at the same moment. The port is the
   service block's hold, its state records the command, port and parent (the caller), and `retire NAME` stops it and
   frees the port.
 
@@ -620,7 +624,11 @@ A new worktree has none of the repository's ignored files (`.env`) or installed 
 `bootstrap` setting (project settings live outside the repository: [Project settings](#project-settings-and-dedicated-leads))
 brings it to where it runs: `burst --repo` copies the files matching `bootstrap.copy` (globs relative to the
 checkout it was made from, never `..` or absolute; `node_modules`, `.git` and `.jj` are skipped; a file the new
-checkout already has is kept) and then runs `bootstrap.setup` with `sh` in the new checkout (10 minutes at most).
+checkout already has is kept, and a folder it already has gets the files it lacks) and then runs `bootstrap.setup` with `sh` in the new checkout (10 minutes at most).
+`burst` returns only when setup has ended, so run it with a long timeout or in the background. A burst that is
+interrupted meanwhile (Ctrl-C, SIGTERM, a closed terminal) ends the setup and removes the new worktree and branch;
+one killed outright (SIGKILL) leaves them, and the same burst is then refused with `<path> exists` until
+`git worktree remove --force <path>` and `git branch -D <branch>`.
 `burst` prints what was copied and whether setup passed (`bootstrap: copied .env from …; setup `pnpm install` passed`), records it in the
 block's state (`bootstrap`) and its `burst` action, and tells the agent in its brief (`texts.bootstrap_copied`,
 `bootstrap_passed`, `bootstrap_failed` with the end of the setup's output). A failed setup does not stop the burst.
