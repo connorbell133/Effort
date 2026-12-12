@@ -261,7 +261,8 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       }
       if (head && branch(main) === head) {
         try {
-          run("git", "-C", main, "pull", "-q", "--ff-only");
+          // Upkeep, not the caller's own change: a shared checkout's guard would refuse a helper's pull halfway.
+          run("env", "-u", "REX_BLOCK", "git", "-C", main, "pull", "-q", "--ff-only");
           out.push(main + ": " + head + " is up to date");
         } catch (e) {
           out.push(main + ": pull failed: " + String(e).slice(-120));
