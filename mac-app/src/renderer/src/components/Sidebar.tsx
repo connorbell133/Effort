@@ -38,7 +38,7 @@ import {
   burstRestFoldKey,
   closeVerb,
   finishedAgents,
-  projectActivity,
+  activeEfforts,
   projectGroups,
   projectLocation,
   projectLeadTree,
@@ -563,8 +563,8 @@ export default function Sidebar() {
     if (await openProject(where ? { kind: "add", ...where } : { kind: "add" })) setSearchQuery("");
   };
 
-  const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query) => {
-    const open = !!query || isOpen(effort);
+  const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query, forceOpen = false) => {
+    const open = !!query || forceOpen || isOpen(effort);
     const key = effortKey(effort);
     const summary = effortAttentionSummary(effort, visitedAt);
     const onEffortPage = key === routeEffortKey && (!params.block || params.block === effort.orchestrator);
@@ -600,7 +600,8 @@ export default function Sidebar() {
     const leadSummary = lead ? effortAttentionSummary(lead, visitedAt) : undefined;
     const effortsKey = `${project.key}:efforts`;
     const active = activityByProject[project.key] ?? false;
-    const activity = active ? projectActivity(project, visitedAt, query) : null;
+    // Active only: the efforts that are working, need you or have a problem, opened so their bursts show.
+    const shownEfforts = active ? activeEfforts(project.efforts, visitedAt) : project.efforts;
     const foldKey = active ? `${project.key}:activity` : effortsKey;
     const effortsOpen = !!query || !(projectsCollapsed[foldKey] ?? false);
     const burstsKey = `${project.key}:bursts`;
@@ -622,40 +623,27 @@ export default function Sidebar() {
             rowId={`${rowId}:dashboard`} parentRowId={rowId} collapsed={false} hiddenCount={0}
             active={!inLeadShell && !!projectKey && params.projectKey === projectKey}
             onOpen={() => { if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey }, search: {} }); } }} />
-          <SidebarSectionHeader label="Efforts" count={activity ? (activity.unavailable.length ? null : activity.rows.length) : project.efforts.length} projectLevel
+          <SidebarSectionHeader label="Efforts" count={shownEfforts.length} projectLevel
             expanded={effortsOpen} onToggle={() => setProjectCollapsed(foldKey, effortsOpen)}
             quickAction={{
-              label: "Show active only", pressed: active,
-              title: "Show working blocks and unread completions",
+              // The label names what a press does; aria-pressed says the filter is on.
+              label: active ? "Show all efforts" : "Show active efforts only", pressed: active,
+              title: active
+                ? "Showing efforts that are working, need you or have problems. Show all efforts"
+                : "Show only efforts that are working, need you or have problems",
               icon: active ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />,
               onClick: () => setActivity(project.key, !active),
             }}
             rowId={`group:${effortsKey}`} parentRowId={rowId} />
-          {effortsOpen && activity ? <li className="list-none"><ul aria-label={`${project.name} activity`} className="flex flex-col gap-px">
-            {activity.rows.map(({ effort, block, report }) => (
-              <SidebarThreadRow key={block.id} block={block} depth={0} ownerLabel={effort.session}
-                report={report} needsYou={needsYou(block, effort.inbox ?? [])}
-                isActive={routeEffortKey === effortKey(effort) && activeBlockId === block.id}
-                navigationParent={`group:${effortsKey}`}
-                actions={unreadCompletion(block, report, visitedAt(block.id, report)) ? [{
-                  label: "Mark read", icon: <CheckCheckIcon />, onClick: () => markVisited({ id: block.id, generation: report?.generation }),
-                }] : undefined}
-                onActivate={() => {
-                  clearSelection();
-                  setOpenMobile(false);
-                  void navigate({ to: "/$host/$effort/$block", params: { host: effort.host, effort: effort.name, block: block.id } });
-                }} />
-            ))}
-            {activity.unavailable.length || !activity.rows.length ? (
-              <li className="px-2.5 ps-9 py-2 text-xs text-sidebar-muted-foreground">
-                {activity.unavailable.length ? `Activity unavailable for ${activity.unavailable.join(", ")}`
-                  : query ? "No matching activity" : "No working blocks or unread completions"}
+          {effortsOpen ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
+            {shownEfforts.flatMap((e) => effortRows(e, `group:${effortsKey}`, projectMatches ? "" : query, active))}
+            {active && !shownEfforts.length ? (
+              <li className="px-2.5 ps-5.5 py-2 text-xs text-sidebar-muted-foreground">
+                No efforts are working, need you or have problems.
               </li>
             ) : null}
-          </ul></li> : effortsOpen ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
-            {project.efforts.flatMap((e) => effortRows(e, `group:${effortsKey}`, projectMatches ? "" : query))}
           </ul></li> : null}
-          {active ? null : lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
+          {lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
             query={projectMatches ? "" : query} activeBlockId={effortKey(lead) === routeEffortKey ? activeBlockId : null}
             agentsView={agentsView} agentsMenu={agentsMenu} /> : <SidebarSectionHeader label="Bursts" count={0}
             projectLevel
