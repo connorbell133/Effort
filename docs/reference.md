@@ -1294,7 +1294,8 @@ that names `HEAD`, a branch or the stash, so a fetch of many remote branches sta
 
 | What | How |
 |---|---|
-| a helper's commit, merge or rebase | refused (`pre-commit`, `pre-rebase`, and `reference-transaction`, which `--no-verify` does not skip). A rebase is refused before Git changes anything; one that got past `pre-rebase` (`--no-verify`) stops at its first commit, and the helper undoes it with `git rebase --abort` |
+| a helper's commit or merge | refused by `pre-commit` and `reference-transaction`. The reference hook still runs with `--no-verify` |
+| a helper's rebase or pull | supervised Git refuses both before Git can change the checkout or create an autostash. Use `git fetch` to refresh remote refs. A direct Git rebase that stops at its first forbidden ref update can still be undone with `git rebase --abort` |
 | a writer's commit, amend or cherry-pick touching paths outside its area | refused the same way, naming the paths |
 | a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
 | a helper switching branches, restoring, cleaning or resetting | the supervisor checks Git before it runs, including when the agent uses `git -C CHECKOUT`. The branch, index and files stay intact |
