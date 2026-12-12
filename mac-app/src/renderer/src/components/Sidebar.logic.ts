@@ -162,7 +162,13 @@ export function effortActivity(effort: EffortSummary, visitedAt: CompletionVisit
   const attention = effortAttentionSummary(effort, visitedAt);
   if (attention.actionable > 0) return "needs-you";
   if (effort.activity?.some((b) => b.state === "working")) return "working";
-  return attention.unread > 0 ? "unread" : null;
+  if (attention.unread > 0) return "unread";
+  // A block Rex marks done without a DONE report is an unread completion too, until you look at it.
+  const inbox = effort.inbox ?? [];
+  return effort.activity?.some((b) => {
+    const report = doneReport(inbox, b.id);
+    return !report && unreadCompletion(b, report, visitedAt(b.id, report));
+  }) ? "unread" : null;
 }
 
 /** The efforts the Active only filter keeps: anything working, needing you or with a problem (and unread reports). */

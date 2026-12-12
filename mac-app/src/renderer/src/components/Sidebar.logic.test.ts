@@ -233,6 +233,10 @@ test("Active only keeps efforts that are working, need you or have problems, and
   assert.deepEqual(activeEfforts([todo, broken, working, reported, quiet, archived], unread).map((e) => e.name),
     ["todo-cli", "study", "busy", "reported"]);
   assert.equal(effortActivity(reported, () => Date.parse("2026-12-12T12:00:00Z")), null, "a report you read is not active");
+  // A burst Rex marks done without a DONE report is still an unread completion until you look.
+  const rexDone = effort("rex-done", { activity: [s("d", "done", { since: "2026-12-12T11:00:00Z" })], inbox: [] });
+  assert.equal(effortActivity(rexDone, unread), "unread");
+  assert.equal(effortActivity(rexDone, () => Date.parse("2026-12-12T12:00:00Z")), null);
 });
 
 test("projects use host and root identity, never their display name or ordinary effort position", () => {
