@@ -777,6 +777,32 @@ test("merge-backs of several forks into one parent at once all land, one after t
   assert.deepEqual(names.map((n) => !!loadState(cfg).forks[n].removed), names.map(() => true));
 });
 
+test("a fork whose parent fork merged back since it was read still waits for another merge-back into that repository", async () => {
+  const { repo, cfg, conf, ctx } = setup();
+  const a = await makeFork(cfg, { name: "a", from: repo }, await ctx());
+  commit(a.path, "a2.txt", "a\n");
+  commit((await makeFork(cfg, { name: "b", from: "a" }, await ctx())).path, "b.txt", "b\n");
+  commit((await makeFork(cfg, { name: "c", from: repo }, await ctx())).path, "c.txt", "c\n");
+  await mergeBack(cfg, "a", {}, await ctx()); // b merges back into the repository's checkout from here on
+  // c's merge takes a while in the parent (a hook, once); b's merge-back starts meanwhile.
+  const hook = join(repo, ".git", "hooks", "pre-merge-commit"),
+    began = join(repo, ".git", "hook-began");
+  writeFileSync(hook, `#!/bin/sh\n[ -e "${began}" ] && exit 0\ntouch "${began}"\nsleep 1\n`);
+  chmodSync(hook, 0o755);
+  // argv[2]: the parent b's record named when this process read it, before a merged back.
+  const program = `import {context,mergeBack} from ${JSON.stringify(new URL("./forks.ts", import.meta.url).href)};
+    const [cfg,conf]=${JSON.stringify([cfg, conf])}, [,name,parent]=process.argv, ctx=await context(cfg,conf,[]);
+    if(parent) ctx.forks[name].parent=parent;
+    await mergeBack(cfg,name,{},ctx);`;
+  const run = (...args: string[]) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", program, ...args], { env: { ...process.env, REX_BLOCK: "" } });
+  const first = run("c");
+  while (!existsSync(began)) await new Promise((r) => setTimeout(r, 20));
+  await run("b", a.path);
+  await first;
+  assert.equal(git(repo, "status", "--porcelain"), "");
+  for (const n of ["b", "c"]) assert.equal(git(repo, "show", "HEAD:" + n + ".txt"), n);
+});
+
 test("a branch name that starts with a dash is refused before Git reads it as an option", async () => {
   const { repo, cfg, ctx } = setup();
   await assert.rejects(makeFork(cfg, { name: "xM", from: repo, branch: "-M" }, await ctx()), /can't start with '-'/);
