@@ -61,12 +61,13 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     id: "abandon",
     label: "Abandon",
     maker: true,
-    description: "Remove this checkout and keep its branch, with uncommitted work committed to it first.",
+    description: "Remove this checkout from the map and save its work on a branch or Jujutsu bookmark.",
     confirm: true,
     destructive: true,
-    applies: (c) => !!removable(c) && !c.missing,
+    applies: (c) => !c.missing && (!!removable(c) || (c.orphan && c.path !== c.main && !c.own)),
     args: (c) => {
       const name = removable(c);
+      if (!name && c.orphan && c.path !== c.main && !c.own) return ["abandon", c.path];
       return name && NAME.test(name) ? ["abandon", name] : null;
     },
   },

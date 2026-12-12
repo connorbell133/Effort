@@ -860,7 +860,8 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   so a merged PR's deleted branch is not recreated). A closed or merged PR opened before the burst started is an
   earlier burst's on the same branch name, and is not counted by `pr`, `checks` or `done`. After an amend or rebase
   of commits already pushed the push is refused with `texts.finish_commands.push_rejected`; `--force` pushes with
-  `--force-with-lease`. The push has 15 minutes (a pre-push hook may run tests); the other git and gh calls have two. It says how many
+  `--force-with-lease`, which is refused the same way when someone else has moved origin's branch since. A push that fails
+  otherwise says the last 500 characters git and its pre-push hook printed. The push has 15 minutes (a pre-push hook may run tests); the other git and gh calls have two. It says how many
   uncommitted paths are not in the PR. The body is `texts.finish_commands.pr_body` (`{task}`, `{name}`, `{base}`).
 - `rex-effort checks [--wait] [--json]` shows the PR's checks (`gh pr checks`), the last 25 lines of each failing job's
   log, then each of the burst's finish checks as the engine judges it (`report`, `pr`, `green`, `proof` and its
@@ -1356,7 +1357,9 @@ The same commands use Jujutsu for non-colocated workspaces. Colocated checkouts 
 - `checkpoint "what"` records the writer’s changes with a description and starts a new working-copy change. In a shared workspace, a writer with an area leaves other paths in the working copy and the checkpoint reports them.
 - `catch-up` refreshes a stale workspace and rebases a fork’s own changes onto its recorded parent. Jujutsu can retain two versions of an edited change when a workspace was stale. In that case, reconcile the divergent changes before continuing.
 - `merge-back NAME` previews a squash into the parent. If it would conflict, the parent files stay as they were. Choose `--resolve fork` to rebase the fork onto the parent or `--resolve parent` to leave the squash conflicts in the parent, then resolve them with `jj resolve`.
-- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Its files remain on disk. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back. The restored fork follows the original parent and includes the recovered changes in catch-up and merge-back.
+- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Effort parks the directory next to its old location and prints where the files were saved. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back. The restored fork follows the original parent and includes the recovered changes in catch-up and merge-back.
+
+Sweep lists orphan checkouts with their revision and known uncommitted changes. Leave a checkout where it is to keep it, or use its checkout map action or `rex-effort abandon ABSOLUTE_PATH`. An unused, unpinned native fork that has merged back is forgotten after Effort saves a recovery bookmark. The archive includes ignored files. If the move fails, the output names the original location. If Jujutsu cannot snapshot a stale workspace, Effort keeps it for review.
 
 ## Checkout policy
 

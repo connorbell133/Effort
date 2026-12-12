@@ -99,7 +99,7 @@
       "pr_branch": "{name} is on {current}, not a branch of its own it was started on ({branch}): switch back to {branch}, or ask the orchestrator",
       "pr_merged": "#{n} is already merged: {url}. Nothing to open; ask the orchestrator for the next step",
       "push_timeout": "git push did not finish in {minutes} minutes (a pre-push hook?): nothing was pushed. Fix or shorten what the hook runs, or ask the orchestrator",
-      "push_rejected": "not pushed: origin's {branch} has commits yours does not (non-fast-forward). If you amended or rebased commits you had already pushed, run `rex-effort pr --force` (git push --force-with-lease); if someone else pushed there, merge origin/{branch} first",
+      "push_rejected": "not pushed: origin's {branch} has commits yours does not (non-fast-forward). If you amended or rebased commits you had already pushed, run `rex-effort pr --force` (git push --force-with-lease); if someone else pushed there (`--force` is refused then too), run `git fetch origin` and merge origin/{branch} first",
       "pr_uncommitted": "{n} uncommitted paths are not in the PR: commit them and run `rex-effort pr` again",
       "pr_body": "{task}\n\nFrom burst {name}, onto {base}.",
       "no_pr": "no pull request yet: run `rex-effort pr`",
