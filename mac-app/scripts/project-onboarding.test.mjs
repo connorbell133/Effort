@@ -268,10 +268,16 @@ try {
   await projects.getByRole("button").filter({ hasText: "/second/Notes" }).click();
   const detachedStatus = page.getByRole("status").filter({ hasText: /The current Codex daemon doesn’t hold this conversation/ });
   await detachedStatus.waitFor({ timeout: 2000 });
+  // A plain status first; the resume steps stay behind "How to reconnect" until asked for.
+  assert.match(await detachedStatus.innerText(), /^Team Lead can’t be reached\./);
+  assert.doesNotMatch(await detachedStatus.innerText(), /codex resume/);
+  await detachedStatus.getByText("How to reconnect").click();
   assert.match(await detachedStatus.innerText(), /codex resume thread-B/);
   await page.getByText("Reply in B", { exact: true }).waitFor();
   assert.equal(await editor.inputValue(), "draft during daemon restart");
   assert.ok(await send.isDisabled());
+  // The composer keeps the draft and says why Send is off.
+  await page.locator("[data-composer-reason]").getByText("Messages send once the Team Lead reconnects. Your draft is kept.").waitFor();
 
   await button("Open Team Lead terminal").click();
   await page.waitForURL(/#\/local\/B\/block/);
