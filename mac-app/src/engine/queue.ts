@@ -20,6 +20,8 @@ import {
 import { expand, nextName } from "./burst.ts";
 import { parse } from "./args.ts";
 import { branch, jjOnly, topLevel } from "./gitinfo.ts";
+import { freePinned } from "./checkoutPolicy.ts";
+import { ignoredIn } from "./forks.ts";
 import { roles } from "./model.ts";
 import { runtimeCommand } from "./supervisor.ts";
 
@@ -294,6 +296,13 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
 
 /** Turn a burst that has not started its work into a queued one: close its block, drop its untouched worktree, and
  * queue the same brief after another block. Refused once it has commits or changes of its own. */
+/** Does an untouched worktree hold ignored files of the block's own, beyond what its bootstrap copied in? */
+export function deferKeeps(ignored: string[], bootstrap?: Bag | null): boolean {
+  // A setup command writes what nobody listed (node_modules): then any ignored file may be the block's.
+  if (bootstrap?.setup) return ignored.length > 0;
+  const copies = new Set<string>(bootstrap?.copied ?? []);
+  return ignored.some((p) => !copies.has(p));
+}
 export async function deferBurst(cfg: Bag, spec: string, after: string): Promise<string> {
   if (!after) throw Error("rex-effort queue defer BLOCK --after OTHER");
   const st = loadState(cfg),
@@ -332,14 +341,19 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     }
   }
   // `git worktree remove` deletes ignored files too, which status above does not list: keep a worktree that has any.
-  const kept = made && !!run("git", "-C", dir, "status", "--porcelain", "--ignored").trim();
+  // What the checkout bootstrap copied in are copies: only other ignored files are the block's own.
+  const kept = made && !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap);
   const { retireBlock } = await import("./upkeep.ts");
   retireBlock(cfg, b, sessionId(cfg.session));
   if (made && !kept) {
     try {
       const [main] = (await import("./gitinfo.ts")).repoOf(dir);
-      run("git", "-C", main!, "worktree", "remove", dir);
-      if (sp.branch) run("git", "-C", main!, "update-ref", "-d", "refs/heads/" + sp.branch, sp.base_commit);
+      // A pinned checkout (Checkout policy) is never removed: it is freed for the next burst.
+      if (sp.pinned) freePinned(dir, sp.branch, sp.base_commit);
+      else {
+        run("git", "-C", main!, "worktree", "remove", ...(sp.bootstrap ? ["--force"] : []), dir);
+        if (sp.branch) run("git", "-C", main!, "update-ref", "-d", "refs/heads/" + sp.branch, sp.base_commit);
+      }
     } catch {
       /* Git keeps a worktree or branch it will not remove; sweep reports it. */
     }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,4 +231,25 @@ test("the plugin's edit hooks start Node only in a checkout with a guard", () =>
   // Claude's cwd can move (a `cd` into an added directory) while the block still works in its guarded checkout.
   hook(commands[0]!, plain, guarded);
   assert.equal(readFileSync(ran, "utf8"), `${guarded} --check\n${guarded} \n${plain} --check\n`);
+});
+
+test("keepCheckouts forgets the parts and the guard of a checkout that is gone, and keeps one it only cannot see", () => {
+  const tmp = realpathSync(mkdtempSync(join(scratch, "gone-")));
+  const repo = repoIn(tmp);
+  const wt = join(tmp, "wt");
+  execFileSync("git", ["-C", repo, "worktree", "add", "-q", "-b", "side", wt]);
+  const cfg = { name: "t", state: join(tmp, "state", "state.json") };
+  const pol = { A: { name: "a", role: "writer" as const, owns: ["src"] }, B: { name: "b", role: "writer" as const, owns: ["docs"] } };
+  updateState(cfg, (s) => void (s.checkout_policy = { [wt]: pol }));
+  syncGuard(cfg, wt, pol);
+  const dir = guardOf(wt)!;
+  assert.ok(existsSync(join(dir, "policy.json")));
+  // No row for it (Rex could not be read): nothing is forgotten while the checkout stands.
+  keepCheckouts(cfg, [], [], new Map());
+  assert.deepEqual(loadState(cfg).checkout_policy[wt], pol);
+  // Merged back, abandoned or swept: the worktree is removed, and its parts and guard go with it.
+  execFileSync("git", ["-C", repo, "worktree", "remove", "--force", wt]);
+  keepCheckouts(cfg, [], [], new Map());
+  assert.equal(loadState(cfg).checkout_policy[wt], undefined);
+  assert.equal(existsSync(dir), false);
 });

@@ -355,3 +355,31 @@ test("a new effort's own checkout gets the project's bootstrap, and is still und
     rmSync(f.tmp, { recursive: true, force: true });
   }
 });
+
+test("freePinned is upkeep: it frees a pinned checkout even when the block running sweep is only a helper there", async () => {
+  const { installGuard } = await import("./ownership.ts");
+  const f = fixture();
+  const was = process.env.REX_BLOCK;
+  try {
+    const pinned = join(f.tmp, "pinned");
+    git(f.repo, "fetch", "-q");
+    git(f.repo, "worktree", "add", "-q", "-b", "work", pinned, "origin/main");
+    const tip = git(pinned, "rev-parse", "HEAD");
+    installGuard({
+      stateDir: join(f.tmp, "state"),
+      checkout: pinned,
+      effort: "t",
+      state: join(f.tmp, "state", "state.json"),
+      texts: starter.texts,
+      members: { O: { name: "Lead", role: "helper", owns: [] }, A: { name: "a", role: "writer", owns: [] } },
+    });
+    process.env.REX_BLOCK = "O";
+    assert.equal(freePinned(pinned, "work", tip), "origin/main");
+    assert.equal(git(pinned, "branch", "--show-current"), "");
+    assert.throws(() => git(f.repo, "show-ref", "-q", "--verify", "refs/heads/work"));
+  } finally {
+    if (was === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = was;
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});

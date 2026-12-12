@@ -22,7 +22,7 @@ import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitin
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { verdictMark } from "./verdicts.ts";
-import { sweepForks } from "./forks.ts";
+import { ignoredIn, ignoredNote, sweepForks } from "./forks.ts";
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
   mkdirSync(cfg.archive, { recursive: true });
@@ -261,13 +261,15 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         got.kept.push({ path, reason: why });
         continue;
       }
+      // Ignored files (a bootstrap's .env, build output) go with the worktree: said, as merge-back and abandon say it.
+      const ignored = ignoredIn(path);
       if (!dry) {
-        run("git", "-C", main, "worktree", "remove", path);
+        run("git", "-C", main, "worktree", "remove", ...(ignored.length ? ["--force"] : []), path);
         // The expected old value protects commits added after the checks.
         run("git", "-C", main, "update-ref", "-d", "refs/heads/" + br, tip);
       }
-      out.push(`${did}remove ${path} and branch ${br} (#${pr.n} merged)`);
-      got.removed.push({ path, branch: br, pr: pr.n });
+      out.push(`${did}remove ${path} and branch ${br} (#${pr.n} merged)` + ignoredNote(ignored));
+      got.removed.push({ path, branch: br, pr: pr.n, ...(ignored.length ? { ignored } : {}) });
     }
     if (!dry) {
       let head = "";

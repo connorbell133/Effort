@@ -6,6 +6,8 @@ import { basename, join, relative, resolve } from "node:path";
 import { expand, fill, loadBurst } from "./burst.ts";
 import { bootstrapLine, bootstrapNewWorktree, type Bootstrap } from "./checkoutRuntime.ts";
 import { checkoutsOf } from "./checkouts.ts";
+import { policyOf } from "./checkoutPolicy.ts";
+import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
 import { loadState, rawBlocks, record, run, sendText, sessionId, updateState, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
@@ -97,6 +99,10 @@ function mergeStarted(path: string, m: { err: string; out: string }, expected: b
     throw Error("git merge in " + path + " stopped (" + (m.err || m.out).split("\n")[0] + "); it was aborted and nothing changed");
   }
 }
+/** What a removal says of the ignored files Git deletes with a worktree: no branch keeps them. "" when there are none. */
+export const ignoredNote = (ignored: string[]) => (ignored.length ? `; ignored files go with it: ${listPaths(ignored, 10)}` : "");
+/** Git for upkeep (abandon's own commit): not the calling block's change, so a shared checkout's guard lets it by. */
+const upkeepGit = (path: string, ...args: string[]) => run("env", "-u", "REX_BLOCK", "git", "-C", path, ...args).trim();
 export function listPaths(paths: string[], n = 20) {
   return paths.length <= n ? paths.join(", ") : paths.slice(0, n).join(", ") + ` and ${paths.length - n} more`;
 }
@@ -365,13 +371,23 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
   if (me && row?.helpers.includes(me.name))
     throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
   refuseMidMerge(path);
-  const dirty = uncommitted(path);
+  // A writer of one area of a shared checkout commits its area only: the rest is another writer's, left as it is.
+  const area: string[] = (me && row?.areas?.[me.name]) || [];
+  const all = uncommitted(path),
+    dirty = area.length ? all.filter((p) => inArea(p, area)) : all,
+    left = all.filter((p) => !dirty.includes(p));
   if (dirty.length) {
-    git(path, "add", "-A");
-    git(path, "commit", "-q", "-m", fill(ctx.conf.texts.checkpoint_commit, { what: what.trim() }));
+    const msg = fill(ctx.conf.texts.checkpoint_commit, { what: what.trim() });
+    if (area.length) {
+      git(path, "add", "-A", "--", ...dirty.map((p) => ":(literal)" + p));
+      git(path, "commit", "-q", "-m", msg, "--", ...dirty.map((p) => ":(literal)" + p));
+    } else {
+      git(path, "add", "-A");
+      git(path, "commit", "-q", "-m", msg);
+    }
   }
   const commit = git(path, "rev-parse", "HEAD");
-  const cp = { commit, what: what.trim(), at: new Date().toISOString(), by: callerId() || null, files: dirty.length };
+  const cp = { commit, what: what.trim(), at: new Date().toISOString(), by: callerId() || null, files: dirty.length, ...(left.length ? { left } : {}) };
   updateState(cfg, (s) => {
     (s.checkpoints ??= {})[path] = cp;
   });
@@ -392,6 +408,13 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   if (!parent || !isDir(parent))
     throw Error(`${name} has no parent checkout to merge back into (it was forked from ${f.base}); its branch ${f.branch} goes up as a PR instead`);
   requireGit(parent);
+  // The merge is a commit in the parent (or, with --resolve fork, in the fork): a helper there never makes one.
+  const me = ctx.blocks.find((b) => b.id === callerId());
+  for (const path of [parent, ...(o.resolve === "fork" ? [f.path] : [])]) {
+    const row = rowOf(ctx, path);
+    if (me && row?.helpers.includes(me.name))
+      throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} merges ${name} back there. Nothing was changed`);
+  }
   const into = branch(parent);
   if (!into) throw Error(parent + " has no branch checked out: merge-back needs one to merge into");
   // The parent's branch, the one the fork was made from: never whatever the parent has switched to since.
@@ -544,7 +567,10 @@ export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConf
   if (dirty.length) throw Error(`${path} has uncommitted changes (${listPaths(dirty, 10)}): rex-effort checkpoint first`);
   out.conflicts = mergeConflicts(path, head, target);
   if (out.conflicts.length && !o.allowConflicts) return { ...out, state: "conflicts" };
-  const m = tryGit(path, "merge", "--no-edit", target);
+  // The writer of one area of a shared checkout: a fast-forward by one commit reads to the guard as a commit of its
+  // own, outside its area, and is refused. A merge commit is what it is, and the guard only reports it.
+  const area: string[] = (me && row?.areas?.[me.name]) || [];
+  const m = tryGit(path, "merge", ...(area.length ? ["--no-ff"] : []), "--no-edit", target);
   if (m.status !== 0) {
     mergeStarted(path, m, out.conflicts.length > 0);
     record(cfg, "catch-up", { path, base: base.ref, state: "conflicts left to resolve", conflicts: out.conflicts.length });
@@ -577,18 +603,23 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   requireGit(f.path);
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
+  // A pinned checkout (Checkout policy) is never removed: sweep frees it for the next burst once its PR merged.
+  const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
+  if (policyOf(ctx.conf).pinned.some((p) => real(expand(p)) === real(f!.path)))
+    throw Error(f.path + " is a pinned checkout: it is never removed. Sweep frees it for the next burst once its PR merged");
   const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
   if (users.length && !o.force) throw Error(`${users.join(", ")} still works in ${f.path}: retire it first, or --force`);
   refuseMidMerge(f.path);
   let br = branch(f.path);
   if (!br) {
     br = "abandoned/" + slugOf(name);
-    git(f.path, "switch", "-q", "-c", br);
+    upkeepGit(f.path, "switch", "-q", "-c", br);
   }
   const dirty = uncommitted(f.path);
   if (dirty.length) {
-    git(f.path, "add", "-A");
-    git(f.path, "commit", "-q", "--no-verify", "-m", fill(ctx.conf.texts.abandon_commit, { name }));
+    // Everyone's work there is saved, whoever asks: a guard would refuse a helper's commit and leave it staged.
+    upkeepGit(f.path, "add", "-A");
+    upkeepGit(f.path, "commit", "-q", "--no-verify", "-m", fill(ctx.conf.texts.abandon_commit, { name }));
   }
   const commit = git(f.path, "rev-parse", "HEAD"),
     ignored = ignoredIn(f.path);
@@ -638,7 +669,7 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
     }
     out.push(
       `${did}remove fork ${f.name}: ${f.path} and branch ${f.branch} (merged back into ${f.merged.into})` +
-        (ignored.length ? `; ignored files go with it: ${listPaths(ignored, 10)}` : ""),
+        ignoredNote(ignored),
     );
     got.forks.push({ name: f.name, path: f.path, branch: f.branch });
   }

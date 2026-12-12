@@ -1,7 +1,7 @@
 // A checkout several blocks share: the file edits rex-effort sees, the commands that change who writes where
 // (`writer`), list what a block changed (`changed`), and record an edit (`touched`, a Claude Code hook).
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadBurst } from "./burst.ts";
 import { changedPaths } from "./checkouts.ts";
@@ -98,7 +98,11 @@ export function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty: Map<s
   const observed: Record<string, Record<string, number>> = {};
   for (const [path, old] of Object.entries(saved)) {
     const row = rows.find((r) => r.path === path);
-    if (!row) continue;
+    if (!row) {
+      // The checkout itself is gone (merged back, abandoned, swept): so are its parts and its guard.
+      if (!existsSync(path)) changed[path] = null;
+      continue;
+    }
     const here = blocks.filter((b) => row.blocks.includes(b.id));
     const pol = policyFor(old, here);
     if (JSON.stringify(pol) !== JSON.stringify(old)) changed[path] = Object.keys(pol).length ? pol : null;

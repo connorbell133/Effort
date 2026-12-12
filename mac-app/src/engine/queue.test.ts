@@ -10,7 +10,7 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { defaults, loadState, root, updateState } = await import("./core.ts");
-const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
 const { assemble } = await import("./checkouts.ts");
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -310,4 +310,46 @@ test("a queued burst keeps its area, the human's approval and a brief read from 
   assert.deepEqual([e.args.owns, e.args.approved, e.args.holds, e.args.shared], [["src/api"], true, "db:x", undefined]);
   assert.equal(e.args.brief, join(dir, "s/briefs/N.queued.md"));
   assert.equal(readFileSync(e.args.brief, "utf8"), "# From stdin\n");
+});
+
+test("queue defer removes a worktree that holds only its bootstrap's copies, and frees a pinned checkout instead of removing it", async () => {
+  assert.equal(deferKeeps([], null), false);
+  assert.equal(deferKeeps(["notes"], null), true);
+  assert.equal(deferKeeps([".env"], { copied: [".env"], setup: null }), false);
+  assert.equal(deferKeeps([".env", "notes"], { copied: [".env"], setup: null }), true);
+  assert.equal(deferKeeps([".env", "node_modules/"], { copied: [".env"], setup: "pnpm install" }), true, "a setup's output is not told from the block's");
+
+  const dir = join(scratch, "defer2"),
+    repo = join(dir, "repo"),
+    live = join(dir, "blocks.json"),
+    calls = join(dir, "calls");
+  fakeRex(join(dir, "bin"), live, calls);
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  writeFileSync(join(repo, ".gitignore"), ".env\n");
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+  const cfg: Bag = { ...defaults, name: "d2", session: "session:d2", _path: join(dir, "d2.json"), state: join(dir, "d2/state.json"), archive: join(dir, "archive") };
+  const base = git(repo, "rev-parse", "HEAD");
+  const setup = (name: string, over: Bag) => {
+    const wt = join(dir, name);
+    git(repo, "worktree", "add", "-q", "-b", name, wt);
+    writeFileSync(join(wt, ".env"), "KEY=1\n");
+    writeFileSync(live, JSON.stringify([block("block:" + name, name, wt), block("block:w", "W", repo)]));
+    updateState(cfg, (s) => {
+      for (const k of Object.keys(s)) delete s[k];
+      Object.assign(s, { spawned: { ["block:" + name]: { name, dir: wt, branch: name, base_commit: base, task: "do " + name, at: "1", ...over }, "block:w": { name: "W", dir: repo, at: "1" } }, queue: [] });
+    });
+    return wt;
+  };
+  // Bootstrapped with a copy only: nothing of the block's own is there, so the worktree and branch go.
+  let wt = setup("b1", { bootstrap: { copied: [".env"], setup: null } });
+  assert.match(await deferBurst(cfg, "b1", "W"), /^closed b1 and queued it after W$/);
+  assert.equal(existsSync(wt), false);
+  assert.equal(git(repo, "branch", "--list", "b1"), "");
+  // A pinned checkout is freed: it stays, detached, and only the burst's branch goes.
+  wt = setup("p1", { pinned: true });
+  assert.match(await deferBurst(cfg, "p1", "W"), /^closed p1 and queued it after W/);
+  assert.equal(existsSync(join(wt, ".env")), true);
+  assert.equal(git(wt, "branch", "--show-current"), "");
+  assert.equal(git(repo, "branch", "--list", "p1"), "");
 });

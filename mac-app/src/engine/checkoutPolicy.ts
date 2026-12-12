@@ -93,7 +93,9 @@ export function freePinned(path: string, br: string, tip: string): string {
   const main = repoOf(path)[0] || path;
   const base = remoteDefault(main, false).ref;
   const git = (...args: string[]) => {
-    const r = spawnSync("git", ["-C", path, ...args], { encoding: "utf8" });
+    // Upkeep, not the calling block's change: a shared checkout's guard does not judge it.
+    const { REX_BLOCK: _, ...env } = process.env;
+    const r = spawnSync("git", ["-C", path, ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw Error(r.stderr.trim() || "git " + args[0] + " failed");
   };
   git("switch", "-q", "--detach", base);

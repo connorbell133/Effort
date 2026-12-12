@@ -16,6 +16,7 @@ import {
   context,
   forkBrief,
   forkLines,
+  ignoredNote,
   forkPlan,
   makeFork,
   mergeBack,
@@ -41,7 +42,7 @@ function setup() {
   git(repo, "commit", "-qm", "first");
   mkdirSync(join(dir, "state"));
   const cfg = { _path: join(dir, "e.json"), state: join(dir, "state", "state.json"), session: "", name: "t" };
-  const conf = { ...starter, worktrees: join(dir, "wt") };
+  const conf: any = { ...starter, worktrees: join(dir, "wt") };
   const ctx = (blocks: any[] = []) => context(cfg, conf, blocks);
   return { dir, repo, cfg, conf, ctx };
 }
@@ -501,4 +502,107 @@ test("a fork gets the project's checkout bootstrap, like a burst's new worktree;
   const plain = await makeFork(cfg, { name: "plain", from: repo, bootstrap: null }, await ctx());
   assert.equal(existsSync(join(plain.path, ".env")), false);
   assert.equal(plain.bootstrap, undefined);
+});
+
+const asBlock = async <T>(id: string, cwd: string, fn: () => Promise<T>): Promise<T> => {
+  const here = process.cwd();
+  process.chdir(cwd);
+  process.env.REX_BLOCK = id;
+  try {
+    return await fn();
+  } finally {
+    delete process.env.REX_BLOCK;
+    process.chdir(here);
+  }
+};
+/** Two writers share `repo` by area (src, docs) with a helper, under the real guard. */
+async function shared(s: ReturnType<typeof setup>) {
+  const { installGuard } = await import("./ownership.ts");
+  const { updateState } = await import("./core.ts");
+  mkdirSync(join(s.repo, "src"));
+  mkdirSync(join(s.repo, "docs"));
+  commit(s.repo, "src/a", "1");
+  commit(s.repo, "docs/b", "1");
+  const members = {
+    W: { name: "w", role: "writer" as const, owns: ["src"] },
+    D: { name: "d", role: "writer" as const, owns: ["docs"] },
+    H: { name: "h", role: "helper" as const, owns: [] },
+  };
+  updateState(s.cfg, (st: any) => void (st.checkout_policy = { [s.repo]: members }));
+  installGuard({ stateDir: join(s.dir, "state"), checkout: s.repo, effort: "t", state: s.cfg.state, texts: s.conf.texts, members });
+  return Object.entries(members).map(([id, m]) => ({ id, name: m.name, role: "agent", cwd: s.repo, top: s.repo, state: "idle", spawn: {} }));
+}
+
+test("checkpoint by the writer of one area of a shared checkout commits its area only, under the guard", async () => {
+  const s = setup();
+  const blocks = await shared(s);
+  writeFileSync(join(s.repo, "src/a"), "mine");
+  writeFileSync(join(s.repo, "src/new"), "mine too");
+  writeFileSync(join(s.repo, "docs/b"), "theirs");
+  const cp = await asBlock("W", s.repo, async () => checkpoint(s.cfg, "src is safe", await s.ctx(blocks)));
+  assert.equal(cp.files, 2);
+  assert.deepEqual(cp.left, ["docs/b"]);
+  assert.deepEqual(git(s.repo, "show", "--name-only", "--format=", "HEAD").split("\n").sort(), ["src/a", "src/new"]);
+  assert.equal(git(s.repo, "status", "--porcelain"), "M docs/b", "the other writer's change is left, unstaged");
+  // Nothing of its own to commit: no commit, and the other area is still not touched.
+  const again = await asBlock("W", s.repo, async () => checkpoint(s.cfg, "again", await s.ctx(blocks)));
+  assert.deepEqual([again.files, again.commit], [0, cp.commit]);
+  await assert.rejects(asBlock("H", s.repo, async () => checkpoint(s.cfg, "x", await s.ctx(blocks))), /you are a helper/);
+});
+
+test("merge-back into a shared parent: refused for its helper before anything changes, done for a writer and for the orchestrator", async () => {
+  const s = setup();
+  const blocks = await shared(s);
+  const f = await makeFork(s.cfg, { name: "side", from: s.repo, bootstrap: null }, await s.ctx(blocks));
+  commit(f.path, "docs/c", "from the fork");
+  const head = git(s.repo, "rev-parse", "HEAD");
+  await assert.rejects(asBlock("H", s.repo, async () => mergeBack(s.cfg, "side", {}, await s.ctx(blocks))), /you are a helper in .*repo: only its writer w merges side back there\. Nothing was changed/);
+  assert.equal(git(s.repo, "rev-parse", "HEAD"), head);
+  assert.equal(existsSync(f.path), true);
+  // A writer there merges it, whatever area the fork's files are in: the guard only reports a merge.
+  const r = await asBlock("W", s.repo, async () => mergeBack(s.cfg, "side", {}, await s.ctx(blocks)));
+  assert.deepEqual([r.state, r.paths, r.removed], ["merged", ["docs/c"], true]);
+  // The orchestrator, no member of the checkout, merges a second fork.
+  const g = await makeFork(s.cfg, { name: "two", from: s.repo, bootstrap: null }, await s.ctx(blocks));
+  commit(g.path, "src/d", "more");
+  assert.equal((await asBlock("O", s.repo, async () => mergeBack(s.cfg, "two", {}, await s.ctx(blocks)))).state, "merged");
+});
+
+test("catch-up in a shared checkout: its writer catches it up under the guard, its helper is refused", async () => {
+  const s = setup();
+  const f = await makeFork(s.cfg, { name: "cu", from: s.repo, bootstrap: null }, await s.ctx());
+  const { installGuard } = await import("./ownership.ts");
+  const { updateState } = await import("./core.ts");
+  const members = { W: { name: "w", role: "writer" as const, owns: ["src"] }, H: { name: "h", role: "helper" as const, owns: [] } };
+  updateState(s.cfg, (st: any) => void (st.checkout_policy = { [f.path]: members }));
+  installGuard({ stateDir: join(s.dir, "state"), checkout: f.path, effort: "t", state: s.cfg.state, texts: s.conf.texts, members });
+  const blocks = Object.entries(members).map(([id, m]) => ({ id, name: m.name, role: "agent", cwd: f.path, top: f.path, state: "idle", spawn: {} }));
+  commit(s.repo, "b.txt", "parent moved\n");
+  await assert.rejects(asBlock("H", f.path, async () => catchUp(s.cfg, undefined, {}, await s.ctx(blocks))), /you are a helper/);
+  const r = await asBlock("W", f.path, async () => catchUp(s.cfg, undefined, {}, await s.ctx(blocks)));
+  assert.equal(readFileSync(join(f.path, "b.txt"), "utf8"), "parent moved\n", JSON.stringify(r));
+});
+
+test("abandon saves everyone's work whoever asks, and never removes a pinned checkout", async () => {
+  const s = setup();
+  const f = await makeFork(s.cfg, { name: "ab", from: s.repo, bootstrap: null }, await s.ctx());
+  const { installGuard } = await import("./ownership.ts");
+  const members = { W: { name: "w", role: "writer" as const, owns: [] }, H: { name: "h", role: "helper" as const, owns: [] } };
+  installGuard({ stateDir: join(s.dir, "state"), checkout: f.path, effort: "t", state: s.cfg.state, texts: s.conf.texts, members });
+  writeFileSync(join(f.path, "wip.txt"), "wip\n");
+  // A pinned checkout stays where it is.
+  const pinned = { ...s.conf, checkout_policy: { ...s.conf.checkout_policy, pinned: [f.path] } };
+  const { context } = await import("./forks.ts");
+  await assert.rejects(abandon(s.cfg, "ab", {}, await context(s.cfg, pinned, [])), /is a pinned checkout: it is never removed/);
+  assert.equal(existsSync(f.path), true);
+  // Asked by a block that is only a helper there: the commit that saves the work is upkeep, not the helper's own.
+  const r = await asBlock("H", s.repo, async () => abandon(s.cfg, "ab", {}, await s.ctx()));
+  assert.equal(r.saved, 1);
+  assert.equal(git(s.repo, "show", "ab:wip.txt"), "wip");
+  assert.equal(existsSync(f.path), false);
+});
+
+test("a removal names the ignored files that go with the worktree, the same way everywhere", () => {
+  assert.equal(ignoredNote([]), "");
+  assert.equal(ignoredNote([".env", "node_modules/"]), "; ignored files go with it: .env, node_modules/");
 });

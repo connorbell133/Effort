@@ -1205,7 +1205,8 @@ now. `--json` on each prints its result, with `backend: "git"`.
   state records `fork`, `base`, `base_commit` and `parent_checkout`. A burst that fails to start removes its untouched fork.
 - `checkpoint "what this state is"` commits everything in the caller's checkout (`texts.checkpoint_commit`) and
   records it in state (`checkpoints`). A helper is refused, and so is a checkout with a merge in progress (`MERGE_HEAD`
-  or unmerged paths): committing then would commit the conflict markers.
+  or unmerged paths): committing then would commit the conflict markers. The writer of one area of a
+  [shared checkout](#shared-checkouts) commits the changes in its area only and is given the rest as `left`.
 - `merge-back NAME` merges the fork's branch into its parent's branch in the parent checkout (`--no-ff`,
   `texts.merge_back_commit`). It never touches a PR. It refuses a fork with uncommitted changes and a parent with
   uncommitted changes to files the fork changed, and a parent now on another branch than the one the fork was made
@@ -1216,16 +1217,21 @@ now. `--json` on each prints its result, with `backend: "git"`.
   what was kept and leaves the merge record and the agents alone. Once merged, the fork's worktree and branch are removed when no block works
   there, nothing is uncommitted and every commit is merged; otherwise `sweep` removes them later. Every agent in the
   parent is sent `texts.merged_back` with the paths that changed. The parent's checkout row lists `merged_forks`, for
-  the PR of that checkout.
+  the PR of that checkout. A helper in the parent (or, with `--resolve fork`, in the fork) is refused before anything
+  changes: its writer, or the orchestrator, merges it back.
 - `catch-up [CHECKOUT] [--allow-conflicts]` merges what the checkout's base gained: the branch a fork was made from; else the
   base its burst recorded (the branch its parent checkout was on when the burst used the default `--base HEAD`;
   `origin/BASE` when there is one, fetched); else its upstream or `origin/HEAD`. It says how
   far the base moved since the checkout was made and how many commits it took in. Uncommitted changes are refused
-  (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused.
+  (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused. For
+  the writer of one area of a shared checkout the merge is always a merge commit (`--no-ff`): the guard would take a
+  fast-forward by one commit for a commit of its own outside its area.
 - `abandon NAME [--force]` removes a fork's (or a burst's) worktree and keeps its branch: uncommitted work is
   committed to it first (`texts.abandon_commit`). Refused while a block works there, unless `--force`, and while a
-  merge is in progress. Ignored files are not kept: `git worktree remove` deletes them, here and when `merge-back`
-  or `sweep` removes a fork; the output lists them (`ignored`).
+  merge is in progress, and always for a pinned checkout ([Checkout policy](#checkout-policy)), which is never
+  removed. The commit that saves the work is upkeep, not the caller's own: a shared checkout's guard lets it by.
+  Ignored files are not kept: `git worktree remove` deletes them, here and when `merge-back`
+  or `sweep` removes a fork or a merged PR's worktree; the output lists them (`ignored`).
   `fork NEW --base BRANCH` brings the work back.
 
 ### Shared checkouts
@@ -1266,7 +1272,10 @@ own Git commands do (lint-staged's backup stash, say) is not the block's doing. 
 | a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`; the edit hooks start only when the block works in a guarded checkout, so other edits pay nothing) |
 
 Each refusal and report is recorded in the action log (`guard`); the engine types each report into the orchestrator
-once (`texts.notice_guard`). `rex-effort archive` puts every guarded checkout's hooks back. A raw command, a
+once (`texts.notice_guard`). `rex-effort archive` puts every guarded checkout's hooks back, and the engine forgets
+the parts and the guard of a checkout that is gone (merged back, abandoned, swept). Upkeep that is not the calling
+block's own change runs without `$REX_BLOCK`, so it is not judged: `sweep`'s pull and its freeing of a pinned
+checkout, and the commit `abandon` saves work with. A raw command, a
 non-Claude harness or a `git -c core.hooksPath=…` can still get past the hooks: what it changes shows up as below.
 
 **What a block changed.** rex-effort sees edits two ways: the plugin's `PostToolUse` hook records each Claude Code
@@ -1352,9 +1361,12 @@ retries it. Bursts queued after one block wait in line: the next starts once the
 fails stays in the queue as `failed` with its error, and holds its line until `queue start` or `queue cancel`; so does
 one still `starting` after 10 minutes. `queue start` refuses a burst that started less than 10 minutes ago.
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits
-for BLOCK, and keeps BLOCK's worktree and branch when they hold ignored files. `accept` starts due bursts itself when
+for BLOCK, and keeps BLOCK's worktree and branch when they hold ignored files other than the ones its
+[checkout bootstrap](#checkout-bootstrap) copied in (any ignored file when the bootstrap ran a setup command); a pinned
+checkout is freed for the next burst, never removed. `accept` starts due bursts itself when
 nothing acts for the effort. `--after` does not go with
-`--repo`, `--dir`, `--branch`, `--base` or `--shared`. `queue --json` gives `QueuedBurst[]`, also the effort home's
+`--repo`, `--dir`, `--in`, `--fork`, `--replace`, `--as helper`, `--branch`, `--base` or `--shared`; the queued burst
+keeps `--owns`, `--holds`, `--approved` and a brief read from stdin until it starts. `queue --json` gives `QueuedBurst[]`, also the effort home's
 `queue`.
 
 ## Agent conventions
