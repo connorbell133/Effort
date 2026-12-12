@@ -83,6 +83,9 @@ test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget
     await checkpoint(cfg, "more parent work", await ctx());
     assert.equal((await catchUp(cfg, f.path, {}, await ctx())).backend, "jj");
     assert.equal(readFileSync(join(f.path, "from-parent.txt"), "utf8"), "parent\n");
+    const child = await makeFork(cfg, { name: "child", from: f.path }, await ctx());
+    writeFileSync(join(child.path, "child.txt"), "child work\n");
+    revision(child.path);
     const merged = await mergeBack(cfg, "side", {}, await ctx());
     assert.equal(merged.state, "merged");
     assert.equal(readFileSync(join(repo, "from-fork.txt"), "utf8"), "fork\n");
@@ -94,7 +97,46 @@ test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget
     assert.equal(revision(repo, left.branch), left.commit);
     assert.equal(jj(repo, "file", "show", "-r", left.branch, "unsquashed.txt"), "keep me");
     assert.equal((await ctx()).rows.some((r) => r.path === extra.path), false);
-    assert.ok(existsSync(join(extra.path, "unsquashed.txt")));
+    assert.equal(existsSync(extra.path), false);
+    assert.equal(readFileSync(join(left.recoveryPath, "unsquashed.txt"), "utf8"), "keep me\n");
+
+    jj(f.path, "workspace", "update-stale");
+    writeFileSync(join(f.path, ".gitignore"), "*.local\n");
+    writeFileSync(join(f.path, "ignored.local"), "private config\n");
+    writeFileSync(join(f.path, "after-merge.txt"), "still here\n");
+    const operation = () => jj(repo, "--ignore-working-copy", "op", "log", "-n", "1", "--no-graph", "-T", "id");
+    const beforeDry = operation();
+    assert.match(sweepForks(cfg, [], true, new Set(), {}).join("\n"), /would archive fork side/);
+    assert.equal(operation(), beforeDry);
+    assert.ok(existsSync(f.path));
+    assert.match(sweepForks(cfg, [{ cwd: f.path, name: "busy" }], false, new Set(), {}).join("\n"), /busy still works/);
+    const swept = {};
+    assert.match(sweepForks(cfg, [], false, new Set(), swept).join("\n"), /forgot fork side/);
+    const saved = loadState(cfg).forks.side.abandoned;
+    assert.equal(existsSync(f.path), false);
+    assert.equal(readFileSync(join(saved.recoveryPath, "after-merge.txt"), "utf8"), "still here\n");
+    assert.equal(jj(repo, "file", "show", "-r", saved.branch, "after-merge.txt"), "still here");
+    assert.equal(readFileSync(join(saved.recoveryPath, "ignored.local"), "utf8"), "private config\n");
+
+    const adopted = loadState(cfg).forks.child;
+    assert.equal(adopted.parent, repo);
+    assert.equal(adopted.base, "default@");
+    assert.equal(adopted.base_commit, child.base_commit);
+    writeFileSync(join(repo, "after-archive.txt"), "new parent work\n");
+    await checkpoint(cfg, "after archive", await ctx());
+    assert.equal((await catchUp(cfg, child.path, {}, await ctx())).state, "caught up");
+    assert.equal(readFileSync(join(child.path, "after-archive.txt"), "utf8"), "new parent work\n");
+    const childMerge = await mergeBack(cfg, "child", {}, await ctx());
+    assert.equal(childMerge.state, "merged");
+    assert.deepEqual(childMerge.paths, ["child.txt"]);
+    assert.equal(readFileSync(join(repo, "child.txt"), "utf8"), "child work\n");
+
+    const orphan = join(dir, "manual workspace");
+    jj(repo, "workspace", "add", "--name", "manual", orphan);
+    writeFileSync(join(orphan, "orphan.txt"), "orphan work\n");
+    assert.equal((await ctx()).rows.find((r) => r.path === orphan)?.orphan, true);
+    const orphaned = await abandon(cfg, orphan, {}, await ctx());
+    assert.equal(jj(repo, "file", "show", "-r", orphaned.branch, "orphan.txt"), "orphan work");
 
     const conflicting = await makeFork(cfg, { name: "conflict", base: point.commit }, await ctx());
     writeFileSync(join(conflicting.path, "base.txt"), "fork edit\n");
@@ -886,6 +928,24 @@ test("abandon: never the main checkout; a burst's detached worktree gets a branc
   assert.equal(r.branch, "abandoned/work-er");
   assert.ok(!existsSync(wt));
   assert.equal(git(repo, "show", "abandoned/work-er:half.txt"), "half");
+});
+
+test("abandon by path keeps the effort's own checkout when its orchestrator is away", async () => {
+  const { dir, repo, cfg, conf } = setup();
+  try {
+    const own = join(dir, "effort-wt");
+    git(repo, "worktree", "add", "-qb", "effort", own);
+    const head = git(own, "rev-parse", "HEAD");
+    writeFileSync(join(own, "wip.txt"), "keep this effort's work\n");
+    const effort = { ...cfg, own_checkout: { path: own, branch: "effort", base: "main", base_commit: head, main: repo } };
+    const ctx = await context(effort, conf, [{ id: "agent", name: "Worker", role: "agent", cwd: repo }]);
+    await assert.rejects(abandon(effort, own, { force: true }, ctx), /not an orphan|never abandoned/);
+    assert.equal(ctx.rows.find((r) => r.path === own)?.own, true);
+    assert.equal(git(own, "rev-parse", "HEAD"), head);
+    assert.equal(git(own, "status", "--porcelain"), "?? wip.txt");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("submodules: changes inside one are named, and a worktree Git will not remove stays until --force", async () => {
