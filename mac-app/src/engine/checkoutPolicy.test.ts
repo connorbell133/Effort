@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBurst, problems, starter } from "./burst.ts";
 import {
+  burstFlagClash,
+  burstWrites,
   effortStart,
+  forkRefusal,
   explicitChoice,
   freePinned,
   layoutText,
@@ -266,4 +269,61 @@ test("--approved belongs to burst, not to switch", () => {
   const keys = (cmd: string) => commands[cmd].args.map((a: { key: string }) => a.key);
   assert.ok(keys("burst").includes("approved"));
   assert.ok(!keys("switch").includes("approved"));
+});
+
+test("burst flags from every workstream parse together, and two ways to name the checkout are refused", async () => {
+  const { parse } = await import("./args.ts");
+  const a = parse("burst", ["task", "--in", "/w", "--as", "writer", "--owns", "src/api,docs", "--owns", "web", "--holds", "db:x", "--approved", "--brief", "-"]);
+  assert.deepEqual([a.in, a.as, a.owns, a.holds, a.approved, a.brief], ["/w", "writer", ["src/api,docs", "web"], "db:x", true, "-"]);
+  assert.equal(burstFlagClash(a), null);
+  assert.equal(parse("burst", ["t", "--fork"]).fork, true);
+  assert.equal(parse("burst", ["t", "--fork=other", "--from-last-commit", "--until", "pr"]).fork, "other");
+  assert.equal(burstFlagClash(parse("burst", ["t", "--fork", "--owns", "src"])), null);
+  assert.equal(burstFlagClash(parse("burst", ["--replace", "old", "next", "--holds", "db:x"])), null);
+  assert.equal(burstFlagClash(parse("burst", ["t", "--after", "A", "--owns", "src"])), null);
+  assert.match(burstFlagClash(parse("burst", ["t", "--in", "/w", "--repo", "/r"]))!, /one of --in, --dir or --repo/);
+  assert.match(burstFlagClash(parse("burst", ["t", "--fork", "--dir", "/w"]))!, /give --fork, or --dir, not both/);
+  assert.match(burstFlagClash(parse("burst", ["t", "--fork", "--as", "helper"]))!, /drop --as helper/);
+  assert.match(burstFlagClash(parse("burst", ["--replace", "old", "--fork"]))!, /drop --fork/);
+  assert.match(burstFlagClash(parse("burst", ["--replace", "old", "--in", "/w"]))!, /drop --in/);
+  assert.match(burstFlagClash(parse("burst", ["--replace", "old", "--after", "A"]))!, /use one of them/);
+});
+
+test("the policy takes a fork, --in, --as and --replace as an explicit choice, and judges the part the block will have", () => {
+  const f = fixture();
+  const orch = { id: "o", name: "Orchestrator", role: "orchestrator", cwd: f.repo };
+  const plan = (conf: object, a: object, p: object = {}) =>
+    planCheckout({ c: conf, p, a, src: f.repo, useDir: true, blocks: [orch], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false });
+  try {
+    const side = join(f.tmp, "side");
+    git(f.repo, "worktree", "add", "-q", "-b", "side", side);
+    const manual = c({ mode: "manual" });
+    for (const a of [{ in: side }, { fork: true, dir: side }, { dir: side, replaces: { id: "x", shared: false } }])
+      assert.equal(planCheckout({ c: manual, p: {}, a, src: side, useDir: true, blocks: [], spawned: {}, name: "B", worktrees: f.worktrees, fetch: false }).refused, null, JSON.stringify(a));
+    // The main checkout is protected from writers, whatever names it; a helper joins it.
+    assert.match(plan(manual, { in: f.repo, as: "writer", owns: ["docs"] }).refused!, /is protected: no burst may write there/);
+    assert.match(plan(starter, { in: f.repo }, { shared: true, ...{} }).role, /helper/);
+    assert.match(plan(starter, { in: f.repo, as: "writer" }, { shared: true }).refused!, /is protected/, "--as writer overrides a shared profile");
+    const helper = plan(manual, { in: f.repo, as: "helper" });
+    assert.deepEqual([helper.refused, helper.role, helper.others], [null, "helper", ["Orchestrator"]]);
+    // A replacement keeps the part its predecessor had, even where no new writer may start.
+    assert.equal(plan(starter, { dir: f.repo, replaces: { id: "x", shared: false } }).refused, null);
+    assert.equal(plan(starter, { dir: f.repo, replaces: { id: "x", shared: true } }).role, "helper");
+    assert.equal(burstWrites({ shared: true }, {}), false);
+    assert.equal(burstWrites({}, { as: "helper" }), false);
+    assert.equal(burstWrites({ shared: true }, { as: "writer" }), true);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("burst --fork counts against the cap on checkouts before its fork is made", () => {
+  const busy = [{ id: "b1", name: "A", role: "agent", cwd: "/w/a" }],
+    spawned = { b1: { dir: "/w/a", base_commit: "x", fork: "A" } };
+  assert.equal(forkRefusal(starter, busy, spawned, "B", "/w/b"), null);
+  assert.equal(forkRefusal(c({ max_checkouts: 2 }), busy, spawned, "B", "/w/b"), null);
+  assert.match(forkRefusal(c({ max_checkouts: 1 }), busy, spawned, "B", "/w/b")!, /^Checkout policy automatic refuses this burst: 1 checkouts made by bursts are in use, the most this policy allows \(1\)/);
+  // Manual and ask do not refuse it: the fork is the checkout it names.
+  assert.equal(forkRefusal(c({ mode: "manual" }), [], {}, "B", "/w/b"), null);
+  assert.equal(forkRefusal(c({ mode: "ask" }), [], {}, "B", "/w/b"), null);
 });

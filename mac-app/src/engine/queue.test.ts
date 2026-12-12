@@ -10,7 +10,7 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { defaults, loadState, root, updateState } = await import("./core.ts");
-const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, dueQueued, moveQueued, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
 const { assemble } = await import("./checkouts.ts");
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -290,4 +290,24 @@ test("queue defer closes only an untouched burst, keeps what git would lose, and
   assert.match(await deferBurst(cfg, "x3", "W"), /kept its worktree .*x3/);
   assert.equal(readFileSync(join(wt, "notes"), "utf8"), "mine");
   assert.equal(branchGone("x3"), false);
+});
+
+test("--after refuses the flags that name another checkout or part, before anything is read", () => {
+  const cfg = { ...defaults, name: "flags", session: "flags", _path: "/x", state: join(scratch, "flags/state.json") };
+  for (const [a, flag] of [[{ in: "/w" }, "--in"], [{ fork: true }, "--fork"], [{ replace: "A" }, "--replace"], [{ dir: "/w" }, "--dir"], [{ shared: true }, "--shared"]] as const)
+    assert.throws(() => queueBurst(cfg, { after: "A", prompt: "x", ...a }, null), new RegExp(flag + " does not go with --after"));
+  assert.throws(() => queueBurst(cfg, { after: "A", prompt: "x", as: "helper" }, null), /--as helper does not go with --after/);
+});
+
+test("a queued burst keeps its area, the human's approval and a brief read from stdin until it starts", () => {
+  const dir = join(scratch, "carry"),
+    live = join(dir, "blocks.json");
+  fakeRex(join(dir, "bin"), live, join(dir, "calls"));
+  writeFileSync(live, JSON.stringify([block("block:a", "A", dir)]));
+  const cfg: Bag = { ...defaults, name: "carry", session: "session:carry", _path: join(dir, "carry.json"), state: join(dir, "s/state.json") };
+  updateState(cfg, (s) => Object.assign(s, state(), { queue: [] }));
+  const e = queueBurst(cfg, { after: "A", name: "N", brief: "-", owns: ["src/api"], approved: true, holds: "db:x", shared: false }, null, undefined, "# From stdin\n");
+  assert.deepEqual([e.args.owns, e.args.approved, e.args.holds, e.args.shared], [["src/api"], true, "db:x", undefined]);
+  assert.equal(e.args.brief, join(dir, "s/briefs/N.queued.md"));
+  assert.equal(readFileSync(e.args.brief, "utf8"), "# From stdin\n");
 });

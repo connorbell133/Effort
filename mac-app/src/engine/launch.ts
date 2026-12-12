@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
-import { clashes, describeArea, installGuard, needsGuard, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
+import { clashes, describeArea, handOver, installGuard, needsGuard, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
@@ -69,7 +69,7 @@ import { folder, held, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
-import { effortStart, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
+import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
@@ -587,10 +587,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     // Writers split a shared checkout by file area; a block that only edits joins as a helper.
     if (sharing.length && role !== "helper") {
       // A queued burst takes over the checkout of the accepted block it was queued after: that block hands the
-      // checkout over and is a helper there from now on (policyFor reads handed_to).
-      const spawned = { ...st.spawned };
-      for (const id of a.takeover ?? []) spawned[id] = { ...spawned[id], handed_to: name };
-      const clash = clashes(policyFor(st.checkout_policy?.[key], here, spawned), owns);
+      // checkout over and is a helper there from now on.
+      const clash = clashes(handOver(policyFor(st.checkout_policy?.[key], here, st.spawned), a.takeover), owns);
       if (clash.length)
         throw Error(
           path +
@@ -749,10 +747,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
       if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
-      for (const id of a.takeover ?? []) if (s.spawned[id]) s.spawned[id].handed_to = name;
+      for (const id of a.takeover ?? [])
+        if (s.spawned[id]) Object.assign(s.spawned[id], { handed_to: name, shared: true, checkout_role: "helper", owns: [] });
       if (!useDir && !owns.length) return null;
       // The checkout policy: every block working there now and its part, this one included.
-      const pol = policyFor(s.checkout_policy?.[key], here, s.spawned);
+      const pol = handOver(policyFor(s.checkout_policy?.[key], here, s.spawned), a.takeover);
       pol[bid] = { name, role: role!, owns };
       (s.checkout_policy ??= {})[key] = pol;
       return pol;
@@ -953,8 +952,11 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   }
   const isRecorder = cmd === "recorder-add";
   // --replace: read the block it replaces; it stops just before its successor starts where it worked, from its profile.
+  if (cmd === "burst") {
+    const clash = burstFlagClash(a);
+    if (clash) throw Error(clash);
+  }
   const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
-  if (replacing && (a.repo || a.dir)) throw Error("--replace starts in the replaced block's checkout: drop --repo / --dir");
   const p = resolveProfile(
     c,
     a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
@@ -977,7 +979,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
         const st = loadState(cfg),
           blocks = blocksNow();
         const { useDir: _u, src: _s, ...plan } = planCheckout({
-          c, p, a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
+          c, p, a: replacing ? { ...a, dir: replacing.checkout, replaces: replacing.replaces } : a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
           name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)), worktrees: expand(c.worktrees), fetch: false,
         });
         layout = plan;
@@ -1021,13 +1023,10 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   }
   let forked: Bag | null = null;
   const forks = a.fork && !isRecorder ? await import("./forks.ts") : null;
-  if (forks && (a.repo || a.dir)) throw Error("give --fork, or --repo / --dir, not both");
-  if (forks && replacing) throw Error("--replace starts in the replaced block's checkout: drop --fork");
   if (a.after && !isRecorder) {
-    if (replacing) throw Error("--after queues a new burst and --replace starts one now: use one of them");
-    if (forks) throw Error("--fork does not go with --after: a queued burst starts in that block's checkout, on its branch");
     const { queueBurst, autoQueue } = await import("./queue.ts");
-    const entry = queueBurst(cfg, a, text !== undefined ? blockName : null);
+    // A brief read from stdin is kept beside the effort's briefs until the burst starts.
+    const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName : null, undefined, a.brief === "-" ? text : undefined);
     record(cfg, "queue", { name: entry.name, after: entry.after, text: "after " + entry.after_name });
     const started = autoQueue(cfg);
     console.log(
@@ -1039,9 +1038,13 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   }
   if (forks) {
     // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
-    const names = rawBlocks(sessionId(cfg.session), cfg).map((b) => b.name);
+    const live = roles(cfg, rawBlocks(sessionId(cfg.session), cfg)),
+      names = live.map((b) => b.name);
     blockName ||= updateState(cfg, (s) => nextName(s, names));
     if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");
+    // The fork is this burst's checkout: the Checkout policy's cap is judged before it is made.
+    const refused = forkRefusal(c, live, loadState(cfg).spawned, blockName, join(expand(c.worktrees), blockName));
+    if (refused) throw Error(refused);
     forked = await forks.makeFork(cfg, {
       name: blockName,
       from: a.fork === true ? undefined : a.fork,

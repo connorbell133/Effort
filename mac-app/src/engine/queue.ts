@@ -169,10 +169,12 @@ export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, str
 }
 
 /** `burst --after BLOCK`: add a queued burst. Its name is fixed now, so later bursts can queue after it. */
-export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag): QueueEntry {
+export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string): QueueEntry {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
-  for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
+  for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["in", "--in"], ["fork", "--fork"], ["replace", "--replace"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
     if (a[k]) throw Error(flag + " does not go with --after: a queued burst starts in that block's checkout, on its branch");
+  // It takes the checkout over as its writer; --owns keeps it to an area there.
+  if (a.as === "helper") throw Error("--as helper does not go with --after: a queued burst takes that block's checkout over as its writer");
   if (a.base && a.base !== "HEAD") throw Error("--base does not go with --after: a queued burst starts on that block's branch");
   const st = loadState(cfg),
     blocks = liveBlocks(cfg, st);
@@ -185,9 +187,14 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
     if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
     if (taken.has(name)) throw Error("a block or queued burst named " + name + " already exists");
     const args: Bag = {};
-    for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds"])
-      if (a[k] != null && a[k] !== "" && !(Array.isArray(a[k]) && !a[k].length)) args[k] = a[k];
-    if (args.brief) args.brief = resolve(expand(args.brief));
+    for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved"])
+      if (a[k] != null && a[k] !== "" && a[k] !== false && !(Array.isArray(a[k]) && !a[k].length)) args[k] = a[k];
+    if (briefText !== undefined) {
+      // --brief -: stdin is gone by the time the burst starts.
+      args.brief = join(dirname(cfg.state), "briefs", name + ".queued.md");
+      mkdirSync(dirname(args.brief), { recursive: true });
+      writeFileSync(args.brief, briefText);
+    } else if (args.brief) args.brief = resolve(expand(args.brief));
     if (parent && blocks.some((b) => b.id === parent && b.role === "agent")) args.parent = parent;
     const entry: QueueEntry = { name, after, after_name: afterName, args, at: new Date().toISOString(), by: process.env.REX_BLOCK || null, status: "queued" };
     // `queue defer`: what waited for the closed block now waits for the burst queued in its place.

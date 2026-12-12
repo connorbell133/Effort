@@ -100,6 +100,43 @@ export function freePinned(path: string, br: string, tip: string): string {
   return base;
 }
 
+/**
+ * Burst flags that name where it works in two ways at once: the refusal, or null. `--after` has its own list
+ * (queue.ts queueBurst): a queued burst starts in the block's checkout, on its branch.
+ */
+export function burstFlagClash(a: Bag): string | null {
+  const places = [a.repo && "--repo", a.dir && "--dir", a.in && "--in"].filter(Boolean);
+  if (places.length > 1) return "give one of --in, --dir or --repo";
+  if (a.replace && (places.length || a.fork))
+    return "--replace starts in the replaced block's checkout: drop " + [...places, a.fork && "--fork"].filter(Boolean).join(" / ");
+  if (a.replace && a.after) return "--after queues a new burst and --replace starts one now: use one of them";
+  if (a.fork && places.length) return "give --fork, or " + places.join(" / ") + ", not both";
+  if (a.fork && a.as === "helper") return "--fork makes a checkout of the burst's own: it is its writer, drop --as helper";
+  return null;
+}
+/** Does the burst write where it works? `--as` says so; else a shared profile, or the helper it replaces, only helps. */
+export const burstWrites = (p: Bag, a: Bag): boolean => (a.as ? a.as !== "helper" : !(p.shared || a.replaces?.shared));
+
+/** Checkouts made by this effort's bursts (a `--repo` worktree, a fork) that a live block works in. */
+export const checkoutsInUse = (blocks: Bag[], spawned: Bag): number =>
+  new Set(
+    // Every worktree a burst made counts, whatever role its process reads as; a pinned checkout was not made.
+    blocks.filter((b) => spawned[b.id]?.base_commit && spawned[b.id]?.dir && !spawned[b.id].pinned).map((b) => spawned[b.id].dir),
+  ).size;
+
+/**
+ * `burst --fork` makes its checkout before the burst starts: the fork is the burst's explicit choice, so only the cap
+ * on checkouts can refuse it. The reason, or null.
+ */
+export function forkRefusal(c: Bag, blocks: Bag[], spawned: Bag, name: string, checkout: string): string | null {
+  const policy = policyOf(c),
+    inUse = checkoutsInUse(blocks, spawned);
+  const why = verdict({ policy, explicit: true, approved: true, writes: false, protectedTarget: false, newCheckout: true, inUse });
+  if (!why) return null;
+  const layout: Layout = { policy: policy.mode, checkout, new: true, role: "writer", branch: null, base: null, base_commit: null, others: [], pinned: false, approved: false, refused: null };
+  return refusal(c, policy, why, layout, name, inUse);
+}
+
 /** Where a burst works, as `burst --check` reports it and as the policy judges it. */
 export interface Layout {
   policy: Mode;
@@ -142,11 +179,8 @@ export function planCheckout(o: {
   const live = blocks.filter((b) => ["agent", "orchestrator"].includes(b.role));
   const tops = new Map(live.map((b) => [b, b.top ?? topLevel(b.cwd)]));
   const there = (top: string | null) => (top ? live.filter((b) => tops.get(b) === top).map((b) => b.name) : []);
-  const writes = !p.shared;
-  const inUse = new Set(
-    // Every worktree a burst made counts, whatever role its process reads as; a pinned checkout was not made.
-    blocks.filter((b) => spawned[b.id]?.base_commit && spawned[b.id]?.dir && !spawned[b.id].pinned).map((b) => spawned[b.id].dir),
-  ).size;
+  const writes = burstWrites(p, a);
+  const inUse = checkoutsInUse(blocks, spawned);
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   let checkout: string, branch: string | null, base: string | null = null, commit: string | null = null;
   let isMain = false,
@@ -217,7 +251,8 @@ export function planCheckout(o: {
     explicit,
     approved,
     writes: useDir && writes,
-    protectedTarget: useDir && protectedCheckout(policy, checkout, isMain),
+    // A replacement (--replace) takes over the part its predecessor already had there: nothing new is written.
+    protectedTarget: useDir && !a.replaces && protectedCheckout(policy, checkout, isMain),
     newCheckout: !useDir,
     inUse,
   });

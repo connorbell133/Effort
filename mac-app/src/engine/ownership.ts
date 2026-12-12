@@ -127,8 +127,17 @@ export function memberOf(policy: Policy | undefined, ids: string[]): [string, Me
 }
 
 /** A block's part in a checkout when the policy does not name it: the orchestrator and unshared bursts write. */
-export const defaultRole = (b: Bag, spawn?: Bag): CheckoutRole =>
-  b.role === "orchestrator" || !(spawn ?? b.spawn)?.shared ? "writer" : "helper";
+export const defaultRole = (b: Bag, spawn?: Bag): CheckoutRole => {
+  const sp = spawn ?? b.spawn;
+  // A block that handed its checkout to the burst queued after it (burst --after) only helps there now.
+  return b.role === "orchestrator" || !(sp?.shared || sp?.handed_to) ? "writer" : "helper";
+};
+
+/** `burst --after`: the blocks a queued burst takes a checkout over from become helpers there, in place. */
+export function handOver(policy: Policy, ids: string[] = []): Policy {
+  for (const id of ids) if (policy[id]) Object.assign(policy[id], { role: "helper", owns: [] });
+  return policy;
+}
 
 // ---- What the guard decides. Pure: Git is asked through the functions passed in. ----
 
@@ -426,11 +435,6 @@ export function policyFor(saved: Policy | undefined, here: Bag[], spawned: Bag =
   for (const b of here) {
     const hit = memberOf(saved, b.chain?.length ? [...b.chain].reverse() : [b.id]);
     const sp = spawned[b.id] ?? b.spawn;
-    // A block that handed its checkout to the burst queued after it (burst --after) only helps there now.
-    if (sp?.handed_to && b.role !== "orchestrator") {
-      out[b.id] = { name: b.name, role: "helper", owns: [] };
-      continue;
-    }
     out[b.id] = hit
       ? { ...hit[1], name: b.name }
       : { name: b.name, role: sp?.checkout_role ?? defaultRole(b, sp), owns: sp?.owns ?? [] };
