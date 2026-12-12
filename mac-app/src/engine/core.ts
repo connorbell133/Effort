@@ -21,6 +21,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATE_DIR, effortHome as homePath } from "../main/effortPaths.ts";
 import { blockChain } from "../shared/blockChain.ts";
+import type { TerminalPrompt, TerminalKey } from "../shared/effort.ts";
 
 /** Persisted records are extensible: older and user-defined keys survive updates. */
 export type Bag = Record<string, any>;
@@ -346,6 +347,62 @@ export function actions(cfg: Bag, n: number | null = 200): Bag[] {
 }
 
 const list = (value: any): Bag[] => (Array.isArray(value) ? value : []);
+
+/**
+ * Codex's startup "Hooks need review" picker, when it is the bottom-most thing on the visible screen. Choices 1 and 3
+ * take effect on their number; "Trust all" needs its number, then Enter (Codex asks for explicit confirmation).
+ * Trusting stays the human's call: rex-effort only says what is asked and presses what they pick. The whole picker
+ * must close the screen (its heading, its three choices in order, its footer last), so a copy printed earlier by an
+ * agent, with Codex's own composer or approval below it, is not taken for it.
+ */
+export function codexHooksPrompt(screen: string): TerminalPrompt | null {
+  const lines = screen.split("\n").map((l) => l.trim());
+  const head = lines.findLastIndex((l) => l === "Hooks need review");
+  if (head < 0) return null;
+  const rest = lines.slice(head + 1).filter(Boolean);
+  if (!/^enter confirm\b/.test(rest.at(-1) ?? "")) return null;
+  const choice = (n: number, text: string) => rest.findIndex((l) => new RegExp(`^(?:›\\s*)?${n}\\. ${text}`).test(l));
+  const one = choice(1, "Review hooks"), two = choice(2, "Trust all and continue"), three = choice(3, "Continue without trusting");
+  if (one < 0 || two !== one + 1 || three !== two + 1) return null;
+  // After the choices only the third choice's wrapped tail and the footer.
+  if (rest.slice(three + 1, -1).some((l) => !/^won't run\)$/.test(l))) return null;
+  const n = Number(rest.slice(0, one).join(" ").match(/(\d+) hooks? (?:is|are) new or changed/)?.[1] ?? 0);
+  const what = n ? `${n} new or changed hook${n === 1 ? "" : "s"}` : "new or changed hooks";
+  return {
+    kind: "codex-hooks",
+    text: `Codex wants you to trust ${what} before it goes on. Hooks can run outside the sandbox once trusted.`,
+    choices: [
+      { label: "Review hooks", keys: ["1"] as TerminalKey[] },
+      { label: "Trust all and continue", keys: ["2", "enter"] as TerminalKey[], trust: true },
+      { label: "Continue without trusting", keys: ["3"] as TerminalKey[] },
+    ],
+  };
+}
+/** A prompt of `kind` on this screen now, or null: what the bridge checks again just before it presses a choice's keys. */
+export function terminalPrompt(screen: string, kind: string): TerminalPrompt | null {
+  const p = kind === "codex-hooks" ? codexHooksPrompt(screen) : null;
+  return p?.kind === kind ? p : null;
+}
+/**
+ * Codex shows a question of its own on the visible screen: an approval modal, a request_user_input question (which
+ * Codex leaves to the terminal), or the hooks picker.
+ */
+const codexAsks = (screen: string) =>
+  /Would you like to (?:run|make|grant|send)\b/.test(screen) ||
+  (/^\s*Question \d+\/\d+\b/m.test(screen) && /enter to submit (?:answer|all)\b/.test(screen)) ||
+  codexHooksPrompt(screen) !== null;
+
+/**
+ * The block's status record. Rex can hold a "blocked" record that outlives the prompt that raised it (Codex's hooks
+ * picker answered or scrolled away): a blocked record wins only while it is the block's own record or no older than it.
+ */
+export function statusRecord(records: Bag[]): Bag {
+  const own = records.find((r) => !r.id) ?? records[0] ?? {};
+  const blocked = records.find((r) => r.state === "blocked");
+  if (!blocked || blocked === own) return own;
+  const at = (r: Bag) => Date.parse(r.updated_at ?? "");
+  return at(own) > at(blocked) ? own : blocked;
+}
 const marker = (text: string) => new RegExp("^[\\s•⏺]*" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*(.+)");
 export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
   const locations = new Map<string, Bag>();
@@ -371,13 +428,18 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
       const where = locations.get(id) || { window: null, wlabel: null, nblocks: 0 };
       const slash = label.lastIndexOf("/");
       const records = list(raw.status?.records);
-      const status = records.find((r) => r.state === "blocked") ?? records.find((r) => !r.id) ?? records[0] ?? {};
+      const status = statusRecord(records);
       const fg = raw.process?.foreground ?? raw.process?.child ?? {};
       const screen: string = raw.screen?.content ?? "",
         lines = screen.split(/\r?\n/);
       const clean = lines.map((l) => l.trim()).filter(Boolean);
-      const app = status.app || "",
-        state = status.state || "";
+      const app = status.app || "";
+      let state = status.state || "";
+      // Codex: Rex's "blocked" with no question of Codex's own on screen is stale; the screen says whether it works.
+      const hooks = app === "codex" && screen ? codexHooksPrompt(screen) : null;
+      if (hooks) state = "blocked";
+      else if (app === "codex" && state === "blocked" && screen.trim() && !codexAsks(screen))
+        state = /Working \(.*esc to interrupt\)/.test(screen) ? "working" : "idle";
       const msg =
         status.msg ||
         (app &&
@@ -395,7 +457,9 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
         ?.slice(2);
       const now =
         state === "blocked"
-          ? cmd
+          ? hooks
+            ? hooks.text
+            : cmd
             ? "approve: " + cmd
             : msg || "waiting for approval"
           : app
@@ -438,6 +502,7 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
         ask: "",
         signal: null,
         sure,
+        ...(hooks ? { prompt: hooks } : {}),
         question: sure
           ? now
           : app && ["idle", "blocked", "done"].includes(state) && msg.trimEnd().endsWith("?")

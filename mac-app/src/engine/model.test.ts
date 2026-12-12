@@ -288,6 +288,15 @@ test("a timestamped DONE report remains in the inbox without raising needs_you",
   assert.equal(s.inbox[0].text, "Ready");
 });
 
+test("an ask for Codex's hooks prompt carries its choices into the inbox", () => {
+  const prompt = { kind: "codex-hooks", text: "Codex wants you to trust 2 new or changed hooks before it goes on.", choices: [] };
+  const b = { id: "block:c", name: "cli", question: prompt.text, prompt, since: base.since };
+  const d = { asks: [b, { ...b, id: "block:o", question: "Which origin?" }], done: [], merge: [], blocks: [], agent_blocks: [] };
+  const [hooks, other] = inbox(d);
+  assert.deepEqual([hooks.text, hooks.prompt], [prompt.text, prompt]);
+  assert.equal(other.prompt, undefined, "an ask signal over it is a question of its own");
+});
+
 test("a merge item while PR status is stale says when it was last ready and is not counted", () => {
   const d = { asks: [], done: [], merge: [pr()], blocks: [], agent_blocks: [], prs_stale: null as string | null, prs_at: 1_800_000_000 };
   assert.equal("confirmed_at" in inbox(d)[0], false);
