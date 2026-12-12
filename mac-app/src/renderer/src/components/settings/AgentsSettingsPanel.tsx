@@ -222,8 +222,9 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
         />
         <TextValueRow
           {...props("protected", "Protected checkouts")}
-          description="No burst writes here. main: each repository's main checkout."
-          field="skills"
+          description="No burst writes here. main: each repository's main checkout. Empty: none."
+          field="list"
+          placeholder="none"
           mono
           wide
         />

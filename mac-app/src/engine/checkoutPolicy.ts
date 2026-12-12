@@ -8,6 +8,8 @@ import { fill } from "./burst.ts";
 import { bootstrapNewWorktree, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 
+const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+
 export const MODES = ["automatic", "ask", "manual"] as const;
 export type Mode = (typeof MODES)[number];
 export interface Policy {
@@ -25,24 +27,35 @@ const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirecto
 export function policyOf(c: Bag, home = process.env.HOME || ""): Policy {
   const raw: Bag = c.checkout_policy && typeof c.checkout_policy === "object" ? c.checkout_policy : {};
   const mode = MODES.includes(raw.mode) ? raw.mode : "automatic";
-  const list = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : []);
+  // Plain text (config set KEY main,~/repo) is a comma list, as in Settings; an empty one is unset.
+  const list = (v: unknown) => {
+    const l = (typeof v === "string" ? v.split(",").map((s) => s.trim()) : Array.isArray(v) ? v : []).filter((s): s is string => typeof s === "string" && !!s);
+    return Array.isArray(v) || l.length ? l : null;
+  };
   const max = Number(raw.max_checkouts);
   return {
     mode,
     max_checkouts: Number.isInteger(max) && max > 0 ? max : 0,
-    protected: Array.isArray(raw.protected) ? list(raw.protected).map((p) => (p === "main" ? p : expandHome(p, home))) : ["main"],
-    pinned: list(raw.pinned).map((p) => expandHome(p, home)),
+    protected: list(raw.protected)?.map((p) => (p === "main" ? p : expandHome(p, home))) ?? ["main"],
+    pinned: (list(raw.pinned) ?? []).map((p) => expandHome(p, home)),
   };
 }
 
 /** Did the caller say where the burst works? A profile with its own folder counts: that was chosen in config. */
 export function explicitChoice(p: Bag, a: Bag): boolean {
-  return !!(a.repo || a.dir || a.in || a.fork || a.as || p.dir);
+  return !!(a.repo || a.dir || p.dir);
 }
 
 /** Is this checkout one no burst may write in? */
 export function protectedCheckout(policy: Policy, top: string, isMain: boolean): boolean {
   return (isMain && policy.protected.includes("main")) || policy.protected.some((p) => p !== "main" && real(p) === top);
+}
+
+/** The same for a checkout found on disk: protected itself, or a submodule inside a protected checkout. */
+function protectedAt(policy: Policy, top: string): boolean {
+  for (let t = top; t; t = git(t, "rev-parse", "--show-superproject-working-tree").stdout?.trim() || "")
+    if (protectedCheckout(policy, t, !jjOnly(t) && repoOf(t)[0] === t)) return true;
+  return false;
 }
 
 export type Refusal = "protected" | "manual" | "ask" | "cap";
@@ -79,7 +92,8 @@ export function remoteDefault(main: string, fetch: boolean): { ref: string; warn
       warning = "could not fetch origin (" + (f.stderr || f.error?.message || "timed out").trim().split("\n")[0] + "): using the last fetched";
   }
   const head = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout?.trim();
-  if (head) return { ref: head, warning };
+  // origin/HEAD outlives a default branch renamed on the remote: trust it only while its branch is still there.
+  if (head && git("show-ref", "-q", "--verify", "refs/remotes/" + head).status === 0) return { ref: head, warning };
   for (const b of ["main", "master"])
     if (git("show-ref", "-q", "--verify", "refs/remotes/origin/" + b).status === 0) return { ref: "origin/" + b, warning };
   return { ref: "HEAD", warning: warning || "origin has no default branch fetched: starting from HEAD" };
@@ -186,12 +200,10 @@ export function planCheckout(o: {
   const inUse = checkoutsInUse(blocks, spawned);
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   let checkout: string, branch: string | null, base: string | null = null, commit: string | null = null;
-  let isMain = false,
-    pinned = false;
+  let pinned = false;
   if (useDir) {
     const top = isDir(src) ? topLevel(real(src)) : null;
     checkout = top || (isDir(src) ? real(src) : src);
-    isMain = !!top && !jjOnly(top) && repoOf(top)[0] === top;
     const rev = top && !jjOnly(top) ? spawnSync("git", ["-C", top, "rev-parse", "-q", "--verify", "HEAD"], { encoding: "utf8" }) : null;
     commit = rev?.status === 0 ? rev.stdout.trim() : null;
     branch = top && !jjOnly(top) ? spawnSync("git", ["-C", top, "branch", "--show-current"], { encoding: "utf8" }).stdout?.trim() || null : null;
@@ -218,7 +230,6 @@ export function planCheckout(o: {
       let other: string[] | undefined;
       const busy = (top: string) =>
         (other ??= (o.elsewhere?.() ?? []).filter((b) => b.cwd).map((b) => real(b.cwd))).some((d) => d === top || d.startsWith(top + sep));
-      const git = (top: string, ...args: string[]) => spawnSync("git", ["-C", top, ...args], { encoding: "utf8" });
       const free = policy.pinned
         .map((d) => (isDir(d) ? topLevel(real(d)) : null))
         .find(
@@ -254,8 +265,8 @@ export function planCheckout(o: {
     explicit,
     approved,
     writes: useDir && writes,
-    // A replacement (--replace) takes over the part its predecessor already had there: nothing new is written.
-    protectedTarget: useDir && !a.replaces && protectedCheckout(policy, checkout, isMain),
+    // A replacement takes over its predecessor's existing part.
+    protectedTarget: useDir && !a.replaces && protectedAt(policy, checkout),
     newCheckout: !useDir,
     inUse,
   });

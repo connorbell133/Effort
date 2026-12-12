@@ -1,6 +1,4 @@
-import { linearCredential } from "../node/linearCredential.ts";
 import { mock as credentialMock } from "node:test";
-credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
@@ -12,7 +10,12 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-model-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 delete process.env.LINEAR_API_KEY;
-const { defaults, loadState, updateState } = await import("./core.ts");
+// Imported only now: a static import would read the state directory before it is set above, and sweep's PR cache
+// would be the real one (~/.local/state/rex-effort/.pr-cache).
+const { linearCredential } = await import("../node/linearCredential.ts");
+credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
+const { defaults, loadState, updateState, stateDir } = await import("./core.ts");
+assert.equal(stateDir, join(scratch, "state"));
 const { collect, doctor, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
@@ -154,6 +157,51 @@ test("archive flags unchecked live jj edits and sweep leaves the surrounding Git
   const shared = await closeEffort(fixture, { ...board, blocks: [lead, ...board.blocks] });
   assert.equal(shared.filter(line => line.includes("Live changes unchecked in jj workspace")).length, 1);
   assert.deepEqual(await sweep(fixture, board, false), []);
+});
+
+test("sweep keeps a pinned checkout, named by a folder inside it: detached at the base, its merged branch deleted", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { chmodSync, existsSync, realpathSync } = await import("node:fs");
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "sweep-pin-"))),
+    repo = join(tmp, "app"), pin = join(tmp, "pin"), bin = join(tmp, "bin");
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  const env = { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL };
+  try {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(tmp, "origin.git")]);
+    execFileSync("git", ["clone", "-q", join(tmp, "origin.git"), repo], { stdio: "pipe" });
+    git(repo, "commit", "--allow-empty", "-qm", "one");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    git(repo, "worktree", "add", "-q", "-b", "feat", pin);
+    mkdirSync(join(pin, "pkg"));
+    const tip = git(pin, "rev-parse", "HEAD");
+    // GitHub's own name for the repository, never reached: sweep's fetch fails at once and is reported.
+    git(repo, "remote", "set-url", "origin", "https://github.com/owner/r.git");
+    process.env.GIT_ALLOW_PROTOCOL = "file";
+    mkdirSync(bin);
+    const node = { id: "P1", number: 7, url: "https://github.com/owner/r/pull/7", title: "feat", headRefName: "feat", state: "MERGED", isDraft: false, closedAt: null, updatedAt: "2026-12-09T01:00:00Z", headRefOid: tip, repository: { nameWithOwner: "owner/r" } };
+    writeFileSync(
+      join(bin, "gh"),
+      `#!${process.execPath}
+const open=process.argv.some(a=>a.startsWith('query=')&&a.includes('reviewDecision'))
+console.log(JSON.stringify([{data:{search:{nodes:open?[]:[${JSON.stringify(node)}]}}}]))`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    process.env.PATH = bin + ":" + env.PATH;
+    const fixture = { ...cfg, state: join(scratch, "sweep-pin/state.json"), burst: { checkout_policy: { pinned: [join(pin, "pkg")] } } };
+    const got: Bag = {};
+    await sweep(fixture, { sid: null, retire: [], blocks: [{ id: "lead", name: "Lead", cwd: repo }] }, false, new Set(), got);
+    assert.deepEqual(got.removed, []);
+    assert.match(got.kept[0].reason, /^pinned: detach it at the base and delete branch feat \(#7 merged\)/);
+    assert.ok(existsSync(pin));
+    assert.equal(git(pin, "branch", "--show-current"), "");
+    assert.equal(git(pin, "rev-parse", "HEAD"), tip);
+    assert.throws(() => git(repo, "show-ref", "-q", "--verify", "refs/heads/feat"));
+  } finally {
+    Object.assign(process.env, env);
+    if (env.GIT_ALLOW_PROTOCOL === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("sweep protects checked-out blocks, dirty worktrees, and unpublished commits", () => {

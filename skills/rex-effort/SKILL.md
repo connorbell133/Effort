@@ -262,7 +262,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   no checkout is refused with its proposed layout: tell the human in plain words which checkout each block works in, who
   writes and who only reads, and what it starts from, wait for their yes, then run it again with `--approved` (never add
   `--approved` yourself without it). `manual`: every burst names its checkout (`--repo` or `--dir`). In every mode no burst
-  writes in a protected checkout (default: each repository's main checkout) and `max_checkouts` caps the worktrees bursts
+  writes in a protected checkout (default: each repository's main checkout, its submodules included) and `max_checkouts` caps the worktrees bursts
   make. A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
   checkout, `writer` or `helper`, base commit and who else is there.
 - A new effort (`rex-effort new NAME --repo CHECKOUT`) under the automatic policy starts its orchestrator in a worktree of

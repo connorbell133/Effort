@@ -62,11 +62,11 @@ export function copyName(base: string, taken: readonly string[]): string {
   }
 }
 
-/** A text field's draft as the value to write: "" means unset; skills are a comma list. */
+/** A text field's draft as the value to write: "" means unset; skills are a comma list; an empty "list" is []. */
 export function parseDraft(field: string, text: string): unknown {
   const t = text.trim();
-  if (!t) return undefined;
-  if (field === "skills")
+  if (!t && field !== "list") return undefined;
+  if (field === "skills" || field === "list")
     return t
       .split(",")
       .map((s) => s.trim())
