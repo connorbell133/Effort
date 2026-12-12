@@ -578,6 +578,11 @@ export interface Bridge extends EffortActions {
    * permission question). Only TERMINAL_KEYS are taken.
    */
   key?(effort: string, blockId: string, key: TerminalKey): Promise<void>;
+  /**
+   * Answers a prompt the block's terminal shows (a TerminalPrompt) with the choice of that label. The bridge reads the
+   * screen again and presses the keys only while the same kind of prompt is still on it, and only that prompt's keys.
+   */
+  answerPrompt?(effort: string, blockId: string, kind: string, label: string): Promise<void>;
   /** What the block asks (approvals) and writes (streamed text) now, over its harness's server. Optional: older bridges. */
   live?(blockId: string): Promise<BlockLive>;
   /** The block's current harness session: tokens, context, limits, subagents. null: it records none (a shell, opencode). */

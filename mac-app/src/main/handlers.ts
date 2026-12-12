@@ -1,7 +1,7 @@
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig, staleAcceptance } from "../engine/core.ts";
+import { loadConfig, staleAcceptance, terminalPrompt } from "../engine/core.ts";
 import { jjDiffProject } from "../engine/projectConfig.ts";
 import { loadBurst } from "../engine/burst.ts";
 import { effortHome } from "./effortPaths.ts";
@@ -371,6 +371,15 @@ export const handlers = {
     if (!(TERMINAL_KEYS as readonly string[]).includes(key)) throw new Error(`key: one of ${TERMINAL_KEYS.join(", ")}`);
     await cli("rex", "send-key", "-b", blockId, key);
     rex.changed({ effort, block: blockId }); // its screen changed: the peek reads it again
+  },
+  answerPrompt: async (effort: string, blockId: string, kind: string, label: string) => {
+    if (typeof kind !== "string" || typeof label !== "string") throw new Error("answerPrompt: a prompt kind and a choice");
+    // The screen now, not a cached one: the keys go only to the prompt that is on it, never to one that replaced it.
+    captures.delete(blockId);
+    const choice = terminalPrompt(await screenTail(blockId), kind)?.choices.find((c) => c.label === label);
+    if (!choice) throw new Error("answerPrompt: that prompt is no longer on the block's screen");
+    for (const key of choice.keys) await cli("rex", "send-key", "-b", blockId, key);
+    rex.changed({ effort, block: blockId });
   },
   run: async (effort: string, fromBlockId: string, cwd: string, command: string) => {
     const label = `run ${command.split("\n")[0]!.replace(/[/\s]+/g, " ").trim().slice(0, 40)}`;

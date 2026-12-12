@@ -7,7 +7,7 @@ const names = [
   "openSetupTerminal", "setupStatus", "saveLinearKey", "removeLinearKey",
   "portfolio", "board", "transcript", "transcriptSlice", "toolImage", "send",
   "upload", "file", "findFiles", "readFile", "openInRex", "commands",
-  "diff", "capture", "models", "key", "switchTargets", "switchHarness", "switchCheck", "burstCheck", "profileModels",
+  "diff", "capture", "models", "key", "answerPrompt", "switchTargets", "switchHarness", "switchCheck", "burstCheck", "profileModels",
   "newTargets", "favorites", "favorite", "live", "session", "approve",
   "run", "settings", "profiles", "projectConfig", "projectConfigUpdate", "configPatch", "configSet", "configUnset",
   "prompt", "promptSet", "which", "burst", "sweep", "retire",

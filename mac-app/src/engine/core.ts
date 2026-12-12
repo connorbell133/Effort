@@ -349,13 +349,24 @@ export function actions(cfg: Bag, n: number | null = 200): Bag[] {
 const list = (value: any): Bag[] => (Array.isArray(value) ? value : []);
 
 /**
- * Codex's startup "Hooks need review" picker, when it is on the visible screen. Choices 1 and 3 take effect on their
- * number; "Trust all" needs its number, then Enter (Codex asks for explicit confirmation). Trusting stays the human's
- * call: rex-effort only says what is asked and presses what they pick.
+ * Codex's startup "Hooks need review" picker, when it is the bottom-most thing on the visible screen. Choices 1 and 3
+ * take effect on their number; "Trust all" needs its number, then Enter (Codex asks for explicit confirmation).
+ * Trusting stays the human's call: rex-effort only says what is asked and presses what they pick. The whole picker
+ * must close the screen (its heading, its three choices in order, its footer last), so a copy printed earlier by an
+ * agent, with Codex's own composer or approval below it, is not taken for it.
  */
 export function codexHooksPrompt(screen: string): TerminalPrompt | null {
-  if (!/^\s*Hooks need review\s*$/m.test(screen)) return null;
-  const n = Number(screen.match(/(\d+) hooks? (?:is|are) new or changed/)?.[1] ?? 0);
+  const lines = screen.split("\n").map((l) => l.trim());
+  const head = lines.findLastIndex((l) => l === "Hooks need review");
+  if (head < 0) return null;
+  const rest = lines.slice(head + 1).filter(Boolean);
+  if (!/^enter confirm\b/.test(rest.at(-1) ?? "")) return null;
+  const choice = (n: number, text: string) => rest.findIndex((l) => new RegExp(`^(?:›\\s*)?${n}\\. ${text}`).test(l));
+  const one = choice(1, "Review hooks"), two = choice(2, "Trust all and continue"), three = choice(3, "Continue without trusting");
+  if (one < 0 || two !== one + 1 || three !== two + 1) return null;
+  // After the choices only the third choice's wrapped tail and the footer.
+  if (rest.slice(three + 1, -1).some((l) => !/^won't run\)$/.test(l))) return null;
+  const n = Number(rest.slice(0, one).join(" ").match(/(\d+) hooks? (?:is|are) new or changed/)?.[1] ?? 0);
   const what = n ? `${n} new or changed hook${n === 1 ? "" : "s"}` : "new or changed hooks";
   return {
     kind: "codex-hooks",
@@ -367,9 +378,19 @@ export function codexHooksPrompt(screen: string): TerminalPrompt | null {
     ],
   };
 }
-/** Codex shows a question of its own on the visible screen: an approval modal, or the hooks picker. */
+/** A prompt of `kind` on this screen now, or null: what the bridge checks again just before it presses a choice's keys. */
+export function terminalPrompt(screen: string, kind: string): TerminalPrompt | null {
+  const p = kind === "codex-hooks" ? codexHooksPrompt(screen) : null;
+  return p?.kind === kind ? p : null;
+}
+/**
+ * Codex shows a question of its own on the visible screen: an approval modal, a request_user_input question (which
+ * Codex leaves to the terminal), or the hooks picker.
+ */
 const codexAsks = (screen: string) =>
-  /Would you like to (?:run|make|grant|send)\b/.test(screen) || codexHooksPrompt(screen) !== null;
+  /Would you like to (?:run|make|grant|send)\b/.test(screen) ||
+  (/^\s*Question \d+\/\d+\b/m.test(screen) && /enter to submit (?:answer|all)\b/.test(screen)) ||
+  codexHooksPrompt(screen) !== null;
 
 /**
  * The block's status record. Rex can hold a "blocked" record that outlives the prompt that raised it (Codex's hooks

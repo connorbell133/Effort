@@ -230,8 +230,8 @@ function ReplyBox({ home, block }: { home: EffortHome; block: Block }) {
 }
 
 /**
- * A prompt the harness shows in its terminal (Codex's "Hooks need review"): its choices, each pressing that choice's
- * keys in the block. A choice that trusts code asks once more before it presses anything.
+ * A prompt the harness shows in its terminal (Codex's "Hooks need review"): its choices. The bridge presses a choice's
+ * keys only while that prompt is still on the block's screen. A choice that trusts code asks once more before it presses anything.
  */
 function PromptChoices({ home, block, prompt }: { home: EffortHome; block: Block; prompt: TerminalPrompt }) {
   const [arming, setArming] = useState<string | null>(null);
@@ -241,7 +241,7 @@ function PromptChoices({ home, block, prompt }: { home: EffortHome; block: Block
     setArming(null);
     setBusy(true);
     try {
-      for (const key of choice.keys) await api.key!(home.name, block.id, key);
+      await api.answerPrompt!(home.name, block.id, prompt.kind, choice.label);
       toastManager.add({ type: "success", title: `${choice.label}: sent to ${block.name}` });
     } catch (e) {
       toastManager.add({ type: "error", title: `Could not answer ${block.name}`, description: String(e) });
@@ -249,7 +249,7 @@ function PromptChoices({ home, block, prompt }: { home: EffortHome; block: Block
       setBusy(false);
     }
   };
-  if (!api.key) return <p className="text-xs text-muted-foreground">Answer it in {block.name}'s Terminal.</p>;
+  if (!api.answerPrompt) return <p className="text-xs text-muted-foreground">Answer it in {block.name}'s Terminal.</p>;
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`${block.name}'s choices`}>
       {prompt.choices.map((c) => (
