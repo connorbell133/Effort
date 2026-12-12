@@ -240,7 +240,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort checkouts [--json]` | every checkout: branch, base, writer, helpers, uncommitted changes, PR, orphans |
 | `rex-effort pr [--draft] [--title T]` | in a burst's block: push the branch it was started on and open (or update) its PR on its recorded base, titled with its name or ticket; refused for a helper or the wrong branch |
 | `rex-effort checks [--wait]` | in a burst's block: its PR's checks with failing jobs' log tails, then exactly what the engine judges left |
-| `rex-effort proof post FILE\|URL [--pr N]` | post proof of the PR's head commit in the format the proof check reads (`proof_marker` must be in it) |
+| `rex-effort proof post FILE\|URL [--pr N]` | post proof of the PR's head commit, from a checkout at that commit, in the format the proof check reads (`proof_marker` must be in it) |
 | `rex-effort board` / `inbox` | plain-text board (what the user sees) / merge-ready PRs, asks, DONEs as JSON |
 | `rex-effort retire [--yes]` | close idle agent blocks whose PRs are all merged/closed |
 | `rex-effort retire BLOCK` | close exactly that block now and archive it (any but the orchestrator) |
