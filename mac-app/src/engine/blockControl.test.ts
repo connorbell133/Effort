@@ -98,8 +98,8 @@ test("read-only: alone everything since start counts, shared only what its own t
     ["src/x.ts"],
   );
   assert.deepEqual(readonlyChanges({ ...base, dirty: ["new.ts"], alone: false, edited: null }), []);
-  // A file it wrote in a new directory shows in status as the directory alone.
-  assert.deepEqual(readonlyChanges({ ...base, dirty: ["notes/", "new.ts"], alone: false, edited: ["/r/notes/a.md"] }), ["notes/"]);
+  // Status lists every untracked file by itself, so a file it wrote in a new directory is named.
+  assert.deepEqual(readonlyChanges({ ...base, dirty: ["notes/a.md", "new.ts"], alone: false, edited: ["/r/notes/a.md"] }), ["notes/a.md"]);
   // A relative patch path is relative to the block's directory, which may be below the top level.
   assert.deepEqual(readonlyChanges({ ...base, cwd: "/r/app", dirty: ["app/y.ts", "y.ts"], alone: false, edited: ["y.ts"] }), ["app/y.ts"]);
   assert.equal(starter.profiles.researcher.readonly, true);
@@ -107,20 +107,20 @@ test("read-only: alone everything since start counts, shared only what its own t
   assert.match(starter.texts.readonly_changed, /never checkout, restore, reset/);
 });
 
-test("a replacement brief carries the old brief without its footer, the report, the branch and what is left", () => {
+test("a replacement brief carries the old brief without its footer, the report's path, the branch and what is left", () => {
   const old = "# Fix login\n\nDo it.\n\n---\n## rex-effort conventions (added by burst)\nfooter text\n";
   assert.equal(ownBrief(old), "# Fix login\n\nDo it.");
   assert.equal(ownBrief("no footer\n"), "no footer");
   const text = replacementBrief(starter.texts, {
     old: "DEMO-1",
     brief: ownBrief(old),
-    report: "found the bug in auth.ts",
+    report: "/s/reports/DEMO-1.md",
     branch: "demo-1",
     checkout: "/w/app-demo-1",
     left: ["open the pull request"],
     prs: [],
   });
-  for (const part of ["DEMO-1", "Do it.", "found the bug in auth.ts", "demo-1", "/w/app-demo-1", "open the pull request"])
+  for (const part of ["DEMO-1", "Do it.", "/s/reports/DEMO-1.md", "demo-1", "/w/app-demo-1", "open the pull request"])
     assert.ok(text.includes(part), part);
   assert.ok(!text.includes("footer text"));
   assert.ok(!/\{\w+\}/.test(text), "every placeholder filled");

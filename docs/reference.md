@@ -625,23 +625,25 @@ For agents (the orchestrator):
   starts in an existing checkout too, named by its path or by a block working there. In a checkout another block
   already works in, the new block is a writer only with `--owns AREA` that no writer there has (Shared checkouts);
   otherwise the burst is refused unless it joins as a helper (`--as helper`, `--shared`, or a profile with `shared`).
-- **What, a task**: the prompt and/or `--brief FILE` (`--brief -` reads it from stdin), or a ticket id alone (the brief is then the ticket's markdown brief
+- **What, a task**: the prompt and/or `--brief FILE` (`--brief -` reads it from stdin, and with no prompt refuses an empty one), or a ticket id alone (the brief is then the ticket's markdown brief
   in `tickets_dir`, else its Linear title and description with its images saved beside it; the block takes the ticket's name), copied to `<state>/briefs/NAME.md` with a conventions footer
   (NEEDS YOU, the finish mode's paragraph, report path `<state>/reports/NAME.md`, the shared-checkout rule, what
   other blocks hold).
 
-`--replace BLOCK` replaces a block that stopped, looped or ran out of context. Once the profile and its skills check
-out, it retires BLOCK (its screen archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a
+`--replace BLOCK` replaces a block that stopped, looped or ran out of context. A block cannot replace itself (the command runs in it): another block, usually the orchestrator, runs it. Once the profile, its skills, the new
+block's name and `--parent` check out, it retires BLOCK (its screen archived, as `retire BLOCK`), so it stops being its checkout's writer, then starts a
 block of the same name and profile in the same checkout (no new worktree; `--repo` / `--dir` are refused), its writer if
-BLOCK was, a helper if BLOCK was one. If the new block then fails to start, BLOCK stays retired: `rex-effort reopen BLOCK`
-brings it back. Its brief is `texts.replace_brief` filled with BLOCK's brief (without its footer), its report so far, its
-branch, PRs and what was left; a `--brief FILE` and a prompt are added after it. With `--check` it changes nothing and
+BLOCK was, a helper if BLOCK was one, holding what BLOCK held unless `--holds` says otherwise. If the new block then
+fails to start, BLOCK stays retired: the error names the `rex-effort reopen BLOCK-ID` that brings it back (the id, since
+a successor keeps the name). Its brief is `texts.replace_brief` filled with BLOCK's brief (without its footer), the path
+of its report so far, its branch, PRs and what was left; a `--brief FILE` and a prompt are added after it. With `--check` it changes nothing and
 names BLOCK's checkout. It writes to the same report; its state records `replaces` (the old block id) and keeps the
 checkout's `base`, `base_commit` and `parent_checkout`.
 
 A profile with `readonly: true` (the starter `researcher`) may not change its checkout: `rex-effort done` is refused
 with `texts.readonly_changed` while the checkout holds changes the block made. Alone in its checkout (no block of any
-Rex session works there), that is every path changed since it started; sharing the checkout, only the files its own
+Rex session works there), that is every path changed since it started (each untracked file counts by itself, also in a folder that was already
+untracked); sharing the checkout, only the files its own
 transcript edited (Claude's Edit / Write, Codex's patches) that are still changed. A path already changed when it started
 and a commit are never charged: they may be the human's or another block's. Its state records the checkout's changed
 paths when it started (`readonly`). Only `rex-effort done` is checked: a `DONE:` line read off the screen (Signals) is not.

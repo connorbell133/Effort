@@ -147,7 +147,7 @@
     "follows": "- You continue after {after}, which the orchestrator accepted, in its checkout {checkout} on branch {branch}. Its report: {report}. Build on its commits; do not rewrite them.",
     "notice_done": "DONE {name}: {what}",
     "notice_ask": "ASK {name}: {what}",
-    "replace_brief": "# Carry on from {old}\n\nYou replace block {old}, which stopped and was retired. Work in {checkout} on branch {branch}; do not start over. Its PRs: {prs}. What was left: {left}.\n\n## Its brief\n\n{brief}\n\n## Its report so far\n\n{report}",
+    "replace_brief": "# Carry on from {old}\n\nYou replace block {old}, which stopped and was retired. Work in {checkout} on branch {branch}; do not start over. Its PRs: {prs}. What was left: {left}. Read its report so far at {report} and keep writing there.\n\n## Its brief\n\n{brief}",
     "readonly_changed": "{name} is read-only (profile {profile}) and {paths} changed in {checkout} since it started. Revert only edits you made yourself, file by file; never checkout, restore, reset, clean or stash, which would destroy the human's or another block's work. Put what you wanted to change in your report for a writer. Then run rex-effort done again. If a change is not yours, leave it and run rex-effort ask naming it instead.",
     "fork_checkpoint_request": "{fork} is being forked from your checkout {checkout}, which has uncommitted changes. At your next safe point (it builds, nothing half-done), run rex-effort checkpoint \"<what this state is>\" and carry on. Without one within {seconds} seconds, {fork} starts from your last commit without them.",
     "fork_helper_note": "FYI: {fork} was forked from this checkout at {commit} and works in {path}.",

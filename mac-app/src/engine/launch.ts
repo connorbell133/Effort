@@ -525,14 +525,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   command(c, p, undefined, fallback);
   // Before anything is made: every skill must be one this harness can use.
   firstMessage(c, p, "", "", src, "", "", fallback, {}, requireAvailable(selectSkills(c, p, src, fallback)));
-  // --replace: the block it replaces stops being the checkout's writer now, once the profile and skills checked out.
-  if (a.replaces?.stop) {
-    a.replaces.stop();
-    snapshot = undefined;
-  }
   const sid = sidOf(),
     st = loadState(cfg),
-    blocks = readBlocks(),
+    // --replace: the block it replaces is gone by the time its successor starts.
+    blocks = readBlocks().filter((b) => b.id !== a.replaces?.id),
     names = blocks.map((b) => b.name);
   // Where it works, judged by the Checkout policy before anything is made or named.
   const layout = planCheckout({
@@ -548,6 +544,8 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   if (names.includes(name)) throw Error("a block named " + name + " already exists");
   const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
+  // It stops only now, once the profile, the skills, the name and the parent checked out.
+  a.replaces?.stop?.();
   for (const b of blocks) b.holds = st.holds[b.id] || [];
   const refuseHeld = (live: Bag[], holds: Bag) => {
     const taken = conflicts(live, holds, "", a.holds || []);
@@ -1010,7 +1008,10 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (warning) console.error("warning: " + warning);
     for (const k of ignored(c, p, fallback))
       console.error("warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
-    if (a.brief === "-") text = readFileSync(0, "utf8");
+    if (a.brief === "-") {
+      text = readFileSync(0, "utf8");
+      if (!text.trim() && !task) throw Error("--brief -: nothing on stdin");
+    }
     // A replacement's brief comes first; a --brief FILE is added after it, as a prompt is.
     else if (replacing && a.brief) text = readFileSync(expand(a.brief), "utf8");
     const id = !a.brief && !replacing && (task || blockName);
@@ -1068,7 +1069,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
             forkBoot: forked.bootstrap ?? null,
           }
         : {}),
-      holds: (a.holds || "").split(",").filter(Boolean),
+      holds: (a.holds || replacing?.holds.join(",") || "").split(",").filter(Boolean),
       name: blockName || replacing?.name,
       task,
       ticketText: text,
@@ -1077,7 +1078,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   } catch (e) {
     if (forked) forks!.undoFork(cfg, forked);
     if (replacing?.stopped())
-      (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.name} brings it back.`;
+      // By id: a successor keeps the name, so a block replaced before has several archived blocks of that name.
+      (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.replaces.id} brings it back.`;
     throw e;
   }
   const { label, bid, saved } = started;
@@ -1101,7 +1103,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   });
   return { bid, saved };
 }
-/** The block --replace names, read before anything changes: its brief, report, branch, what is left, and how to stop it. */
+/** The block --replace names, read before anything changes: its brief, report path, branch, holds, what is left, and how to stop it. */
 async function replaced(cfg: Bag, c: Bag, a: Bag) {
   if (!cfg._path) throw Error("--replace needs an effort");
   const { collect } = await import("./model.ts");
@@ -1109,6 +1111,9 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
   const d = await collect(cfg);
   const st = loadState(cfg);
   const old = findBlock(d.blocks.filter((b: Bag) => st.spawned[b.id] || b.role === "agent"), successor(st, a.replace));
+  // Closing the block this command runs in would end the command before the successor exists.
+  if (old.id === successor(st, process.env.REX_BLOCK || ""))
+    throw Error(old.name + " can't replace itself: this command runs in it. Ask the orchestrator to run burst --replace " + old.name + ".");
   const sp = st.spawned[old.id];
   if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
   const checkout = sp.dir || old.cwd;
@@ -1123,7 +1128,7 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
   const brief = replacementBrief(c.texts, {
     old: old.name,
     brief: ownBrief(read(sp.brief)),
-    report: read(sp.report),
+    report: sp.report || "",
     branch: branch(checkout) || sp.branch || null,
     checkout,
     left: (old.left || []).map(([, text]: [string, string]) => text),
@@ -1136,6 +1141,8 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
     profile: sp.profile || undefined,
     checkout,
     brief,
+    // What the old block held (a database, a port) its successor holds on in the same checkout.
+    holds: (st.holds[old.id] || []) as string[],
     stopped: () => stopped,
     replaces: {
       id: old.id,
@@ -1143,8 +1150,8 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
       owns: sp.owns as string[] | undefined,
       origin,
       stop: () => {
-        stopped = true;
         const screen = retireBlock(cfg, old, d.sid);
+        stopped = true; // not when the close failed: another replace of it got there first
         record(cfg, "retire", { block: old.id, name: old.name, screen, replaced: true });
         console.error("retired " + old.name + " → " + (screen || "no screen saved"));
       },
