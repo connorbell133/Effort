@@ -604,7 +604,7 @@ What a checkout runs is held, so two blocks never fight over it:
   same way. A block that is gone holds nothing, and `retire` (and `archive`) drops a closed block's holds.
 - **`port [--for BLOCK]`** leases a free TCP port in `port_range` (default 4100–4999) to a block, the caller's by
   default: one no block listens on or holds, no other effort on this machine has leased, and nothing on this machine
-  is listening on. It is recorded as the block's hold `port:N` and released when the block is retired. Each call
+  is listening on (on 127.0.0.1, ::1, 0.0.0.0 or ::). It is recorded as the block's hold `port:N` and released when the block is retired. Each call
   leases another one.
 - **`service start NAME -- CMD`** starts a service block named NAME in the caller's checkout (the current directory,
   or `--dir`), detached into its folder (`role_folders.service`), running CMD under `sh` with a leased port in

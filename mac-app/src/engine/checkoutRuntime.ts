@@ -137,12 +137,13 @@ function leasedElsewhere(cfg: Bag): Set<number> {
   return out;
 }
 
-/** Whether nothing on this machine listens on a TCP port, on loopback or on every interface. */
+/** Whether nothing on this machine listens on a TCP port. A server on one address does not stop a listen on another, so each is tried. */
 export async function bindable(port: number): Promise<boolean> {
-  for (const host of ["127.0.0.1", undefined]) {
+  for (const host of ["127.0.0.1", "::1", "0.0.0.0", undefined]) {
     const ok = await new Promise<boolean>((done) => {
       const server = createServer();
-      server.once("error", () => done(false));
+      // A host without IPv6 has no ::1: nothing can listen there.
+      server.once("error", (e: NodeJS.ErrnoException) => done(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT"));
       server.listen({ port, host, exclusive: true }, () => server.close(() => done(true)));
     });
     if (!ok) return false;

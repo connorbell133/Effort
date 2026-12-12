@@ -65,16 +65,22 @@ test("port candidates skip listened, held and elsewhere-leased ports, and the ra
   assert.throws(() => candidates([0, 5], blocks, {}, new Set()), /port_range/);
 });
 
-test("a port something listens on is not bindable", async () => {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen({ port: 0, host: "127.0.0.1" }, done));
-  const port = (server.address() as { port: number }).port;
-  try {
-    assert.equal(await bindable(port), false);
-  } finally {
-    await new Promise((done) => server.close(done));
+test("a port something listens on is not bindable, on any loopback or wildcard address", async () => {
+  // localhost is ::1 on modern Node (Vite's default); a host without IPv6 has no ::1 to listen on.
+  for (const host of ["127.0.0.1", "::1", "0.0.0.0", "::"]) {
+    const server = createServer();
+    const listening = await new Promise<boolean>((done) =>
+      server.once("error", () => done(false)).listen({ port: 0, host }, () => done(true)),
+    );
+    if (!listening) continue;
+    const port = (server.address() as { port: number }).port;
+    try {
+      assert.equal(await bindable(port), false, "a server on " + host);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+    assert.equal(await bindable(port), true);
   }
-  assert.equal(await bindable(port), true);
 });
 
 test("bootstrap copies the missing ignored files, keeps existing ones, runs setup and reports it", () => {
