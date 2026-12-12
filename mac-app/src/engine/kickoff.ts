@@ -19,7 +19,13 @@ export const kickoffPath = (state: string) => join(dirname(state), "briefs", "te
 /** `--kickoff FILE|TEXT`: an existing file's contents, else the text itself. */
 export function kickoffText(value: string, cwd = process.cwd()): string {
   const file = resolve(cwd, value);
-  const text = value && statSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : value;
+  let isFile = false;
+  try {
+    isFile = !!value && statSync(file).isFile();
+  } catch {
+    /* not a file name (missing, too long, a NUL byte): the text itself */
+  }
+  const text = isFile ? readFileSync(file, "utf8") : value;
   if (!text.trim()) throw Error("--kickoff: the kickoff is empty");
   return text;
 }

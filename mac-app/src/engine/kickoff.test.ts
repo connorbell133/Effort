@@ -18,6 +18,9 @@ test("--kickoff takes a file's contents or the text itself, never an empty kicko
     assert.equal(kickoffText("k.md", dir), "# Goal\nShip it\n");
     assert.equal(kickoffText("Fix the login redirect", dir), "Fix the login redirect");
     assert.throws(() => kickoffText("  ", dir), /empty/);
+    const long = "Goal: ship the login redirect fix.\n".repeat(60); // ~2,000 chars: too long for a file name
+    assert.equal(kickoffText(long, dir), long);
+    assert.equal(kickoffText("a\0b", dir), "a\0b");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
