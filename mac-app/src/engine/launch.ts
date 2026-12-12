@@ -491,6 +491,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     main: string | null = null,
     newBranch: string | undefined,
     baseCommit = "",
+    madeFrom = src,
     sharing: string[] = [];
   if (useDir) {
     if (!directory(src)) throw Error(src + " is not a directory");
@@ -515,10 +516,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (existsSync(path)) throw Error(path + " exists");
     newBranch = a.branch || slug;
+    madeFrom = a.from_orchestrator && !a.repo ? src : main;
     baseCommit = run(
       "git",
       "-C",
-      a.from_orchestrator && !a.repo ? src : main,
+      madeFrom,
       "rev-parse",
       "--verify",
       "--end-of-options",
@@ -598,7 +600,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
       branch: newBranch || branch(path) || null,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
-      ...(baseCommit ? { base: (a.base && a.base !== "HEAD" ? a.base : branch(src)) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(src) } : {}),
+      ...(baseCommit ? { base: (a.base && a.base !== "HEAD" ? a.base : branch(madeFrom)) || "HEAD", base_commit: baseCommit, parent_checkout: topLevel(madeFrom) } : {}),
       ...(a.forkInfo ?? {}),
       at: new Date().toISOString(),
     };

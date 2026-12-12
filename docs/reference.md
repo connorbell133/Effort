@@ -1020,7 +1020,8 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 
 - the branch and the commit checked out;
 - for a worktree `burst --repo` made, what it was made from (`base`, `base_commit`) and the checkout it came from
-  (`parent`), as the burst recorded them;
+  (`parent`), as the burst recorded them: the checkout whose HEAD it started from (the repository's main checkout for `--repo`)
+  and that checkout's branch, unless `--base` names one;
 - the writer (the orchestrator, or the first block not started `--shared`) and the helpers (every other block there).
   More than one block that may write is shown as `TWO WRITERS`;
 - uncommitted paths (`git status`), and the PR of its branch;
@@ -1035,7 +1036,7 @@ now. `--json` on each prints its result, with `backend: "git"`.
 - `fork NAME [--from CHECKOUT | --base REF] [--branch B]` makes `<worktrees>/<repo>-NAME` on a new branch and records
   the fork in state (`forks`): its `parent` checkout, `base` (the parent's branch, or REF) and `base_commit`. CHECKOUT
   is a path, a fork's name or a block working there; default the caller's. With `--base`, the parent is the checkout
-  where REF is checked out, if any; REF an abandoned fork's branch takes that fork's parent and base, so the work
+  where REF is checked out in the same repository, if any; REF an abandoned fork's branch takes that fork's parent and base, so the work
   brought back merges back there. A fork always starts from a commit: a clean parent's last commit, now. A parent
   with uncommitted changes and a working writer: the writer is sent `texts.fork_checkpoint_request` and the fork waits
   up to `fork_checkpoint_seconds` for its `checkpoint`; without one it starts from the last commit and lists the files

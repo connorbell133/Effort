@@ -426,7 +426,7 @@ test("merge-back again after a merge that kept the worktree removes it and keeps
 });
 
 test("work brought back from an abandoned fork forks with the old parent and merges back into it", async () => {
-  const { repo, cfg, ctx } = setup();
+  const { dir, repo, cfg, ctx } = setup();
   const f = await makeFork(cfg, { name: "e", from: repo }, await ctx());
   commit(f.path, "e.txt", "e\n");
   await abandon(cfg, "e", {}, await ctx());
@@ -440,6 +440,24 @@ test("work brought back from an abandoned fork forks with the old parent and mer
     const r = await mergeBack(cfg, "e2", {}, await ctx());
     assert.equal(r.state, "merged");
     assert.ok(existsSync(join(repo, "e.txt")));
+  } finally {
+    process.chdir(here);
+  }
+  // A branch of the same name in another repository is not that fork's work: no parent from it.
+  const other = join(dir, "other");
+  mkdirSync(other);
+  git(other, "init", "-q", "-b", "trunk");
+  commit(other, "o.txt", "o\n");
+  git(other, "branch", "e");
+  process.chdir(other);
+  try {
+    const f3 = await makeFork(cfg, { name: "e3", base: "e" }, await ctx());
+    assert.equal(f3.parent, null);
+    assert.equal(f3.base, "e");
+    // Nor is a checkout of another repository that happens to be on a branch of that name.
+    git(other, "branch", "main");
+    const f4 = await makeFork(cfg, { name: "e4", base: "main" }, await ctx([{ id: "a", name: "lead", role: "orchestrator", cwd: repo, state: "idle", spawn: {} }]));
+    assert.equal(f4.parent, null);
   } finally {
     process.chdir(here);
   }

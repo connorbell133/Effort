@@ -217,15 +217,13 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     requireGit(src);
     commit = git(src, "rev-parse", "--verify", "--end-of-options", o.base + "^{commit}");
     base = o.base.replace(/^refs\/heads\//, "");
-    // An abandoned fork's branch is that fork's work brought back: it merges back where that fork would have.
-    const gone = Object.values<Bag>(ctx.forks).find((f) => f.abandoned?.branch === base && f.parent);
+    const [main] = repoOf(src);
+    // An abandoned fork's branch (in this repository) is that fork's work brought back: it merges back where that fork would have.
+    const gone = Object.values<Bag>(ctx.forks).find((f) => f.abandoned?.branch === base && f.parent && f.main === main);
     if (gone) base = gone.base;
     // A branch checked out somewhere is that checkout's: merge-back goes there.
-    parent = gone?.parent ?? ctx.rows.find((r) => r.branch && r.branch === base && r.kind !== "jj")?.path ?? null;
-    if (!parent) {
-      const [main] = repoOf(src);
-      parent = main && branch(main) === base ? main : null;
-    }
+    parent = gone?.parent ?? ctx.rows.find((r) => r.branch === base && r.main === main && r.kind !== "jj")?.path ?? null;
+    if (!parent) parent = main && branch(main) === base ? main : null;
     how = "base";
   } else {
     parent = o.from ? checkoutSpec(o.from, ctx) : callerCheckout(ctx);
