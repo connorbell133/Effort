@@ -22,7 +22,7 @@ export const codex: Harness = {
   submitPause: 300,
   commands: (b) => codexCommands(b.home, b.cwd),
   server: {
-    ready: live.ready,
+    readiness: live.readiness,
     send: live.send,
     live: async (home, session) => ((await live.watch(home, session)) ? live.liveOf(session) : { approvals: [], text: null }),
     approve: live.approve,

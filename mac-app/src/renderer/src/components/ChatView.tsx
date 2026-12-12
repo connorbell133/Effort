@@ -110,7 +110,8 @@ export default function ChatView(props: ChatViewProps) {
   const destination = useRef(channel.writable);
   destination.current = channel.writable;
   const delivery = useLeadDelivery(guarded ? owner : null, effort, chatState);
-  const leadDisabled = delivery ? "Check the saved delivery before sending again." : guarded && !channel.writable ? "Opening the native conversation…" : null;
+  const leadDisabled = delivery ? "Check the saved delivery before sending again." :
+    guarded && !channel.writable ? channel.recovery ?? "Opening the native conversation…" : null;
   const draftSlot = guarded ? draftKey(owner, blockId) : undefined;
   const [activeDraft, setActiveDraft] = useState<{ project: string; block: string; key: string }>();
   useLayoutEffect(() => {
@@ -158,10 +159,11 @@ export default function ChatView(props: ChatViewProps) {
   if (sheet && sidebarSheetOpen && rightPanelOpen) setRightPanelOpen(false);
   const [composerHeight, setComposerHeight] = useState(0);
   const nativeTerminal = !!window.desktopBridge?.terminal && host === "local" && live?.host === "local" && live.state !== "exited";
+  const browserTerminal = !nativeTerminal && !!api.capture && !!channel.detached && live?.id === requested && live?.state !== "exited";
   const focusTerminal = useRef<(() => void) | null>(null);
   const [terminalClick, setTerminalClick] = useState<{ block: string; time: number }>();
   if (terminalClick && terminalClick.block !== blockId) setTerminalClick(undefined);
-  const view = useConversationView(nativeTerminal ? blockId : null);
+  const view = useConversationView(nativeTerminal || browserTerminal ? blockId : null);
   // The terminal peek, open for one block: another chat starts without it.
   const [peekFor, setPeekFor] = useState<string | null>(null);
   const peek = peekFor === blockId;
@@ -198,7 +200,7 @@ export default function ChatView(props: ChatViewProps) {
     return <SidebarInset className="flex h-dvh min-h-0 flex-col overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="gap-3 border-b"><h1 className="text-sm font-medium">Team Lead</h1>
         <span className="truncate text-xs text-muted-foreground">{selected?.name ?? listed?.projectName ?? inspected?.name}{selected && " · " + selected.root}</span></WorkspacePageHeader>
-      {leadDisabled && <p role="status" className="px-5 py-2 text-sm">{leadDisabled} {reopen}</p>}
+      {leadDisabled && <p role="status" className="break-words px-5 py-2 text-sm">{channel.recovery ?? leadDisabled} {reopen}</p>}
       {homeError && <div role="status" className="flex items-center gap-2 px-5 py-2 text-sm">Project panels unavailable.
         <Button size="xs" variant="outline" onClick={() => void refreshEffortHome(effort)}>Retry panels</Button></div>}
       <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} pending={delivery ? [delivery] : []} author="Team Lead" contentInsetEnd={0} /></div>
@@ -240,13 +242,13 @@ export default function ChatView(props: ChatViewProps) {
     );
   }
 
-  // Without the embedded PTY (browser/mobile), OpenCode uses the existing captured screen and Rex text input.
-  // A temporarily unbound native conversation must never fall back to terminal typing.
-  const terminalLead = guarded && !channel.writable && !nativeTerminal && live?.id === home.orchestrator && live?.id === requested &&
+  // Browser terminal input is explicit for a detached Codex lead. OpenCode has only a terminal.
+  const openCodeTerminal = guarded && !channel.writable && !nativeTerminal && live?.id === home.orchestrator && live?.id === requested &&
     live?.harness === "opencode" && live.state !== "exited" && !!api.capture ?
     { project: owner, effort, block: live.id, kind: "opencode" as const } : null;
+  const terminalLead = browserTerminal && view.terminal ? channel.detached : openCodeTerminal;
   const terminalChat = !!terminalLead || !guarded && !!live && chat && !block.transcript && !chatState.messages?.length && !!api.capture;
-  const terminalOpen = view.terminal;
+  const terminalOpen = nativeTerminal && view.terminal;
   const hostLabel = host === "local" ? "This Mac" : host;
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
   const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
@@ -359,11 +361,15 @@ export default function ChatView(props: ChatViewProps) {
             <Button variant="outline" size="sm" disabled={recovery.opening !== null}
               onClick={() => void recovery.open({ kind: "lead", host, effort, historyBlock: block.id })}>Check Team Lead</Button>
           </div>}
-          {noLeadHistory && <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-            <span>{guarded && !terminalLead ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
+          {noLeadHistory && <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+            <span role={channel.detached ? "status" : undefined} className="min-w-0 break-words">{channel.recovery ?? (guarded && !terminalLead ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
               "The live terminal is shown while structured chat history is unavailable.") :
-              "Structured chat history is unavailable for this Team Lead."}</span>
-            {localLead && block.harness !== "opencode" && <Button variant="outline" size="sm" disabled={recovery.opening !== null}
+              "Structured chat history is unavailable for this Team Lead.")}</span>
+            {browserTerminal && <Button size="sm" variant="outline" onClick={() => view.select(!view.terminal)}>
+              {view.terminal ? "Show conversation" : "Open Team Lead terminal"}
+            </Button>}
+            {channel.detached ? <Button size="sm" variant="outline" onClick={channel.retry}>Retry connection</Button> :
+              localLead && block.harness !== "opencode" && <Button variant="outline" size="sm" disabled={recovery.opening !== null}
               onClick={() => void recovery.open({ kind: "lead", host, effort, historyBlock: block.id })}>Check Team Lead</Button>}
           </div>}
 

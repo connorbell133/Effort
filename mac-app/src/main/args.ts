@@ -56,7 +56,7 @@ export function upkeepArgs(effort: string, command: "sweep" | "retire" | "archiv
 }
 
 /** `rex send` args for a message: a full block id (never a label or a flag), the text after `--` so it is never a flag. */
-export function sendArgs(blockId: unknown, text: unknown): string[] {
+export function sendArgs(blockId: unknown, text: unknown): ["send", ...string[]] {
   if (typeof blockId !== "string" || !/^block:[0-9a-f-]+$/i.test(blockId)) throw new Error("block: a block id");
   if (typeof text !== "string" || text.includes("\0")) throw new Error("send: some text");
   return ["send", "-b", blockId, "--", text];

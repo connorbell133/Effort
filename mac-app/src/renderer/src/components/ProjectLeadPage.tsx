@@ -55,7 +55,7 @@ function Opening({ selection }: { selection: Selection }) {
   const channel = useLeadChannel(phase === "binding" ? route : null, selection.key, history, selection.trace);
   const heading = phase === "provider" ? "Checking the Team Lead agent…" :
     phase === "lead" ? `Connecting ${provider} to Rex…` :
-    selection.terminalOnly && route ? "This Team Lead uses its Rex terminal." : phase === "binding" ? (channel.writable ? "Team Lead is ready." : "Opening the native conversation…") :
+    selection.terminalOnly && route ? "This Team Lead uses its Rex terminal." : phase === "binding" ? (channel.writable ? "Team Lead is ready." : channel.recovery ?? "Opening the native conversation…") :
     phase === "paused" ? "Connection paused. Your draft is saved." : error;
 
   useEffect(() => {
@@ -101,11 +101,11 @@ function Opening({ selection }: { selection: Selection }) {
   }, [cycle, selection, agent, router, controls.choosing]);
 
   useEffect(() => {
-    if (phase === "failed" || phase === "paused" || selection.terminalOnly || channel.writable) return;
+    if (phase === "failed" || phase === "paused" || selection.terminalOnly || channel.writable || channel.detached) return;
     const delayed = setTimeout(() => setSlow(true), 4000);
     const deadline = setTimeout(() => { active.current++; setPhase("paused"); }, 20_000);
     return () => { clearTimeout(delayed); clearTimeout(deadline); };
-  }, [cycle, phase, selection.terminalOnly, !!channel.writable]);
+  }, [cycle, phase, selection.terminalOnly, !!channel.writable, !!channel.detached]);
 
   useEffect(() => {
     if (!controls.canFinish(selection) || !route || !channel.writable) return;
@@ -122,10 +122,11 @@ function Opening({ selection }: { selection: Selection }) {
     </WorkspacePageHeader>
     <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
       <div className="min-w-0"><p className="break-all text-xs text-muted-foreground">This Mac · {selection.root}</p>
-        <p role="status" className="mt-1 text-sm">{heading}</p></div>
+        <p role="status" className="mt-1 break-words text-sm">{heading}</p></div>
       <div className="flex flex-wrap gap-2">
         {phase === "paused" || (phase === "failed" && !controls.pending) ? <Button size="sm" onClick={retry}>Retry connection</Button> : null}
-        {slow && phase !== "paused" && phase !== "failed" && <Button size="sm" variant="outline"
+        {channel.detached && <Button size="sm" onClick={channel.retry}>Retry connection</Button>}
+        {slow && !channel.detached && phase !== "paused" && phase !== "failed" && <Button size="sm" variant="outline"
           onClick={() => { active.current++; setPhase("paused"); }}>Stop waiting</Button>}
         {route && phase !== "failed" && <Button size="sm" variant="outline" onClick={() => {
           if (!controls.canFinish(selection)) return;

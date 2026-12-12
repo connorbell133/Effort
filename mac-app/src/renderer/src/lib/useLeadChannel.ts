@@ -9,8 +9,12 @@ export function useLeadChannel(route: LeadRoute | null, project: string | null, 
   const state = useLiveState(key && api.leadBinding ? key : null,
     () => api.leadBinding!(route!.effort, route!.block, project!),
     { everyMs: 4000, onFocus: true, onChange: c => !!c.setup || everything(c) || c.block === route?.block || c.effort === route?.effort });
-  const live = state.value;
-  const bound = !!live && !state.error && live.project === project && live.effort === route?.effort && live.block === route.block;
+  const result = state.error ? null : state.value;
+  const target = result && ("detached" in result ? result.detached : result);
+  const matches = !!target && target.project === project && target.effort === route?.effort && target.block === route.block;
+  const detached = matches && result && "detached" in result ? result.detached : null;
+  const live = matches && result && !("detached" in result) ? result : null;
+  const bound = !!live;
   const writable = bound && !history.error && history.binding?.block === live.block &&
     history.binding.session === live.session && history.binding.kind === live.kind ? live : null;
   useEffect(() => {
@@ -20,5 +24,8 @@ export function useLeadChannel(route: LeadRoute | null, project: string | null, 
     if (bound) trace?.mark("transport-bound");
     if (writable) trace?.mark("send-writable");
   }, [bound, writable, trace]);
-  return { writable, error: state.error, retry: state.retry };
+  const recovery = detached && "The current Codex daemon doesn’t hold this conversation. You can use the terminal meanwhile. " +
+    "When the lead is idle, exit Codex in the same Rex block. At “Harness exited”, press Enter to resume. " +
+    `If you see a shell prompt, run codex resume ${detached.session} to keep the conversation.`;
+  return { writable, detached, recovery, error: state.error, retry: state.retry };
 }
