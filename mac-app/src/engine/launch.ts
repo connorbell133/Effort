@@ -713,7 +713,10 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       agent: p.agent || fallback,
       ...modelChoice(c, p, a.model, fallback),
       skills: recorded(chosen),
+      // What the launch was given on top of its profile, so `queue defer` can queue the same burst again.
+      ...(a.skill?.length ? { skills_extra: a.skill } : {}),
       ...(a.without_skill?.length ? { skills_without: a.without_skill } : {}),
+      ...(a.level ? { level: a.level } : {}),
       until: p.until,
       checks: burstChecks(c, p),
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,

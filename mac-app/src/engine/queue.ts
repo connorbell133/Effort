@@ -56,8 +56,9 @@ export function afterId(st: Bag, after: string): string | null {
 }
 
 /** Entries due to start: queued, the block they wait for accepted, and first in line among those waiting for it. An
- * acceptance stops counting once the block is sent new work or says DONE again after it (read from the action log). */
-export function dueQueued(st: Bag, readLog: () => Bag[] = () => []): QueueEntry[] {
+ * acceptance stops counting once the block is sent new work or says DONE again after it (read from the action log).
+ * A burst whose block is `working` waits until it is not: it still writes in the checkout. */
+export function dueQueued(st: Bag, readLog: () => Bag[] = () => [], working: string[] = []): QueueEntry[] {
   const out: QueueEntry[] = [];
   const lined = new Set<string>();
   let log: Bag[] | undefined;
@@ -66,7 +67,7 @@ export function dueQueued(st: Bag, readLog: () => Bag[] = () => []): QueueEntry[
     const key = id ?? "name:" + e.after;
     if (lined.has(key)) continue;
     lined.add(key);
-    if (e.status !== "queued" || !id) continue;
+    if (e.status !== "queued" || !id || working.includes(id)) continue;
     const v = st.verdicts?.[id];
     if (v?.verdict !== "accepted") continue;
     const since = Date.parse(v.at);
@@ -209,10 +210,10 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
 const cli = join(root, "bin/rex-effort");
 /** The engine's part: mark due entries as starting and start each in a process of its own (a burst waits for its
  * harness to settle, which the engine must not). */
-export function autoQueue(cfg: Bag, start = startDetached): string[] {
+export function autoQueue(cfg: Bag, start = startDetached, working: string[] = []): string[] {
   if (!cfg._path) return [];
   const names = updateState(cfg, (st) => {
-    const due = dueQueued(st, () => actions(cfg, null));
+    const due = dueQueued(st, () => actions(cfg, null), working);
     for (const e of due) Object.assign(e, { status: "starting", started_at: new Date().toISOString() });
     return due.map((e) => e.name);
   });
@@ -254,14 +255,16 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
       if (q?.status === "starting" && !stuck(q)) throw Error(e.name + " is starting (since " + q.started_at + ")");
       if (q) Object.assign(q, { status: "starting", started_at: new Date().toISOString() });
     });
+  let busy = false;
   try {
     const id = afterId(st, e.after);
     if (!id) throw Error("no block " + e.after_name + " to start after");
     const blocks = liveBlocks(cfg, st);
     const live = blocks.find((b) => b.id === id);
-    // New work typed in from the app or the Board is not in the action log; a working block still writes in its checkout.
-    if (live?.state === "working")
-      throw Error(live.name + " is working again since it was accepted: accept it again once it is done, or rex-effort queue start " + e.name);
+    // New work typed in from the app or the Board is not in the action log, and a block may still be finishing the turn
+    // it said DONE in: a working block still writes in its checkout. The burst stays queued, not failed.
+    if ((busy = live?.state === "working"))
+      throw Error(live!.name + " is working: " + e.name + " stays queued. The engine starts it once " + live!.name + " stops; with no engine, accept " + live!.name + " again then, or rex-effort queue start " + e.name);
     const dir: string = live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "";
     const checkout = dir && existsSync(dir) ? topLevel(dir) || dir : null;
     if (!checkout) throw Error("the checkout of " + e.after_name + " (" + (dir || "unknown") + ") is gone");
@@ -289,7 +292,12 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
     record(cfg, "queue_start", { name: e.name, block: (made as Bag | undefined)?.bid ?? null, after: id, dir: checkout });
     return "started " + e.name + " after " + e.after_name + " in " + checkout;
   } catch (error) {
-    failQueued(cfg, e.name, (error as Error).message);
+    if (busy)
+      updateState(cfg, (s) => {
+        const q = queueOf(s).find((x) => x.name === e.name);
+        if (q) Object.assign(q, { status: "queued", error: undefined, started_at: undefined });
+      });
+    else failQueued(cfg, e.name, (error as Error).message);
     throw error;
   }
 }
@@ -340,10 +348,10 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
       writeFileSync(brief, text + "\n");
     }
   }
-  // `git worktree remove` deletes ignored files too, which status above does not list: keep a worktree that has any.
-  // What the checkout bootstrap copied in are copies: only other ignored files are the block's own.
-  const kept = made && !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap);
-  const { retireBlock } = await import("./upkeep.ts");
+  const { retireBlock, inside } = await import("./upkeep.ts");
+  // Preserve a checkout still in use, and ignored work beyond bootstrap copies.
+  const users = blocks.filter((x) => x.id !== b.id && x.cwd && inside(dir, x.cwd)).map((x) => x.name);
+  const kept = made && (users.length ? users.join(", ") + " still works in it" : !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap) ? "it has ignored files" : "");
   retireBlock(cfg, b, sessionId(cfg.session));
   if (made && !kept) {
     try {
@@ -368,11 +376,14 @@ export async function deferBurst(cfg: Bag, spec: string, after: string): Promise
     brief,
     prompt: brief ? undefined : sp.task,
     task: sp.task,
+    skill: sp.skills_extra,
     without_skill: sp.skills_without,
+    level: sp.level,
+    holds: (st.holds[b.id] || []).join(","),
     base: "HEAD",
   }, null, b);
   record(cfg, "defer", { block: b.id, name: b.name, after: entry.after, text: "queued after " + entry.after_name });
-  return "closed " + b.name + " and queued it after " + entry.after_name + (kept ? "; kept its worktree " + dir + " and branch " + sp.branch + ": it has ignored files" : "");
+  return "closed " + b.name + " and queued it after " + entry.after_name + (kept ? "; kept its worktree " + dir + " and branch " + sp.branch + ": " + kept : "");
 }
 
 export async function queueCommand(cfg: Bag, a: Bag): Promise<string> {
