@@ -219,6 +219,14 @@ class Job extends EventEmitter {
     }
   }
 }
+/** Put the guard in front of Git for supervised harnesses, including their child shells. */
+export function guardedGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (!env.REX_BLOCK) return env;
+  const shim = join(root, "bin", "rex-effort-guard");
+  const original = (env.PATH || "/usr/bin:/bin").split(delimiter).filter((dir) => dir !== shim);
+  return { ...env, REX_EFFORT_GIT_PATH: original.join(delimiter), PATH: [shim, ...original].join(delimiter) };
+}
+
 async function startJob(argv: string[], effort?: string) {
   const job = new Job();
   const env: NodeJS.ProcessEnv = { ...process.env, REX_EFFORT_NODE: process.execPath };
@@ -230,7 +238,7 @@ async function startJob(argv: string[], effort?: string) {
   // launch their own Electron GUI and must receive their ordinary environment.
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn("/usr/bin/perl", ["-e", jobControl, "--", ...argv], {
-    env,
+    env: guardedGitEnv(env),
     stdio: ["inherit", "inherit", "inherit", "pipe"],
   });
   const report = createInterface({ input: child.stdio[3] as Readable });

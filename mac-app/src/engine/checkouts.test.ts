@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, blockCheckout, checkoutLines, changedPaths, checkoutsOf, parseWorktrees } from "./checkouts.ts";
+import { starter } from "./burst.ts";
+import { context, makeFork } from "./forks.ts";
+import { jj, revision } from "./jjCheckouts.ts";
 
 test("worktree porcelain parses branches, detached heads, bare and prunable entries", () => {
   const out = [
@@ -139,6 +142,48 @@ test("a real repository lists its worktrees with their uncommitted changes", asy
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a colocated Jujutsu primary lists idle native workspaces alongside its Git worktrees", {
+  skip: spawnSync("jj", ["--no-integrate-operation", "version"]).status !== 0,
+}, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-mixed-checkouts-")));
+  const config = process.env.JJ_CONFIG;
+  t.after(() => {
+    if (config === undefined) delete process.env.JJ_CONFIG;
+    else process.env.JJ_CONFIG = config;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const settings = join(root, "jj.toml");
+  writeFileSync(settings, '[user]\nname = "Test"\nemail = "test@example.com"\n');
+  process.env.JJ_CONFIG = settings;
+  const main = join(root, "main"), side = join(root, "side"), mixed = join(root, "mixed"), native = join(root, "native");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  mkdirSync(main);
+  git(main, "init", "-q", "-b", "main");
+  git(main, "commit", "-q", "--allow-empty", "-m", "base");
+  jj(root, "git", "init", "--colocate", main);
+  git(main, "worktree", "add", "-q", "-b", "side", side);
+  const base = git(main, "rev-parse", "HEAD");
+  jj(main, "workspace", "add", "--colocate", "--name", "mixed", "--revision=" + base, mixed);
+  jj(main, "workspace", "add", "--no-colocate", "--name", "native", native);
+  const cfg = { _path: join(root, "effort.json"), name: "test", state: join(root, "state.json"), session: "" };
+  const ctx = await context(cfg, { ...starter, worktrees: join(root, "forks") }, []);
+  const f = await makeFork(cfg, { name: "new-fork", from: native, bootstrap: null }, ctx);
+  const rows = await checkoutsOf([{ id: "o", name: "orchestrator", role: "orchestrator", cwd: main, spawn: {} }], [], { forks: ctx.forks });
+  assert.equal(rows.length, 5);
+  assert.equal(new Set(rows.map((r) => r.path)).size, 5);
+  const at = (path: string) => rows.find((r) => r.path === path)!;
+  for (const path of [main, side, mixed]) {
+    const row = at(path);
+    assert.deepEqual([row.kind, row.head, row.branch], [
+      path === main ? "main" : "worktree", git(path, "rev-parse", "HEAD"), git(path, "branch", "--show-current") || null,
+    ]);
+  }
+  assert.deepEqual([at(native).kind, at(native).head, at(native).orphan], ["jj", revision(native), true]);
+  assert.deepEqual([at(f.path).kind, at(f.path).head, at(f.path).parent, at(f.path).fork, at(f.path).orphan],
+    ["jj", revision(f.path), native, f.name, false]);
 });
 
 test("the burst that made a worktree names it, not a later shared burst into it; a fork is no orphan", () => {

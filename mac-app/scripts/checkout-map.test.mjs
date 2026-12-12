@@ -25,6 +25,7 @@ const pr = (n, state, ci, merge_ready = false) => ({ repo: "o/app", n, url: `htt
 const boards = {
   Checkout: {
     ...demo, name: "Checkout", session: "Checkout", orchestrator: "block:o1", at,
+    queue: [{ name: "payment-audit", after: "block:pay", after_name: "payment-form", status: "queued", task: "audit", checkout: "/w/payment-form" }],
     prs: [pr(41, "open", "pass", true), pr(42, "open", "pending"), pr(30, "merged", "pass")],
     inbox: [{ id: "ask:block:alt", kind: "ask", title: "alt asks", text: "Which base?", block: "block:alt", at }],
     blocks: [
@@ -82,6 +83,10 @@ try {
       if (name === "board") return boards[args[0]] ?? fixtureBridge.board(args[0]);
       if (name === "checkoutActions") return ["merge-back", "abandon"]; // as a CLI that has them will answer
       if (name === "checkoutAction") return "merged payment-alt into payment-form";
+      if (name === "burstCheck") {
+        return { ...(await fixtureBridge.burstCheck(...args)), skills: [], unavailable: [],
+          layout: { policy: "ask", checkout: args[1].after ? "/w/payment-form" : "/w/new-burst", role: "writer", refused: null } };
+      }
       return fixtureBridge[name]?.(...args);
     });
     await page.addInitScript((methods) => {
@@ -101,6 +106,22 @@ try {
     assert.equal(await map.locator('[data-trouble="missing"]').count(), 1);
     assert.equal(await map.locator('[data-trouble="orphan"]').count(), 1);
     assert.equal(await map.locator('[data-agent-state="needs-you"]').count(), 1);
+    await map.locator('[data-lane="/w/payment-form"] [data-checkout-plan="queued"]').getByText("payment-audit").waitFor();
+
+    await page.getByRole("button", { name: "Burst", exact: true }).click();
+    const plan = page.getByRole("dialog", { name: "Start a burst" });
+    await plan.locator('[data-checkout-plan="proposed"]').getByText(/\/w\/new-burst/).waitFor();
+    assert.equal(await plan.getByLabel("Checkout").inputValue(), "automatic");
+    await plan.getByLabel("Task").fill("Check payment edge cases");
+    await plan.getByLabel("Run", { exact: true }).selectOption("block:pay");
+    await plan.locator('[data-checkout-plan="proposed"]').getByText(/after payment-form .*\/w\/payment-form/).waitFor();
+    await map.locator('[data-lane="/w/payment-form"] [data-checkout-plan="proposed"]').waitFor();
+    await plan.getByRole("button", { name: "Approve and queue", exact: true }).click();
+    await plan.waitFor({ state: "hidden" });
+    await map.locator('[data-checkout-plan="proposed"]').waitFor({ state: "detached" });
+    const burst = calls.find(([name]) => name === "burst");
+    assert.equal(burst?.[2].after, "block:pay");
+    assert.equal(burst?.[2].dir, undefined);
     // State in words too, not colour alone.
     assert.match(await map.locator('[data-agent="block:alt"]').innerText(), /payment-alt\s*needs you/);
     const pulsing = await map.locator('[data-agent="block:pay"] svg').evaluate((e) => getComputedStyle(e).animationName);

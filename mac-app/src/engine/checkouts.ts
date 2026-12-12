@@ -1,7 +1,8 @@
 // Checkouts: every working directory of the repositories an effort works in, with who works in each.
-// Inferred from Git's worktree list and the blocks' working directories; nothing is configured.
+// Inferred from Git's worktree list, Jujutsu's workspace list and the blocks' working directories.
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Bag } from "./core.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
@@ -231,15 +232,24 @@ export async function checkoutsOf(
   const trees = new Map<string, TreeEntry[]>();
   await Promise.all(
     [...mains.keys()].map(async (main) => {
+      const native = jjOnly(main);
+      const entries = native
+        ? []
+        : await git(main, "worktree", "list", "--porcelain", "-z").then(parseWorktrees, () => []);
       try {
-        if (jjOnly(main)) {
-          trees.set(main, jjWorkspaces(main).map((w) => ({ path: w.path, workspace: w.name, head: w.head, branch: null })));
-        } else {
-          trees.set(main, parseWorktrees(await git(main, "worktree", "list", "--porcelain", "-z")));
+        if (native || isDir(join(main, ".jj", "repo"))) {
+          // Git's entries carry the branch and HEAD of each colocated checkout. Add only workspaces it did not list.
+          const listed = new Set(entries.map((t) => t.path));
+          for (const w of jjWorkspaces(main)) {
+            if (!w.path || listed.has(w.path)) continue;
+            entries.push({ path: w.path, workspace: w.name, head: w.head, branch: null });
+            listed.add(w.path);
+          }
         }
       } catch {
-        /* a jj-only repository, or a checkout that disappeared */
+        /* jj is unavailable or the repository disappeared. Keep any Git entries. */
       }
+      trees.set(main, entries);
     }),
   );
   const paths = new Set<string>([...[...trees.values()].flat().filter((t) => !t.bare && !t.prunable && !t.workspace).map((t) => t.path)]);

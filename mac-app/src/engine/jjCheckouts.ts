@@ -43,6 +43,20 @@ export function workspaceName(path: string): string {
 export const jjPaths = (path: string, from: string, to: string) =>
   jj(path, "--ignore-working-copy", "diff", `--from=${from}`, `--to=${to}`, "--name-only").split("\n").filter(Boolean);
 
+/** Every changed path relative to the workspace root, including both sides of a rename. */
+export function jjChangePaths(path: string, rev: string): string[] {
+  const template = 'if(status == "renamed", json(source.path()) ++ "\\n") ++ json(path) ++ "\\n"';
+  const output = jj(path, "--ignore-working-copy", "diff", `--revisions=${rev}`, "--template", template);
+  return [...new Set(output.split("\n").filter(Boolean).map((line) => JSON.parse(line) as string))];
+}
+
+export function jjExactFile(path: string): string {
+  const escaped = path.replace(/["\\\x00-\x1f]/g, (ch) =>
+    ch === '"' || ch === "\\" ? "\\" + ch : "\\x" + ch.charCodeAt(0).toString(16).padStart(2, "0"),
+  );
+  return `root-file:"${escaped}"`;
+}
+
 /** Snapshot an up-to-date workspace. A stale workspace is recovered only by an explicitly requested catch-up. */
 export const snapshot = (path: string) => revision(path);
 

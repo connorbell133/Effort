@@ -39,6 +39,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - Delegate with reusable profiles and give code changes separate Git worktrees. Fork a checkout from a known commit, merge the fork back into its parent locally, catch a checkout up with its base, or abandon one and keep its branch (`rex-effort fork`, `merge-back`, `catch-up`, `abandon`; [Checkouts](docs/reference.md#checkouts)).
 - Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in the project dashboard to compare a local workspace’s last recorded `@` with its parents.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks.
+- In shared checkouts, supervised Git blocks helpers from switching branches, stashing, resetting or committing. The Claude plugin stops overlapping managed file edits and notifies the blocks involved.
 - See every checkout on the effort dashboard's checkout map: one line per checkout (a fork under the checkout it came from), its branch, uncommitted changes, PR and checks, the agents working there, and what is wrong (missing, two writers, orphan). Each block shows its checkout, branch, and whether it is the writer or a helper there.
 - Follow a running effort from an authorized browser on your private network.
 
@@ -155,12 +156,17 @@ One effort can start another with its kickoff already in place: `rex-effort new 
 | Settings scope | Where it lives |
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |
+| Proof recording request | `texts.record_request` in burst settings sets the recorder prompt line. An effort's existing `recorder.request` takes precedence. [Recorders](docs/reference.md#use) |
 | Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
 
-The checkout commands also work in native Jujutsu workspaces. Sweep archives native merged-back forks, and orphan checkouts can be kept or abandoned by path. [Jujutsu checkout commands](docs/reference.md#native-jujutsu-workspaces)
+On the terminal Board, press `3` and Enter on a checkout to use the same checkout actions as the desktop map.
+
+The checkout commands also work in native Jujutsu workspaces. A native fork runs the project’s checkout bootstrap, and a checkpoint in a shared workspace respects the writer’s area. Sweep archives native merged-back forks, and you can keep or abandon orphan checkouts by path. [Jujutsu checkout commands](docs/reference.md#native-jujutsu-workspaces)
 
 **Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
+
+The dashboard Burst dialog previews the Automatic checkout before you approve it. Choose **Run → After…** to queue a burst in the preceding burst’s checkout. The checkout map shows queued work under that checkout.
 
 | Setting | What it does |
 | --- | --- |

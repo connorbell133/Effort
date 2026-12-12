@@ -27,6 +27,20 @@ import { dot, gutters, homeSource, mapEfforts, type Gutter } from "./CheckoutMap
 const COLUMN = 16; // px per tree level
 const x = (column: number) => column * COLUMN + COLUMN / 2;
 
+export type CheckoutProposal = { effort: string; checkout?: string; name: string; detail: string };
+
+export function CheckoutPlanRow({ name, state, detail }: { name: string; state: string; detail: string }) {
+  return (
+    <div className="flex min-w-0 items-start gap-2 py-1 text-xs" data-checkout-plan={state.toLowerCase()}>
+      <span aria-hidden className="mt-1.5 w-6 shrink-0 border-t-2 border-dashed border-muted-foreground" />
+      <div className="min-w-0 break-words">
+        <span className="font-medium">{name}</span>
+        <span className="ms-2 text-muted-foreground">{state}{detail ? ` · ${detail}` : ""}</span>
+      </div>
+    </div>
+  );
+}
+
 function TreeGutter({ g, lane }: { g: Gutter; lane: Lane | null }) {
   const line = "absolute border-border";
   return (
@@ -241,7 +255,7 @@ function LaneMenu({ lane, home, available, openChat, act }: {
   );
 }
 
-export function CheckoutMapSection({ home }: { home: EffortHome }) {
+export function CheckoutMapSection({ home, proposal }: { home: EffortHome; proposal?: CheckoutProposal | null }) {
   const navigate = useNavigate();
   const efforts = useEfforts();
   const names = mapEfforts(home.name, home.host, efforts);
@@ -253,7 +267,19 @@ export function CheckoutMapSection({ home }: { home: EffortHome }) {
   const lanes = useMemo(() => mapLanes(homes.flatMap((h) => (h ? [homeSource(h)] : []))), [homes]);
   const byKey = useMemo(() => new Map(lanes.map((l) => [l.key, l])), [lanes]);
   const project = names.length > 1;
+  const visibleHomes = project && scope === "project" ? homes : [home];
+  const queued = visibleHomes.flatMap((effort) => (effort?.queue ?? []).map((entry) => ({ effort: effort!.name, entry })));
   const rows: MapRow[] = mapRows(lanes, { effort: project && scope === "effort" ? home.name : null, expanded });
+  const listedPaths = new Set(rows.flatMap((row) => row.kind === "lane" ? [row.lane.checkout.path] : []));
+  const proposed = proposal?.effort === home.name ? proposal : null;
+  const queueRow = ({ effort, entry }: (typeof queued)[number]) => (
+    <CheckoutPlanRow
+      key={JSON.stringify([effort, entry.name])}
+      name={entry.name}
+      state={entry.status === "starting" ? "Starting" : entry.status === "failed" ? "Failed to start" : "Queued"}
+      detail={`after ${entry.after_name}${project ? ` in ${effort}` : ""}${entry.error ? ` · ${entry.error}` : ""}`}
+    />
+  );
   const g = gutters(rows);
   const openChat = (a: MapAgent, changes = false) =>
     void navigate({ to: "/$host/$effort/$block", params: { host: a.host, effort: a.effort, block: a.id }, ...(changes ? { search: { panel: "changes" } } : {}) });
@@ -340,10 +366,22 @@ export function CheckoutMapSection({ home }: { home: EffortHome }) {
                     ))}
                   </span>
                 ) : null}
+                {queued.some(({ entry }) => entry.checkout === l.checkout.path) ? (
+                  <div className="w-full ps-2">{queued.filter(({ entry }) => entry.checkout === l.checkout.path).map(queueRow)}</div>
+                ) : null}
+                {proposed?.checkout === l.checkout.path ? (
+                  <div className="w-full ps-2"><CheckoutPlanRow name={proposed.name} state="Proposed" detail={proposed.detail} /></div>
+                ) : null}
               </div>
             </div>
           );
         })}
+        {queued.filter(({ entry }) => !entry.checkout || !listedPaths.has(entry.checkout)).map((item) => (
+          <div key={JSON.stringify([item.effort, item.entry.name])} role="listitem" className="px-4">{queueRow(item)}</div>
+        ))}
+        {proposed && (!proposed.checkout || !listedPaths.has(proposed.checkout)) ? (
+          <div role="listitem" className="px-4"><CheckoutPlanRow name={proposed.name} state="Proposed" detail={proposed.detail} /></div>
+        ) : null}
       </div>
       <ActionDialog pending={pending} close={() => setPending(null)} />
     </SettingsSection>

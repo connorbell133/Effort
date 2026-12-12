@@ -30,8 +30,9 @@ and **folder**, which is a label prefix, not a Rex primitive.
   `c` opens the config box on the selected key for this effort, `g` for every effort.
   `rex-effort settings [FILTER] [--problems]` prints the same.
 - **Checkouts** (`3`) — the checkout map as text (see Checkout map below): each checkout with its branch, changes, PR
-  and trouble, and an agent row under each. Enter on an agent places it in the `Block` window; Enter on `… N finished`
-  opens or folds those checkouts. `1` and `2` go back to Inbox and Status.
+  and trouble, and an agent row under each. Enter on a checkout opens its available actions, using the same commands as
+  the desktop map. Enter on an agent places it in the `Block` window. Enter on `… N finished` opens or folds those checkouts.
+  `1` and `2` go back to Inbox and Status.
 - **Recorders** (`Q`) — what recorder blocks do, which PRs are due for proof and why not yet, every
   request and result. `R` records the selected PR (on the selected recorder if it is idle), `A`
   toggles auto-record in the effort config, `o` opens the proof or PR, `j` opens the recorder block.
@@ -41,8 +42,10 @@ and **folder**, which is a label prefix, not a Rex primitive.
   point it first and then run `rex-effort record PR --recorder NAME`, and auto-record stays off.
   `rex-effort record PR [--recorder NAME]` (PR: `N` or `owner/repo#N`; not `#N`, which a shell reads as a comment) is the
   same request from the command line:
-  `R`, auto-record and `record` share one path (`requestProof` in `recorder.ts`), which types `recorder.request` into the
-  recorder, notes it in `state.json` `requested` (the PR's head, the recorder) and records a `record` action. It needs an
+  `R`, auto-record and `record` use `texts.record_request` for the request sent to the recorder and shown in its starting
+  prompt. An existing `recorder.request` in the effort config takes precedence. Keep the format `VERB #{n} {worktree} {tickets}`
+  if you rely on the screen fallback. Effort notes the request in `state.json` `requested` (the PR's head, the recorder)
+  and records a `record` action. It needs an
   idle recorder (the named one, else the first that holds no other PR's proof) and the PR's local worktree. With
   `"orchestrator"`, `record` also holds the recorder (`proof:owner/repo#N`, shown by `holds`) until it answers, and
   refuses another PR while it holds one. A `RECORDED #N` / `RECORDER BLOCKED ... #N` line printed on its screen after
@@ -1289,7 +1292,7 @@ own Git commands do (lint-staged's backup stash, say) is not the block's doing. 
 | a helper's commit, merge or rebase | refused (`pre-commit`, and `reference-transaction`, which `--no-verify` does not skip); a refused rebase is left for `git rebase --abort` |
 | a writer's commit or amend touching paths outside its area | refused the same way, naming the paths |
 | a stash, by a helper or in a checkout with more than one block | refused before Git resets the files |
-| a helper moving the branch (a reset) | refused; for `reset --mixed`/`--hard` Git has already changed the index or files |
+| a helper switching branches, restoring, cleaning or resetting | the supervisor checks Git before it runs, including when the agent uses `git -C CHECKOUT`. The branch, index and files stay intact |
 | a branch switch, a writer's reset, merge or rebase, a detached checkout | Git cannot refuse these safely: reported (`post-checkout`, `reference-transaction`). A merge or rebase brings other blocks' and upstream changes, so it is not checked by area; the commits a rebase replays are not checked one by one |
 | a Claude Code `Edit`/`Write` outside the block's area | refused before it happens (the plugin's `PreToolUse` hook, `rex-effort touched --check`; the edit hooks start only when the block works in a guarded checkout, so other edits pay nothing) |
 
@@ -1297,8 +1300,7 @@ Each refusal and report is recorded in the action log (`guard`); the engine type
 once (`texts.notice_guard`). `rex-effort archive` puts every guarded checkout's hooks back, and the engine forgets
 the parts and the guard of a checkout that is gone (merged back, abandoned, swept). Upkeep that is not the calling
 block's own change runs without `$REX_BLOCK`, so it is not judged: `sweep`'s pull and its freeing of a pinned
-checkout, and the commit `abandon` saves work with. A raw command, a
-non-Claude harness or a `git -c core.hooksPath=…` can still get past the hooks: what it changes shows up as below.
+checkout, and the commit `abandon` saves work with. Overlapping Claude edits are stopped before they write, including while another edit is in progress or its work is still uncommitted. Effort sends the refusal to both blocks and the orchestrator. The preflight applies to the supervisor’s Git command and the installed Claude plugin’s edit tools. Direct writes from other tools still rely on the observations below.
 
 **What a block changed.** rex-effort sees edits two ways: the plugin's `PostToolUse` hook records each Claude Code
 `Edit`/`Write` (`rex-effort touched`, in `<state>/touches.jsonl`), and the engine, each time it looks, puts an
@@ -1343,11 +1345,11 @@ views):
 The same commands use Jujutsu for non-colocated workspaces. Colocated checkouts keep using Git. Install jj 0.48 or newer for conflict previews.
 
 - `checkouts` lists the registered workspaces and their recorded changes without updating their files.
-- `fork NAME --from CHECKOUT` snapshots the source and creates a workspace on that snapshot. `--base REV` picks a revision in the current Jujutsu repository.
-- `checkpoint "what"` records the current change with a description and starts a new working-copy change.
+- `fork NAME --from CHECKOUT` snapshots the source and creates a workspace on that snapshot, then runs the project’s [checkout bootstrap](#checkout-bootstrap). `--base REV` picks a revision in the current Jujutsu repository.
+- `checkpoint "what"` records the writer’s changes with a description and starts a new working-copy change. In a shared workspace, a writer with an area leaves other paths in the working copy and the checkpoint reports them.
 - `catch-up` refreshes a stale workspace and rebases a fork’s own changes onto its recorded parent. Jujutsu can retain two versions of an edited change when a workspace was stale. In that case, reconcile the divergent changes before continuing.
 - `merge-back NAME` previews a squash into the parent. If it would conflict, the parent files stay as they were. Choose `--resolve fork` to rebase the fork onto the parent or `--resolve parent` to leave the squash conflicts in the parent, then resolve them with `jj resolve`.
-- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Effort parks the directory next to its old location and prints where the files were saved. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back.
+- `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Effort parks the directory next to its old location and prints where the files were saved. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back. The restored fork follows the original parent and includes the recovered changes in catch-up and merge-back.
 
 Sweep lists orphan checkouts with their revision and known uncommitted changes. Leave a checkout where it is to keep it, or use its checkout map action or `rex-effort abandon ABSOLUTE_PATH`. An unused, unpinned native fork that has merged back is forgotten after Effort saves a recovery bookmark. The archive includes ignored files. If the move fails, the output names the original location. If Jujutsu cannot snapshot a stale workspace, Effort keeps it for review.
 
@@ -1391,6 +1393,8 @@ repository). The orchestrator's first message adds `texts.checkout_policy` (the 
 `checkout_main`, `checkout_cap`) and `texts.effort_checkout`.
 
 ## Accept, reject and queued bursts
+
+The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout.
 
 The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
 `accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the

@@ -47,7 +47,7 @@ function globBody(glob: string): string {
 
 /** An area owns the paths it names and everything under them: `src/api`, `docs/`, `src/**\/*.ts`. */
 export function areaPattern(area: string): RegExp {
-  return new RegExp("^" + globBody(area) + "(?:/.*)?$");
+  return new RegExp("^" + globBody(area) + "(?:/.*)?(?!.)", "s");
 }
 
 export function inArea(path: string, owns: string[]): boolean {

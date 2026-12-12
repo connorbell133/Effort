@@ -9,15 +9,18 @@ import { api, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, u
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
+import { availableActions, checkoutActionArgs, laneActions, type CheckoutAction } from "../shared/checkoutActions.ts";
+import { schema } from "./args.ts";
 import { agentText, mapLanes, mapRows, originText, tipParts, treePrefix, TROUBLE_LABEL } from "../shared/checkoutMap.ts";
 import { covers, history, idle, recorderLog, requestRecording } from "./recorder.ts";
 import { checks } from "./gitinfo.ts";
 import { briefs } from "./tickets.ts";
 
-type Page = "Inbox" | "Status" | "Checkouts" | "PR" | "Parent" | "Settings" | "Recorders";
+type Page = "Inbox" | "Status" | "Checkouts" | "Checkout actions" | "Checkout result" | "PR" | "Parent" | "Settings" | "Recorders";
 type Row = { kind: string; key: string; text: string; obj: Bag };
 const row = (kind: string, key: string, text: string, obj: Bag): Row => ({ kind, key, text, obj });
 const label = (p: Bag) => p.repo + "#" + p.n;
+const checkoutCommands = availableActions(Object.keys(schema));
 const prRow = (p: Bag) =>
   row(
     "pr",
@@ -170,7 +173,9 @@ const help: Record<Page, string> = {
   Inbox: "↑↓ choose  Enter open  e reply  d dismiss  m merge page  2 status  3 checkouts  q quit",
   Status:
     "↑↓ choose  Enter open  v preview  a older PRs  k kick off  b burst  c config  S settings  Q recorders  s detach  x retire  3 checkouts",
-  Checkouts: "↑↓ choose  Enter jump to agent / show finished  j jump  1 inbox  2 status  q quit",
+  Checkouts: "↑↓ choose  Enter checkout actions / jump / show finished  1 inbox  2 status  q quit",
+  "Checkout actions": "↑↓ choose  Enter select action  Esc back",
+  "Checkout result": "↑↓ scroll  Esc back",
   PR: "Esc back  m merge page  v proof  b design files  R record  j block",
   Parent: "Esc back  ↑↓ choose  Enter PR details",
   Settings: "Esc back  ↑↓ choose  c edit  g edit globally  p problems",
@@ -200,7 +205,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     designFiles: string[] = [],
     historyRows: string[][] = [],
     selectedRecorder = "";
-  let prompt: { kind: string; value: string; block?: Bag } | null = null;
+  let prompt: { kind: string; value: string; block?: Bag; checkout?: { action: CheckoutAction; path: string } } | null = null;
   let screenId = "",
     screenText = "",
     portfolio = "",
@@ -302,6 +307,13 @@ export async function tuiCommand(initial: Bag): Promise<void> {
         if (page === "Status" && preview) entries = entries.filter((r) => r.kind !== "pr");
       }
       if (page === "Checkouts") entries = checkoutRows(d, unfolded);
+      if (page === "Checkout actions" && modal) {
+        const checkout = d.checkouts.find((c: Bag) => c.path === modal!.path);
+        entries = checkout ? laneActions(checkout, checkoutCommands).map((action) =>
+          row("checkout-action", action.id, action.label + "  " + action.description, { action })) : [];
+        details = [modal.path];
+      }
+      if (page === "Checkout result" && modal) entries = textRows([modal.text]);
       if (page === "Parent")
         entries = (modal?.children || []).map((c: Bag) =>
           row(
@@ -519,6 +531,21 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     prompt = null;
     if (!box || !box.value.trim()) return;
     const value = box.value.trim();
+    if (box.checkout) {
+      const { action, path } = box.checkout;
+      if (action.confirm && !/^y(?:es)?$/i.test(value)) return;
+      let result: string;
+      try {
+        const args = checkoutActionArgs(action.id, path, d?.checkouts ?? [], checkoutCommands, action.needsName ? value : undefined);
+        result = await cli(...args);
+      } catch (error) {
+        const failure = error as Error & { stderr?: string };
+        result = failure.stderr?.trim() || failure.message;
+      }
+      await refresh();
+      switchPage("Checkout result", { text: result });
+      return;
+    }
     if (box.kind === "Reply" && box.block) {
       const b = box.block;
       sendText(b.id, value, b.app);
@@ -608,7 +635,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
       await refresh();
       return;
     }
-    if (!d) return;
+        if (!d) return;
     const r = current(),
       b = block(),
       p = pr();
@@ -617,7 +644,17 @@ export async function tuiCommand(initial: Bag): Promise<void> {
       return;
     }
     if (key.name === "return") {
-      if (r?.kind === "fold") {
+      if (page === "Checkouts" && r?.kind === "checkout") {
+        switchPage("Checkout actions", { path: r.obj.checkout.path });
+      } else if (page === "Checkout actions" && r?.kind === "checkout-action" && modal) {
+        const action = r.obj.action as CheckoutAction;
+        prompt = {
+          kind: action.needsName ? "New checkout name" : action.label + " " + modal.path + "? [y/N]",
+          value: "",
+          checkout: { action, path: modal.path },
+        };
+        draw();
+      } else if (r?.kind === "fold") {
         if (r.obj.open) unfolded.delete(r.obj.parentKey);
         else unfolded.add(r.obj.parentKey);
         draw();

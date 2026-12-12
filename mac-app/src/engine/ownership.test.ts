@@ -38,6 +38,8 @@ const texts = {
 test("an area owns the paths it names and everything under them; globs stay within a folder unless **", () => {
   assert.ok(inArea("src/api/x.ts", ["src/api"]));
   assert.ok(inArea("src/api", ["src/api"]));
+  assert.ok(inArea("src/api/name\nline.ts", ["src/api"]));
+  assert.ok(!inArea("src/api\n", ["src/api"]));
   assert.ok(!inArea("src/apix/y.ts", ["src/api"]));
   assert.ok(inArea("docs/a.md", ["docs/*.md"]));
   assert.ok(!inArea("docs/sub/a.md", ["docs/*.md"]));

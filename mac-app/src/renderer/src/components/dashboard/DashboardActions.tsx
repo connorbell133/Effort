@@ -1,13 +1,14 @@
 // The dashboard's session actions: the header buttons (burst, doctor, sweep, retire) and the burst form. Each runs
 // through the bridge's EffortActions; a method the bridge does not have yet leaves its button disabled.
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepPlan, type PlanSection } from "./dashboard.logic";
+import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -56,35 +57,55 @@ export function BurstDialog({
   profile,
   open,
   onOpenChange,
+  onProposal,
 }: {
-  home: Pick<EffortHome, "name" | "session">;
+  home: Pick<EffortHome, "name" | "session"> & Partial<Pick<EffortHome, "blocks" | "checkouts" | "queue">>;
   profiles: Profile[];
   profile: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onProposal?: (proposal: CheckoutProposal | null) => void;
 }) {
   const fallback = profile ?? profiles.find((p) => p.default)?.name ?? profiles[0]?.name ?? "";
   const [picked, setPicked] = useState<string | null>(null);
   const name = picked ?? fallback;
   const chosen = profiles.find((p) => p.name === name);
   const [task, setTask] = useState("");
-  const [repo, setRepo] = useState("");
-  const [dir, setDir] = useState("");
+  const [checkout, setCheckout] = useState("automatic");
+  const [path, setPath] = useState("");
+  const [after, setAfter] = useState("");
   const [blockName, setBlockName] = useState("");
   const [busy, setBusy] = useState(false);
   // Run-only: skills left out (names) and added (paths). The profile is never edited from here.
   const [omitted, setOmitted] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
-  const where = { profile: name, ...(repo.trim() ? { repo: repo.trim() } : {}), ...(dir.trim() ? { dir: dir.trim() } : {}), ...(added.length ? { skills: added } : {}) };
+  const known = (home.checkouts ?? []).filter((c) => !c.missing);
+  const predecessors = [
+    ...(home.blocks ?? []).filter((b) => b.role === "agent" && b.checkout).map((b) => ({ id: b.id, name: b.name })),
+    ...(home.queue ?? []).filter((b) => b.checkout && b.status !== "failed").map((b) => ({ id: b.name, name: b.name })),
+  ];
+  const target = after ? { after } : checkout === "new" ? { repo: path.trim() }
+    : checkout === "directory" ? { dir: path.trim() }
+    : checkout.startsWith("path:") ? { dir: checkout.slice(5) } : {};
+  const validTarget = after ? predecessors.some((b) => b.id === after)
+    : ["new", "directory"].includes(checkout) ? !!path.trim()
+    : checkout === "automatic" || known.some((c) => "path:" + c.path === checkout);
+  const where = { profile: name, ...target, ...(blockName.trim() ? { name: blockName.trim() } : {}), ...(added.length ? { skills: added } : {}) };
   // The CLI's own check, again when the window regains focus (after linking a skill in a terminal, say).
-  const checked = useLiveState(open && api.burstCheck ? JSON.stringify([home.name, where]) : null, () => api.burstCheck!(home.name, where), { onFocus: true });
+  const checked = useLiveState(open && validTarget && api.burstCheck ? JSON.stringify([home.name, where]) : null, () => api.burstCheck!(home.name, where), { onFocus: true });
   const plan = skillPlan(checked.value, omitted);
 
-  const ready = plan.ready && (!api.burstCheck || (!!checked.value && !checked.error && !checked.value.layout?.refused));
-  const defaultPath = checked.error ? undefined : checked.value?.checkout;
+  const ready = validTarget && plan.ready && (!api.burstCheck || (!!checked.value && !checked.error && !checked.value.layout?.refused && !checked.value.layout?.error));
   // Where it would work under the Checkout policy; a refusal says why and what is allowed.
   const layout = checked.error || checked.value?.layout?.error ? null : (checked.value?.layout ?? null);
-  const inDirectory = chosen?.dir || chosen?.place === "dir";
+  const first = predecessors.find((b) => b.id === after);
+  const planName = blockName.trim() || layout?.branch || "New burst";
+  const planDetail = layout ? `${first ? `after ${first.name} · ` : ""}${layout.checkout} · ${layout.role}${layout.base_commit ? ` · base ${layout.base_commit.slice(0, 10)}` : ""}${layout.others?.length ? ` · with ${layout.others.join(", ")}` : ""}` : "";
+  const proposedPath = layout && !layout.refused ? layout.checkout : undefined;
+  useEffect(() => {
+    onProposal?.(open && proposedPath ? { effort: home.name, checkout: proposedPath, name: planName, detail: planDetail } : null);
+    return () => onProposal?.(null);
+  }, [home.name, onProposal, open, planName, planDetail, proposedPath]);
 
   const close = (o: boolean) => {
     if (!o) {
@@ -92,8 +113,9 @@ export function BurstDialog({
       setAdded([]);
       setPicked(null);
       setTask("");
-      setRepo("");
-      setDir("");
+      setCheckout("automatic");
+      setPath("");
+      setAfter("");
       setBlockName("");
     }
     onOpenChange(o);
@@ -103,15 +125,11 @@ export function BurstDialog({
     setBusy(true);
     try {
       const started = await api.burst(home.name, {
-        profile: name,
+        ...where,
         task: task.trim(),
-        ...(repo.trim() ? { repo: repo.trim() } : {}),
-        ...(dir.trim() ? { dir: dir.trim() } : {}),
-        ...(blockName.trim() ? { name: blockName.trim() } : {}),
-        ...(added.length ? { skills: added } : {}),
         ...(plan.without.length ? { without: plan.without } : {}),
       });
-      toastManager.add({ type: "success", title: "Burst started", description: started });
+      toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: started });
       close(false);
     } catch (e) {
       toastManager.add({ type: "error", title: "Could not start the burst", description: String(e) });
@@ -180,29 +198,33 @@ export function BurstDialog({
                 placeholder="What to do, or a ticket id"
               />
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            {predecessors.length || after ? (
               <div className="grid gap-1.5">
-                <Label htmlFor="burst-repo">Repo</Label>
-                <Input id="burst-repo" size="sm" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} placeholder={!inDirectory && !dir.trim() ? defaultPath || "Orchestrator checkout" : "Choose a repo"} />
+                <Label htmlFor="burst-after">Run</Label>
+                <select id="burst-after" className="min-h-8 rounded-md border bg-background px-2 text-sm" value={after} onChange={(e) => setAfter(e.currentTarget.value)}>
+                  <option value="">Now</option>
+                  {predecessors.map((b) => <option key={b.id} value={b.id}>After {b.name} is accepted</option>)}
+                </select>
               </div>
+            ) : null}
+            {after ? null : (
               <div className="grid gap-1.5">
-                <Label htmlFor="burst-dir">Directory</Label>
-                <Input
-                  id="burst-dir"
-                  size="sm"
-                  value={dir}
-                  onChange={(e) => setDir(e.currentTarget.value)}
-                  placeholder={inDirectory && !repo.trim() ? defaultPath || chosen?.dir || "Orchestrator directory" : "Choose a directory"}
-                />
+                <Label htmlFor="burst-checkout">Checkout</Label>
+                <select id="burst-checkout" className="min-h-8 min-w-0 rounded-md border bg-background px-2 text-sm" value={checkout} onChange={(e) => setCheckout(e.currentTarget.value)}>
+                  <option value="automatic">Automatic</option>
+                  {known.map((c) => <option key={c.path} value={"path:" + c.path}>{c.path}</option>)}
+                  <option value="new">New worktree from a repo</option>
+                  <option value="directory">Use another directory</option>
+                </select>
+                {checkout === "new" || checkout === "directory" ? (
+                  <Input aria-label={checkout === "new" ? "Repo path" : "Directory path"} size="sm" value={path}
+                    onChange={(e) => setPath(e.currentTarget.value)} placeholder="/path/to/checkout" />
+                ) : null}
               </div>
-            </div>
+            )}
             {layout ? (
-              <p className={layout.refused ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
-                {layout.refused ??
-                  (layout.new
-                    ? `Writes in a new worktree ${layout.checkout} from ${layout.base ?? "HEAD"}${layout.base_commit ? ` (${layout.base_commit.slice(0, 10)})` : ""}.`
-                    : `Works in ${layout.checkout} as ${layout.role === "helper" ? "a helper" : "the writer"}${layout.others?.length ? `, alongside ${layout.others.join(", ")}` : ""}.`)}
-              </p>
+              layout.refused ? <p className="text-xs text-destructive-foreground">{layout.refused}</p> :
+              <CheckoutPlanRow name={planName} state="Proposed" detail={planDetail} />
             ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="burst-name">Name</Label>
@@ -224,7 +246,7 @@ export function BurstDialog({
             <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
             <Button type="submit" disabled={!task.trim() || busy || !api.burst || !ready}>
               <ZapIcon />
-              {runLabel("Start burst", plan)}
+              {runLabel(after ? "Approve and queue" : layout?.policy === "ask" ? "Approve and start" : "Start burst", plan)}
             </Button>
           </DialogFooter>
         </form>
@@ -378,7 +400,7 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
   );
 }
 
-export function HeaderActions({ home, profiles }: { home: EffortHome; profiles: Profile[] | null }) {
+export function HeaderActions({ home, profiles, onProposal }: { home: EffortHome; profiles: Profile[] | null; onProposal?: (proposal: CheckoutProposal | null) => void }) {
   const [upkeep, setUpkeep] = useState<Upkeep | null>(null);
   const [burstOpen, setBurstOpen] = useState(false);
   const upkeeps = [
@@ -418,7 +440,7 @@ export function HeaderActions({ home, profiles }: { home: EffortHome; profiles: 
         </MenuPopup>
       </Menu>
       {upkeep ? <UpkeepDialog kind={upkeep} effort={home.name} onClose={() => setUpkeep(null)} /> : null}
-      {profiles ? <BurstDialog home={home} profiles={profiles} profile={null} open={burstOpen} onOpenChange={setBurstOpen} /> : null}
+      {profiles ? <BurstDialog home={home} profiles={profiles} profile={null} open={burstOpen} onOpenChange={setBurstOpen} onProposal={onProposal} /> : null}
     </div>
   );
 }

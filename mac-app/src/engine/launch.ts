@@ -671,7 +671,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     const h = harness(c, p, fallback),
       chosen = requireAvailable(selectSkills(c, p, path, fallback)),
       found = chosen.map((s) => [s.name, s.path] as const),
-      rc = recorderConf({ ...cfg, recorder: { match: "^recorder", ...cfg.recorder } })!;
+      rc = recorderConf({ ...cfg, recorder: { match: "^recorder", ...cfg.recorder } }, c.texts)!;
     const marks = {
       request: fill(rc.request, { n: "<pr>", worktree: "<worktree>", tickets: "<tickets>", repo: "<repo>" }),
       done: rc.done,
@@ -970,7 +970,19 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     const fallback = cfg.agent_cmd || "claude";
     let live: Bag[] | undefined;
     const blocksNow = () => (live ??= roles(cfg, rawBlocks(sessionId(cfg.session), cfg)));
-    const located = replacing ? { source: replacing.checkout, useDir: true } : burstLocation(p, a, blocksNow),
+    let after: string | undefined;
+    if (a.after) {
+      const { queueRows, resolveAfter } = await import("./queue.ts");
+      const st = loadState(cfg);
+      const blocks = blocksNow();
+      const [id, name] = resolveAfter(st, blocks, a.after);
+      after = blocks.find((b) => b.id === id)?.cwd ?? queueRows(st, blocks).find((row) => row.name === name)?.checkout
+        ?? st.spawned[id]?.dir ?? st.archived[id]?.cwd;
+      if (!after || !directory(after)) throw Error(name + " has no available checkout");
+      after = topLevel(after) || after;
+    }
+    const located = after ? { source: after, useDir: true }
+      : replacing ? { source: replacing.checkout, useDir: true } : burstLocation(p, a, blocksNow),
       where = located.source,
       list = selectSkills(c, p, where, fallback);
     let layout: Bag | null = null;
@@ -981,7 +993,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
         const st = loadState(cfg),
           blocks = blocksNow();
         const { useDir: _u, src: _s, ...plan } = planCheckout({
-          c, p, a: replacing ? { ...a, dir: replacing.checkout, replaces: replacing.replaces } : a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
+          c, p, a: after ? { ...a, dir: after } : replacing ? { ...a, dir: replacing.checkout, replaces: replacing.replaces } : a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
           name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)), worktrees: expand(c.worktrees), fetch: false,
         });
         layout = plan;

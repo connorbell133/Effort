@@ -385,6 +385,48 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   assert.match(settings.find((s: Bag) => s.key === "burst.profiles.tree.skills").problem, /no SKILL.md/);
 });
 
+test("burst --after --check previews the live checkout through queued dependencies", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-after-preview-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, "repo"), dependency = join(root, "dependency"), state = join(root, "state.json");
+  const env = { HOME: root, PATH: root + ":/usr/bin:/bin", REX_EFFORT_HOME: root, REX_EFFORT_STATE: root };
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8", stdio: "pipe" }).trim();
+  mkdirSync(repo);
+  git("init", "-q");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "fixture");
+  git("worktree", "add", "-qb", "dependency", dependency);
+  const nested = join(dependency, "nested");
+  mkdirSync(nested);
+  mkdirSync(join(root, "efforts"));
+  writeFileSync(join(root, "efforts/target.json"), JSON.stringify({ state, session: "session:selected", orchestrator: "Lead" }));
+  const block = (id: string, label: string, cwd: string) => ({
+    block: { creator_name: "com.superlogical.terminal", block_id: id, label },
+    status: { records: [{ app: "codex" }] },
+    process: { foreground: { cwd } },
+  });
+  const snapshot = { blocks: [block("block:lead", "Lead", repo), block("block:review", "Review", nested)] };
+  writeFileSync(join(root, "rex"), `#!${process.execPath}
+    const a = process.argv.slice(2);
+    if (a[0] === "do" && a[2] === "session:selected") console.log(${JSON.stringify(JSON.stringify(snapshot))});
+    else if (a[0] === "do" && a[1] !== "-s") console.log("{}");
+    else process.exit(2);
+  `, { mode: 0o700 });
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const run = (args: string[]) => execFileSync(process.execPath, [cli, ...args], { cwd: repo, env, encoding: "utf8", stdio: "pipe" });
+  assert.match(run(burstArgs("target", { name: "Followup", after: "Review", task: "Follow up" })), /queued Followup after Review/);
+  assert.match(run(burstArgs("target", { name: "Verify", after: "Followup", task: "Verify the result" })), /queued Verify after Followup/);
+
+  const before = readFileSync(state, "utf8");
+  const check = (after: string) => JSON.parse(run(burstCheckArgs("target", { after })));
+  for (const after of ["Review", "Verify"]) {
+    const { checkout, layout } = check(after);
+    assert.equal(checkout, dependency, after);
+    assert.deepEqual([layout.checkout, layout.branch, layout.new, layout.refused, layout.others],
+      [dependency, "dependency", false, null, ["Review"]], after);
+  }
+  assert.equal(readFileSync(state, "utf8"), before, "preview leaves the queue unchanged");
+});
+
 for (const [agent, custom] of [
   ["claude", false], ["claude-lean", false], ["codex", false], ["opencode", false], ["codex", true],
 ] as const) {

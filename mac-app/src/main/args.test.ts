@@ -68,6 +68,14 @@ test("run-only skills cross as --flag=VALUE, and a check starts nothing", () => 
   assert.deepEqual(skillFlags("--skill", undefined), []);
 });
 
+test("a dependent burst and its preview use --after instead of the orchestrator's checkout", () => {
+  assert.deepEqual(burstArgs("e", { task: "write tests", after: "Review API" }),
+    ["-e", "e", "burst", "--after=Review API", "--approved", "--", "write tests"]);
+  assert.deepEqual(burstCheckArgs("e", { after: "block:first" }),
+    ["-e", "e", "burst", "--after=block:first", "--approved", "--check"]);
+  assert.throws(() => burstArgs("e", { task: "tests", after: "first", repo: "/repo" }), /preceding burst/);
+});
+
 test("project config rejects remote hosts before any local effort lookup and keeps legacy local calls", () => {
   assert.deepEqual(projectConfigArgs("same-name"),["-e","same-name","project-config","--json"]);
   assert.throws(() => projectConfigArgs("same-name","remote"),/remote hosts/);
