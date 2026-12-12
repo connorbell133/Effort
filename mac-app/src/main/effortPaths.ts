@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-// The same overrides as rex_effort/burst.py and effort.py, including paths relative to ~.
+// REX_EFFORT_HOME and REX_EFFORT_STATE overrides, including paths relative to ~.
 function expandHome(path: string, home: string): string {
   if (path === "~") return home;
   return path.startsWith("~/") ? join(home, path.slice(2)) : path;

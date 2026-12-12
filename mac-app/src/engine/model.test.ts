@@ -16,7 +16,8 @@ const { linearCredential } = await import("../node/linearCredential.ts");
 credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
 const { defaults, loadState, updateState, stateDir } = await import("./core.ts");
 assert.equal(stateDir, join(scratch, "state"));
-const { collect, doctor, home, roles, patchBlocks, signals, triage, handoff, handoffText, inbox, summary } = await import("./model.ts");
+const { collect, doctor, folder, held, home, mergeReady, role, roles, patchBlocks, signals, triage, unmet, handoff, handoffText, inbox, summary } =
+  await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const cfg: Bag = {
   ...defaults,
@@ -504,4 +505,86 @@ test("a service still starting is no lost hold, and sweep frees the holds of blo
   await sweep(fixture, board, false);
   assert.deepEqual(loadState(fixture).holds, { "block:live": ["db:y"] });
   assert.deepEqual(problems(), []);
+});
+
+test("roles and their folders are config; held lists ports then holds", () => {
+  const b = { name: "db-seed", wlabel: null, app: "claude", proc: "", cwd: "/nowhere" };
+  assert.equal(role(cfg, b), "agent");
+  const custom = { ...cfg, roles: [{ match: "^db-", role: "service" }], role_folders: { service: "Infra" } };
+  assert.deepEqual([role(custom, b), folder(custom, b)], ["service", "Infra"]);
+  const lead = { name: "Lead", wlabel: "Lead", app: "claude", proc: "", cwd: "/nowhere" };
+  assert.equal(role(cfg, lead), "orchestrator");
+  assert.equal(role({ ...cfg, orchestrator: null }, lead), "agent");
+  assert.equal(role(cfg, { ...lead, app: "", proc: "zsh" }), "shell", "a shell beside it, named after the window");
+  assert.equal(held({ ports: [5175, 8001], holds: ["db:x"] }), ":5175 :8001 db:x");
+});
+
+test("finish checks: what is left, a DONE distrusted until met, escalation after the last nudge, landed PRs leave the inbox", () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-unmet-"));
+  const report = join(dir, "r.md");
+  const agent = (checks: string[], prs: Bag[] = [], over: Bag = {}): Bag => ({
+    ...base,
+    id: "block:B",
+    name: "B",
+    done: "DONE: r.md",
+    prs,
+    spawn: { checks, report, dir },
+    ...over,
+  });
+  const left = (b: Bag, commands: Bag = {}) => unmet(b, commands).map(([c]) => c);
+  assert.deepEqual(left(agent(["pr", "green", "report"])), ["pr", "report"]);
+  writeFileSync(report, "");
+  assert.deepEqual(left(agent(["report"])), []);
+  assert.deepEqual(left(agent(["pr", "green"], [pr({ ci: "FAILURE" })])), ["green"]);
+  assert.deepEqual(left(agent(["pr", "green"], [pr({ ci: "" })])), [], "a repository without checks is green");
+  assert.deepEqual(left(agent(["proof"], [pr()])), ["proof"]);
+  assert.deepEqual(left(agent(["pr", "green", "proof"], [pr({ state: "MERGED", ci: "FAILURE" })])), []);
+  assert.deepEqual(unmet({ ...base, spawn: {} }), [], "not a checked burst");
+  const commands = { flag: "test -f flag", why: "echo first; echo 2 files lack tests; exit 1" };
+  assert.deepEqual(left(agent(["flag", "nope"]), commands), ["flag", "nope"], "unknown names never pass");
+  assert.deepEqual(unmet(agent(["why"]), commands), [["why", "the `why` check does not pass: 2 files lack tests"]]);
+  assert.deepEqual(unmet(agent(["why"]), commands, { left: { custom: "{check} says no" } }), [["why", "why says no"]]);
+
+  const st = loadState({ state: join(dir, "state.json") });
+  const red = agent(["pr", "green"], [pr({ ci: "FAILURE" })]);
+  const ok = agent(["report"], [], { id: "block:ok" });
+  const [asks, done] = triage(cfg, [red, ok], st);
+  assert.deepEqual([asks.map((b) => b.id), done.map((b) => b.id)], [[], ["block:ok"]]);
+  assert.equal(red.done, "");
+  assert.match(red.unfinished, /checks are failure on #5/);
+  st.nudged[red.id] = { n: cfg.nudge_max, at: "x" };
+  red.done = "DONE: r.md";
+  assert.match(triage(cfg, [red], st)[0][0]?.question, /^still unfinished after 3 nudges/);
+
+  const working = agent(["pr"], [], { state: "working", done: "" });
+  triage(cfg, [working], loadState({ state: join(dir, "none.json") }));
+  assert.deepEqual([working.unfinished, working.left.map(([c]: string[]) => c)], ["", ["pr"]], "working: not unfinished yet");
+
+  const landed: Bag = { ...base, id: "block:L", name: "L", done: "/tmp/r.md", spawn: {} };
+  const fresh = () => loadState({ state: join(dir, "none.json") });
+  landed.prs = [pr({ state: "MERGED" }), pr({ state: "CLOSED" })];
+  assert.deepEqual(triage(cfg, [landed], fresh())[1], []);
+  landed.prs = [pr({ state: "MERGED" }), pr()];
+  assert.deepEqual(triage(cfg, [landed], fresh())[1], [landed]);
+  landed.prs = [];
+  assert.deepEqual(triage(cfg, [landed], fresh())[1], [landed], "no PR: nothing landed, the DONE stays");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("merge-ready: the default rule wants ready, green, approved and proof; custom checks run in the worktree", () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-merge-"));
+  const ready = pr({ cell: "n/a" });
+  assert.equal(mergeReady(ready), true);
+  assert.equal(mergeReady({ ...ready, needs_proof: true }), false);
+  assert.equal(mergeReady({ ...ready, needs_proof: true, proof_ok: true }), true);
+  const red = pr({ ci: "FAILURE", review: "", cell: "n/a", worktree: dir });
+  const commands = { flag: "test -f flag", pr_is_5: 'test "$REX_EFFORT_PR" = 5' };
+  assert.equal(mergeReady(red), false);
+  assert.equal(mergeReady(red, ["ready"]), true);
+  assert.equal(mergeReady(red, ["ready", "nope"], commands), false, "an unknown check never passes");
+  writeFileSync(join(dir, "flag"), "");
+  assert.equal(mergeReady(red, ["ready", "flag", "pr_is_5"], commands), true);
+  assert.equal(mergeReady({ ...red, worktree: null }, ["flag"], commands), false);
+  assert.equal(mergeReady({ ...ready, state: "MERGED" }), false);
+  rmSync(dir, { recursive: true, force: true });
 });

@@ -240,7 +240,7 @@ The CLI, Mac app bridge, background service, hooks and terminal Board share the 
 `mac-app/src/engine/`. The CLI runs from a source checkout with Node 24 and Rex on PATH. The Mac app
 uses Electron's own Node runtime. The terminal Board presents its inbox, status and settings as a keyboard-
 and mouse-navigable list. POSIX job control and advisory locking use the system Perl on macOS.
-Python, Textual and uv are needed only to run the legacy reference tests.
+Python and uv are needed only to run the release-script tests.
 After building the Mac app, `node mac-app/scripts/check-runtime.mjs` checks the app and CLI against a private Rex server.
 
 The app connects with `rex-effort serve --connect`. The first connection starts a detached service and
@@ -1467,5 +1467,5 @@ reference pair `.env.*`; `REX_EFFORT_HOME` moves it), runtime state
 ## Layout
 
 The engine lives in `mac-app/src/engine/`, with Rex-hosted Lua in `rex_effort/`.
-Run `pnpm --dir mac-app typecheck` and `pnpm --dir mac-app test`. The Python reference suite runs separately
-with `uv run --with 'textual>=8,<9' python -m unittest discover tests`.
+Run `pnpm --dir mac-app typecheck` and `pnpm --dir mac-app test`. The release-script tests run separately
+with `uv run python -m unittest discover tests`.

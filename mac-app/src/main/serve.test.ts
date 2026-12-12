@@ -121,7 +121,7 @@ test("a read socket requires its own engine and fails in-flight reads when Rex d
   link.start();
   const peer = f.kids[0]!;
   peer.say({ link: "up" });
-  assert.equal(link.up(), false, "a Python serve greeting cannot satisfy a parity read");
+  assert.equal(link.up(), false, "a greeting without the engine cannot satisfy a read");
   peer.say({ link: "up", engine: "typescript-read" });
   const waiting = link.request("screen", { block: "block:1" });
   peer.say({ link: "down", engine: "typescript-read" });

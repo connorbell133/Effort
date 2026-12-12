@@ -54,6 +54,18 @@ test("a claimed nudge, pending CI or an ask suppresses another nudge; an identic
   ]);
 });
 
+test("no nudge while the block works, before it has idled nudge_after, or once its nudges are used up", () => {
+  const since = "2026-01-01T00:00:00Z",
+    later = Date.parse(since) + 120_000;
+  const b = { id: "block:b", role: "agent", state: "idle", name: "b", since, left: [["pr", "no PR"]], spawn: {}, prs: [] };
+  const cfg = { nudge_after: 60, nudge_max: 3, done_marker: "DONE:" };
+  const conf = { texts: { nudge: "{left}. {next}", next: "do {check}" }, nudges: {} };
+  assert.equal(dueNudges(cfg, [b], { nudged: {} }, conf, later)[0]?.[1], "no PR. do pr");
+  assert.deepEqual(dueNudges(cfg, [{ ...b, state: "working" }], { nudged: {} }, conf, later), []);
+  assert.deepEqual(dueNudges(cfg, [b], { nudged: {} }, conf, Date.parse(since) + 30_000), []);
+  assert.deepEqual(dueNudges(cfg, [b], { nudged: { "block:b": { n: 3, at: "0" } } }, conf, later), []);
+});
+
 test("detach seeds existing blocks; a new block gets one chance after it starts its harness", () => {
   const memo = { known: null, first: new Map<string, number>() };
   const one = { id: "one", name: "a", placed: true, wlabel: "w", role: "agent", spawn: { name: "a" } };

@@ -100,7 +100,7 @@ export function transcript(blockId: string): ChatMessage[] {
   return (transcripts[blockId] ??= []);
 }
 
-/** Shaped like `rex_effort.effort.settings(cfg)`; Python does not emit it as JSON yet. */
+/** Shaped like `settings(cfg)` in engine/burst.ts. */
 
 export const settings: SettingRow[] = Object.entries(starter.agents).flatMap(([name, fields]) =>
   Object.entries(fields).map(([key, value]) => ({area: "Harness " + name, key: `burst.agents.${name}.${key}`, value, source: "built-in", problem: ""})));
