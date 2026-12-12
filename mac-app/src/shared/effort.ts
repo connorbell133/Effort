@@ -734,6 +734,7 @@ export interface SkillCheck {
   discoverable: SkillOffer[];
   from?: "launch" | "profile" | "none"; // switch: the block's launched skills, or (an old block) its profile's current ones
   layout?: BurstLayout | null; // burst --check: where it would work under the Checkout policy
+  pr_without_remote?: boolean; // burst --check: the profile finishes on a PR, but the checkout has no GitHub origin
 }
 
 /** `burst --check`: the checkout a burst would work in, its part there, and whether the Checkout policy refuses it. */

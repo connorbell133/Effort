@@ -9,6 +9,9 @@ import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
 import { checksReport, doneDefault, openPr, postProof, proofComment } from "./finish.ts";
 import { finishTexts, signal } from "./localCommands.ts";
+import { triage, unmet } from "./model.ts";
+import { dueNudges } from "./acting.ts";
+import { putVerdict } from "./verdicts.ts";
 
 // A fake gh on PATH (as gitinfo.test.ts does) that keeps one PR in world.json, and a real Git
 // checkout whose origin reads as GitHub but pushes to a local bare repository.
@@ -273,7 +276,7 @@ test("done for a burst with no branch of its own leaves its PR checks to the eng
 test("what finish commands and done say to an agent comes from texts.finish_commands", async (t) => {
   const f = fixture(t);
   const texts = f.conf.texts.finish_commands;
-  Object.assign(texts, { no_block: "NO BLOCK", no_github: "NO GITHUB {dir}", recorded: "REC {kind} {name}", pr_opened: "OPENED {branch} {url}", pr_updated: "UPDATED {branch} #{n} {url}", proof_posted: "POSTED {head} #{n} {url}" });
+  Object.assign(texts, { no_block: "NO BLOCK", no_github: "NO GITHUB {dir}", pr_no_remote: "NO REMOTE {dir}", recorded: "REC {kind} {name}", pr_opened: "OPENED {branch} {url}", pr_updated: "UPDATED {branch} #{n} {url}", proof_posted: "POSTED {head} #{n} {url}" });
   assert.match(openPr(f.cfg, {}, f.conf), /^OPENED dev-42 https:\/\/github.com\/owner\/r\/pull\/7$/);
   f.setWorld({ head: f.git(f.dir, "rev-parse", "HEAD") });
   assert.match(openPr(f.cfg, {}, f.conf), /^UPDATED dev-42 #7 /);
@@ -283,7 +286,7 @@ test("what finish commands and done say to an agent comes from texts.finish_comm
   const plain = join(f.root, "plain"); // a checkout whose origin is not GitHub (origins are cached per checkout)
   f.git(f.root, "init", "-q", "-b", "dev-42", plain);
   f.setRec({ dir: plain });
-  assert.throws(() => openPr(f.cfg, {}, f.conf), new RegExp("^Error: NO GITHUB " + plain + "$"));
+  assert.throws(() => openPr(f.cfg, {}, f.conf), new RegExp("^Error: NO REMOTE " + plain + "$"));
   delete process.env.REX_BLOCK;
   assert.throws(() => signal(f.cfg, "done", "x", texts), /^Error: NO BLOCK$/);
   assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO BLOCK$/);
@@ -374,4 +377,65 @@ test("pr keeps a task that mentions {base} or {name} as written in the body", (t
   f.setRec({ task: "Document the {base} and {name} placeholders" });
   openPr(f.cfg, {}, f.conf);
   assert.match(f.world().pr.body, /^Document the \{base\} and \{name\} placeholders\n\nFrom burst DEV-42, onto main\./);
+});
+
+test("a burst on the default profile in a repo with no remote finishes on its commits and report, with no PR", async (t) => {
+  const f = fixture(t);
+  f.git(join(f.root, "main"), "remote", "remove", "origin"); // a fresh local repo: no remote at all
+  assert.deepEqual(f.conf.checks[f.conf.profiles[f.conf.default].until], ["pr", "green", "report"]);
+  // `pr` says there is nothing to push instead of asking for an origin, and pushes nothing.
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /has no GitHub origin, so there is no pull request to open.*rex-effort done.*Do not add a remote/);
+  const r = await checksReport(f.cfg, {}, f.conf, 0);
+  assert.match(r.text, /^.*wt has no GitHub origin, so DEV-42 has no pull request to open/);
+  assert.equal(r.left, 1);
+  assert.match(r.text, /left: write your report to .*DEV-42\.md$/);
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished \(write your report to [^;]*\)\./);
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done, committed locally\n");
+  assert.equal(await doneDefault(f.cfg, f.conf, 0), f.report);
+  assert.equal(existsSync(join(f.root, "bin", "calls")), false, "GitHub is never asked");
+
+  // The engine judges it the same way: finished, not "Unfinished: open the pull request", and never nudged.
+  const rec = JSON.parse(readFileSync(f.cfg.state, "utf8")).spawned["block:me"];
+  const b: Record<string, any> = { id: "block:me", name: "DEV-42", role: "agent", state: "idle", since: "2026-01-01T00:00:00Z", spawn: rec, prs: [] };
+  assert.deepEqual(unmet(b, {}, f.conf.texts), []);
+  const st = { nudged: { "block:me": { n: f.cfg.nudge_max, at: "x" } }, answered: {}, done_seen: {} };
+  assert.deepEqual(triage(f.cfg, [b], st, f.conf)[0], [], "no 'still unfinished after 3 nudges'");
+  assert.equal(b.unfinished, "");
+  assert.deepEqual(dueNudges(f.cfg, [b], { nudged: {} }, f.conf), []);
+});
+
+test("an accepted burst is not unfinished and gets no more nudges, until it does new work", (t) => {
+  const f = fixture(t); // a GitHub origin, and no PR opened
+  const rec = JSON.parse(readFileSync(f.cfg.state, "utf8")).spawned["block:me"];
+  const block = (st: Record<string, any>): Record<string, any> => ({
+    id: "block:me", name: "DEV-42", role: "agent", state: "idle", since: "2026-01-01T00:00:00Z", spawn: rec, prs: [],
+    verdict: st.verdicts?.["block:me"] ?? null, signal: { action: "done", at: "2026-01-01T00:00:00Z", text: "done" }, done: "done",
+  });
+  const st: Record<string, any> = { nudged: {}, answered: {}, done_seen: {} };
+  let b = block(st);
+  triage(f.cfg, [b], st, f.conf);
+  assert.match(b.unfinished, /open the pull request with `rex-effort pr`/);
+  assert.match(dueNudges(f.cfg, [b], st, f.conf)[0]?.[1] ?? "", /You are not finished.*rex-effort pr/);
+
+  // The orchestrator accepts the local commit as the handoff (the human said no PR).
+  putVerdict(st, "block:me", "accepted", "local commit is the handoff", { at: "2026-01-01T00:00:00Z" }, "orch", "2026-01-01T00:01:00Z");
+  st.nudged["block:me"] = { n: f.cfg.nudge_max, at: "x" };
+  b = block(st);
+  const [asks] = triage(f.cfg, [b], st, f.conf);
+  assert.equal(b.unfinished, "");
+  assert.deepEqual(b.left, []);
+  assert.deepEqual(asks, [], "no 'still unfinished after 3 nudges' Needs you");
+  delete b.left; // dueNudges judges on its own too
+  assert.deepEqual(dueNudges(f.cfg, [b], { nudged: {} }, f.conf), []);
+
+  // New work after the acceptance (a send, or a later DONE) ends it, and what is left counts again.
+  st.verdicts["block:me"].stale_at = "2026-01-01T00:02:00Z";
+  b = block(st);
+  triage(f.cfg, [b], st, f.conf);
+  assert.match(b.unfinished, /open the pull request/);
+  delete st.verdicts["block:me"].stale_at;
+  b = { ...block(st), signal: { action: "done", at: "2026-01-01T00:03:00Z", text: "again" } };
+  triage(f.cfg, [b], st, f.conf);
+  assert.match(b.unfinished, /open the pull request/);
 });

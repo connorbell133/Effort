@@ -51,6 +51,11 @@ export function ActionButton(props: { available: boolean; label: string; icon: R
 
 // ---------- Burst ----------
 
+/** The Start a burst dialog's warning when the profile finishes on a PR and the checkout has no GitHub origin. */
+export function noRemoteWarning(until: string): string {
+  return `This checkout has no GitHub remote, so "until ${until}" cannot open a pull request. The burst finishes on its commits and report instead, with no PR.`;
+}
+
 export function BurstDialog({
   home,
   profiles,
@@ -187,6 +192,9 @@ export function BurstDialog({
               ) : null}
             </div>
             {chosen?.model_warning && <p role="status" className="text-xs text-warning">{chosen.model_warning}</p>}
+            {checked.value?.pr_without_remote && chosen ? (
+              <p role="status" className="text-xs text-warning">{noRemoteWarning(chosen.until)}</p>
+            ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="burst-task">Task</Label>
               <Textarea

@@ -174,12 +174,33 @@ export function runCheck(command: string, cwd: string, env: Record<string, strin
   checked.set(key, { at: Date.now(), result });
   return result;
 }
+/** The finish checks that need a pull request. */
+export const PR_CHECKS = ["pr", "green", "proof"];
+/** A Git checkout with no GitHub origin: `rex-effort pr` cannot open a pull request from it. */
+export function noRemote(dir?: string | null): boolean {
+  if (!dir) return false;
+  const [top, repo] = repoOf(dir);
+  return !!top && !repo;
+}
+/** The checks a burst finishes on. In a checkout with no GitHub origin its PR checks cannot be met, so the burst
+ * finishes on its commits and the rest (its report) instead of being held unfinished for a PR it cannot open. */
+export function finishChecks(sp: Bag): string[] {
+  const checks: string[] = sp.checks || [];
+  return checks.some((c) => PR_CHECKS.includes(c)) && noRemote(sp.dir) ? checks.filter((c) => !PR_CHECKS.includes(c)) : checks;
+}
+/** An acceptance that still stands: the orchestrator accepted the block's work and it has done nothing new since
+ * (a send or a DONE marks it stale). Nothing is left for an accepted block, so it is neither unfinished nor nudged. */
+export function accepted(b: Bag): boolean {
+  const v = b.verdict;
+  if (v?.verdict !== "accepted" || v.stale_at) return false;
+  return !(b.signal?.action === "done" && Date.parse(b.signal.at) > Date.parse(v.at));
+}
 export function unmet(b: Bag, commands: Bag = {}, texts: Bag = starter.texts): [string, string][] {
   const sp = b.spawn || {},
     ps: Bag[] = b.prs || [],
     pr = ps.find((p) => p.state === "OPEN") || ps[0];
   const left: [string, string][] = [];
-  for (const c of sp.checks || []) {
+  for (const c of finishChecks(sp)) {
     let key = c,
       output = "";
     switch (c) {
@@ -225,7 +246,7 @@ export function unmet(b: Bag, commands: Bag = {}, texts: Bag = starter.texts): [
 }
 export function triage(cfg: Bag, bl: Bag[], st: Bag, conf: Bag = {}): [Bag[], Bag[]] {
   for (const b of bl) {
-    const left = (b.left = b.role === "agent" ? unmet(b, conf.check_commands, conf.texts) : []);
+    const left = (b.left = b.role === "agent" && !accepted(b) ? unmet(b, conf.check_commands, conf.texts) : []);
     const idle = ["idle", "done"].includes(b.state);
     b.unfinished = idle || b.done ? left.map(([, text]) => text).join("; ") : "";
     if (left.length) {

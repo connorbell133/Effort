@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { acquireLock, actions, api, sendText, stateDir, updateState, type Bag } from "./core.ts";
 import { typing } from "./blockControl.ts";
 import { fill } from "./burst.ts";
-import { seen, unmet } from "./model.ts";
+import { accepted, seen, unmet } from "./model.ts";
 import { idle, requestProof } from "./recorder.ts";
 import { autoQueue } from "./queue.ts";
 
@@ -79,7 +79,7 @@ export function dueNudges(cfg: Bag, blocks: Bag[], st: Bag, conf: Bag, now = Dat
   const out: [Bag, string][] = [];
   for (const b of blocks) {
     const left: [string, string][] = b.left ?? (b.role === "agent" ? unmet(b, conf.check_commands, conf.texts) : []);
-    if (!left.length || !["idle", "done"].includes(b.state) || b.question || !b.since) continue;
+    if (!left.length || accepted(b) || !["idle", "done"].includes(b.state) || b.question || !b.since) continue;
     const since = Date.parse(b.since),
       rec = st.nudged[b.id] || {},
       check = left[0][0],
