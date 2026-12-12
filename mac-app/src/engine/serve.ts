@@ -50,6 +50,7 @@ import {
   summary,
 } from "./model.ts";
 import { fetchPrs } from "./gitinfo.ts";
+import { leadProblems } from "./leadHealth.ts";
 import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.ts";
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
@@ -419,7 +420,11 @@ class Live {
     const next = await home(cfg, d);
     if (full) {
       try {
-        this.problems = [...(await doctor(cfg, this.model.labels(), bl, false)), ...(d.prs_stale ? [d.prs_stale] : [])];
+        this.problems = [
+          ...(await doctor(cfg, this.model.labels(), bl, false)),
+          ...(d.prs_stale ? [d.prs_stale] : []),
+          ...(await leadProblems(cfg, loadState(cfg), bl)),
+        ];
       } catch (e) {
         this.problems = ["doctor failed: " + String(e).slice(-200)];
       }
