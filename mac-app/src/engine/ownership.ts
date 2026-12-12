@@ -3,7 +3,7 @@
 // (`checkout_policy`) and enforced by a guard of Git hooks that only that checkout uses.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -105,6 +105,12 @@ export function parseOwns(values: string[] | undefined, checkout: string): strin
     v = v.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
     if (!v || v === ".") throw Error(`--owns ${raw}: the whole checkout is not an area; leave --owns out for that`);
     if (v.split("/").includes("..")) throw Error(`--owns ${raw}: an area stays inside the checkout`);
+    if (/[{}]/.test(v)) throw Error(`--owns ${raw}: braces are not read (and a comma starts the next area); name each area`);
+    try {
+      areaPattern(v);
+    } catch {
+      throw Error(`--owns ${raw}: not a glob rex-effort can read`);
+    }
     if (!out.includes(v)) out.push(v);
   }
   return out;
@@ -189,8 +195,10 @@ export function parseRefUpdates(input: string): RefUpdate[] {
  * A reference-transaction in its prepared state. `headRef` is the branch HEAD points to (null when detached),
  * `branchRef` the checkout's own branch (HEAD is detached while a rebase runs), `current` HEAD's commit now,
  * `parents` a commit's parents, `paths` what changed between two commits, `replaying` whether a rebase or `git am`
- * is under way. A plain commit (or an amend) is checked by area. A merge, and the commits a rebase replays on a
- * detached HEAD, carry other blocks' changes: a writer's are reported once the branch moves, a helper's refused.
+ * is under way, `origHead` where it started, `fresh` whether no ref holds a commit yet. A commit just made (also an
+ * amend or a cherry-pick) is checked by area. A merge, a fast-forward, and the commits a rebase replays on a detached
+ * HEAD carry other blocks' changes: a writer's are reported once the branch moves, a helper's refused. A helper may
+ * still abort a rebase.
  */
 export function refVerdict(
   g: GuardContext,
@@ -202,6 +210,8 @@ export function refVerdict(
     parents: (commit: string) => string[];
     paths: (old: string, next: string) => string[];
     replaying?: () => boolean;
+    origHead?: () => string | null;
+    fresh?: (commit: string) => boolean;
   },
 ): Verdict {
   const shared = g.others.length > 0;
@@ -219,6 +229,7 @@ export function refVerdict(
     const old = ZERO.test(u.old) ? git.current : u.old;
     if (!old) continue; // the first commit of a branch
     if (old === u.new) continue;
+    if (g.member.role === "helper" && u.new === git.origHead?.()) continue; // `rebase --abort`: back where it started
     if (detachedHead && git.replaying?.()) {
       // A rebase replaying commits, other blocks' among them: refusing one would stop it half done.
       if (g.member.role === "helper") return { refuse: fill(g.texts.guard_helper_commit, values(g)), what: "commit" };
@@ -228,8 +239,10 @@ export function refVerdict(
     const amend = ps.length === 1 && ps[0] !== old && git.parents(old)[0] === ps[0];
     if ((ps.length === 1 && ps[0] === old) || amend) {
       const v = commitVerdict(g, git.paths(ps[0]!, u.new));
-      if (v.refuse) return v;
-      continue;
+      if (!v.refuse) continue;
+      // A fast-forward to one fetched commit has the same shape, and Git has changed the files by now: only a commit
+      // no ref holds yet is this block's own.
+      if (amend || git.fresh?.(u.new) !== false) return v;
     }
     if (ps.length > 1 && ps[0] === old && g.member.role === "helper")
       return { refuse: fill(g.texts.guard_helper_commit, values(g)), what: "commit" };
@@ -266,7 +279,7 @@ export const HOOKS = [
   "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
   "p4-post-changelist", "p4-pre-submit", "post-index-change",
 ];
-export const GUARDED = ["pre-commit", "reference-transaction", "post-checkout"];
+export const GUARDED = ["pre-commit", "pre-rebase", "reference-transaction", "post-checkout"];
 export const REFUSED = 10; // the guard's exit status when it refuses
 
 export const guardScript = fileURLToPath(new URL("./guard.ts", import.meta.url));
@@ -282,20 +295,21 @@ export function hookText(original: string, node: string, script: string): string
   return `#!/bin/sh
 # Written by rex-effort: the guard of a checkout several blocks share (rex-effort checkouts). It refuses what the
 # checkout policy forbids for the block running Git ($REX_BLOCK), then runs the hook this checkout had before.
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-hook=$(basename -- "$0")
+here=\${0%/*}
+hook=\${0##*/}
 original=${q(original)}
 if [ -n "$REX_BLOCK" ]; then
   case "$hook" in
     reference-transaction)
       input=$(cat)
-      if [ "$1" = prepared ]; then
+      # Only HEAD, a branch or the stash is judged: a fetch updates hundreds of other refs.
+      case "$1 $input" in "prepared "*" HEAD"*|"prepared "*" refs/heads/"*|"prepared "*" refs/stash"*)
         printf '%s\\n' "$input" | ${guard} "$@"
-        [ $? = ${REFUSED} ] && exit 1
-      fi
+        [ $? = ${REFUSED} ] && exit 1;;
+      esac
       if [ -x "$original/$hook" ]; then printf '%s\\n' "$input" | REX_BLOCK= "$original/$hook" "$@"; exit $?; fi
       exit 0;;
-    pre-commit|post-checkout)
+    pre-commit|pre-rebase|post-checkout)
       ${guard} "$@" </dev/null
       [ $? = ${REFUSED} ] && exit 1;;
   esac
@@ -344,7 +358,30 @@ export function readRegistry(dir: string): Registry | null {
 /** The guard folder a checkout uses, if rex-effort wrote it. */
 export function guardOf(checkout: string): string | null {
   const path = tryGit(checkout, "config", "--worktree", "--get", "core.hooksPath");
-  return path && existsSync(join(path, "policy.json")) ? path : null;
+  const reg = path ? readRegistry(path) : null;
+  return path && reg && sameDir(reg.checkout, checkout) ? path : null;
+}
+
+/** Whether two paths are one folder, whatever symlink either goes through. */
+export function sameDir(a: string, b: string): boolean {
+  try {
+    return a === b || realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+const pointBack = (worktree: string, previous: string | null) =>
+  tryGit(worktree, "config", "--worktree", ...(previous ? ["core.hooksPath", previous] : ["--unset", "core.hooksPath"]));
+
+/**
+ * `git worktree add` copies the main checkout's per-worktree settings into the new worktree (Git 2.36+), its guard
+ * among them: point a worktree that uses another checkout's guard back at the hooks that checkout had before.
+ */
+export function dropInheritedGuard(worktree: string) {
+  const path = tryGit(worktree, "config", "--worktree", "--get", "core.hooksPath");
+  const reg = path ? readRegistry(path) : null;
+  if (reg && !sameDir(reg.checkout, worktree)) pointBack(worktree, reg.previous);
 }
 
 /**
@@ -378,6 +415,7 @@ export function installGuard(o: { stateDir: string; checkout: string; effort: st
   const dir = guardDir(o.stateDir, o.checkout);
   const old = readRegistry(dir);
   enableWorktreeConfig(o.checkout);
+  dropInheritedGuard(o.checkout);
   let previous = old ? old.previous : tryGit(o.checkout, "config", "--worktree", "--get", "core.hooksPath");
   if (previous === dir) previous = null;
   let original = old?.original;
@@ -414,14 +452,17 @@ export function installGuard(o: { stateDir: string; checkout: string; effort: st
   return dir;
 }
 
-/** Point a checkout back at the hooks it had, and delete its guard. A checkout already gone needs nothing. */
+/**
+ * Point a checkout back at the hooks it had, and delete its guard. So is every worktree that got the guard with the
+ * main checkout's settings. A checkout already gone needs nothing.
+ */
 export function removeGuard(dir: string): string | null {
   const reg = readRegistry(dir);
   if (!reg) return null;
-  if (existsSync(reg.checkout) && tryGit(reg.checkout, "config", "--worktree", "--get", "core.hooksPath") === dir) {
-    if (reg.previous) git(reg.checkout, "config", "--worktree", "core.hooksPath", reg.previous);
-    else tryGit(reg.checkout, "config", "--worktree", "--unset", "core.hooksPath");
-  }
+  const worktrees = existsSync(reg.checkout) ? (tryGit(reg.checkout, "worktree", "list", "--porcelain", "-z") ?? "") : "";
+  for (const w of worktrees.split("\0"))
+    if (w.startsWith("worktree ") && tryGit(w.slice(9), "config", "--worktree", "--get", "core.hooksPath") === dir)
+      pointBack(w.slice(9), reg.previous);
   rmSync(dir, { recursive: true, force: true });
   return reg.checkout;
 }

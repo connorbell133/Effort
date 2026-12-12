@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   clashes,
   commitVerdict,
+  dropInheritedGuard,
   editVerdict,
   fixedPart,
   guardOf,
@@ -68,6 +69,8 @@ test("--owns values become areas relative to the checkout", () => {
   assert.throws(() => parseOwns(["/elsewhere"], "/r/c"), /not inside/);
   assert.throws(() => parseOwns(["."], "/r/c"), /whole checkout/);
   assert.throws(() => parseOwns(["../x"], "/r/c"), /inside the checkout/);
+  assert.throws(() => parseOwns(["src/*.{ts,tsx}"], "/r/c"), /braces/, "a brace list would be cut at its comma");
+  assert.throws(() => parseOwns(["src/[z-a]*"], "/r/c"), /not a glob rex-effort can read/);
 });
 
 test("the checkout policy: recorded parts survive a harness switch, defaults fill the rest, gone blocks drop", () => {
@@ -146,6 +149,12 @@ test("ref updates: an amend is checked like a commit; a merge or a rebase is rep
   assert.equal(refVerdict(ctx("helper"), pick, git({ headRef: null, replaying: true })).what, "commit");
   assert.equal(refVerdict(ctx("writer", ["src"]), parseRefUpdates("bbb rebased refs/heads/main\n"), git({ headRef: null, replaying: true })).report, "MOVED refs/heads/main", "the rebased branch is reported though HEAD is detached");
   assert.deepEqual(switchVerdict(ctx("writer"), "main", null, true), {}, "a rebase detaching HEAD is not a switch");
+  assert.deepEqual(refVerdict(ctx("helper"), parseRefUpdates("rebased bbb HEAD\n"), { ...git({ headRef: null, replaying: true }), origHead: () => "bbb" }), {}, "a helper may abort a rebase: HEAD goes back to where it started");
+  // A fast-forward to one upstream commit has the shape of a commit, but some ref already holds it.
+  const pull = parseRefUpdates("aaa bbb refs/heads/main\n");
+  assert.equal(refVerdict(ctx("writer", ["src"]), pull, { ...git(), current: "aaa", fresh: () => false }).report, "MOVED refs/heads/main");
+  assert.equal(refVerdict(ctx("writer", ["src"]), pull, { ...git(), current: "aaa", fresh: () => true }).what, "outside");
+  assert.equal(refVerdict(ctx("helper"), pull, { ...git(), current: "aaa", fresh: () => false }).what, "reset", "a helper's fast-forward is still refused");
 });
 
 test("a branch switch in a shared checkout is reported; an edit outside the area is refused", () => {
@@ -349,4 +358,129 @@ test("the block a queued burst follows hands its checkout over: a helper there, 
   assert.equal(policyFor(undefined, [{ id: "A", name: "a", role: "agent", spawn: { handed_to: "b" } }]).A!.role, "helper");
   assert.equal(policyFor(undefined, [{ id: "O", name: "o", role: "orchestrator", spawn: { handed_to: "b" } }]).O!.role, "writer");
   assert.deepEqual(handOver({}, ["gone"]), {});
+});
+/** A repository with src/a and docs/b committed on main, and Git run there as a block. */
+function fixture() {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "guard-")));
+  const repo = join(tmp, "r");
+  const g = (env: Record<string, string>, ...args: string[]) =>
+    spawnSync("git", args[0] === "-C" ? args : ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...gitEnv } });
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  mkdirSync(join(repo, "src"));
+  mkdirSync(join(repo, "docs"));
+  writeFileSync(join(repo, "src/a"), "1");
+  writeFileSync(join(repo, "docs/b"), "1");
+  g({}, "add", "-A");
+  g({}, "commit", "-qm", "init");
+  const guard = (members: Parameters<typeof installGuard>[0]["members"], checkout = repo) =>
+    installGuard({ stateDir: join(tmp, "state"), checkout, effort: "t", state: join(tmp, "state", "state.json"), texts, members });
+  return { tmp, repo, g, guard, done: () => rmSync(tmp, { recursive: true, force: true }) };
+}
+const W = { name: "w", role: "writer" as const, owns: ["src"] };
+const H = { name: "h", role: "helper" as const, owns: [] };
+
+test("a worktree made while the main checkout is guarded is not judged by that guard, and keeps its own hooks when the guard goes", () => {
+  const { tmp, repo, g, guard, done } = fixture();
+  try {
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), '#!/bin/sh\necho ran >> "$(git rev-parse --absolute-git-dir)/own-hook"\n');
+    chmodSync(join(repo, ".git/hooks/pre-commit"), 0o755);
+    const dir = guard({ W, H });
+    const wt = join(tmp, "wt"), other = join(tmp, "other");
+    for (const [b, p] of [["one", wt], ["two", other]]) assert.equal(g({}, "worktree", "add", "-q", "-b", b!, p!, "HEAD").status, 0);
+    const hooksPath = (p: string) => g({}, "-C", p, "config", "--worktree", "--get", "core.hooksPath").stdout.trim();
+    assert.equal(hooksPath(wt), dir, "Git copied the main checkout's setting (git 2.36+)");
+    assert.equal(guardOf(wt), null, "it is not the worktree's guard");
+    const made = join(tmp, "made");
+    assert.equal(g({}, "worktree", "add", "-q", "-b", "three", made, "HEAD").status, 0);
+    dropInheritedGuard(made); // what rex-effort does for a worktree it makes
+    assert.equal(hooksPath(made), "");
+    let r = g({ REX_BLOCK: "H" }, "-C", wt, "commit", "-q", "--allow-empty", "-m", "in the worktree");
+    assert.equal(r.status, 0, "the main checkout's helper is not a helper here: " + r.stderr);
+    // A guard of the worktree's own takes over from the inherited one, and gives back the hooks from before both.
+    const own = guard({ H }, other);
+    assert.equal(guardOf(other), own);
+    assert.equal(removeGuard(own), other);
+    assert.equal(hooksPath(other), "");
+    assert.equal(removeGuard(dir), repo);
+    assert.equal(hooksPath(wt), "", "no worktree is left pointing at the deleted guard");
+    assert.equal(g({}, "-C", wt, "commit", "-q", "--allow-empty", "-m", "after").status, 0);
+    assert.equal(readFileSync(join(repo, ".git/worktrees/wt/own-hook"), "utf8"), "ran\nran\n", "its own pre-commit hook ran both times");
+  } finally {
+    done();
+  }
+});
+
+test("a helper's rebase is refused before Git changes anything, and a helper can abort a rebase that stopped", () => {
+  const { repo, g, guard, done } = fixture();
+  try {
+    g({}, "switch", "-qc", "up");
+    writeFileSync(join(repo, "src/u"), "upstream");
+    g({}, "add", "-A");
+    g({}, "commit", "-qm", "upstream");
+    g({}, "switch", "-q", "main");
+    writeFileSync(join(repo, "src/a"), "mine");
+    g({}, "commit", "-qam", "mine");
+    const tip = g({}, "rev-parse", "HEAD").stdout.trim();
+    guard({ W, H });
+    writeFileSync(join(repo, "docs/b"), "someone's open edit");
+    let r = g({ REX_BLOCK: "H" }, "rebase", "--autostash", "up");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /HELPER h/);
+    assert.equal(g({}, "status", "-sb").stdout, "## main\n M docs/b\n", "nothing moved, nothing was stashed");
+    // Past pre-rebase (--no-verify), the guard stops the rebase at its first commit: the helper can still undo it.
+    r = g({ REX_BLOCK: "H" }, "rebase", "--no-verify", "--autostash", "up");
+    assert.notEqual(r.status, 0);
+    r = g({ REX_BLOCK: "H" }, "rebase", "--abort");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(g({}, "status", "-sb").stdout, "## main\n M docs/b\n");
+    assert.equal(g({}, "rev-parse", "HEAD").stdout.trim(), tip);
+  } finally {
+    done();
+  }
+});
+
+test("a writer's fast-forward to one upstream commit outside its area is reported, not refused halfway", () => {
+  const { repo, g, guard, done } = fixture();
+  try {
+    g({}, "switch", "-qc", "up");
+    writeFileSync(join(repo, "docs/b"), "upstream");
+    g({}, "commit", "-qam", "upstream docs");
+    g({}, "switch", "-q", "main");
+    guard({ W, D: { name: "d", role: "writer", owns: ["docs"] } });
+    const r = g({ REX_BLOCK: "W" }, "merge", "-q", "--ff-only", "up");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /MOVED refs\/heads\/main/);
+    assert.equal(g({}, "status", "--porcelain").stdout, "");
+    writeFileSync(join(repo, "docs/b"), "w's own");
+    assert.match(g({ REX_BLOCK: "W" }, "commit", "-qam", "w in docs", "--no-verify").stderr, /OUTSIDE w src docs\/b/, "its own commit is still checked");
+    writeFileSync(join(repo, "docs/b"), "upstream");
+    writeFileSync(join(repo, "src/a"), "2");
+    assert.equal(g({ REX_BLOCK: "W" }, "commit", "-qam", "w in src").status, 0);
+    g({}, "switch", "-qc", "side", "HEAD~1");
+    writeFileSync(join(repo, "docs/b"), "side");
+    g({}, "commit", "-qam", "side docs");
+    g({}, "switch", "-q", "main");
+    assert.match(g({ REX_BLOCK: "W" }, "cherry-pick", "side").stderr, /OUTSIDE w src docs\/b/, "a cherry-pick makes a new commit: checked");
+  } finally {
+    done();
+  }
+});
+
+test("the guard starts Node only for the refs it judges", () => {
+  const { tmp, repo, g, guard, done } = fixture();
+  try {
+    const dir = guard({ W, H });
+    assert.doesNotMatch(readFileSync(join(dir, "pre-commit"), "utf8"), /dirname|basename/, "no forks before $REX_BLOCK is looked at");
+    const node = join(tmp, "node"), log = join(tmp, "node-log");
+    writeFileSync(node, `#!/bin/sh\necho "$2" >> ${log}\n`);
+    chmodSync(node, 0o755);
+    const env = { REX_BLOCK: "W", REX_EFFORT_NODE: node };
+    assert.equal(g(env, "update-ref", "refs/remotes/origin/x", "HEAD").status, 0);
+    assert.equal(g(env, "update-ref", "refs/tags/x", "HEAD").status, 0);
+    assert.equal(existsSync(log), false, "a remote-tracking ref or a tag does not start Node");
+    assert.equal(g(env, "update-ref", "refs/heads/x", "HEAD").status, 0);
+    assert.equal(readFileSync(log, "utf8"), "reference-transaction\n");
+  } finally {
+    done();
+  }
 });

@@ -14,6 +14,7 @@ import {
   readRegistry,
   refVerdict,
   REFUSED,
+  sameDir,
   switchVerdict,
   type GuardContext,
   type Registry,
@@ -98,7 +99,19 @@ export function decide(hook: string, reg: Registry, ctx: GuardContext, args: str
       parents: (c) => (tryGit(cwd, "rev-list", "--parents", "-n", "1", c) ?? "").split(" ").slice(1).filter(Boolean),
       paths: (old, next) => git(cwd, "diff", "--name-only", "-z", old, next).split("\0").filter(Boolean),
       replaying: () => replaying(cwd),
+      origHead: () => {
+        for (const d of ["rebase-merge", "rebase-apply"]) {
+          try {
+            return readFileSync(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", d + "/orig-head").trim(), "utf8").trim();
+          } catch {
+            /* not that kind of rebase */
+          }
+        }
+        return null;
+      },
+      fresh: (c) => !git(cwd, "for-each-ref", "--count=1", "--contains", c),
     });
+  if (hook === "pre-rebase") return commitVerdict(ctx, []); // a helper's rebase: refused before Git changes anything
   if (hook === "post-checkout" && args[2] === "1")
     return switchVerdict(ctx, reg.branch, tryGit(cwd, "branch", "--show-current") || null, replaying(cwd));
   return {};
@@ -179,7 +192,9 @@ if (import.meta.main && process.argv[2] === "git-command") {
   try {
     const reg = readRegistry(dir);
     const ctx = reg && load(reg, process.env.REX_BLOCK);
-    if (reg && ctx) {
+    // A worktree made from a guarded main checkout starts with that checkout's guard: it is not this guard's to judge.
+    const top = ctx && tryGit(process.cwd(), "rev-parse", "--show-toplevel");
+    if (reg && ctx && (!top || sameDir(top, reg.checkout))) {
       const input = hook === "reference-transaction" ? readFileSync(0, "utf8") : "";
       const v = decide(hook, reg, ctx, args, input);
       tell(reg, ctx, v);
