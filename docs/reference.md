@@ -42,8 +42,10 @@ and **folder**, which is a label prefix, not a Rex primitive.
   point it first and then run `rex-effort record PR --recorder NAME`, and auto-record stays off.
   `rex-effort record PR [--recorder NAME]` (PR: `N` or `owner/repo#N`; not `#N`, which a shell reads as a comment) is the
   same request from the command line:
-  `R`, auto-record and `record` share one path (`requestProof` in `recorder.ts`), which types `recorder.request` into the
-  recorder, notes it in `state.json` `requested` (the PR's head, the recorder) and records a `record` action. It needs an
+  `R`, auto-record and `record` use `texts.record_request` for the request sent to the recorder and shown in its starting
+  prompt. An existing `recorder.request` in the effort config takes precedence. Keep the format `VERB #{n} {worktree} {tickets}`
+  if you rely on the screen fallback. Effort notes the request in `state.json` `requested` (the PR's head, the recorder)
+  and records a `record` action. It needs an
   idle recorder (the named one, else the first that holds no other PR's proof) and the PR's local worktree. With
   `"orchestrator"`, `record` also holds the recorder (`proof:owner/repo#N`, shown by `holds`) until it answers, and
   refuses another PR while it holds one. A `RECORDED #N` / `RECORDER BLOCKED ... #N` line printed on its screen after

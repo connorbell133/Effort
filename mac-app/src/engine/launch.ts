@@ -671,7 +671,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     const h = harness(c, p, fallback),
       chosen = requireAvailable(selectSkills(c, p, path, fallback)),
       found = chosen.map((s) => [s.name, s.path] as const),
-      rc = recorderConf({ ...cfg, recorder: { match: "^recorder", ...cfg.recorder } })!;
+      rc = recorderConf({ ...cfg, recorder: { match: "^recorder", ...cfg.recorder } }, c.texts)!;
     const marks = {
       request: fill(rc.request, { n: "<pr>", worktree: "<worktree>", tickets: "<tickets>", repo: "<repo>" }),
       done: rc.done,

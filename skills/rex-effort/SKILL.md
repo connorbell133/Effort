@@ -287,7 +287,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
-  `RECORD #<pr> <worktree> <tickets>` and records the request, exactly as the Board's `R` and auto-record do. As a
+  `RECORD #<pr> <worktree> <tickets>` by default and records the request, exactly as the Board's `R` and auto-record do.
+  The request line comes from `texts.record_request` unless the effort defines `recorder.request`. As a
   recorder, answer with `rex-effort recorded 12 <url>` or `rex-effort record-blocked 12 "<why>"` (the number without `#`) in your block:
   they are recorded in the action log like `done` / `ask`. A printed `RECORDED #<pr> <url>` / `RECORDER BLOCKED ...`
   line is still read off the screen as a fallback.

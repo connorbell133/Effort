@@ -298,7 +298,8 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     recorders = bl.filter((b) => b.role === "recorder");
   projectIdentity(cfg,bl);
   const checkouts = new Map(bl.map((b) => repoOf(b.cwd)));
-  const rc = recorderConf(cfg);
+  const conf = loadBurst(cfg);
+  const rc = recorderConf(cfg, conf.texts);
   const repos = new Set<string>([
     ...cfg.repos,
     ...[...checkouts.values()].filter((r): r is string => !!r),
@@ -374,7 +375,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   }
   const free = rc?.auto && rc.setup === "self" ? idle(recorders) : [];
   const sent = rc
-    ? todo.slice(0, free.length).map((p, i) => [free[i].name, requestProof(rc, p, free[i], st, true, loadBurst(cfg).texts)])
+    ? todo.slice(0, free.length).map((p, i) => [free[i].name, requestProof(rc, p, free[i], st, true, conf.texts)])
     : [];
   const queued = rc?.auto && rc.setup === "self" ? todo.slice(free.length).map((p) => p.n) : [];
   annotateState(bl, st);
@@ -403,8 +404,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
         ? agentBlocks.filter((o) => o !== b && o.top === b.top && !o.spawn?.handed_to).map((o) => o.name)
         : [];
   signals(cfg, agentBlocks, st, opts.writeSignals);
-  const conf = loadBurst(cfg),
-    project = conf._projectKey ? projectConfig(cfg) : null,
+  const project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
   const linearWork = await linearProjectWork(project, opts.retryWork);
   if (Object.keys(st.compare).length !== oldCompareSize)
