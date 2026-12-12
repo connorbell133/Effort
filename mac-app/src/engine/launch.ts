@@ -4,7 +4,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -452,14 +452,14 @@ function footer(cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing:
 export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
-  const release = await acquireLock(cfg.state + ".burst.lock");
+  const lock = { release: await acquireLock(cfg.state + ".burst.lock") };
   try {
-    return await startBlock(cfg, c, p, a);
+    return await startBlock(cfg, c, p, a, lock);
   } finally {
-    release!();
+    lock.release?.();
   }
 }
-async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
+async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }) {
   let { name } = a;
   let snapshot: Bag[] | undefined, session: string | undefined;
   const sidOf = () => session ??= sessionId(cfg.session);
@@ -535,8 +535,12 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
     ).trim();
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
     // The project's bootstrap: ignored files copied from the checkout it was made from, then its setup command.
+    // It touches only the new worktree, so other bursts go ahead while a long setup runs.
+    lock.release!();
+    lock.release = null;
     ({ boot, pristine } = bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
     if (boot) console.error(bootstrapLine(boot));
+    lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + ".md"),
@@ -544,6 +548,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
   let thread: Bag | null = null,
     bid = "";
   try {
+    // Another burst may have made a block of this name while the lock was free for the setup.
+    if (main && rawBlocks(sid, cfg).some((b) => b.name === name))
+      throw Error("a block named " + name + " already exists");
     for (const f of [briefPath, report]) mkdirSync(dirname(f), { recursive: true });
     writeFileSync(
       briefPath,
@@ -615,9 +622,11 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
       ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
       at: new Date().toISOString(),
     };
+    const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
     updateState(cfg, (s) => {
       s.spawned[bid] = saved;
-      if (a.holds?.length) s.holds[bid] = a.holds;
+      // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
+      if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
     });
     return { label: fold + "/" + name + " " + bid, bid, saved };
