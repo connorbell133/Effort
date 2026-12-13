@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import {
-  ENGINE_PROTOCOL_VERSION, EngineError, validateEngineRequest, type EngineOperation, type EngineParams, type EngineResult,
+  ENGINE_PROTOCOL_VERSION, engineRecord, EngineError, validateEngineRequest,
+  type CheckoutTouchResult, type EngineOperation, type EngineParams, type EngineResult,
 } from "../shared/engineProtocol.ts";
 import { loadBurst, starter } from "./burst.ts";
 import { holdLines, holdMessage } from "./checkoutRuntime.ts";
@@ -33,9 +34,10 @@ async function request<K extends CheckoutOperation>(
 export async function touchCheckout(a: Bag, input: string, effort: string): Promise<string> {
   const touch = parseTouch(a, input);
   if ((!touch.block && !touch.session) || !touch.files.length) return "";
-  let answer;
+  let reply: CheckoutTouchResult | undefined;
   try {
-    answer = effort ? undefined : await request(null, "checkout.touched", touch);
+    const answer = effort ? undefined : await request(null, "checkout.touched", touch);
+    if (answer) reply = touchResult(answer.result);
   } catch {
     // A check that could have reserved an edit must not be replayed or permit the edit without confirmation.
     if (!touch.check) return "";
@@ -48,9 +50,31 @@ export async function touchCheckout(a: Bag, input: string, effort: string): Prom
     }
     return editDenial(message);
   }
-  if (!answer || answer.result.status === "use-local") return runTouch(touch) ?? "";
-  for (const warning of answer.result.warnings) console.error(warning);
-  return answer.result.output;
+  if (!reply || reply.status === "use-local") return runTouch(touch) ?? "";
+  for (const warning of reply.warnings) console.error(warning);
+  return reply.output;
+}
+
+/** Compatibility requires an explicit response. A malformed acknowledgment cannot permit a guarded edit. */
+function touchResult(value: unknown): CheckoutTouchResult {
+  if (engineRecord(value)) {
+    if (value.status === "use-local" && Object.keys(value).length === 1) return { status: "use-local" };
+    const { output, warnings } = value;
+    if (value.status === "done" && Object.keys(value).length === 3
+      && typeof output === "string" && Array.isArray(warnings) && warnings.every(message => typeof message === "string")) {
+      const reply = { status: "done", output, warnings } as const;
+      if (!output) return reply;
+      try {
+        const denial: unknown = JSON.parse(output);
+        const hook = engineRecord(denial) ? denial.hookSpecificOutput : undefined;
+        if (engineRecord(hook) && hook.hookEventName === "PreToolUse" && hook.permissionDecision === "deny"
+          && typeof hook.permissionDecisionReason === "string" && hook.permissionDecisionReason.trim()) return reply;
+      } catch {
+        /* Malformed hook output is not a confirmation. */
+      }
+    }
+  }
+  throw Error("Invalid checkout edit response");
 }
 
 export async function tryCheckoutCommand(cmd: string, cfg: Bag, a: Bag): Promise<boolean> {

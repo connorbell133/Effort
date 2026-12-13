@@ -137,6 +137,11 @@ export async function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty:
   for (const path of applied) await syncGuard(cfg, path);
 }
 
+/** Guard installation and close cleanup use the same lease for that effort and checkout. */
+export function guardPublicationLock(state: string, directory: string, signal?: AbortSignal) {
+  return acquireLock(join(dirname(state), "guard-locks", basename(directory) + ".lock"), false, signal);
+}
+
 /** Serialize guard publication without keeping the effort's state lock across Git calls. */
 export async function syncGuard(cfg: Bag, path: string, {
   texts, installOnly = false, warn = console.error,
@@ -148,7 +153,7 @@ export async function syncGuard(cfg: Bag, path: string, {
   const dir = guardDir(stateDir, path);
   let release: (() => void) | null = null;
   try {
-    release = await acquireLock(join(stateDir, "guard-locks", basename(dir) + ".lock"));
+    release = await guardPublicationLock(cfg.state, dir);
     // Read after acquiring the lock so an earlier caller cannot publish its superseded policy.
     const st = loadState(cfg);
     const pol: Policy | undefined = st.closed ? undefined : st.checkout_policy?.[path];
