@@ -1,4 +1,4 @@
-import { scopedSettingEditable } from "../shared/settingsPolicy.ts";
+import { isWholeProfileSetting, profileFieldExample, scopedProfileObject, scopedSettingEditable } from "../shared/settingsPolicy.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { EngineParams, EngineRequest } from "../shared/engineProtocol.ts";
@@ -18,6 +18,11 @@ function configured(effort: string) {
 
 // Decode native scalar and array settings while preserving literal patch text for string fields.
 function decodeSettingValue(key: string, input: string, patch = false): unknown {
+  if (isWholeProfileSetting(key)) {
+    const profile = scopedProfileObject(key, input);
+    if (!profile) throw Error("Invalid profile value.");
+    return profile;
+  }
   const parts = key.split(".");
   let expected: unknown = key.startsWith("burst.") ? starter : defaults;
   for (const field of key.startsWith("burst.") ? parts.slice(1) : parts) {
@@ -26,7 +31,7 @@ function decodeSettingValue(key: string, input: string, patch = false): unknown 
   }
   if (parts[1] === "profiles") {
     if (parts.length !== 4) throw Error("Patch individual profile fields.");
-    expected = ["proof", "shared", "readonly"].includes(parts[3]!) ? false : parts[3] === "skills" ? [] : "";
+    expected = profileFieldExample(parts[3]!);
   }
   let value: unknown = input;
   if (!patch || typeof expected !== "string") {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EngineError, checkDependentPlacement, scopedSettingEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { EngineError, checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../../../../engine/node/src/shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
 import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
@@ -565,7 +565,8 @@ export const handlers = {
   configSet: async (effort: string, key: string, value: string, global?: boolean) => {
     const scope = settingsScope(effort, global);
     const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "set", key, value, ...(global ? ["--global"] : [])));
-    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.set", { scope, key, value }, direct);
+    if (scopedSettingSetEditable(key, value, scope.kind === "global"))
+      await rex.viaEngineMutation("settings.set", { scope, key, value }, direct);
     else await direct();
     setupLoad = null; rex.changed({setup:true});
   },

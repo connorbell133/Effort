@@ -88,6 +88,9 @@ test("the desktop public SDK provisions a project and persists setup edits witho
     assert.equal(reused.orchestrator, lead.orchestrator);
     assert.equal((await handlers.projectProvider(made.name)).existing, true);
     await handlers.configSet(made.name, "burst.default", "later", true);
+    const profile = { agent: "fixture", model: "007", shared: true, skills: ["profile-test"] };
+    await handlers.configSet(made.name, "burst.profiles.desk", JSON.stringify(profile), true);
+    await handlers.configSet(made.name, "burst.profiles.desk-copy", JSON.stringify(profile), true);
     await handlers.promptSet(made.name, "desk-proof.md", "-literal\\nFrom the desktop");
     assert.equal((await handlers.prompt(made.name, "desk-proof.md")).text.trimEnd(), "-literal\\nFrom the desktop");
     const notes = await handlers.addNote(made.name, "Desktop note");
@@ -98,6 +101,8 @@ test("the desktop public SDK provisions a project and persists setup edits witho
   await runDesktop(`
     const rows = await handlers.settings("Desk-Fixture", true);
     assert.equal(rows.find(row => row.key === "burst.default").value, "later");
+    assert.equal(rows.find(row => row.key === "burst.profiles.desk.model").value, "007");
+    assert.deepEqual(rows.find(row => row.key === "burst.profiles.desk-copy.skills").value, ["profile-test"]);
     assert.equal((await handlers.prompt("Desk-Fixture", "desk-proof.md")).text.trimEnd(), "-literal\\nFrom the desktop");
     assert.equal((await handlers.notes("Desk-Fixture")).filter(note => note.text === "Desktop note").length, 1);
   `);

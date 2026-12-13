@@ -76,6 +76,22 @@ test("settings patches decode booleans, numbers and lists while preserving liter
   assert.equal(after.find((row: { key: string }) => row.key === profile + ".model")?.value, "007");
 });
 
+test("a whole profile is created atomically and extensions stay outside the typed settings path", async t => {
+  const { request, home } = isolated(t);
+  const global = { kind: "global" }, key = "burst.profiles.created";
+  const profile = { agent: "claude", model: "007", shared: true, skills: ["fixture"] };
+  await request("settings.set", { scope: global, key, value: JSON.stringify(profile) });
+  const saved = () => JSON.parse(readFileSync(join(home, "burst.json"), "utf8")).profiles.created;
+  assert.deepEqual(saved(), profile);
+  await assert.rejects(request("settings.set", { scope: global, key,
+    value: JSON.stringify({ ...profile, customHarnessFlag: "unapproved" }) }), /Invalid profile value/);
+  await assert.rejects(request("settings.set", { scope: global, key,
+    value: JSON.stringify({ ...profile, shared: "true" }) }), /Invalid profile value/);
+  assert.deepEqual(saved(), profile);
+  await request("settings.set", { scope: global, key, value: JSON.stringify({ agent: "codex" }) });
+  assert.deepEqual(saved(), { agent: "codex" });
+});
+
 test("literal prompt text and restore use the existing global override and default", async t => {
   const { request } = isolated(t);
   const params = { effort, name: "ui.md" };
