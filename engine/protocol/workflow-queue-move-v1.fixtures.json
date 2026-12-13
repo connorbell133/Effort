@@ -1,0 +1,55 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.move",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder",
+          "position": 1,
+          "json": true
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "Moved"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.move",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder",
+          "position": 1,
+          "json": true,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "queue.move",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder",
+          "position": 0
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

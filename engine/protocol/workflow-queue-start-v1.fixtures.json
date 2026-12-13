@@ -1,0 +1,40 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.start",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder",
+          "expectedQueueId": "queue-1"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "Started"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.start",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder",
+          "expectedQueueId": "queue-1",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

@@ -30,7 +30,9 @@ function matches(schema, value, root = wire) {
       });
       case "minimum": return value >= rule;
       case "maximum": return value <= rule;
-      case "pattern": return new RegExp(rule, "u").test(value);
+      case "pattern": return typeof value !== "string" || new RegExp(rule, "u").test(value);
+      // Supplementary code points require two code units. Honor the deployed host's limit.
+      case "x-effort-maxUtf16CodeUnits": return typeof value !== "string" || value.length <= rule;
       case "items": return !Array.isArray(value) || value.every(item => check(rule, item));
       case "required": return !object || rule.every(key => Object.hasOwn(value, key));
       case "properties": return !object || Object.entries(rule).every(([key, child]) =>
@@ -83,6 +85,10 @@ for (const [op, contract] of Object.entries(manifest)) {
       assert.ok(matches(result, reply));
       assert.equal(reply.id, request.id);
       assert.ok(matches(resultSchema, reply.result));
+      if (op === "burst.create") {
+        assert.equal(reply.result.effort, request.params.effort);
+        assert.equal(reply.result.requestId, request.params.requestId);
+      }
       if (op === "operation.lookup" && reply.result !== null) {
         assert.equal(reply.result.result.effort, request.params.effort);
         assert.equal(reply.result.result.requestId, request.params.requestId);
