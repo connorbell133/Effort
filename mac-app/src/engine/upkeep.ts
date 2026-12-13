@@ -1,29 +1,113 @@
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { requestLocalOperation } from "./operationClient.ts";
+import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
+import type { UpkeepAction } from "../shared/upkeep.ts";
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import {
+  acquireLock,
   api,
-  findBlock,
+  configFiles,
+  loadConfig,
+  rawBlocks,
   loadState,
   record,
   rex,
   run,
   sessions,
   stateDir,
-  successor,
   updateState,
+  workLockPath,
   type Bag,
 } from "./core.ts";
 import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
+import { canonicalCheckoutPath, claimCheckout } from "./checkoutRuntime.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
-import { removeGuards } from "./sharedCheckouts.ts";
+import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
+import { guardPublicationLock } from "./sharedCheckouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
-import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
+import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
-import { startStandaloneQueueWhenReady } from "./queue.ts";
+import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
-import { ignoredIn, ignoredNote, sweepForks } from "./forks.ts";
+import { ignoredNote, sweepPlannedForks } from "./forks.ts";
+import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
+
+function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
+  const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id ?? null;
+  if (sid !== expected) throw new StaleUpkeep("its Rex session changed since the preview");
+  return sid ? roles(cfg, rawBlocks(sid, cfg), loadState(cfg)) : [];
+}
+
+function cleanupBlockIdentity(b: Bag): unknown[] {
+  return [b.id, b.role, b.name, b.cwd, b.app, b.pid, b.state, b.since];
+}
+
+function queueBlocks(st: Bag, id: string): boolean {
+  return queueOf(st).some(entry => (entry.claim?.running || entry.claim?.dispatching)
+    && [entry.claim.predecessor, entry.claim.resources?.block].includes(id));
+}
+
+function checkoutUse(cfg: Bag, sid: string | null, path: string, retired = new Set<string>()) {
+  const live = currentUpkeepSession(cfg, sid).filter(b => !retired.has(b.id));
+  for (const session of sessions()) {
+    if (session.session_id !== sid) live.push(...rawBlocks(session.session_id));
+  }
+  const top = canonicalCheckoutPath(path);
+  const inCheckout = (cwd?: string) => !!cwd && inside(top, canonicalCheckoutPath(cwd));
+  const blocks = live.filter(b => inCheckout(b.cwd)).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const queued = [cfg, ...configFiles().map(path => loadConfig(path))].some(config => {
+    const state = loadState(config);
+    return queueOf(state).some(({ claim }) => (claim?.running || claim?.dispatching)
+      && inCheckout(claim.resources?.checkout || state.spawned[claim.predecessor]?.dir));
+  });
+  return { blocks, queued };
+}
+
+function checkoutUsers({ blocks, queued }: ReturnType<typeof checkoutUse>): string[] {
+  return [...blocks.map(b => b.name), ...(queued ? ["an active queue launch"] : [])];
+}
+function checkoutPolicyForCleanup(cfg: Bag, path: string): "owned" | "pinned" | "ordinary" {
+  const real = canonicalCheckoutPath(path);
+  // The main checkout of each effort belongs to that effort even when its Rex session is offline.
+  const configs = [cfg, ...configFiles().map(path => loadConfig(path))];
+  if (configs.some(config => config.own_checkout?.path && canonicalCheckoutPath(config.own_checkout.path) === real)) return "owned";
+  if (configs.some(config => policyOf(loadBurst(config)).pinned.some(p => inside(real, canonicalCheckoutPath(p)))))
+    return "pinned";
+  return "ordinary";
+}
+
+export async function retirePlanned(
+  cfg: Bag, sid: string, b: Bag, plan: UpkeepPlan, explicit = false, action = false,
+): Promise<boolean> {
+  const key = "block:" + b.id;
+  if (b.role === "orchestrator")
+    throw Error(b.name + " is the orchestrator: rex-effort close ends the whole effort");
+  const identity = (block: Bag) => cleanupBlockIdentity(block).slice(0, explicit ? 6 : undefined);
+  const before = identity(b);
+  const blocked = () => queueBlocks(loadState(cfg), b.id);
+  if (blocked()) {
+    plan.keep(key, b.name, "an active queue launch uses it");
+    return false;
+  }
+  return plan.offer(key, b.name, before, "would retire " + b.name, async () => {
+    const release = await acquireLock(workLockPath(cfg, b.id), true);
+    if (!release) throw new StaleUpkeep("another operation is using its block");
+    try {
+      const verify = () => {
+        const current = currentUpkeepSession(cfg, sid).find(block => block.id === b.id);
+        if (!current || blocked() || upkeepFingerprint(identity(current)) !== upkeepFingerprint(before)
+          || (!explicit && current.state === "working"))
+          throw new StaleUpkeep("its block or queue claim changed during retirement");
+        return current;
+      };
+      const screen = retire(cfg, verify(), sid, verify);
+      if (!action) record(cfg, "retire", { block: b.id, name: b.name, screen, ...plan.attribution });
+      return (action ? "retire " : "retired ") + b.name + " → " + (screen || "no screen saved");
+    } finally { release(); }
+  }, b.name);
+}
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {
   mkdirSync(cfg.archive, { recursive: true });
@@ -124,8 +208,9 @@ function archive(cfg: Bag, b: Bag, screen: string | null) {
   });
 }
 export { retire as retireBlock };
-function retire(cfg: Bag, b: Bag, sid: string): string | null {
+function retire(cfg: Bag, b: Bag, sid: string, verify?: () => Bag): string | null {
   const screen = saveScreen(cfg, b);
+  b = verify?.() ?? b;
   let window: string | null = null;
   if (b.placed && b.nblocks === 1 && b.window) {
     const view = JSON.parse(rex("session", "inspect", sid, "--json"));
@@ -138,9 +223,9 @@ function retire(cfg: Bag, b: Bag, sid: string): string | null {
   archive(cfg, b, screen);
   return screen;
 }
-export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[]> {
+function closePreviewLines(cfg: Bag, d: Bag): string[] {
   const st = loadState(cfg),
-    did = dry ? "would " : "",
+    did = "would ",
     keep: Bag[] = d.blocks.filter((b: Bag) => b.role !== "cockpit");
   const dirs = new Map<string, Bag>();
   for (const sp of Object.values(st.spawned) as Bag[]) if (sp.dir) dirs.set(sp.dir, sp);
@@ -176,17 +261,109 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
   if (guarded.length) out.push(did + "put back the Git hooks of " + guarded.join(", ") + " (its checkout guard)");
   if (d.sid) out.push(did + "write the final handoff", did + "kill the Rex session " + cfg.session);
   else out.push(did + "mark it archived (its Rex session is already gone)");
-  if (!dry) {
-    if (d.sid) await handoffText(cfg, d);
-    for (const b of keep) archive(cfg, b, saveScreen(cfg, b));
-    removeGuards(cfg);
-    updateState(cfg, (cur) => {
-      delete cur.checkout_policy;
-      for (const id of gone) if (!cur.archived[id] && cur.spawned[id]) cur.archived[id] = archiveEntry({ id }, cur);
-      cur.closed = new Date().toISOString();
+  return out;
+}
+export async function closePlanned(
+  cfg: Bag, d: Bag, plan: UpkeepPlan, readSession = currentUpkeepSession,
+): Promise<void> {
+  const st = loadState(cfg);
+  const guardRoot = join(dirname(cfg.state), "guards");
+  const guards = () => (existsSync(guardRoot) ? readdirSync(guardRoot).sort() : []).flatMap(entry => {
+    const dir = join(guardRoot, entry);
+    const registry = readRegistry(dir);
+    return registry && registry.state === cfg.state && registry.effort === cfg.name ? [{ dir, registry }] : [];
+  });
+  const policyGuards = (state: Bag): Array<[string, string]> => Object.keys(state.checkout_policy ?? {})
+    .sort().map(checkout => [guardDir(dirname(cfg.state), checkout), checkout]);
+  // A publisher can already own a lease before it creates its guard directory.
+  const guardRecords = new Map(policyGuards(st));
+  for (const { dir, registry } of guards()) guardRecords.set(dir, registry.checkout);
+  const pending = (state: Bag) => queueOf(state).some(entry => entry.claim?.running || entry.claim?.dispatching);
+  const checkoutStates = (state: Bag, blocks: Bag[]) => [...new Set([
+    ...Object.values<Bag>(state.spawned).map(item => item.dir), ...blocks.map(b => b.cwd),
+  ].map(path => topLevel(path)).filter((path): path is string => !!path && !jjOnly(path)))].sort()
+    .map(path => [path, gitCleanupState(path, "archive").fingerprint]);
+  const observation = (state: Bag, blocks: Bag[]) => upkeepFingerprint([
+    blocks.map(cleanupBlockIdentity).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    checkoutStates(state, blocks), state.spawned, state.checkout_policy, pending(state), guards(),
+  ]);
+  const expected = observation(st, d.blocks);
+  const lines = closePreviewLines(cfg, d);
+  if (plan.dry) plan.lines.push(...lines.filter(line => !st.closed || d.sid || !line.startsWith("would mark it archived")));
+  const label = cfg.session + " effort";
+  let closedAt: string | undefined = st.closed;
+  const closed = !!closedAt && !d.sid;
+  if (pending(st)) {
+    plan.keep("close", label, "a queue launch is still active");
+    return;
+  }
+  const ids = new Set(d.blocks.map((b: Bag) => b.id));
+  const archivedBlocks = (d.blocks as Bag[]).filter(b => b.role !== "cockpit");
+  const complete = closed || await plan.offer("close", label, expected, null, async () => {
+    const release = await acquireLock(cfg.state + ".burst.lock", true);
+    if (!release) throw new StaleUpkeep("a burst launch is still active");
+    try {
+      const verify = () => {
+        const current = readSession(cfg, d.sid);
+        const state = loadState(cfg);
+        if (pending(state) || observation(state, current) !== expected)
+          throw new StaleUpkeep("its Rex blocks, claims, or checkout files changed");
+      };
+      verify();
+      if (d.sid) await handoffText(cfg, d);
+      const capture = archivedBlocks.map(b => [b, st.archived[b.id]?.screen || saveScreen(cfg, b)] as const);
+      verify();
+      // Keep history before the Rex call, but leave active holds intact until Rex confirms the session's exit.
+      updateState(cfg, state => {
+        if (pending(state)) throw new StaleUpkeep("a queue launch started");
+        for (const [b, screen] of capture) state.archived[b.id] ??= archiveEntry(b, state, screen);
+      });
+      verify();
+      if (d.sid) rex("session", "kill", d.sid);
+      closedAt = updateState(cfg, state => {
+        for (const [dir, checkout] of policyGuards(state)) guardRecords.set(dir, checkout);
+        for (const b of archivedBlocks) delete state.holds[b.id];
+        for (const id of Object.keys(st.spawned)) {
+          if (ids.has(id) || !state.spawned[id]) continue;
+          state.archived[id] ??= archiveEntry({ id }, state);
+        }
+        delete state.checkout_policy;
+        state.closed ??= new Date().toISOString();
+        return state.closed as string;
+      });
+      record(cfg, "archive", { session: cfg.session, closed: archivedBlocks.map(b => ({ block: b.id, name: b.name })), ...plan.attribution });
+      return lines.filter(line => !line.startsWith("would put back the Git hooks")).map(line => line.replace(/^would /, ""));
+    } finally { release(); }
+  });
+  if (!complete) return;
+  for (const [dir, checkout] of guardRecords) {
+    await plan.offer("guard:" + dir, checkout, [checkout, st.closed, st.checkout_policy?.[checkout]], null, async () => {
+      const checkoutRelease = await claimCheckout(checkout);
+      try {
+        const release = await guardPublicationLock(cfg.state, dir, plan.signal);
+        try {
+          readSession(cfg, null);
+          const removed = updateState(cfg, state => {
+            if (!closedAt || state.closed !== closedAt) throw new StaleUpkeep("this effort was reopened");
+            const current = readRegistry(dir);
+            if (!current) {
+              if (existsSync(dir)) throw Error("its checkout guard registration could not be read");
+              return null;
+            }
+            if (current.state !== cfg.state || current.effort !== cfg.name || current.checkout !== checkout)
+              throw new StaleUpkeep("its checkout guard ownership changed");
+            const removed = removeGuard(dir);
+            if (state.checkout_policy) {
+              delete state.checkout_policy[checkout];
+              if (!Object.keys(state.checkout_policy).length) delete state.checkout_policy;
+            }
+            return removed;
+          });
+          return removed ? "put back the Git hooks of " + checkout + " (its checkout guard)" : null;
+        } finally { release?.(); }
+      } finally { checkoutRelease(); }
     });
   }
-  return out;
 }
 /** Whether `cwd` is `path` or a folder in it. */
 export function inside(path: string, cwd: string) {
@@ -207,14 +384,18 @@ function within(path: string, tip: string, head: string) {
     return false;
   }
 }
-export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>(), got: Bag = {}): Promise<string[]> {
-  const out: string[] = [],
+export async function sweep(
+  cfg: Bag, d: Bag, plan: UpkeepPlan, skip = new Set<string>(), got: Bag = {},
+  readSession = currentUpkeepSession, readCheckoutUse = checkoutUse,
+): Promise<string[]> {
+  const out = plan.lines, dry = plan.dry,
     did = dry ? "would " : "";
   Object.assign(got, { retired: [], removed: [], kept: [], forgotten: [] });
   const retiring: Bag[] = d.retire.filter((b: Bag) => !skip.has(b.name));
-  const gone = new Set(retiring.map((b) => b.id));
+  const gone = new Set<string>();
   for (const b of retiring) {
-    out.push(did + "retire " + b.name + (dry ? "" : " → " + (retire(cfg, b, d.sid) || "no screen saved")));
+    if (!(await retirePlanned(cfg, d.sid, b, plan, false, true))) continue;
+    gone.add(b.id);
     got.retired.push({ block: b.id, name: b.name });
   }
   const live: Bag[] = d.blocks.filter((b: Bag) => !gone.has(b.id)),
@@ -222,18 +403,27 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   const dirs = [...d.blocks.map((b: Bag) => b.cwd), ...(Object.values(st.spawned) as Bag[]).map((s) => s.dir)];
   const mains = new Set(dirs.filter((cwd) => !jjOnly(cwd)).map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
-  let pins: Set<string> | undefined; // read only when a checkout is about to go
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
       trees = worktrees(main);
-    if (!dry) {
-      try {
-        run("git", "-C", main, "fetch", "-q", "--prune");
-      } catch (e) {
-        out.push(main + ": fetch failed: " + String(e).slice(-120));
-      }
+    const repoIdentity = () => {
+      const [top, common] = checkoutOf(main);
+      if (top !== main || !common) throw new StaleUpkeep("its checkout identity changed");
+      const stat = statSync(main, { bigint: true });
+      const head = observedGitHead(main);
+      const remotes = run("git", "-C", main, "remote", "-v");
+      return [main, common, String(stat.dev), String(stat.ino), branch(main), head, remotes];
+    };
+    const fetch = () => { run("git", "-C", main, "fetch", "-q", "--prune"); return null; };
+    const fetchKey = "fetch:" + main;
+    let identity: ReturnType<typeof repoIdentity>;
+    try { identity = repoIdentity(); }
+    catch (error) {
+      plan.keep(fetchKey, main, upkeepMessage(error));
+      continue;
     }
+    const fetched = await plan.offer(fetchKey, main, identity, null, fetch);
     const prs = repo
       ? await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), pc)
       : [];
@@ -243,102 +433,155 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         group = merged.filter((p) => p.branch === br).sort((a, b) => b.n - a.n),
         pr = group[0];
       if (!path || resolve(path) === resolve(main) || skip.has(path)) continue;
+      if (Object.values<Bag>(st.forks ?? {}).some(f => f.path === path && f.merged && !f.removed && !f.abandoned)) continue;
       if (statSync(join(path, ".jj"), { throwIfNoEntry: false })?.isDirectory() || jjOnly(path)) {
         const reason = "it belongs to a jj workspace";
-        out.push("kept " + path + ": " + reason);
+        plan.keep("checkout:" + path, path, reason);
         got.kept.push({ path, reason });
         continue;
       }
-      const users = live
-        .filter((b) => b.cwd && inside(path, b.cwd))
-        .map((b) => b.name);
-      const git = (...args: string[]) => run("git", "-C", path, ...args).trim();
-      const tip = git("rev-parse", "HEAD");
-      const mismatch = branch(path) !== br || !tip;
-      const why = mismatch
-        ? "its branch changed during sweep"
-        : sweepable(
-            group.some((p) => within(path, tip, p.head)),
-            git("status", "--porcelain"),
-            users,
-          );
-      if (why) {
-        out.push("kept " + path + ": " + why);
-        got.kept.push({ path, reason: why });
-        continue;
-      }
-      const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
-      // As a burst reads them: a pin may name a folder inside its checkout.
-      pins ??= new Set(policyOf(loadBurst(cfg)).pinned.map((d) => topLevel(real(d)) ?? real(d)));
-      if (pins.has(real(path))) {
-        // A pinned checkout stays, free for the next burst.
-        const why = `pinned: ${did}detach it at the base and delete branch ${br} (#${pr.n} merged)`;
-        if (!dry) freePinned(path, br, tip);
-        out.push("kept " + path + ": " + why);
-        got.kept.push({ path, reason: why });
-        continue;
-      }
-      // Ignored files (a bootstrap's .env, build output) go with the worktree: said, as merge-back and abandon say it.
-      const ignored = ignoredIn(path);
-      if (!dry) {
-        run("git", "-C", main, "worktree", "remove", path);
-        // The expected old value protects commits added after the checks.
-        run("git", "-C", main, "update-ref", "-d", "refs/heads/" + br, tip);
-      }
-      out.push(`${did}remove ${path} and branch ${br} (#${pr.n} merged)` + ignoredNote(ignored));
-      got.removed.push({ path, branch: br, pr: pr.n, ...(ignored.length ? { ignored } : {}) });
-    }
-    if (!dry) {
-      let head = "";
+      const key = "checkout:" + path;
       try {
-        head = run("git", "-C", main, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-          .trim()
-          .replace(/^origin\//, "");
-      } catch {
-        /* no default branch */
-      }
-      if (head && branch(main) === head) {
-        try {
-          // Upkeep, not the caller's own change: a shared checkout's guard would refuse a helper's pull halfway.
-          run("env", "-u", "REX_BLOCK", "git", "-C", main, "pull", "-q", "--ff-only");
-          out.push(main + ": " + head + " is up to date");
-        } catch (e) {
-          out.push(main + ": pull failed: " + String(e).slice(-120));
+        const users = checkoutUsers(readCheckoutUse(cfg, d.sid, path, gone));
+        const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
+        const checkout = gitCleanupState(real(path));
+        const tip = checkout.head;
+        const policy = checkoutPolicyForCleanup(cfg, path);
+        const why = policy === "owned" ? "it is an effort's own checkout" : branch(path) !== br || !tip
+          ? "its branch changed during sweep"
+          : sweepable(group.some((p) => within(path, tip, p.head)), checkout.dirty, users);
+        if (why) {
+          plan.keep(key, path, why);
+          got.kept.push({ path, reason: why });
+          continue;
         }
-      } else out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
+        const pinned = policy === "pinned";
+        const reason = `pinned: ${did}detach it at the base and delete branch ${br} (#${pr.n} merged)`;
+        const ignored = checkout.ignored;
+        const line = `remove ${path} and branch ${br} (#${pr.n} merged)` + ignoredNote(ignored);
+        const remove = () => {
+          if (pinned) {
+            freePinned(path, br, tip);
+            return "kept " + path + ": " + reason;
+          }
+          run("git", "-C", main, "worktree", "remove", "--", path);
+          // The expected old value protects commits added after the checks.
+          try {
+            if (worktrees(main)[br]) throw Error("another checkout now uses it");
+            run("git", "-C", main, "update-ref", "-d", "refs/heads/" + br, tip);
+          } catch (error) { throw Error("checkout removed; branch retained: " + upkeepMessage(error)); }
+          return line;
+        };
+        const applied = await plan.offer(key, path, [checkout.fingerprint, br, main, pinned, pr.n, pr.head],
+          pinned ? "kept " + path + ": " + reason : "would " + line, async () => {
+            const release = await claimCheckout(path);
+            try {
+              const users = checkoutUsers(readCheckoutUse(cfg, d.sid, path));
+              const current = gitCleanupState(real(path));
+              if (users.length) throw new StaleUpkeep(users.join(", ") + " still works in it");
+              if (checkoutPolicyForCleanup(cfg, path) !== policy || worktrees(main)[br] !== path
+                || current.fingerprint !== checkout.fingerprint || !group.some(p => within(path, current.head, p.head)))
+                throw new StaleUpkeep("its identity, branch, uncommitted or ignored files changed");
+              return remove();
+            } finally { release(); }
+          }, path);
+        if (!applied) continue;
+        if (pinned) got.kept.push({ path, reason });
+        else got.removed.push({ path, branch: br, pr: pr.n, ...(ignored.length ? { ignored } : {}) });
+      } catch (error) {
+        const why = upkeepMessage(error);
+        plan.keep(key, path, why);
+        got.kept.push({ path, reason: why });
+      }
     }
+    let head = "";
+    try {
+      head = run("git", "-C", main, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        .trim().replace(/^origin\//, "");
+    } catch { /* no default branch */ }
+    if (!head || branch(main) !== head) {
+      if (!dry && fetched) out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
+      continue;
+    }
+    const update = () => {
+      // `git pull` does not accept --no-overwrite-ignore. The fetch above and this guarded merge perform its FF-only update.
+      run("env", "-u", "REX_BLOCK", "git", "-C", main, "merge", "-q", "--ff-only", "--no-overwrite-ignore", "@{upstream}");
+      return main + ": " + head + " is up to date";
+    };
+    const key = "pull:" + main;
+    try {
+      const snapshot = () => {
+        const { blocks, queued } = readCheckoutUse(cfg, d.sid, main, gone);
+        if (queued) throw new StaleUpkeep("an active queue launch uses this checkout");
+        return upkeepFingerprint([
+          repoIdentity(), head, run("git", "-C", main, "rev-parse", "--symbolic-full-name", "@{upstream}").trim(),
+          gitCleanupState(realpathSync(main)).fingerprint, blocks.map(cleanupBlockIdentity),
+        ]);
+      };
+      const confirmed = snapshot();
+      await plan.offer(key, main, confirmed, "would update " + main + " (" + head + ")", async () => {
+        if (!fetched) throw Error("fetch did not finish for this checkout");
+        const release = await claimCheckout(main);
+        try {
+          if (snapshot() !== confirmed) throw new StaleUpkeep("its checkout identity, files, or active blocks changed");
+          return update();
+        } finally { release(); }
+      });
+    } catch (error) { plan.keep(key, main, upkeepMessage(error)); }
   }
   // Forks merged back whose worktree stayed (a block still worked there): removed once nothing would be lost.
-  out.push(...sweepForks(cfg, live, dry, skip, got));
+  await sweepPlannedForks(cfg, live, skip, got, plan, (path) => checkoutUsers(readCheckoutUse(cfg, d.sid, path)),
+    (path) => checkoutPolicyForCleanup(cfg, path));
   for (const row of (d.checkouts ?? []) as Bag[]) {
     if (!row.orphan || row.missing || row.own || skip.has(row.path)) continue;
     const head = row.head ? row.head.slice(0, 9) : "unknown";
     const work = row.changes == null ? "uncommitted files unknown" : `${row.changes} uncommitted paths`;
     const path = "'" + String(row.path).replaceAll("'", "'\"'\"'") + "'";
     const reason = `orphan ${row.kind}, ${row.branch ? row.branch + " at " : ""}${head}, ${work}; keep or run rex-effort abandon ${path}`;
-    out.push(`kept ${row.path}: ${reason}`);
+    plan.keep("orphan:" + row.path, row.path, reason);
     got.kept.push({ path: row.path, reason });
   }
   const ids = new Set(live.map((b) => b.id)),
     stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name)),
     // Holds of a block that is neither live nor a burst: an ad hoc holder that closed, or a killed service start.
     orphans = Object.keys(st.holds).filter((k) => !ids.has(k) && !st.spawned[k]);
-  if ((stale.length || orphans.length) && !dry)
-    updateState(cfg, (cur) => {
-      for (const id of stale) {
-        if (!cur.spawned[id]) continue;
-        cur.archived[id] ??= archiveEntry({ id }, cur);
-        for (const key of ["spawned", "holds", "nudged", "transcripts"]) delete cur[key][id];
-      }
-      for (const id of orphans) if (!cur.spawned[id]) delete cur.holds[id];
-    });
-  got.forgotten = stale.map((block) => ({ block, name: st.spawned[block].name || block.slice(-8) }));
-  if (stale.length)
+  function forget(cur: Bag, id: string) {
+    if (!cur.spawned[id]) return;
+    cur.archived[id] ??= archiveEntry({ id }, cur);
+    for (const key of ["spawned", "holds", "nudged", "transcripts"]) delete cur[key][id];
+  }
+  const change = (id: string, label: string, spawned: boolean) => {
+    const snapshot = upkeepFingerprint([st.spawned[id], gone.has(id) ? null : st.holds[id], st.transcripts[id]]);
+    return plan.offer((spawned ? "saved:" : "hold:") + id, label, snapshot, null, async () => {
+      const current = readSession(cfg, d.sid);
+      if (current.some(b => b.id === id)) throw new StaleUpkeep("its block is live");
+      const service = id.startsWith("service:");
+      const release = service ? await acquireLock(cfg.state + ".burst.lock", true) : null;
+      if (service && !release) throw new StaleUpkeep("a service launch is still active");
+      try {
+        updateState(cfg, cur => {
+          if (queueBlocks(cur, id)
+            || upkeepFingerprint([cur.spawned[id], gone.has(id) ? null : cur.holds[id], cur.transcripts[id]]) !== snapshot)
+            throw new StaleUpkeep("its saved records or claims changed");
+          if (spawned) forget(cur, id);
+          else delete cur.holds[id];
+        });
+      } finally { release?.(); }
+      return null;
+    }, spawned ? label : undefined);
+  };
+  const forgotten: string[] = [], freed: string[] = [];
+  for (const id of stale)
+    if (await change(id, st.spawned[id].name || id.slice(-8), true)) forgotten.push(id);
+  for (const id of orphans)
+    if (await change(id, id, false)) freed.push(id);
+  got.forgotten = forgotten.map((block) => ({ block, name: st.spawned[block].name || block.slice(-8) }));
+  if (forgotten.length)
     out.push(
-      `${did}forget ${stale.length} finished burst${stale.length === 1 ? "" : "s"}: ${got.forgotten.map((s: Bag) => s.name).join(", ")}`,
+      `${did}forget ${forgotten.length} finished burst${forgotten.length === 1 ? "" : "s"}: ${got.forgotten.map((s: Bag) => s.name).join(", ")}`,
     );
-  if (orphans.length)
-    out.push(`${did}free the holds of ${orphans.length} block${orphans.length === 1 ? "" : "s"} that ${orphans.length === 1 ? "is" : "are"} gone`);
+  if (freed.length)
+    out.push(`${did}free the holds of ${freed.length} block${freed.length === 1 ? "" : "s"} that ${freed.length === 1 ? "is" : "are"} gone`);
   return out;
 }
 
@@ -434,30 +677,37 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     process.stdout.write(hosted && !hosted.result.final ? hosted.result.text : await handoffText(cfg));
     return;
   }
-  if (cmd === "archived" || cmd === "archive" || cmd === "close") {
+  if (cmd === "archived") {
     // A failed Rex lookup is an error. Only a successful inventory can establish absence.
     const sid = sessions().find((s) => s.label === cfg.session || s.session_id === cfg.session)?.session_id;
-    if (cmd === "archived") {
-      const ids = sid ? (api(sid, "session.list_blocks").blocks || []).map((b: Bag) => b.block_id) : [];
-      const list = archived(cfg, new Set(ids));
-      if (json) return asJson(list);
-      for (const x of list)
-        console.log(
-          `${x.closed_at.slice(0, 16)} ${x.name.padEnd(22)} ${x.role.padEnd(12)} ${x.transcript || x.screen || "-"}`,
-        );
-      if (!list.length) console.log("nothing archived");
-      return;
-    }
-    const d = sid ? await collect(cfg, { sid }) : { sid: null, blocks: [] };
-    const lines = await closeEffort(cfg, d, dry);
-    if (!dry)
-      record(cfg, "archive", {
-        session: cfg.session,
-        closed: d.blocks.filter((b: Bag) => b.role !== "cockpit").map((b: Bag) => ({ block: b.id, name: b.name })),
-      });
-    if (json) asJson(lines);
-    else console.log([...lines, ...(dry ? ["rex-effort archive --yes does it"] : [])].join("\n"));
-    if (!dry && sid) rex("session", "kill", sid);
+    const ids = sid ? (api(sid, "session.list_blocks").blocks || []).map((b: Bag) => b.block_id) : [];
+    const list = archived(cfg, new Set(ids));
+    if (json) return asJson(list);
+    for (const x of list)
+      console.log(
+        `${x.closed_at.slice(0, 16)} ${x.name.padEnd(22)} ${x.role.padEnd(12)} ${x.transcript || x.screen || "-"}`,
+      );
+    if (!list.length) console.log("nothing archived");
+    return;
+  }
+  if (cmd === "archive" || cmd === "close" || cmd === "sweep" || cmd === "retire") {
+    const action: UpkeepAction = cmd === "archive" ? "close" : cmd;
+    const params = { effort: cfg.name, action, block: values.block, skip: values.skip };
+    const { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } = await import("./upkeepOperation.ts");
+    const previewing = dry && !(cmd === "retire" && values.block);
+    const options = { timeoutMs: UPKEEP_TIMEOUT_MS + 2000 };
+    const actor = process.env.REX_BLOCK || process.env.REX_EFFORT_BY || null;
+    const useCallerEnvironment = action === "sweep" && hasCallerGitEnvironment();
+    const hosted = useCallerEnvironment ? undefined : previewing
+      ? await requestLocalOperation(cfg, "upkeep.preview", params, undefined, options)
+      : await requestLocalOperation(cfg, "upkeep.apply", { ...params, actor }, undefined, options);
+    const result = hosted?.result ?? (previewing ? await previewUpkeep(cfg, params) : await applyUpkeep(cfg, params));
+    if (!previewing && "resources" in result && result.resources.some(item => "status" in item && item.status === "failed"))
+      process.exitCode = 1;
+    if (json) return asJson(result.lines);
+    const suffix = previewing && (action === "close" || (action === "sweep" && result.lines.length))
+      ? [`rex-effort ${action === "close" ? "archive" : action} --yes does it`] : [];
+    console.log([...result.lines, ...suffix].join("\n") || "nothing to " + action);
     return;
   }
   if (cmd === "board") {
@@ -519,37 +769,5 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     }
     return;
   }
-  if (cmd === "sweep") {
-    const got: Bag = {},
-      lines = await sweep(cfg, d, dry, new Set((values.skip || []) as string[]), got);
-    if (!dry) record(cfg, "sweep", got);
-    if (json) return asJson(lines);
-    console.log(
-      [...lines, ...(dry && lines.length ? ["rex-effort sweep --yes does it"] : [])].join("\n") || "nothing to sweep",
-    );
-    return;
-  }
-  if (cmd !== "retire") throw Error("unknown command " + cmd);
-  const named = values.block,
-    target = named
-      ? [
-          findBlock(
-            d.blocks.filter((b: Bag) => b.role !== "cockpit"),
-            successor(loadState(cfg), named),
-          ),
-        ]
-      : d.retire;
-  const lines: string[] = [];
-  for (const b of target) {
-    if (b.role === "orchestrator") throw Error(b.name + " is the orchestrator: rex-effort close ends the whole effort");
-    if (!named && dry) {
-      lines.push("would retire " + b.name);
-      continue;
-    }
-    const screen = retire(cfg, b, d.sid);
-    record(cfg, "retire", { block: b.id, name: b.name, screen });
-    lines.push("retired " + b.name + " → " + (screen || "no screen saved"));
-  }
-  if (json) return asJson(lines);
-  console.log(lines.join("\n") || "nothing to retire");
+  throw Error("unknown command " + cmd);
 }

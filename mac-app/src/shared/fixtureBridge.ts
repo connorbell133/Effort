@@ -104,6 +104,20 @@ export const fixtureBridge: Bridge = {
         .filter((o) => !skills.some((s) => s.path === o.path)),
     };
   },
+  async upkeepPreview(effort, action) {
+    if (action !== "close") return { lines: [], resources: [] };
+    return {
+      lines: await fixtureBridge.closeEffort!(effort, true),
+      resources: [{ id: "0".repeat(64), fingerprint: "0".repeat(64), label: effort }],
+    };
+  },
+  async upkeepApply(effort, action, expected) {
+    if (action !== "close") return { lines: [], resources: [] };
+    return {
+      lines: await fixtureBridge.closeEffort!(effort, false),
+      resources: expected.map(({ id }) => ({ id, label: effort, status: "applied" as const })),
+    };
+  },
   sweep: async () => [],
   retire: async () => [],
   doctor: async () => ["merge_ready names lint, but no check command defines it"],

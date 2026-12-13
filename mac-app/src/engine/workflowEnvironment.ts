@@ -24,3 +24,8 @@ export function finishWorkerEnvironment(): NodeJS.ProcessEnv {
 export function workflowEnvironment(): NodeJS.ProcessEnv {
   return select(workerKeys);
 }
+
+/** Explicit Git tooling and credentials belong to the invoking CLI process. */
+export function hasCallerGitEnvironment(): boolean {
+  return Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
+}

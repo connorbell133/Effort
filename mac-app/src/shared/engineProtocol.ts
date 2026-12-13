@@ -3,6 +3,7 @@ import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
+import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -38,6 +39,8 @@ type Operations = FinishOperations & SignalOperations & {
   "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
   "switch.check": [SwitchOperation, SkillCheck];
   "switch.harness": [SwitchOperation, SwitchResult];
+  "upkeep.preview": [UpkeepRequest, UpkeepPreview];
+  "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
   "checkout.release": [CheckoutHoldParams, CheckoutHold];
@@ -55,7 +58,7 @@ type Operations = FinishOperations & SignalOperations & {
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness">;
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -186,6 +189,11 @@ const burstFields = {
 const holdFields = {
   effort: validEffort, items: checkoutTexts(checkoutText), forBlock: optional(checkoutText), caller: optional(checkoutText),
 };
+const upkeepFields = {
+  effort: validEffort, action: validUpkeepAction, skip: validUpkeepSkip,
+  exactBlock: (value: unknown) => value === undefined || typeof value === "boolean",
+  block: (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 1024 && optionalText(value)),
+};
 const validators: Validators = {
   ...signalValidators,
   portfolio: {},
@@ -193,6 +201,11 @@ const validators: Validators = {
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
   "burst.check": burstFields,
+  "upkeep.preview": upkeepFields,
+  "upkeep.apply": {
+    ...upkeepFields, expected: value => value === undefined || validUpkeepSelection(value),
+    actor: value => value === null || (optionalText(value) && (typeof value !== "string" || value.length <= 128)),
+  },
   "operation.lookup": { effort: validEffort, requestId: validOperationId },
   "checkout.hold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
   "checkout.release": holdFields,

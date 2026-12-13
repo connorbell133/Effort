@@ -144,6 +144,10 @@ export function argsToHost(method: string, args: readonly unknown[], host: strin
 export function resultFromHost(method: string, value: unknown, host: string): unknown {
   if (value === null || value === undefined) return value;
   switch (method) {
+    // Confirmation IDs are opaque host-generated fingerprints.
+    case "upkeepPreview":
+    case "upkeepApply":
+      return value;
     case "portfolio":
       return (value as EffortSummary[]).map((row) => summaryFromHost(row, host));
     case "board":

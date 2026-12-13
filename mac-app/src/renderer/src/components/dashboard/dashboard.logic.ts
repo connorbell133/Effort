@@ -80,9 +80,13 @@ export function upkeepPlan(lines: readonly string[]): PlanSection[] {
     let m: RegExpMatchArray | null;
     if (/^rex-effort \S+ --yes does it$/.test(line)) continue;
     if ((m = line.match(/^(?:would )?retire (.+?)(?: → (.+))?$/))) add("retire", { name: m[1]!, id: m[1]!, ...(m[2] ? { title: m[2] } : {}) });
-    else if ((m = line.match(/^(?:would )?remove (\/\S+) and branch (\S+) \((#\d+) merged\)$/)))
-      add("remove", { name: base(m[1]!), detail: `${m[2]} · ${m[3]} merged`, title: m[1]!, id: m[1]! });
-    else if ((m = line.match(/^kept (\/\S+): (.+)$/))) add("kept", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
+    else if ((m = line.match(/^(?:would )?remove (\/.+?) and branch (\S+) \((#\d+) merged\)(; ignored files go with it: .+)?$/)))
+      add("remove", { name: base(m[1]!), detail: `${m[2]} · ${m[3]} merged${m[4] ?? ""}`, title: m[1]!, id: m[1]! });
+    else if ((m = line.match(/^(?:would )?remove fork (.+?): (\/.+?) and branch (\S+) \(merged back into ([^)]+)\)(; ignored files go with it: .+)?$/)))
+      add("remove", { name: m[1]!, detail: `${m[3]} · merged into ${m[4]}${m[5] ?? ""}`, title: m[2]!, id: m[1]! });
+    else if ((m = line.match(/^would archive fork (.+?) \((\/.+?)\) with its files and a recovery bookmark$/)))
+      add("other", { name: m[1]!, detail: "Archive files and create a recovery bookmark", title: m[2]!, id: m[1]! });
+    else if ((m = line.match(/^kept (\/.+?): (.+)$/))) add("kept", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
     else if ((m = line.match(/^(?:would )?forget \d+ finished bursts?: (.+)$/))) for (const n of m[1]!.split(", ")) add("forget", { name: n, id: n });
     else if ((m = line.match(/^(\/\S+): (.+)$/))) add("update", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
     else add("other", { name: line });

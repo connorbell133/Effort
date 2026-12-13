@@ -356,9 +356,10 @@ arguments, responses, terminal content, error messages and baggage. Each process
 SDK once when tracing is enabled. Export is local and best-effort. On orderly CLI exit, the SDK has up to
 250 ms to flush. Export failures leave command output and exit status intact.
 
-It holds ONE Rex connection, a `rex do --all rex_effort/link.lua` child, so requests share a live connection, and its events never include the client join / leave lines `rex events --all` is full of.
-Writes that happen once (send, send-key, burst, sweep, open in Rex) stay `rex` / `rex-effort` processes. When serve is
-not running or dies, the app starts it again (0.5 s later) and takes the process path meanwhile, so it is never blank.
+The host shares one live `rex do --all rex_effort/link.lua` connection for reads and event delivery. Clients use
+host operations for supported workflows, including send, burst creation and sweep. Terminal key input and opening
+in Rex can still run directly. If the host is unavailable before dispatch, clients may use their compatibility path.
+After a dispatched write loses its reply, the client reports uncertainty so it can be checked safely before retrying.
 
 It speaks JSON lines on stdin / stdout (and on each socket connection), and exits when its stdin closes (its parent
 went away), taking the link child with it. Requests carry an `id` of the caller's choosing, answered in any order:
