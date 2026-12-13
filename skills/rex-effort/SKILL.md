@@ -167,6 +167,9 @@ To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-
 the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
 desktop. Stopping the gateway leaves the engine running.
 
+On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
+`rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
+
 The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
 saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
 for chat history, review actions, file and attachment access, dictation and native setup.

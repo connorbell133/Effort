@@ -9,9 +9,11 @@ export function withGateway(request: ShellInvocation, invoke: CommandAdapter): P
   const options = request.options();
   if (!options) return Promise.resolve();
   const { password, http, install, uninstall } = options;
-  if (typeof password !== "string" && (!http || install || uninstall)) return invoke(request);
+  if (typeof password !== "string" && !http) return invoke(request);
 
   const args = typeof password === "string" ? ["--password", password] : [];
+  if (!args.length && uninstall) args.push("--uninstall");
+  else if (!args.length && install) args.push("--install");
   return request.withInterruption(async signal => {
     const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" });
     const stop = () => child.kill(signal.reason?.exitCode === 130 ? "SIGINT" : "SIGTERM");
