@@ -293,7 +293,7 @@ function fakeRex(dir: string) {
         'else if(q.method==="emit_reopen") {fs.unlinkSync(dir+"/session-closed");send({event:"session_created",session:"session:1"});result={ok:true};}',
         "else result={};send({id:q.id,result});});}",
         'else if(a[0]==="do") {const args=JSON.parse(a.at(-1));send(args.sid?{view:{windows:[]},blocks}:{sid:"session:1",here:"session:1"});}',
-        'else if(a[0]==="session"&&a[1]==="list")send([{session_id:"session:1",label:"Fixture"}]);',
+        'else if(a[0]==="session"&&a[1]==="list")send({sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]});',
         'else if(a[0]==="window"&&a[1]==="new"&&fs.existsSync(dir+"/hold-create"))setTimeout(()=>send({block_ids:["block:created"]}),800);',
       ].join("\n"),
     { mode: 0o700 },
