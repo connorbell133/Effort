@@ -9,12 +9,28 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-test("every CLI command has one ownership and verification entry", () => {
+test("every CLI command has a classified owner and a verified fixture reference", () => {
   const schema = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));
-  const inventory = readFileSync(new URL("../../../../docs/engine-command-inventory.md", import.meta.url), "utf8");
-  const rows = [...inventory.matchAll(/^\| `([\w-]+)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)];
+  const document = new URL("../../../../docs/engine-command-inventory.md", import.meta.url);
+  const inventory = readFileSync(document, "utf8");
+  const rows = [...inventory.matchAll(/^\| \x60([\w-]+)\x60 \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)];
   assert.deepEqual(rows.map(row => row[1]).sort(), Object.keys(schema).sort());
-  assert.ok(rows.every(row => row.slice(2).every(cell => cell.trim().length > 0)));
+  const classifications = new Set(["Client presentation", "Public engine", "Private engine", "Offline administration"]);
+  for (const [, command, classText, mode, verification] of rows) {
+    const owners = classText!.trim().split(" / ");
+    assert.ok(owners.every(owner => classifications.has(owner)), command + " has an unclassified owner");
+    assert.ok(mode!.trim(), command + " needs mode and caller context");
+    const links = [...verification!.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)];
+    assert.ok(links.length, command + " needs a test or manual fixture link");
+    for (const [, target] of links) {
+      if (target === "#manual-fixtures") {
+        assert.match(inventory, /^## Manual fixtures$/m);
+      } else {
+        assert.ok(target!.endsWith(".test.ts") || target!.endsWith(".test.mjs"), command + " links to a non-test: " + target);
+        assert.ok(existsSync(new URL(target!, document)), command + " links to a missing fixture: " + target);
+      }
+    }
+  }
 });
 
 test("doctor is usable before startup and CLI relays reuse the one local daemon", { timeout: 15_000 }, async t => {

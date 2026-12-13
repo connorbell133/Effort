@@ -84,9 +84,63 @@ when a late rejection carries an otherwise eligible fallback code.
 
 ### Remaining gaps
 
-Only these two operations have parameter and result contracts. All other
-names in the wire inventory, including burst submission, queue mutations,
-checkout, signals and reviews, still need their own examples. Board row
-contents, timestamp formats, full patch/event schemas, timing, durable state
-and cancellation races need separate coverage. The examples cannot certify
-live transport behavior or replace mixed-version and recovery tests.
+Every v1 operation now has parameter and result examples. Board row
+contents, backend-specific checkout output, timestamp formats, durable state
+and cancellation races still need separate coverage. The examples cannot
+certify live transport behavior or replace mixed-version and recovery tests.
+
+## Read and Board publication contracts
+
+[Read schemas](reads-v1.schema.json) cover portfolio, archive, handoff, profiles, settings, project configuration, notes and the restricted Rex reads. The manifest includes the status-returning poll and local Linear credential notification. A client may display arbitrary settings values, so it treats JSON in those fields as opaque. Optional fields can be absent in a version 1 reply. The operation inventory does not change the gateway's caller policy. For example, socket credential notifications remain local and the typed Rex call only supports session listing.
+
+[Stream fixtures](board-stream-v1.fixtures.json) show snapshots without revisions for old hosts, two independent hosts with the same effort name, dropped and replayed patches, epoch changes, replacement snapshots and the Rex link going down and up. Revision ordering is scoped to host, effort and daemon epoch. A patch for the last applied sequence can be ignored. A later partial patch with a gap or changed epoch requires a scoped snapshot. A fresh Board response can establish a new epoch and retire its previous epoch. Every streamed patch, including one containing a full Board, still uses the ordinary patch ordering rules. Preserve the latest available view for unrelated hosts.
+
+Observation times represent when the host saw the data. A stale GitHub result cannot prove a PR is absent, and a disconnected Rex link does not imply that recovery lookups are unavailable. Preserve the independent capability and time information instead of converting missing data into empty evidence.
+
+## Burst, delivery and review contracts
+
+The [workflow schemas](workflow-v1.schema.json) cover burst preflight and creation, sends, signals, verdicts and queue operations. They describe the wire shape. The selected host separately checks checkout policy, caller authority, dependent placements and current work identity. The `x-effort-maxUtf16CodeUnits` assertion is required alongside ordinary schema validation. For each Unicode code point, count one unit in the Basic Multilingual Plane and two units above U+FFFF. Enforce the limit of 1,024 units on each skill name. Ordinary JSON Schema `maxLength` counts code points.
+
+A fresh connection ID only correlates a reply. The caller retains the durable request ID with its qualified host and effort. Scope a write to the original selection and never issue a replacement write after uncertain dispatch. For a lost create reply, use operation.lookup with the original effort and request ID. The host can return a pending or uncertain receipt and compare an explicit repeat against its stored input fingerprint. Reusing a request ID for different inputs fails. A confirmed admission failure can occur before a persistent receipt exists.
+
+Queued and starting receipts have queue identity. Started receipts identify a Rex block and report harness settlement separately. A missing Rex acknowledgement does not justify discarding a checkout or sending another request. For a send whose outcome is unknown, inspect the exact recipient instead of repeating the message. Wait can finish with exit code 124.
+
+Verbatim rejection messages are for display. Acceptance is bound to a work round and expected checkout. The host rechecks both before handing the checkout to a successor. Duplicate DONE signals and queue reordering must not authorize a second start. Caller binding and actor fields on the private socket do not grant permission to use these operations from the HTTP surface.
+
+## Checkout, delivery, cleanup and harness operations
+
+[Delivery schemas](delivery-v1.schema.json) describe the private socket.
+For these operations, `localOnly: true` means only a trusted local caller
+may issue the request. A false value means an existing bridge handler can
+construct the operation under its own policy. It grants no new remote access.
+Keep local caller context, checkout writer identity, cleanup actor and
+interrupt controls out of requests supplied by remote users.
+
+- An empty item list is valid for release only. Keep path, writer, claims,
+  observed changes and ownership areas separate. The touch hook can return
+  `use-local` when a file falls outside the host registry.
+- The Board selects an absolute checkout path and can supply the entire
+  expected identity. Compare main, branch, head, parent, base commit and
+  fork before execution. On [identity mismatch](delivery-outcomes-v1.fixtures.json)
+  refresh the selection. Only local `checkout.run` accepts command-specific
+  options, checkpoint and caller cwd. Inspect exit code, conflicts and
+  state even when a reply is successful.
+- For PR, proof and recording operations distinguish refusal, unavailability
+  and uncertainty from a wire rejection. A confirmed push can coexist with
+  an unknown PR outcome. Reconcile against the original branch, PR and head.
+  Checks are a snapshot and the private request rejects `wait: true`.
+- Preview cleanup against one effort, session, action and exact block selection.
+  Send just each resource ID and fingerprint back as `expected` for apply.
+  The private host also supports an omitted selection by previewing under its
+  cleanup lock. `x-effort-uniqueBy` requires distinct IDs even if fingerprints
+  differ. Apply `x-effort-maxUtf16CodeUnits` to the host’s bounded text fields.
+  Duplicate IDs and malformed paths fail request validation. The host
+  separately reserves block selection for retirement and skip lists for sweep.
+  Report applied, stale, kept and failed resources individually. Refresh the
+  preview before acting on changed or newly discovered resources.
+- The bridge switches an exact live block. Local callers can also name a target
+  or predecessor. Check the skill plan first and retain both block IDs, session,
+  checkout and warnings after replacement.
+- Cancellation before dispatch sends no operation. Cancellation after the write
+  can leave a partial change. Keep a reply when available, otherwise reconcile
+  before any new action. There is no cancellation frame or automatic replay.

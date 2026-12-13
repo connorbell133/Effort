@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// Stable plugin path in a source checkout or an installed desktop app.
+import("../engine/node/bin/rex-effort-engine").catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

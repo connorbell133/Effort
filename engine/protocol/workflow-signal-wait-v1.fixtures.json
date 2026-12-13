@@ -1,0 +1,48 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "signal.wait",
+        "params": {
+          "effort": "Fixture",
+          "target": "builder",
+          "until": "done",
+          "timeout": 1
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "text": "Timed out",
+          "exitCode": 124
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "signal.wait",
+        "params": {
+          "effort": "Fixture",
+          "target": "builder",
+          "until": "done",
+          "timeout": 1,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "text": "",
+      "exitCode": 1
+    }
+  ]
+}

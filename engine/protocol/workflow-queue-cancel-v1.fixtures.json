@@ -1,0 +1,38 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.cancel",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "Canceled"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.cancel",
+        "params": {
+          "effort": "Fixture",
+          "name": "builder",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

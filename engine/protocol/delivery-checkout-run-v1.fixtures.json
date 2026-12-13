@@ -1,0 +1,213 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"fork","name":"child","askWriter":true}
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "command": "fork",
+          "path": "/work/child",
+          "parent": "/work/demo",
+          "branch": "child",
+          "commit": "abc123",
+          "state": null,
+          "conflicts": [],
+          "output": {},
+          "text": "Created child",
+          "exitCode": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"checkpoint","what":"progress"}
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "command": "checkpoint",
+          "path": "/work/demo",
+          "parent": null,
+          "branch": "main",
+          "commit": "abc123",
+          "state": null,
+          "conflicts": [],
+          "output": {},
+          "text": "Saved progress",
+          "exitCode": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"merge-back","name":"child","resolve":"parent"}
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 3,
+        "result": {
+          "command": "merge-back",
+          "path": "/work/child",
+          "parent": "/work/demo",
+          "branch": "child",
+          "commit": "abc123",
+          "state": "conflict",
+          "conflicts": ["src/a"],
+          "output": {},
+          "text": "Resolve conflicts",
+          "exitCode": 1
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"catch-up","checkout":"/work/demo","allowConflicts":true}
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 4,
+        "result": {
+          "command": "catch-up",
+          "path": "/work/demo",
+          "parent": null,
+          "branch": "main",
+          "commit": "abc123",
+          "state": null,
+          "conflicts": [],
+          "output": {},
+          "text": "Up to date",
+          "exitCode": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"abandon","name":"child","force":false}
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 5,
+        "result": {
+          "command": "abandon",
+          "path": "/work/child",
+          "parent": "/work/demo",
+          "branch": "child",
+          "commit": "abc123",
+          "state": null,
+          "conflicts": [],
+          "output": {},
+          "text": "Removed child",
+          "exitCode": 0
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"fork","name":"child","askWriter":true},
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"fork","name":" ","askWriter":true}
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"/work/demo","block":"block:worker"},
+          "request": {"command":"checkpoint","what":"w","force":true}
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.run",
+        "params": {
+          "effort": "Fixture",
+          "caller": {"cwd":"relative"},
+          "request": {"command":"fork","name":"child","askWriter":true}
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "command": "delete",
+      "path": "/work/child",
+      "parent": "/work/demo",
+      "branch": "child",
+      "commit": "abc123",
+      "state": null,
+      "conflicts": [],
+      "output": {},
+      "text": "Created child",
+      "exitCode": 0
+    }
+  ]
+}

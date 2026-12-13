@@ -1,0 +1,46 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "notes",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "n": 1,
+            "text": "Keep the worktree",
+            "at": null
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "notes",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    [
+      {
+        "n": 1
+      }
+    ]
+  ]
+}

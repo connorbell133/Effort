@@ -1,0 +1,24 @@
+{
+  "accepted": [
+    {
+      "request": {"version":1,"id":1,"op":"checkout.holds","params":{"effort":"Fixture"}},
+      "reply": {"version":1,"id":1,"result":[{"block":"block:worker","items":["src/ui"]}]}
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.holds",
+        "params": {"effort":"Fixture","extra":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {"version":1,"id":1,"op":"checkout.holds","params":{}},
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [[{"block":"block:worker"}]]
+}

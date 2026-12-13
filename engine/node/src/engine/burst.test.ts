@@ -175,7 +175,7 @@ test("a Codex block started on its command gets rex-effort's edit hooks as one T
   for (const event of ["PreToolUse", "PostToolUse"]) {
     assert.equal(hooks[event][0].matcher, "^apply_patch$");
     const run: string = hooks[event][0].hooks[0].command;
-    assert.match(run, /bin\/rex-effort'? touched/);
+    assert.match(run, /bin\/rex-effort-engine'? touched/);
     assert.doesNotMatch(run, /\{cli\}/);
     assert.equal(run.endsWith("touched --check"), event === "PreToolUse");
   }

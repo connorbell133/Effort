@@ -1,0 +1,42 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "verdict.reject",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Revise",
+          "expectedRound": 2
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "Rejected"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "verdict.reject",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Revise",
+          "expectedRound": 2,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

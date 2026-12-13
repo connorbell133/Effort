@@ -16,7 +16,7 @@ import {
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { defaults, effortHome, root, type Bag } from "./core.ts";
+import { defaults, effortHome, engineExecutable, root, type Bag } from "./core.ts";
 import { selectSkills, type Skill } from "./skills.ts";
 import { nodePath } from "./ownership.ts";
 import type { Profile, SettingRow } from "../shared/effort.ts";
@@ -243,7 +243,7 @@ export function hookTrust(hooks: Bag): Bag {
 export function editHooks(h: Bag): Bag | null {
   const path = join(root, "hooks", String(h.kind) + ".json");
   if (!h.hooks || !h.kind || h.kind === "claude" || !file(path)) return null;
-  const cli = "ELECTRON_RUN_AS_NODE=1 " + shellJoin([nodePath(), join(root, "bin/rex-effort")]);
+  const cli = "ELECTRON_RUN_AS_NODE=1 " + shellJoin([nodePath(), engineExecutable]);
   const hooks: Bag = JSON.parse(readFileSync(path, "utf8"), (_k, v) => (typeof v === "string" ? v.replaceAll("{cli}", () => cli) : v));
   return { ...hooks, state: hookTrust(hooks) };
 }

@@ -1,0 +1,13 @@
+{
+  "identityMismatch": {
+    "observed": {
+      "main": "/work/demo", "branch": "main", "head": "def456",
+      "parent": null, "baseCommit": null, "fork": null
+    },
+    "reply": { "version": 1, "id": 1, "code": "operation_failed", "error": "The selected checkout changed." }
+  },
+  "interruptions": [
+    { "phase": "before_dispatch", "writes": 0, "replay": false, "outcome": "cancelled" },
+    { "phase": "after_dispatch", "writes": 1, "replay": false, "outcome": "uncertain" }
+  ]
+}
