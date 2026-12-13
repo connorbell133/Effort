@@ -19,7 +19,7 @@ test("accepting records the verdict and marks the judged DONE seen; rejecting cl
   st.nudged.b1 = { n: 2, at: "2026-01-01T00:00:00Z" };
   const done = { action: "done", by: "b1", at: "2026-01-01T01:00:00Z", text: "PR open" };
   const v = putVerdict(st, "b1", "accepted", "checked the diff", done, "orch", "2026-01-01T02:00:00Z");
-  assert.deepEqual(v, { verdict: "accepted", text: "checked the diff", at: "2026-01-01T02:00:00Z", done: done.at, by: "orch" });
+  assert.deepEqual(v, { verdict: "accepted", text: "checked the diff", at: "2026-01-01T02:00:00Z", round: 0, done: done.at, by: "orch" });
   assert.equal(st.done_seen.b1, done.at);
   assert.equal(st.nudged.b1.n, 2);
   putVerdict(st, "b1", "rejected", "no tests", null, "orch");

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   createReadStream,
@@ -296,35 +296,77 @@ function clipped(value: any, n: number): any {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clipped(v, n)]));
   return value;
 }
-export function record(cfg: Bag, action: string, fields: Bag = {}): string {
+export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded = false): string {
   const item = {
     action,
     effort: cfg.name,
     at: new Date().toISOString(),
     by: process.env.REX_BLOCK || process.env.REX_EFFORT_BY || null,
     ...fields,
+  } as Bag;
+  const append = () => {
+    let line = JSON.stringify(item);
+    for (let n = 1024; n && Buffer.byteLength(line) >= 2048; n >>= 1)
+      line = JSON.stringify({ ...clipped(item, n), cut: true });
+    const path = join(dirname(cfg.state), "actions.jsonl");
+    withLock(path + ".lock", () => {
+      if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= 128 * 1024)
+        renameSync(path, join(dirname(path), "actions.1.jsonl"));
+      appendFileSync(path, line + "\n", { mode: 0o600 });
+    });
+    return line;
   };
-  let line = JSON.stringify(item);
-  for (let n = 1024; n && Buffer.byteLength(line) >= 2048; n >>= 1)
-    line = JSON.stringify({ ...clipped(item, n), cut: true });
-  const path = join(dirname(cfg.state), "actions.jsonl");
-  withLock(path + ".lock", () => {
-    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= 128 * 1024)
-      renameSync(path, join(dirname(path), "actions.1.jsonl"));
-    appendFileSync(path, line + "\n", { mode: 0o600 });
-  });
   const worked = action === "send" ? fields.block : action === "done" ? item.by : null;
-  if (worked && cfg.state) staleAcceptance(cfg, worked, item.at);
-  return line;
-}
-/** New work for a block (a send, or its DONE) ends its acceptance in state, where log rotation cannot undo it.
- * Engine nudges are not recorded as sends, so they leave an acceptance standing. */
-export function staleAcceptance(cfg: Bag, block: string, at = new Date().toISOString()) {
-  updateState(cfg, (st) => {
-    const v = st.verdicts?.[successor(st, block)];
-    if (v?.verdict === "accepted" && !v.stale_at) v.stale_at = at;
+  if (!worked || !cfg.state || workRecorded) return append();
+  return withLock(workLockPath(cfg, worked), () => {
+    item.at = new Date().toISOString();
+    const done = action === "done" ? String(item.text ?? "") : undefined;
+    const fresh = updateState(cfg, (st) => advanceWork(st, worked, item.at, done));
+    return fresh ? append() : JSON.stringify(item);
   });
 }
+
+interface WorkRound {
+  number: number;
+  done?: { digest: string; at: string };
+}
+const workIdentity = (st: Bag, block: string) => blockChain(st, block)[0] ?? block;
+export function workRound(st: Bag, block: string): WorkRound {
+  return st.work_rounds?.[workIdentity(st, block)] ?? { number: 0 };
+}
+export function workLockPath(cfg: Bag, block: string): string {
+  const identity = workIdentity(loadState(cfg), block);
+  const key = createHash("sha256").update(identity).digest("hex");
+  return join(dirname(cfg.state), "work-locks", key + ".lock");
+}
+
+function advanceWork(st: Bag, block: string, at: string, done?: string): boolean {
+  const round = workRound(st, block);
+  const digest = done === undefined ? null : createHash("sha256").update(done.trim()).digest("hex");
+  if (digest && digest === round.done?.digest) return false;
+  (st.work_rounds ??= {})[workIdentity(st, block)] = {
+    number: round.number + 1,
+    ...(digest ? { done: { digest, at } } : {}),
+  };
+  // Older readers still look at the stale marker.
+  const verdict = st.verdicts?.[successor(st, block)];
+  if (verdict?.verdict === "accepted" && !verdict.stale_at) verdict.stale_at = at;
+  return true;
+}
+
+/** The caller holds the work lock from invalidation through dispatch. */
+export function staleAcceptance(cfg: Bag, block: string, at = new Date().toISOString()) {
+  updateState(cfg, (st) => advanceWork(st, block, at));
+}
+
+/** Invalidate before delivering a message that could start work. Engine nudges use sendText directly. */
+export function sendWork(cfg: Bag, block: string, text: string, app: string) {
+  withLock(workLockPath(cfg, block), () => {
+    staleAcceptance(cfg, block);
+    sendText(block, text, app);
+  });
+}
+
 export function actions(cfg: Bag, n: number | null = 200): Bag[] {
   const rows: Bag[] = [];
   for (const name of ["actions.1.jsonl", "actions.jsonl"]) {

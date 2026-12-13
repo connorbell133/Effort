@@ -1,9 +1,11 @@
 // Queued bursts: `burst --after BLOCK` waits in state until that block is accepted, then starts in its checkout, on its
 // branch. The engine (serve, or a Board when no serve runs) starts them, as it drives nudges.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
+  acquireLock,
   engineOf,
   findBlock,
   loadState,
@@ -14,6 +16,8 @@ import {
   sessionId,
   successor,
   updateState,
+  workLockPath,
+  workRound,
   type Bag,
 } from "./core.ts";
 import { expand, fill, loadBurst, nextName } from "./burst.ts";
@@ -25,6 +29,13 @@ import { roles } from "./model.ts";
 import { runtimeCommand } from "./supervisor.ts";
 
 export type QueueStatus = "queued" | "starting" | "failed";
+interface QueueClaim {
+  token: string;
+  predecessor: string;
+  round: number | null;
+  running?: boolean;
+  dispatching?: boolean;
+}
 export interface QueueEntry {
   request_id?: string; // stable identity across the wait and the launch
   name: string; // the block name it will start as
@@ -36,6 +47,7 @@ export interface QueueEntry {
   status: QueueStatus;
   error?: string;
   started_at?: string;
+  claim?: QueueClaim;
   deferredFrom?: { block: string; checkout: string };
 }
 
@@ -56,8 +68,14 @@ export function afterId(st: Bag, after: string): string | null {
   return made ? successor(st, made[0]) : null;
 }
 
+const acceptedRound = (st: Bag, id: string): number | null => {
+  const round = workRound(st, id).number;
+  const verdict = st.verdicts?.[id];
+  return verdict?.verdict === "accepted" && !verdict.stale_at && (verdict.round ?? 0) === round ? round : null;
+};
+
 /** Entries due to start: queued, the block they wait for accepted, and first in line among those waiting for it. An
- * acceptance stops counting once the block is sent new work or says DONE again after it (`stale_at`, set by `record`).
+ * acceptance must match the current work round stored for that block.
  * A burst whose block is `working` waits until it is not: it still writes in the checkout. */
 export function dueQueued(st: Bag, working: string[] = []): QueueEntry[] {
   const out: QueueEntry[] = [];
@@ -68,8 +86,7 @@ export function dueQueued(st: Bag, working: string[] = []): QueueEntry[] {
     if (lined.has(key)) continue;
     lined.add(key);
     if (e.status !== "queued" || !id || working.includes(id) || (e.deferredFrom && !st.archived?.[e.deferredFrom.block])) continue;
-    const v = st.verdicts?.[id];
-    if (v?.verdict === "accepted" && !v.stale_at) out.push(e);
+    if (acceptedRound(st, id) !== null) out.push(e);
   }
   return out;
 }
@@ -82,6 +99,15 @@ export function cancelQueued(st: Bag, name: string): QueueEntry {
   const q = queueOf(st),
     i = q.findIndex((e) => e.name.toLowerCase() === name.toLowerCase());
   if (i < 0) throw Error("no queued burst named " + name + (q.length ? ": " + q.map((e) => e.name).join(", ") : ""));
+  const entry = q[i]!;
+  if (entry.status === "starting" && entry.claim?.running && !stuck(entry))
+    throw Error(entry.name + " is already starting. Wait for the result before cancelling.");
+  if (entry.claim?.dispatching) {
+    // Cancelling an ambiguous start does not authorize a different successor.
+    const id = afterId(st, entry.after);
+    const verdict = id && st.verdicts?.[id];
+    if (verdict?.verdict === "accepted") verdict.stale_at ??= new Date().toISOString();
+  }
   const [gone] = q.splice(i, 1);
   // Whatever waited for it now waits for what it waited for.
   for (const e of q) if (e.after === gone!.name) Object.assign(e, { after: gone!.after, after_name: gone!.after_name });
@@ -114,7 +140,9 @@ export function queueRows(st: Bag, blocks: Bag[]): Bag[] {
     after: afterId(st, e.after) ?? e.after,
     after_name: e.after_name,
     status: stuck(e) ? "failed" : e.status,
-    error: e.error ?? (stuck(e) ? "did not start within 10 minutes: rex-effort queue start " + e.name : null),
+    error: e.claim?.dispatching && (stuck(e) || e.status === "failed")
+      ? "Launch outcome unknown. Check the Board and Rex before cancelling."
+      : e.error ?? (stuck(e) ? "did not start within 10 minutes: rex-effort queue start " + e.name : null),
     task: e.args.prompt || e.args.task || "",
     profile: e.args.profile ?? null,
     checkout: checkout(e),
@@ -216,97 +244,164 @@ const cli = join(root, "bin/rex-effort");
  * harness to settle, which the engine must not). */
 export function autoQueue(cfg: Bag, start = startDetached, working: string[] = []): string[] {
   if (!cfg._path) return [];
-  const names = updateState(cfg, (st) => {
-    const due = dueQueued(st, working);
-    for (const e of due) Object.assign(e, { status: "starting", started_at: new Date().toISOString() });
-    return due.map((e) => e.name);
-  });
-  for (const name of names) {
+  const due = updateState(cfg, (st) => dueQueued(st, working).map((entry) => {
+    const predecessor = afterId(st, entry.after)!;
+    entry.claim = { token: randomUUID(), predecessor, round: acceptedRound(st, predecessor) };
+    entry.status = "starting";
+    entry.started_at = new Date().toISOString();
+    return { name: entry.name, token: entry.claim.token };
+  }));
+  for (const { name, token } of due) {
     try {
-      start(cfg, name);
+      start(cfg, name, token);
     } catch (error) {
-      failQueued(cfg, name, String(error));
+      failQueued(cfg, name, token, String(error));
     }
   }
-  return names;
+  return due.map((entry) => entry.name);
 }
-function startDetached(cfg: Bag, name: string) {
+const claimEnv = "REX_EFFORT_QUEUE_CLAIM";
+function startDetached(cfg: Bag, name: string, token: string) {
   const [cmd, ...args] = runtimeCommand(cli, "-e", cfg._path, "queue", "start", name);
-  const env: NodeJS.ProcessEnv = { ...process.env, REX_EFFORT_BY: "engine" };
+  const env: NodeJS.ProcessEnv = { ...process.env, REX_EFFORT_BY: "engine", [claimEnv]: token };
   delete env.REX_BLOCK;
-  spawn(cmd!, args, { detached: true, stdio: "ignore", env }).unref();
-}
-function failQueued(cfg: Bag, name: string, error: string) {
-  updateState(cfg, (st) => {
-    const e = queueOf(st).find((x) => x.name === name);
-    if (e) Object.assign(e, { status: "failed", error: error.replace(/^Error: /, "").slice(0, 300) });
+  const child = spawn(cmd!, args, { detached: true, stdio: "ignore", env });
+  child.once("error", (error) => {
+    try { failQueued(cfg, name, token, error.message); } catch { /* The queue remains recoverable as a stale claim. */ }
   });
-  record(cfg, "queue_failed", { name, text: error.slice(0, 300) });
+  child.unref();
+}
+const findQueued = (st: Bag, name: string) => queueOf(st).find((e) => e.name.toLowerCase() === name.toLowerCase());
+function failQueued(cfg: Bag, name: string, token: string, error: string) {
+  const changed = updateState(cfg, (st) => {
+    const entry = findQueued(st, name);
+    if (entry?.claim?.token !== token) return false;
+    Object.assign(entry, { status: "failed", error: error.replace(/^Error: /, "").slice(0, 300) });
+    return true;
+  });
+  if (changed) record(cfg, "queue_failed", { name, text: error.slice(0, 300) });
+}
+function requeue(entry: QueueEntry) {
+  entry.status = "queued";
+  delete entry.claim;
+  delete entry.started_at;
+  delete entry.error;
 }
 
-/** Start a queued burst now, in its block's checkout: `queue start NAME` (the engine runs this once it is due). */
-export async function startQueued(cfg: Bag, name: string): Promise<string> {
-  const st = loadState(cfg),
-    e = queueOf(st).find((x) => x.name.toLowerCase() === name.toLowerCase());
-  if (!e) throw Error("no queued burst named " + name);
-  if (e.deferredFrom && !st.archived?.[e.deferredFrom.block])
-    throw Error(e.name + " is waiting for the original block to be archived. Retire it first or cancel this queue entry.");
-  const prior = queueOf(st).find((o) => o.name === e.after);
-  if (prior) throw Error(e.name + " waits for " + prior.name + ", which has not started yet");
-  // The engine marks an entry starting before its own process runs this; anyone else claims it here, so one burst
-  // never starts twice.
-  if (process.env.REX_EFFORT_BY !== "engine")
-    updateState(cfg, (s) => {
-      const q = queueOf(s).find((x) => x.name === e.name);
-      if (q?.status === "starting" && !stuck(q)) throw Error(e.name + " is starting (since " + q.started_at + ")");
-      if (q) Object.assign(q, { status: "starting", started_at: new Date().toISOString() });
-    });
-  let busy = false;
+function takenClaim(st: Bag, name: string, token: string) {
+  const entry = findQueued(st, name);
+  if (entry?.status !== "starting" || entry.claim?.token !== token || !entry.claim.running)
+    throw Error(name + " no longer has this queue claim.");
+  return entry.claim;
+}
+
+/** Manual queue start still overrides acceptance. A detached automatic worker must prove its exact claim. */
+export async function startQueued(cfg: Bag, name: string, automaticToken?: string): Promise<string> {
+  const initial = loadState(cfg);
+  const candidate = findQueued(initial, name);
+  if (!candidate) throw Error("no queued burst named " + name);
+  if (!automaticToken && candidate.status === "starting" && !stuck(candidate))
+    throw Error(candidate.name + " is starting (since " + candidate.started_at + ")");
+  if (candidate.claim?.dispatching) throw Error(candidate.name + " may have started in Rex. Check the Board before cancelling its queue entry.");
+  if (candidate.deferredFrom && !initial.archived?.[candidate.deferredFrom.block])
+    throw Error(candidate.name + " is waiting for the original block to be archived. Retire it first or cancel this queue entry.");
+  const waitingFor = findQueued(initial, candidate.after);
+  if (waitingFor) throw Error(candidate.name + " waits for " + waitingFor.name + ", which has not started yet");
+  const predecessor = afterId(initial, candidate.after);
+  if (!predecessor) throw Error("no block " + candidate.after_name + " to start after");
+  const release = (await acquireLock(workLockPath(cfg, predecessor)))!;
+  const token = automaticToken ?? randomUUID();
+  const owned = (st: Bag) => takenClaim(st, candidate.name, token);
   try {
-    const id = afterId(st, e.after);
-    if (!id) throw Error("no block " + e.after_name + " to start after");
-    const blocks = liveBlocks(cfg, st);
-    const live = blocks.find((b) => b.id === id);
-    // New work typed in from the app or the Board is not in the action log, and a block may still be finishing the turn
-    // it said DONE in: a working block still writes in its checkout. The burst stays queued, not failed.
-    if ((busy = live?.state === "working"))
-      throw Error(live!.name + " is working: " + e.name + " stays queued. The engine starts it once " + live!.name + " stops; with no engine, accept " + live!.name + " again then, or rex-effort queue start " + e.name);
-    const dir: string = live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "";
-    const checkout = dir && existsSync(dir) ? topLevel(dir) || dir : null;
-    if (!checkout) throw Error("the checkout of " + e.after_name + " (" + (dir || "unknown") + ") is gone");
-    const rec = st.spawned[id] ?? st.archived[id] ?? {};
-    const a: Bag = {
-      ...parse("burst", []),
-      ...e.args,
-      request_id: e.request_id,
-      name: e.name,
-      dir: checkout,
-      takeover: blocks.filter((b) => b.id === id).map((b) => b.id),
-      deferredFrom: e.deferredFrom,
-      follows: { after: e.after_name, checkout, branch: branch(checkout) || rec.branch || "-", report: rec.report || "-" },
-    };
-    if (a.parent && !blocks.some((b) => b.id === a.parent)) delete a.parent;
-    const { launchCommand } = await import("./launch.ts");
-    const made = await launchCommand("burst", a, cfg, true);
-    updateState(cfg, (s) => {
-      const q = queueOf(s),
-        i = q.findIndex((x) => x.name === e.name);
-      if (i >= 0) q.splice(i, 1);
-      // The accepted block hands its checkout over: the new burst writes there now.
-      if (s.spawned[id]) s.spawned[id].handed_to = e.name;
-      // The next burst waiting for the same block now waits for this one.
-      for (const o of q) if (afterId(s, o.after) === id) Object.assign(o, { after: e.name, after_name: e.name });
+    const claimed = updateState(cfg, (st) => {
+      const entry = findQueued(st, name);
+      if (!entry) throw Error("no queued burst named " + name);
+      if (entry.deferredFrom && !st.archived?.[entry.deferredFrom.block])
+        throw Error(entry.name + " is waiting for the original block to be archived. Retire it first or cancel this queue entry.");
+      const prior = findQueued(st, entry.after);
+      if (prior) throw Error(entry.name + " waits for " + prior.name + ", which has not started yet");
+      const id = afterId(st, entry.after);
+      if (automaticToken) {
+        const claim = entry.claim;
+        if (entry.status !== "starting" || claim?.token !== token || claim.running || stuck(entry))
+          throw Error(entry.name + " no longer has this queue claim.");
+        const first = queueOf(st).find(other => afterId(st, other.after) === id);
+        if (id !== predecessor || claim.predecessor !== id || claim.round !== acceptedRound(st, id) || first !== entry) {
+          requeue(entry);
+          return null;
+        }
+      } else {
+        if (entry.claim?.dispatching) throw Error(entry.name + " may have started in Rex. Check the Board before cancelling its queue entry.");
+        if (entry.status === "starting" && !stuck(entry)) throw Error(entry.name + " is starting (since " + entry.started_at + ")");
+        if (id !== predecessor) throw Error(entry.name + " has a different predecessor. Check the queue and try again.");
+        entry.claim = { token, predecessor, round: null };
+        entry.status = "starting";
+        entry.started_at = new Date().toISOString();
+      }
+      entry.claim!.running = true;
+      return entry;
     });
-    record(cfg, "queue_start", { name: e.name, block: (made as Bag | undefined)?.bid ?? null, after: id, dir: checkout });
-    return "started " + e.name + " after " + e.after_name + " in " + checkout;
-  } catch (error) {
-    if (busy)
-      updateState(cfg, (s) => {
-        const q = queueOf(s).find((x) => x.name === e.name);
-        if (q) Object.assign(q, { status: "queued", error: undefined, started_at: undefined });
+    if (!claimed) throw Error(candidate.name + " stays queued until its current predecessor and work round are accepted.");
+    const e = claimed;
+    const id = predecessor;
+    let wait = false;
+    try {
+      const st = loadState(cfg);
+      const blocks = liveBlocks(cfg, st);
+      const live = blocks.find((b) => b.id === id);
+      if ((wait = live?.state === "working"))
+        throw Error(live!.name + " is working: " + e.name + " stays queued. The engine starts it once " + live!.name + " stops; with no engine, accept " + live!.name + " again then, or rex-effort queue start " + e.name);
+      const dir: string = live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "";
+      const checkout = dir && existsSync(dir) ? topLevel(dir) || dir : null;
+      if (!checkout) throw Error("the checkout of " + e.after_name + " (" + (dir || "unknown") + ") is gone");
+      const rec = st.spawned[id] ?? st.archived[id] ?? {};
+      const a: Bag = {
+        ...parse("burst", []),
+        ...e.args,
+        request_id: e.request_id,
+        name: e.name,
+        dir: checkout,
+        takeover: live ? [id] : [],
+        deferredFrom: e.deferredFrom,
+        follows: { after: e.after_name, checkout, branch: branch(checkout) || rec.branch || "-", report: rec.report || "-" },
+      };
+      if (a.parent && !blocks.some((b) => b.id === a.parent)) delete a.parent;
+      const { launchCommand } = await import("./launch.ts");
+      const made = await launchCommand("burst", a, cfg, true, {
+        beforeCreate: () => {
+          const working = liveBlocks(cfg, loadState(cfg)).some(b => b.id === id && b.state === "working");
+          updateState(cfg, (s) => {
+            const claim = owned(s);
+            if (working || afterId(s, findQueued(s, e.name)!.after) !== id
+              || (claim.round !== null && claim.round !== acceptedRound(s, id))) {
+              wait = true;
+              throw Error(e.name + " stays queued because its predecessor or work round changed.");
+            }
+            claim.dispatching = true;
+          });
+        },
+        removed: () => updateState(cfg, (s) => { delete owned(s).dispatching; }),
+        complete: (s) => {
+          owned(s);
+          const queue = queueOf(s);
+          queue.splice(queue.findIndex(entry => entry.name === e.name), 1);
+          if (s.spawned[id]) s.spawned[id].handed_to = e.name;
+          for (const entry of queue) if (afterId(s, entry.after) === id)
+            Object.assign(entry, { after: e.name, after_name: e.name });
+        },
       });
-    else failQueued(cfg, e.name, (error as Error).message);
-    throw error;
+      record(cfg, "queue_start", { name: e.name, block: (made as Bag | undefined)?.bid ?? null, after: id, dir: checkout });
+      return "started " + e.name + " after " + e.after_name + " in " + checkout;
+    } catch (error) {
+      if (wait) updateState(cfg, (s) => {
+        const entry = findQueued(s, e.name);
+        if (entry?.claim?.token === token) requeue(entry);
+      });
+      else failQueued(cfg, e.name, token, (error as Error).message);
+      throw error;
+    }
+  } finally {
+    release();
   }
 }
 
@@ -411,7 +506,11 @@ export async function deferBurst(cfg: Bag, spec: string, after: string, preserve
 
 export async function queueCommand(cfg: Bag, a: Bag): Promise<string> {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
-  if (a.op === "start") return startQueued(cfg, need(a.name));
+  if (a.op === "start") {
+    const token = process.env[claimEnv];
+    delete process.env[claimEnv];
+    return startQueued(cfg, need(a.name), token);
+  }
   if (a.op === "defer") return deferBurst(cfg, need(a.name), a.after, a.preserve_work);
   if (a.op === "cancel") {
     const gone = updateState(cfg, (st) => cancelQueued(st, need(a.name)));
