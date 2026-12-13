@@ -260,7 +260,8 @@ export async function checkoutsOf(
     [...paths].map(async (path) => {
       if (!isDir(path)) return;
       try {
-        const status = (untracked: string) => git(path, "status", "--porcelain", "-z", "--untracked-files=" + untracked);
+        // Status can refresh the index. These snapshots run alongside merges and must not take its lock.
+        const status = (untracked: string) => git(path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=" + untracked);
         const list = changedPaths(await status("normal")); // an untracked folder counts once
         changes.set(path, list.length);
         // Collisions and the timeline need each file, but only where a policy shares the checkout.
