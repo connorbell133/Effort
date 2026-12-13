@@ -12,17 +12,22 @@ export function upkeepFingerprint(value: unknown): string {
 export class StaleUpkeep extends Error {}
 export const upkeepMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
+/** Porcelain v2 reports an unborn symbolic branch as "(initial)". */
+export function observedGitHead(path: string): string {
+  const head = run("git", "--no-optional-locks", "-C", path, "status", "--porcelain=v2", "--branch", "--untracked-files=no")
+    .match(/^# branch\.oid (\S+)$/m)?.[1];
+  if (!head) throw new StaleUpkeep("its checkout HEAD could not be read");
+  return head;
+}
+
 /** Capture both Git identity and files Git might remove without warning. Track file metadata rather than reading secrets. */
 export function gitCleanupState(path: string, purpose: "cleanup" | "archive" = "cleanup") {
   const [top, common] = checkoutOf(path);
   if (top !== path || !common) throw new StaleUpkeep("its checkout identity changed");
   const git = (...args: string[]) => run("git", "--no-optional-locks", "-C", path, ...args);
   const gitDir = git("rev-parse", "--absolute-git-dir").trim();
-  // Porcelain v2 reports an unborn symbolic branch as "(initial)". Archiving fingerprints that state
-  // without requiring a commit. Cleanup still requires HEAD to resolve before it can remove or update a checkout.
-  const head = purpose === "archive"
-    ? git("status", "--porcelain=v2", "--branch", "--untracked-files=no").match(/^# branch\.oid (\S+)$/m)?.[1]
-    : git("rev-parse", "--verify", "HEAD").trim();
+  // Cleanup still requires a commit before it can remove or update a checkout.
+  const head = purpose === "archive" ? observedGitHead(path) : git("rev-parse", "--verify", "HEAD").trim();
   if (!head) throw new StaleUpkeep("its checkout HEAD could not be read");
   const dirty = git("status", "--porcelain", "-z", "--untracked-files=all");
   const ignored = git("status", "--porcelain", "-z", "--ignored").split("\0")

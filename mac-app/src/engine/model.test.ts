@@ -181,6 +181,57 @@ test("offline close previews preserve records, apply files dead bursts and final
   assert.match(saved.text, /implementation, investigation, reviews and fixes/);
   assert.match(saved.text, /recover or reassign/);
 });
+test("sweep previews and fetches an unborn Git repo without blocking other repos or stale holds", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { realpathSync } = await import("node:fs");
+  const { gitCleanupState, observedGitHead } = await import("./upkeepPlan.ts");
+  const dir = realpathSync(mkdtempSync(join(scratch, "sweep-unborn-")));
+  const unborn = join(dir, "a-unborn"), ready = join(dir, "z-ready"), upstream = join(dir, "upstream");
+  const git = (path: string, ...args: string[]) =>
+    execFileSync("git", ["-C", path, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const commit = (text: string) => {
+    writeFileSync(join(upstream, "tracked.txt"), text);
+    git(upstream, "add", "tracked.txt");
+    git(upstream, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", text);
+    return git(upstream, "rev-parse", "HEAD");
+  };
+  git(dir, "init", "-qb", "main", upstream);
+  const before = commit("initial");
+  git(dir, "clone", "-q", upstream, ready);
+  const after = commit("updated");
+  git(dir, "init", "-qb", "main", unborn);
+  git(unborn, "remote", "add", "origin", upstream);
+  writeFileSync(join(unborn, "draft.txt"), "first commit draft");
+  const fixture: Bag = { ...cfg, name: "mixed", state: join(dir, "state", "state.json") };
+  updateState(fixture, st => {
+    st.spawned["block:old"] = { name: "Old", dir: unborn };
+    st.holds["block:orphan"] = ["db:old"];
+  });
+  const d = { sid: null, blocks: [{ id: "block:lead", name: "Lead", cwd: ready, state: "idle" }], retire: [] };
+  const readSession = () => d.blocks;
+  const readUse = () => ({ blocks: d.blocks, queued: false });
+  const preview = new UpkeepPlan(fixture.state);
+  await runSweep(fixture, d, preview, undefined, {}, readSession, readUse);
+  for (const label of [unborn, ready, "Old", "block:orphan"])
+    assert.ok(preview.preview.resources.some(resource => resource.label === label), label);
+  assert.equal(git(ready, "rev-parse", "origin/main"), before);
+  assert.deepEqual(loadState(fixture).holds["block:orphan"], ["db:old"]);
+
+  const confirmed = new UpkeepPlan(fixture.state, preview.preview.resources);
+  await runSweep(fixture, d, confirmed, undefined, {}, readSession, readUse);
+  const result = confirmed.finish();
+  for (const label of [unborn, ready, "Old", "block:orphan"])
+    assert.ok(result.resources.some(resource => resource.label === label && resource.status === "applied"), label);
+  assert.equal(git(unborn, "rev-parse", "origin/main"), after);
+  assert.equal(observedGitHead(unborn), "(initial)");
+  assert.throws(() => gitCleanupState(unborn));
+  assert.equal(readFileSync(join(unborn, "draft.txt"), "utf8"), "first commit draft");
+  assert.equal(git(ready, "rev-parse", "HEAD"), after);
+  const state = loadState(fixture);
+  assert.equal(state.spawned["block:old"], undefined);
+  assert.equal(state.holds["block:orphan"], undefined);
+});
+
 test("archive observes an unborn Git checkout, retains its files, and restores its hooks", async () => {
   const { execFileSync } = await import("node:child_process");
   const { realpathSync } = await import("node:fs");

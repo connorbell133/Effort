@@ -32,7 +32,7 @@ import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
 import { ignoredNote, sweepPlannedForks } from "./forks.ts";
-import { gitCleanupState, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
+import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
   const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id ?? null;
@@ -408,14 +408,22 @@ export async function sweep(
     const [, repo] = repoOf(main),
       trees = worktrees(main);
     const repoIdentity = () => {
-      const [, common] = checkoutOf(main);
+      const [top, common] = checkoutOf(main);
+      if (top !== main || !common) throw new StaleUpkeep("its checkout identity changed");
       const stat = statSync(main, { bigint: true });
-      const head = run("git", "-C", main, "rev-parse", "HEAD").trim();
+      const head = observedGitHead(main);
       const remotes = run("git", "-C", main, "remote", "-v");
       return [main, common, String(stat.dev), String(stat.ino), branch(main), head, remotes];
     };
     const fetch = () => { run("git", "-C", main, "fetch", "-q", "--prune"); return null; };
-    const fetched = await plan.offer("fetch:" + main, main, repoIdentity(), null, fetch);
+    const fetchKey = "fetch:" + main;
+    let identity: ReturnType<typeof repoIdentity>;
+    try { identity = repoIdentity(); }
+    catch (error) {
+      plan.keep(fetchKey, main, upkeepMessage(error));
+      continue;
+    }
+    const fetched = await plan.offer(fetchKey, main, identity, null, fetch);
     const prs = repo
       ? await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), pc)
       : [];
