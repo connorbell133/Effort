@@ -6,12 +6,10 @@ import { recordRemoteUsage, type RemoteUsageOutcome } from "../node/telemetryExp
 import { help, parse, schema } from "./args.ts";
 import { commandFailure, recordCommandOutcome, shouldCountCommand, type CommandOutcome } from "./commandMetrics.ts";
 import {
-  api,
   defaults,
   initConfig,
   loadConfig,
   loadState,
-  rawBlocks,
   scope,
   sessionId,
   sessionLabel,
@@ -186,19 +184,8 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
     return a.json ? write({ kind: "json", value: r }) : text(r.reopened ? `reopened ${a.agent} in ${r.block}` : `${a.agent} is still open in ${r.block}`);
   }
   if (cmd === "detach") {
-    const sid = sessionId(cfg.session),
-      { roles } = await import("./model.ts"),
-      { spawned } = loadState(cfg);
-    const moved = [];
-    for (const b of roles(cfg, rawBlocks(sid, cfg))) {
-      // Only blocks this effort started; a hand-started agent, server or shell stays in its window.
-      if (!b.placed || !spawned[b.id] || b.wlabel === "Block" || ["cockpit", "orchestrator"].includes(b.role)) continue;
-      const label = b.folder + "/" + b.name;
-      api(sid, "session.set_block_label", { block_id: b.id, label });
-      api(sid, "session.detach_block", { block_id: b.id });
-      moved.push(label);
-    }
-    return text(moved.join("\n") || "nothing to detach");
+    const { changePlacement } = await import("./terminalPlacement.ts");
+    return text((await changePlacement(cfg, true)).join("\n") || "nothing to detach");
   }
   if (["hold", "release", "holds", "capture", "place", "key", "port", "service"].includes(cmd))
     return text(await blockCommand(cmd, cfg, a, caller));

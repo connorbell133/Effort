@@ -1,3 +1,4 @@
+import { changePlacement } from "./terminalPlacement.ts";
 import { createHash } from "node:crypto";
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
@@ -176,19 +177,10 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     if (result.status !== "delivered") throw Object.assign(Error(result.message), { exitCode: result.status === "timeout" ? 124 : 1 });
     return result.message;
   }
+  if (cmd === "place") return (await changePlacement(cfg, false)).join("\n") || "nothing detached";
   const sid = sessionId(cfg.session);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
-  if (cmd === "place") {
-    const moved = [];
-    for (const b of bl.filter((b) => !b.placed)) {
-      const made = JSON.parse(rex("window", "new", b.name, "-s", sid, "--focus=false", "--json"));
-      api(sid, "session.move_block", { block_id: b.id, anchor_block_id: made.block_ids[0] });
-      rex("block", "close", made.block_ids[0]);
-      moved.push(b.name);
-    }
-    return moved.join("\n") || "nothing detached";
-  }
   if (cmd === "service") {
     const r = await startService(cfg, a.name, a.command, a.dir ? resolve(a.dir) : process.cwd());
     return a.json ? JSON.stringify(r) : r.label + " " + r.block + " on port " + r.port;

@@ -1,8 +1,14 @@
-import { patchSummaries, type Bridge, type BridgeEvent, type EffortSummary, type NewEffort } from "../../../engine/node/src/shared/effort.ts";
+import type { Bridge, BridgeEvent, EffortSummary, NewEffort } from "../../../engine/node/src/shared/effort.ts";
 import type { HostStatus } from "../../../engine/node/src/shared/hostIds.ts";
 import { checkHostUrl, parseHosts, type HostConfig } from "./hostAddress.ts";
 import { callHost, hostOf, validHostName } from "./hostIds.ts";
 import { PENDING, type Handlers } from "./bridgePolicy.ts";
+
+function patchSummaries(rows: EffortSummary[], summary: EffortSummary): EffortSummary[] {
+  return rows.some(row => row.name === summary.name)
+    ? rows.map(row => row.name === summary.name ? summary : row)
+    : [...rows, summary];
+}
 
 /** Reads the effort's glossary before using the local speech model. */
 export type GlossarySource = Required<Pick<Bridge, "board" | "settings" | "diff">>;

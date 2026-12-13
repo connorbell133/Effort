@@ -5,7 +5,7 @@ import { withProjectResolution } from "./projectConfig.ts";
 import { workflowEnvironment } from "./workflowEnvironment.ts";
 
 const kind = "effort-workflow";
-const capacity = { workflow: 4, fork: 4, delivery: 2, wait: 8, hook: 8, configuration: 4 };
+const capacity = { workflow: 4, fork: 4, delivery: 2, wait: 8, hook: 8, configuration: 4, provisioning: 2 };
 type Pool = keyof typeof capacity;
 type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: object; deadline: number };
 type Reply = { result: unknown } | { error: string; code?: unknown };

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 import { harnessFor } from "./harness/index.ts";
@@ -17,8 +17,8 @@ export const recordedTranscript = async (stateDir: string, blockId: string) => (
 
 type SessionFile = { path: string | null; kind: string; session: string | null; switchAt: string | null; switchModel: string | null; block: string };
 
-const readHistory = (stateDir: string, blockId: string) =>
-  recorded(stateDir, (st, dir) => {
+const readHistory = (stateDir: string, blockId: string, effortState?: string) => {
+  const read = (st: Json, dir: string) => {
     const sessions: SessionFile[] = [];
     const chain = blockChain(st, blockId);
     for (const block of chain) {
@@ -33,17 +33,23 @@ const readHistory = (stateDir: string, blockId: string) =>
       }
     }
     return sessions.length ? { sessions, dir, current: chain.at(-1)! } : null;
+  };
+  if (effortState) return readFile(effortState, "utf8").then(data => read(JSON.parse(data), dirname(effortState)), error => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   });
+  return recorded(stateDir, read);
+};
 
 const pendingHistory = new Map<string, ReturnType<typeof readHistory>>();
 
 /** Session files oldest first, following a migrated Rex block back to its predecessor. */
-export function recordedHistory(stateDir: string, blockId: string) {
-  const key = JSON.stringify([stateDir, blockId]);
+export function recordedHistory(stateDir: string, blockId: string, effortState?: string) {
+  const key = JSON.stringify([stateDir, blockId, effortState]);
   const pending = pendingHistory.get(key);
   if (pending) return pending;
   // Chat, live state and the model picker can ask together. Later requests still read current state.
-  const read = readHistory(stateDir, blockId).finally(() => pendingHistory.delete(key));
+  const read = readHistory(stateDir, blockId, effortState).finally(() => pendingHistory.delete(key));
   pendingHistory.set(key, read);
   return read;
 }
@@ -61,6 +67,13 @@ export const recordedScreen = (stateDir: string, blockId: string) =>
     const id = blockChain(st, blockId).at(-1)!;
     return typeof st.archived?.[id]?.screen === "string" ? st.archived[id].screen as string : null;
   });
+
+export const screenTextTail = (text: string) => text.split("\n").slice(-400).join("\n");
+
+export async function archivedScreen(stateDir: string, blockId: string): Promise<string | null> {
+  const path = await recordedScreen(stateDir, blockId);
+  return path === null ? null : screenTextTail(await readFile(path, "utf8"));
+}
 
 async function recorded<T>(stateDir: string, pick: (st: Json, dir: string) => T): Promise<NonNullable<T> | null> {
   for (const name of await readdir(stateDir).catch(() => [] as string[])) {
@@ -104,8 +117,8 @@ async function matchesPrefix(path: string, offset: number, digest: string) {
 
 /** A tail, earlier page, delta, or (null) full timeline. Only the requested rows are copied across the bridge. */
 export async function chatSlice(stateDir: string, blockId: string, query: TranscriptQuery | null,
-  watch?: (blockId: string, path: string) => void): Promise<TranscriptSlice> {
-  const history = await recordedHistory(stateDir, blockId);
+  watch?: (blockId: string, path: string) => void, effortState?: string): Promise<TranscriptSlice> {
+  const history = await recordedHistory(stateDir, blockId, effortState);
   const sessions = history?.sessions ?? [];
   const group = JSON.stringify([stateDir, history?.current ?? blockId]);
   const loaded = await Promise.all(sessions.map(async (s, i) => {
