@@ -4,6 +4,7 @@ import { type Bag } from "./core.ts";
 import { formatPrChecks, formatPrOpen, formatProofPost } from "./finish.ts";
 import { runFinishOperation } from "./finishOperations.ts";
 import { requestLocalOperation } from "./operationClient.ts";
+import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 
 type Command = "pr" | "checks" | "proof" | "record" | "recorded" | "record-blocked";
 type Operation = keyof FinishOperations;
@@ -13,7 +14,7 @@ export async function finishCommand(cfg: Bag, cmd: Command, args: Bag) {
   const caller = { effort: cfg.name, block };
   // Explicit CLI credential and tooling overrides need the invoking process's environment. Hosted delivery
   // uses default on-disk tool configuration with a restricted environment.
-  const useCallerEnvironment = Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
+  const useCallerEnvironment = hasCallerGitEnvironment();
   const validCaller = !block || /^block:[\w-]{1,64}$/.test(block);
   async function call<K extends Operation>(op: K, params: FinishOperations[K][0]): Promise<FinishOperations[K][1]> {
     if (!useCallerEnvironment && validCaller) {

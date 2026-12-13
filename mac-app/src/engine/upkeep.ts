@@ -1,4 +1,5 @@
 import { requestLocalOperation } from "./operationClient.ts";
+import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 import type { UpkeepAction } from "../shared/upkeep.ts";
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -688,9 +689,11 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     const previewing = dry && !(cmd === "retire" && values.block);
     const options = { timeoutMs: UPKEEP_TIMEOUT_MS + 2000 };
     const actor = process.env.REX_BLOCK || process.env.REX_EFFORT_BY || null;
-    const result = previewing
-      ? (await requestLocalOperation(cfg, "upkeep.preview", params, undefined, options))?.result ?? await previewUpkeep(cfg, params)
-      : (await requestLocalOperation(cfg, "upkeep.apply", { ...params, actor }, undefined, options))?.result ?? await applyUpkeep(cfg, params);
+    const useCallerEnvironment = action === "sweep" && hasCallerGitEnvironment();
+    const hosted = useCallerEnvironment ? undefined : previewing
+      ? await requestLocalOperation(cfg, "upkeep.preview", params, undefined, options)
+      : await requestLocalOperation(cfg, "upkeep.apply", { ...params, actor }, undefined, options);
+    const result = hosted?.result ?? (previewing ? await previewUpkeep(cfg, params) : await applyUpkeep(cfg, params));
     if (!previewing && "resources" in result && result.resources.some(item => "status" in item && item.status === "failed"))
       process.exitCode = 1;
     if (json) return asJson(result.lines);

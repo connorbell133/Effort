@@ -23,6 +23,7 @@ for (const mode of ["engine", "compatibility"]) {
     const state = join(dir, "state.json");
     const blocks = join(dir, "blocks.json");
     const inventory = join(dir, "inventory");
+    const callerCredentials = join(dir, "caller-credentials");
     const env = {
       PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh",
     };
@@ -63,7 +64,7 @@ for (const mode of ["engine", "compatibility"]) {
     const lead = { id: "block:lead", name: "Lead", dir: repo };
     writeFileSync(blocks, JSON.stringify([lead]));
     writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({
-      session: "Fixture", state, orchestrator: "Lead", auto_detach: false, notify_orchestrator: false, nudge_max: 0,
+      session: "Fixture", state, orchestrator: "Lead", auto_detach: false, notify_orchestrator: false, nudge_max: 0, pr_poll_seconds: 0,
     }));
     writeFileSync(state, JSON.stringify({
       spawned: Object.fromEntries(names.map((name, i) => ["block:old" + i, { name, dir: tree(name) }])),
@@ -79,6 +80,7 @@ for (const mode of ["engine", "compatibility"]) {
       headRefOid: head, repository: { nameWithOwner: "fixture/upkeep" },
     }));
     writeFileSync(join(dir, "gh"), `#!${process.execPath}
+      if (process.env.GH_TOKEN === "fixture-only") require("node:fs").writeFileSync(${JSON.stringify(callerCredentials)}, "");
       const open = process.argv.some(a => a.startsWith("query=") && a.includes("reviewDecision"));
       console.log(JSON.stringify([{ data: { search: { nodes: open ? [] : ${JSON.stringify(prs)} } } }]));
     `, { mode: 0o700 });
@@ -144,6 +146,11 @@ for (const mode of ["engine", "compatibility"]) {
     assert.equal(caller, mode === "compatibility" ? bridge.pid : daemon.pid, "the request ran in the intended host or fallback process");
     assert.deepEqual(await cliLines("sweep"), preview.lines);
     assert.deepEqual(await ask("sweep", "Fixture", true), preview.lines);
+    const explicit = await execute(process.execPath, [cli, "-e", "Fixture", "sweep", "--json"], {
+      env: { ...env, GH_TOKEN: "fixture-only" }, cwd: dir,
+    });
+    assert.deepEqual(JSON.parse(explicit.stdout), preview.lines);
+    assert.ok(existsSync(callerCredentials), "local sweep uses the CLI's explicit GitHub authentication");
     for (const path of names.map(tree)) assert.ok(preview.resources.some(item => item.label === path), JSON.stringify(preview));
     assert.ok(preview.lines.some(line => line.includes("ignored files go with it")));
 
