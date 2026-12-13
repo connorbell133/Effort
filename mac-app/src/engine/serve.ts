@@ -8,6 +8,8 @@ import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
+import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
+import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1016,6 +1018,12 @@ export async function serveCommand(args: string[]) {
             : checkoutOperation(request) ? runWorkflowInWorker(
               new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params,
             )
+            : request.op === "pr.open" || request.op === "pr.checks" || request.op === "proof.post"
+              || request.op === "recorder.request" || request.op === "recorder.answer"
+              ? runWorkflowInWorker(new URL("./finishOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "delivery", timeoutMs: request.op === "pr.open" ? PR_OPEN_TIMEOUT_MS : FINISH_OPERATION_TIMEOUT_MS,
+                env: finishWorkerEnvironment(),
+              })
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {

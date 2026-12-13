@@ -2,6 +2,7 @@ import { isMainThread, parentPort, Worker, workerData } from "node:worker_thread
 import { EngineError, engineRejection, type EngineOperation, type EngineParams, type EngineResult } from "../shared/engineProtocol.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { withProjectResolution } from "./projectConfig.ts";
+import { workflowEnvironment } from "./workflowEnvironment.ts";
 
 const kind = "effort-workflow";
 const capacity = { workflow: 4, delivery: 2, wait: 8, hook: 8 };
@@ -15,7 +16,7 @@ let stopping = false;
 /** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
 export function runWorkflowInWorker<K extends EngineOperation>(
   entry: URL, op: K, params: EngineParams<K>, options?: {
-    timeoutMs?: number; signal?: AbortSignal; pool?: Pool; onBusy?: () => EngineResult<K>;
+    timeoutMs?: number; signal?: AbortSignal; pool?: Pool; onBusy?: () => EngineResult<K>; env?: NodeJS.ProcessEnv;
   },
 ): Promise<EngineResult<K>> {
   const { timeoutMs = 25_000, signal, pool = "workflow" } = options ?? {};
@@ -25,7 +26,7 @@ export function runWorkflowInWorker<K extends EngineOperation>(
     return Promise.reject(new EngineError("operation_failed", "The engine is busy running commands. Try again."));
   }
   const job: Job = { kind, entry: entry.href, op, params, deadline: Date.now() + timeoutMs };
-  const worker = new Worker(new URL(import.meta.url), { workerData: job, execArgv: [] });
+  const worker = new Worker(new URL(import.meta.url), { workerData: job, execArgv: [], env: options?.env ?? workflowEnvironment() });
   return new Promise((resolve, reject) => {
     const stop = () => { if (worker.threadId !== -1) worker.postMessage("stop"); };
     const timeout = setTimeout(() => {

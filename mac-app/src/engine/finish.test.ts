@@ -1,13 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { defaults } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
-import { checksReport, doneDefault, openPr, postProof, proofComment } from "./finish.ts";
+import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment } from "./finish.ts";
+import { runFinishOperation } from "./finishOperations.ts";
 import { finishTexts, signal } from "./localCommands.ts";
 import { triage, unmet } from "./model.ts";
 import { dueNudges } from "./acting.ts";
@@ -21,12 +26,17 @@ const world = JSON.parse(fs.readFileSync(path, "utf8")), args = process.argv.sli
 fs.appendFileSync(dir + "/calls", JSON.stringify(args) + "\\n");
 const save = () => fs.writeFileSync(path, JSON.stringify(world));
 const node = () => world.pr && { number: 7, url: "https://github.com/owner/r/pull/7", title: world.pr.title, state: world.pr.state, createdAt: world.pr.createdAt || new Date().toISOString(),
-  isDraft: !!world.pr.draft, headRefName: world.pr.branch, headRefOid: world.head, baseRefName: world.pr.base,
+  isDraft: !!world.pr.draft, isCrossRepository: !!world.pr.fork, headRefName: world.pr.branch, headRefOid: world.head, baseRefName: world.pr.base,
   commits: { nodes: [{ commit: { statusCheckRollup: world.ci ? { state: world.ci } : null } }] },
   comments: { nodes: world.comments.map((body, i) => ({ body, url: "https://github.com/owner/r/pull/7#c" + i })) } };
 if (args[0] === "api" && args[1] === "graphql") {
   const q = args.find((a) => a.startsWith("query="));
+  if (world.unavailable || (world.unavailableAfterPush && fs.existsSync(world.unavailableAfterPush))) {
+    console.log(JSON.stringify({ data: { repository: null }, errors: [{ message: "repository unavailable" }] }));
+    process.exit(0);
+  }
   if (q.includes("ref(qualifiedName")) {
+    if (world.partialBase) { console.log(JSON.stringify({ data: { repository: {} } })); process.exit(0); }
     const ref = args.find((a) => a.startsWith("ref=")).slice("ref=refs/heads/".length);
     console.log(JSON.stringify({ data: { repository: { ref: (world.branches || ["main"]).includes(ref) ? { name: ref } : null } } }));
     process.exit(0);
@@ -35,13 +45,18 @@ if (args[0] === "api" && args[1] === "graphql") {
   const repository = q.includes("pullRequests(") ? { pullRequests: { nodes: world.pr ? [node()] : [] } } : { pullRequest: node() };
   console.log(JSON.stringify({ data: { repository } }));
 } else if (args[0] === "pr" && args[1] === "create") {
+  if (world.noCreateUrl) process.exit(0);
   const get = (f) => args[args.indexOf(f) + 1];
+  world.publisher = process.ppid;
   world.pr = { title: get("--title"), branch: get("--head"), base: args.includes("--base") ? get("--base") : "main", state: "OPEN", draft: args.includes("--draft"), body: get("--body") };
   save();
+  if (world.createAckLost) { console.error("connection reset after create"); process.exit(1); }
   console.log("https://github.com/owner/r/pull/7");
 } else if (args[0] === "pr" && args[1] === "edit") {
+  world.publisher = process.ppid;
   world.pr.title = args[args.indexOf("--title") + 1];
   save();
+  if (world.editAckLost) { console.error("connection reset after edit"); process.exit(1); }
 } else if (args[0] === "pr" && args[1] === "checks") {
   if (!world.checks.length) { console.error("no checks reported on the 'dev-42' branch"); process.exit(1); }
   console.log(JSON.stringify(world.checks));
@@ -49,8 +64,14 @@ if (args[0] === "api" && args[1] === "graphql") {
 } else if (args[0] === "run" && args[1] === "view") {
   console.log(Array.from({ length: 40 }, (_, i) => "log line " + i).join("\\n"));
 } else if (args[0] === "pr" && args[1] === "comment") {
+  if (world.holdProofOn === process.ppid) {
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 8000;
+    while (!fs.existsSync(dir + "/release-proof") && Date.now() < deadline) Atomics.wait(wait, 0, 0, 20);
+  }
   world.comments.push(fs.readFileSync(0, "utf8"));
   save();
+  if (world.proofAckLost) { console.error("connection reset after comment"); process.exit(1); }
 } else process.exit(2);
 `;
 
@@ -58,11 +79,14 @@ function fixture(t: test.TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-finish-")));
   const oldPath = process.env.PATH,
     oldBlock = process.env.REX_BLOCK,
+    oldState = process.env.REX_EFFORT_STATE,
     oldCwd = process.cwd();
   t.after(() => {
     process.env.PATH = oldPath;
     if (oldBlock === undefined) delete process.env.REX_BLOCK;
     else process.env.REX_BLOCK = oldBlock;
+    if (oldState === undefined) delete process.env.REX_EFFORT_STATE;
+    else process.env.REX_EFFORT_STATE = oldState;
     process.chdir(oldCwd);
     rmSync(root, { recursive: true, force: true });
   });
@@ -73,6 +97,7 @@ function fixture(t: test.TestContext) {
   writeFileSync(join(bin, "world.json"), JSON.stringify({ pr: null, head: "", ci: "", checks: [], comments: [] }));
   process.env.PATH = bin + ":" + oldPath;
   process.env.REX_BLOCK = "block:me";
+  process.env.REX_EFFORT_STATE = root;
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
   const main = join(root, "main"),
@@ -97,6 +122,234 @@ function fixture(t: test.TestContext) {
   const calls = () => readFileSync(join(bin, "calls"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   return { root, dir, bare, report, cfg, conf, git, world, setWorld, setRec, calls };
 }
+
+const typedCaller = { effort: "e", block: "block:me" };
+const currentPr = { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" };
+
+test("typed finish calls distinguish missing, pending, created, merged and local-only outcomes", async (t) => {
+  const f = fixture(t);
+  process.env.REX_BLOCK = "block:wrong";
+  const args = { ...typedCaller };
+  assert.equal((await runFinishOperation(f.cfg, "pr.checks", args)).status, "checked");
+  const missing = await runFinishOperation(f.cfg, "pr.checks", args);
+  assert.equal(missing.status === "checked" && missing.availability, "missing");
+  const created = await runFinishOperation(f.cfg, "pr.open", args);
+  assert.deepEqual(created, { status: "created", branch: "dev-42", pr: { n: 7, url: "https://github.com/owner/r/pull/7" }, uncommitted: 0 });
+  f.setWorld({ ci: "PENDING", checks: [{ name: "build", bucket: "pending" }] });
+  const pending = await runFinishOperation(f.cfg, "pr.checks", args);
+  assert.equal(pending.status === "checked" && pending.pr?.ci, "PENDING");
+  assert.equal(pending.status === "checked" && pending.checks[0]?.bucket, "pending");
+  assert.equal(pending.status === "checked" && pending.finish.find(check => check.name === "green")?.ok, false);
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "updated");
+
+  f.setWorld({ pr: { ...currentPr, state: "MERGED" } });
+  f.git(f.bare, "update-ref", "-d", "refs/heads/dev-42");
+  const merged = await runFinishOperation(f.cfg, "pr.open", args);
+  assert.equal(merged.status, "refused");
+  assert.equal(merged.pr?.n, 7);
+  assert.throws(() => f.git(f.bare, "rev-parse", "--verify", "-q", "refs/heads/dev-42"));
+
+  f.git(f.dir, "remote", "remove", "origin");
+  const reads = f.calls().length;
+  const local = await runFinishOperation(f.cfg, "pr.checks", args);
+  assert.equal(local.status === "checked" && local.availability, "local_only");
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "refused");
+  assert.equal(f.calls().length, reads);
+});
+
+test("GitHub lookup failure cannot be mistaken for a missing PR; an identically named fork is never edited", async (t) => {
+  const f = fixture(t);
+  f.setWorld({ unavailable: true });
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", typedCaller)).status, "unavailable");
+  assert.equal((await runFinishOperation(f.cfg, "pr.checks", typedCaller)).status, "unavailable");
+  assert.throws(() => f.git(f.bare, "rev-parse", "--verify", "-q", "refs/heads/dev-42"));
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 0);
+  f.setWorld({ unavailable: false, pr: { ...currentPr, fork: true } });
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Our own branch" })).status, "created");
+  assert.equal(f.calls().filter(([, action]) => action === "edit").length, 0);
+});
+
+test("incomplete GitHub responses use the configured finish messages", async (t) => {
+  const f = fixture(t);
+  Object.assign(f.conf.texts.finish_commands, {
+    pr_lookup_unavailable: "NO LOOKUP {repo} {branch}",
+    pr_base_unavailable: "NO BASE {repo} {base}",
+    pr_create_unconfirmed: "NO CREATED URL {repo} {branch}",
+  });
+  f.setWorld({ unavailable: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO LOOKUP owner\/r dev-42$/);
+  await assert.rejects(checksReport(f.cfg, {}, f.conf), /^Error: NO LOOKUP owner\/r dev-42$/);
+  f.setWorld({ unavailable: false, partialBase: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO BASE owner\/r main$/);
+  f.setWorld({ partialBase: false, noCreateUrl: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /pushed dev-42.*NO CREATED URL owner\/r dev-42/);
+});
+
+test("a timed-out real Git push can leave the branch and a concurrently opened PR; retry reuses them", async (t) => {
+  const f = fixture(t);
+  const bin = join(f.root, "bin");
+  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const wrapper = join(bin, "git");
+  writeFileSync(wrapper, `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const result = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+const file = __dirname + "/world.json", world = JSON.parse(fs.readFileSync(file, "utf8"));
+if (args[2] === "push" && result.status === 0 && world.prDuringPush) {
+  world.pr = world.prDuringPush;
+  delete world.prDuringPush;
+  fs.writeFileSync(file, JSON.stringify(world));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
+}
+process.exit(result.status ?? 1);
+`);
+  chmodSync(wrapper, 0o755);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ head, prDuringPush: currentPr });
+  const first = openBurstPr(f.cfg, typedCaller, f.conf, 2500);
+  assert.equal(first.status, "uncertain");
+  assert.match("message" in first ? first.message : "", /The remote may have accepted it/);
+  assert.equal("pr" in first && first.pr?.n, 7);
+  assert.equal(f.git(f.bare, "rev-parse", "refs/heads/dev-42"), head);
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", typedCaller)).status, "updated");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 0);
+});
+
+test("failed PR observation or local status after a confirmed push preserves explicit push evidence", async (t) => {
+  const f = fixture(t);
+  const pushed = join(f.bare, "refs", "heads", "dev-42");
+  f.setWorld({ unavailableAfterPush: pushed, pr: currentPr });
+  const result = await runFinishOperation(f.cfg, "pr.open", typedCaller);
+  assert.equal(result.status, "uncertain");
+  assert.deepEqual("push" in result && result.push, { branch: "dev-42", status: "confirmed" });
+  assert.equal(result.pr?.n, 7);
+  assert.equal(f.git(f.bare, "rev-parse", "refs/heads/dev-42"), f.git(f.dir, "rev-parse", "HEAD"));
+
+  f.setWorld({ unavailableAfterPush: null });
+  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(f.root, "bin", "git"), `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[2] === "status") { console.error("fixture status unavailable"); process.exit(1); }
+process.exit(require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" }).status ?? 1);
+`, { mode: 0o755 });
+  const missingStatus = await runFinishOperation(f.cfg, "pr.open", typedCaller);
+  assert.equal(missingStatus.status, "uncertain");
+  assert.deepEqual("push" in missingStatus && missingStatus.push, { branch: "dev-42", status: "confirmed" });
+  assert.match("message" in missingStatus ? missingStatus.message : "", /pushed dev-42.*fixture status unavailable/);
+  assert.equal(missingStatus.pr?.n, 7);
+  assert.equal(f.calls().filter(([, action]) => action === "create" || action === "edit").length, 0);
+});
+
+test("lost GitHub create, edit and proof acknowledgments reconcile against the recorded PR", async (t) => {
+  const f = fixture(t);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ head, createAckLost: true, editAckLost: true, proofAckLost: true });
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", typedCaller)).status, "reconciled", "creation is visible but acknowledgment was lost");
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Reconciled title" })).status, "updated");
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Reconciled title" })).status, "updated");
+  assert.equal(f.world().pr.title, "DEV-42: Reconciled title");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
+  assert.equal(f.calls().filter(([, action]) => action === "edit").length, 1);
+
+  const target = "https://github.com/user-attachments/assets/1234-abcd";
+  writeFileSync(join(f.dir, "proof.md"), target);
+  const params = { ...typedCaller, cwd: f.dir, target: "proof.md" };
+  assert.equal((await runFinishOperation(f.cfg, "proof.post", params)).status, "already_posted");
+  assert.equal((await runFinishOperation(f.cfg, "proof.post", params)).status, "already_posted");
+  assert.deepEqual(f.world().comments, [proofComment(head, target)]);
+  assert.equal(f.calls().filter(([, action]) => action === "comment").length, 1);
+});
+
+test("daemon and credential-scoped CLI delivery share exact PR identity and serialize the same proof", { timeout: 20_000 }, async (t) => {
+  let stop = async () => {};
+  t.after(() => stop());
+  const f = fixture(t);
+  const bin = join(f.root, "bin");
+  mkdirSync(join(f.root, "efforts"));
+  writeFileSync(join(f.root, "efforts", "e.json"), JSON.stringify({ session: "S", state: f.cfg.state }));
+  writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const env = { HOME: f.root, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root, PATH: process.env.PATH };
+  const hooks = join(f.root, "hooks");
+  const pushEnvironment = join(hooks, "push-environment");
+  const monitorEnvironment = join(hooks, "monitor-environment");
+  mkdirSync(hooks);
+  writeFileSync(join(f.dir, "file.txt"), "track an index entry for fsmonitor\n");
+  f.git(f.dir, "add", "file.txt");
+  f.git(f.dir, "commit", "-qm", "add an indexed file");
+  const environmentCheck = (path: string) => `#!/bin/sh
+if [ "\${EFFORT_FIXTURE_ENV_ONLY_CANARY+x}" = x ]; then
+  echo present >> "${path}"
+else
+  echo absent >> "${path}"
+fi
+`;
+  writeFileSync(join(hooks, "pre-push"), environmentCheck(pushEnvironment), { mode: 0o700 });
+  const fsmonitor = join(hooks, "fsmonitor");
+  writeFileSync(fsmonitor, environmentCheck(monitorEnvironment) + "printf 'fixture-token\\0'\n", { mode: 0o700 });
+  f.git(f.dir, "config", "core.hooksPath", hooks);
+  f.git(f.dir, "config", "core.fsmonitorHookVersion", "2");
+  f.git(f.dir, "config", "core.fsmonitor", fsmonitor);
+  const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], {
+    env: { ...env, EFFORT_FIXTURE_ENV_ONLY_CANARY: "daemon-test-value" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
+  });
+  const exited = once(daemon, "exit");
+  let stderr = "";
+  daemon.stderr?.on("data", chunk => { stderr += chunk; });
+  stop = async () => {
+    daemon.kill("SIGTERM");
+    await exited;
+  };
+  const socket = join(f.root, "serve.sock");
+  for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
+  assert.ok(existsSync(socket), stderr);
+  const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [cli, "-e", "e", ...args], {
+    env: {
+      ...env, REX_BLOCK: "block:me",
+      ...(local ? { GH_CONFIG_DIR: join(f.root, "gh"), EFFORT_FIXTURE_ENV_ONLY_CANARY: "cli-test-value" } : {}),
+    },
+    cwd: f.dir, timeout: 9000,
+  });
+  const created = await run(["pr"]);
+  assert.match(created.stdout, /^pushed dev-42; opened https:\/\/github.com\/owner\/r\/pull\/7\n$/);
+  assert.equal(f.world().publisher, daemon.pid, "the daemon received the exact caller block even while Rex was down");
+  assert.deepEqual(readFileSync(pushEnvironment, "utf8").trim().split("\n"), ["absent"]);
+  const monitorBefore = readFileSync(monitorEnvironment, "utf8").trim().split("\n");
+  assert.ok(monitorBefore.length && monitorBefore.every(value => value === "absent"));
+  await assert.rejects(run(["checks", "--json"]), error => {
+    const { code, stdout } = error as { code?: number; stdout?: string };
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(stdout ?? "{}").pr?.n, 7);
+    return true;
+  });
+  f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "advance branch before standalone push");
+  const override = await run(["pr", "--title", "With override"], true);
+  assert.match(override.stdout, /^pushed dev-42; #7 updated/);
+  assert.notEqual(f.world().publisher, daemon.pid);
+  assert.deepEqual(readFileSync(pushEnvironment, "utf8").trim().split("\n"), ["absent", "present"]);
+  assert.ok(readFileSync(monitorEnvironment, "utf8").trim().split("\n").slice(monitorBefore.length).includes("present"));
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
+
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  const target = "https://github.com/user-attachments/assets/proof";
+  f.setWorld({ head, holdProofOn: daemon.pid });
+  const comments = () => f.calls().filter(([, action]) => action === "comment").length;
+  const branchLookups = () => f.calls().filter((args: string[]) => args.some(arg => arg.includes("pullRequests("))).length;
+  const first = run(["proof", "post", target, "--pr", "0"]);
+  for (let i = 0; i < 150 && !comments(); i++) await delay(30);
+  assert.equal(comments(), 1, "the daemon inferred the branch for --pr 0 and entered GitHub's comment call");
+  const beforeSecond = branchLookups();
+  const second = run(["proof", "post", target], true);
+  try {
+    for (let i = 0; i < 100 && branchLookups() === beforeSecond; i++) await delay(30);
+    assert.equal(branchLookups(), beforeSecond + 1, "the local retry looked up the same branch while the daemon was posting");
+  } finally {
+    writeFileSync(join(bin, "release-proof"), "");
+  }
+  for (const answer of await Promise.all([first, second])) assert.match(answer.stdout, /proof of .* posted on #7/);
+  assert.equal(comments(), 1);
+  assert.deepEqual(f.world().comments, [proofComment(head, target)]);
+});
 
 test("pr pushes the burst's own branch and opens its PR on the recorded base, and refuses helpers and the wrong branch", (t) => {
   const f = fixture(t);
@@ -167,29 +420,29 @@ test("checks shows failing jobs with log tails and what the engine judges left; 
   assert.equal(await doneDefault(f.cfg, f.conf), "");
 });
 
-test("proof post writes the comment the proof check reads, and refuses unpushed heads and proof without the marker", (t) => {
+test("proof post writes the comment the proof check reads, and refuses unpushed heads and proof without the marker", async (t) => {
   const f = fixture(t);
   const head = f.git(f.dir, "rev-parse", "HEAD");
   f.git(f.dir, "push", "-q", "origin", "dev-42");
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head });
   process.chdir(f.dir);
   const url = "https://github.com/user-attachments/assets/1234-abcd";
-  assert.throws(() => postProof(f.cfg, { target: "https://example.com/video.mp4" }, f.conf), /holds `user-attachments\/assets`/);
+  await assert.rejects(postProof(f.cfg, { target: "https://example.com/video.mp4" }, f.conf), /holds `user-attachments\/assets`/);
   writeFileSync(join(f.root, "clip.bin"), Buffer.from([1, 0, 2]));
-  assert.throws(() => postProof(f.cfg, { target: join(f.root, "clip.bin") }, f.conf), /is not text: upload it to GitHub/);
+  await assert.rejects(postProof(f.cfg, { target: join(f.root, "clip.bin") }, f.conf), /is not text: upload it to GitHub/);
 
-  assert.match(postProof(f.cfg, { target: url }, f.conf), /proof of [0-9a-f]{7} posted on #7/);
+  assert.match(await postProof(f.cfg, { target: url }, f.conf), /proof of [0-9a-f]{7} posted on #7/);
   const [comment] = f.world().comments;
   assert.equal(comment, proofComment(head, url));
   assert.ok(comment.split("\n")[0].includes(head));
   assert.deepEqual(proofOf([{ body: comment, url: "u" }], f.cfg.proof_marker), { sha: head, url: "u" });
 
   writeFileSync(join(f.root, "proof.md"), `Login redirect, before and after:\n\n${url}\n`);
-  assert.match(postProof(f.cfg, { target: join(f.root, "proof.md"), pr: 7 }, f.conf), /posted on #7/);
+  assert.match(await postProof(f.cfg, { target: join(f.root, "proof.md"), pr: 7 }, f.conf), /posted on #7/);
   assert.match(f.world().comments[1], /^Proof of [0-9a-f]{40}\n\nLogin redirect/);
 
   f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "more");
-  assert.throws(() => postProof(f.cfg, { target: url }, f.conf), /Push your commits with `rex-effort pr` first/);
+  await assert.rejects(postProof(f.cfg, { target: url }, f.conf), /Push your commits with `rex-effort pr` first/);
 });
 
 test("pr titles a long, multi-line task by its first line only", (t) => {
@@ -219,15 +472,15 @@ test("checks on a PR with no CI at all is not an error; done for a report-only b
   assert.equal(existsSync(join(f.root, "bin", "calls")) ? f.calls().length : 0, before);
 });
 
-test("proof post refuses a closed PR and a missing target with the starter's texts", (t) => {
+test("proof post refuses a closed PR and a missing target with the starter's texts", async (t) => {
   const f = fixture(t);
   const head = f.git(f.dir, "rev-parse", "HEAD");
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head });
   process.chdir(f.dir);
-  assert.throws(() => postProof(f.cfg, {}, f.conf), /is not a file or a URL/);
-  assert.throws(() => postProof(f.cfg, { target: join(f.root, "nope.md") }, f.conf), /nope\.md is not a file or a URL/);
+  await assert.rejects(postProof(f.cfg, {}, f.conf), /is not a file or a URL/);
+  await assert.rejects(postProof(f.cfg, { target: join(f.root, "nope.md") }, f.conf), /nope\.md is not a file or a URL/);
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "CLOSED" } });
-  assert.throws(() => postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
+  await assert.rejects(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
 });
 
 test("checks --wait right after a push waits for CI to start, but not forever in a repository with none", async (t) => {
@@ -252,13 +505,13 @@ test("pr refuses a merged PR before it pushes, so a deleted branch is not recrea
   assert.throws(() => f.git(f.bare, "rev-parse", "--verify", "-q", "refs/heads/dev-42"));
 });
 
-test("proof post --pr N refuses a detached checkout that is not at the PR's head", (t) => {
+test("proof post --pr N refuses a detached checkout that is not at the PR's head", async (t) => {
   const f = fixture(t);
   f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "newer");
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD") });
   f.git(f.dir, "checkout", "-q", "--detach", "HEAD~1");
   process.chdir(f.dir);
-  assert.throws(() => postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1", pr: 7 }, f.conf), /#7's head is/);
+  await assert.rejects(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1", pr: 7 }, f.conf), /#7's head is/);
   assert.deepEqual(f.world().comments, []);
 });
 
@@ -281,7 +534,7 @@ test("what finish commands and done say to an agent comes from texts.finish_comm
   f.setWorld({ head: f.git(f.dir, "rev-parse", "HEAD") });
   assert.match(openPr(f.cfg, {}, f.conf), /^UPDATED dev-42 #7 /);
   process.chdir(f.dir);
-  assert.match(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /^POSTED [0-9a-f]{7} #7 /);
+  assert.match(await postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /^POSTED [0-9a-f]{7} #7 /);
   assert.equal(signal(f.cfg, "ask", "ready?", texts), "REC ask DEV-42");
   const plain = join(f.root, "plain"); // a checkout whose origin is not GitHub (origins are cached per checkout)
   f.git(f.root, "init", "-q", "-b", "dev-42", plain);

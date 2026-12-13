@@ -939,6 +939,11 @@ burst's local commit as its handoff ("no PR"), the orchestrator accepts it.
 
 A burst finishes through rex-effort, not raw `git` / `gh` (the starter's finish texts, nudges and prompts say so). Each
 command runs in the burst's block and reads what the burst recorded: its checkout, branch, base, report and checks.
+The messages for incomplete GitHub replies are configurable under `texts.finish_commands` as `pr_lookup_unavailable`,
+`pr_base_unavailable`, and `pr_create_unconfirmed`.
+Hosted delivery inherits the home directory, executable search path, standard user, locale and temporary-directory variables,
+the default configuration directory override, and Effort's home and state paths. Git and GitHub normally use their on-disk
+configuration. A CLI invocation with explicit Git, GitHub or SSH environment overrides uses its own process environment.
 
 - `rex-effort pr [--draft] [--force] [--title T] [--body B]` pushes the branch the burst was started on (`git push -u origin`)
   and opens its PR on the base the burst was made from when GitHub has that branch (`HEAD`, a commit, a tag or a
@@ -951,7 +956,7 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   earlier burst's on the same branch name, and is not counted by `pr`, `checks` or `done`. After an amend or rebase
   of commits already pushed the push is refused with `texts.finish_commands.push_rejected`; `--force` pushes with
   `--force-with-lease`, which is refused the same way when someone else has moved origin's branch since. A push that fails
-  otherwise says the last 500 characters git and its pre-push hook printed. The push has 15 minutes (a pre-push hook may run tests); the other git and gh calls have two. It says how many
+  otherwise says the last 500 characters git and its pre-push hook printed. The push has 15 minutes (a pre-push hook may run tests). After a timeout the remote may have accepted the branch. The command reads GitHub again before creating a PR and checks for an existing PR after a lost create response. The other git and gh calls have two minutes. It says how many
   uncommitted paths are not in the PR. The body is `texts.finish_commands.pr_body` (`{task}`, `{name}`, `{base}`).
 - `rex-effort checks [--wait] [--json]` shows the PR's checks (`gh pr checks`), the last 25 lines of each failing job's
   log, then each of the burst's finish checks as the engine judges it (`report`, `pr`, `green`, `proof` and its
@@ -969,7 +974,7 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   proof check reads: `Proof of <head SHA>` as the first line, then the URL or the text file's contents, which must
   hold `proof_marker` (default `user-attachments/assets`, GitHub's upload URLs). It refuses a PR that is not open, a checkout
   whose commit is not the PR's head, whatever its branch or a detached HEAD (push first, or check out the head; a jj-only
-  workspace has no Git HEAD to compare and is refused), a binary file (upload it to GitHub and post the URL), and proof without the marker.
+  workspace has no Git HEAD to compare and is refused), a binary file (upload it to GitHub and post the URL), and proof without the marker. Effort serializes local posts for the same PR and reuses an identical proof visible in its last 10 comments.
 
 BLOCK is a block label, a block id, or its last 6+ characters.
 

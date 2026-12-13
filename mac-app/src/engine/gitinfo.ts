@@ -70,16 +70,16 @@ function jjGitDir(main: string): string {
   const store = join(main, ".jj/repo/store");
   return pointedDir(join(store, "git_target")) ?? join(store, "git");
 }
-export function repoOf(cwd?: string): [string | null, string | null] {
+export function repoOf(cwd?: string, refreshOrigin = false): [string | null, string | null] {
   const [top, common] = checkoutOf(cwd);
   if (!top) return [null, null];
   const primary = jjProject(top);
-  if (primary !== top) return repoOf(primary);
+  if (primary !== top) return repoOf(primary, refreshOrigin);
   // A colocated secondary can use the bare Git store inside a non-colocated primary.
   const main = common?.endsWith("/.jj/repo/store/git") ? resolve(common, "../../../..")
     : common ? (common.endsWith("/.git") ? dirname(common) : common) : top;
   const gitDir = common ?? jjGitDir(main);
-  if (!origins.has(gitDir)) {
+  if (refreshOrigin || !origins.has(gitDir)) {
     let repo = null;
     try {
       repo = git(main, "--git-dir=" + gitDir, "remote", "get-url", "origin").match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? null;

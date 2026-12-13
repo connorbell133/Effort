@@ -2,11 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 
-test("a workflow runs outside the host thread and the host drains work before releasing the lease", async () => {
+test("a workflow keeps daemon credentials private and the host drains work before releasing the lease", async t => {
+  const canary = "EFFORT_TEST_WORKER_PRIVATE_ENV";
+  const before = process.env[canary];
+  process.env[canary] = "fixture-only";
+  t.after(() => {
+    if (before === undefined) delete process.env[canary];
+    else process.env[canary] = before;
+  });
   const entry = new URL("data:text/javascript," + encodeURIComponent(`
     import { isMainThread } from "node:worker_threads";
     export async function runWorkflowOperation(op, params, signal) {
       if (isMainThread || op !== "poll") throw Error("expected a worker");
+      if (process.env[${JSON.stringify(canary)}]) throw Error("daemon environment reached the worker");
+      if (!process.env.HOME) throw Error("worker lost the user's tool configuration path");
       if (params.effort === "wait" && !signal.aborted) {
         await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
       }

@@ -16,7 +16,7 @@ import {
   sessionLabel,
   type Bag,
 } from "./core.ts";
-import { blockCommand, callerBlock, config, note, signal } from "./localCommands.ts";
+import { blockCommand, config, note, signal } from "./localCommands.ts";
 
 export async function main(argv: string[]) {
   let effort = "";
@@ -95,19 +95,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
     const report = cmd === "done" && !a.text.length ? await (await import("./finish.ts")).doneDefault(cfg) : "";
     return console.log(signal(cfg, cmd, report || a.text.join(" ")));
   }
-  if (cmd === "pr") return console.log((await import("./finish.ts")).openPr(cfg, a));
-  if (cmd === "proof") return console.log((await import("./finish.ts")).postProof(cfg, a));
-  if (cmd === "checks") {
-    const r = await (await import("./finish.ts")).checksReport(cfg, a);
-    if (r.left) process.exitCode = 1;
-    return console.log(r.text);
-  }
+  if (cmd === "pr" || cmd === "proof" || cmd === "checks" || cmd === "record" || cmd === "recorded" || cmd === "record-blocked")
+    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a);
   if (cmd === "note") return console.log(note(cfg, a));
-  if (cmd === "recorded" || cmd === "record-blocked") {
-    const { recorderAnswer } = await import("./recorder.ts");
-    const kind = cmd === "recorded" ? "recorded" : "record_blocked";
-    return console.log(recorderAnswer(cfg, kind, a.pr, cmd === "recorded" ? a.url : a.text.join(" "), callerBlock(cfg, cmd)));
-  }
   if (cmd === "kickoff") {
     if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
     const k = await import("./kickoff.ts");
@@ -172,11 +162,6 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (cmd === "accept" || cmd === "reject")
     return console.log(await (await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
   if (cmd === "queue") return console.log(await (await import("./queue.ts")).queueCommand(cfg, a));
-  if (cmd === "record") {
-    const { findPr, requestRecording } = await import("./recorder.ts");
-    const d = await (await import("./model.ts")).collect(cfg);
-    return console.log(requestRecording(cfg, d, findPr(d.prs, a.pr), { recorder: a.recorder, direct: true }));
-  }
   if (["hold", "release", "holds", "capture", "place", "send", "key", "port", "service"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
