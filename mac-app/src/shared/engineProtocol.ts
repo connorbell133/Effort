@@ -145,7 +145,6 @@ const queueFields = {
 type Field = (value: unknown) => boolean;
 type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Field } };
 const textValue = (value: unknown) => typeof value === "string" && value.trim().length > 0 && optionalText(value);
-const optionalBoolean = (value: unknown) => value === undefined || typeof value === "boolean";
 const exactPath = (value: unknown) => typeof value === "string" && value.startsWith("/") && optionalText(value);
 const checkoutOptions = {
   fork: { name: textValue, from: optionalText, base: optionalText, branch: optionalText, fromLastCommit: optionalBoolean, askWriter: optionalBoolean },
