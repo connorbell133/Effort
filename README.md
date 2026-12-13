@@ -62,10 +62,11 @@ For the packaged app, download the arm64 DMG from [Releases](https://github.com/
 git clone https://github.com/connorbell133/Effort.git
 cd Effort
 pnpm --dir engine/node install --frozen-lockfile
-pnpm --dir mac-app install --frozen-lockfile
+pnpm --dir apps/web install --frozen-lockfile
+pnpm --dir apps/desktop install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
 rex-effort settings --global --problems
-pnpm --dir mac-app live
+pnpm --dir apps/desktop live
 ```
 
 Keep the app running. To use `rex-effort` in fresh terminals, add the checkout’s absolute `bin` directory to your shell PATH. For recorded Claude chat, [install the Claude plugin](#claude-code) before starting the effort. A block without recorded chat opens in terminal view.
@@ -154,7 +155,7 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ## How it works
 
-Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. [Engine development](engine/node/README.md)
+Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the renderer in the web package. [Engine development](engine/node/README.md)
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
@@ -225,7 +226,7 @@ tailscale serve status
 
 Open the HTTPS URL Tailscale reports from an authorized device. You can read chats, reply to agents, start bursts, review changes, and inspect terminal output through that UI. Add the page to your phone’s Home Screen for a standalone window.
 
-`rex-effort serve --http` is the bridge with no desktop app. The desktop app serves the same bridge on the same port while it is open, so run one or the other. A source checkout serves the interface to browsers after `pnpm --dir mac-app build`. To keep the host working after you log out of its terminal, install the login services:
+`rex-effort serve --http` is the bridge with no desktop app. The desktop app serves the same bridge on the same port while it is open, so run one or the other. A source checkout serves the interface to browsers after `pnpm --dir apps/desktop build`. To keep the host working after you log out of its terminal, install the login services:
 
 ```sh
 rex-effort serve --install          # the engine: nudges agents and collects status
@@ -290,6 +291,6 @@ Useful contributions include reproducible setup fixes, harness compatibility, ac
 - [Full technical reference](docs/reference.md): CLI commands, settings, signals, recorders, and runtime details.
 - [Repository guidance](AGENTS.md).
 - [Rex](https://www.superlogical.com/rex) provides the terminal and process infrastructure.
-- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](mac-app/src/renderer/src/components/ui/LICENSE-t3code).
+- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](apps/web/src/components/ui/LICENSE-t3code).
 
 Effort's own code and documentation are licensed under the [MIT License](LICENSE). Third-party material remains subject to its accompanying license notices.

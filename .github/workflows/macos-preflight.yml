@@ -37,7 +37,7 @@ jobs:
     runs-on: macos-15
     defaults:
       run:
-        working-directory: mac-app
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,6 +57,8 @@ jobs:
           test "$(uname -m)" = arm64
           node -p 'process.version + " " + process.arch'
       - run: pnpm --dir engine/node install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir apps/web install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm test

@@ -70,7 +70,7 @@ jobs:
     runs-on: macos-15
     defaults:
       run:
-        working-directory: mac-app
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -86,6 +86,8 @@ jobs:
           test "$(uname -m)" = arm64
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then bash scripts/macos-release.sh check-tag; fi
       - run: pnpm --dir engine/node install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir apps/web install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
@@ -118,9 +120,9 @@ jobs:
         with:
           name: macos-arm64-${{ github.run_attempt }}
           path: |
-            mac-app/dist/Effort-*-arm64.dmg
-            ${{ github.event_name == 'push' && 'mac-app/dist/Effort-*-arm64.zip*' || '' }}
-            ${{ github.event_name == 'push' && 'mac-app/dist/latest-mac.yml' || '' }}
+            apps/desktop/dist/Effort-*-arm64.dmg
+            ${{ github.event_name == 'push' && 'apps/desktop/dist/Effort-*-arm64.zip*' || '' }}
+            ${{ github.event_name == 'push' && 'apps/desktop/dist/latest-mac.yml' || '' }}
           if-no-files-found: error
           compression-level: 0
 
@@ -140,7 +142,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
-          path: mac-app/dist
+          path: apps/desktop/dist
       - name: Configure authenticated Git and recheck the stable tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -154,5 +156,5 @@ jobs:
           TAG_OID: ${{ needs.tag.outputs.tag_oid }}
           ARTIFACT_ID: ${{ needs.package.outputs.artifact_id }}
           VERIFIED_SET_SHA256: ${{ needs.package.outputs.set_sha256 }}
-        working-directory: mac-app
+        working-directory: apps/desktop
         run: bash scripts/macos-release.sh upload

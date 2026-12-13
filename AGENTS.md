@@ -5,11 +5,11 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 
 ## Layout
 
-- `bin/rex-effort` — entry point; `rex/effort.lua` — Rex actions and hotkeys.
+- `bin/rex-effort` — stable entry point to the client in `apps/cli/`; `rex/effort.lua` — Rex actions and hotkeys.
 - `engine/node/src/engine/` — Node 24 TypeScript runtime. `cli.ts` dispatches commands, `core.ts` handles Rex calls, config and locked state, and `model.ts` projects the board, portfolio and inbox.
 - `serve.ts` and `rex_effort/link.lua` — the shared event link, model, GitHub poller and background engine. The app uses `serve --connect`. `boardTui.ts` is the interactive terminal Board.
 - `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` — new efforts, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff.
-- `mac-app/src/main/` — the bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts` and `headless.ts` (`serve --http`), `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts` (the desktop app).
+- `apps/desktop/src/main/` — the bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts` and `headless.ts` (`serve --http`), `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts` (the desktop app).
 - `engine/node/src/shared/effort.ts` — the JSON contract for the app and CLI. `hostIds.ts` names another host's efforts and blocks (`main@studio`).
 - `starter/` — `burst.json` (built-in burst defaults) and `prompts/*.md`.
 - `skills/rex-effort/SKILL.md` — the skill agents in an effort load.
@@ -22,8 +22,8 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 
     pnpm --dir engine/node typecheck
     pnpm --dir engine/node test
-    pnpm --dir mac-app typecheck
-    pnpm --dir mac-app test
+    pnpm --dir apps/desktop typecheck
+    pnpm --dir apps/desktop test
     uv run --with lupa python -m unittest discover tests   # lupa runs rex_effort/snap.lua against a fake Rex
 
 The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
@@ -35,7 +35,7 @@ Develop in the browser, not the desktop window. From the checkout, run the bridg
 http://127.0.0.1:5199 and reload the page after a change:
 
     bin/rex-effort serve --http              # the bridge on 5199 (REX_EFFORT_HTTP_PORT changes it)
-    node mac-app/scripts/build-watch.mjs     # rebuilds mac-app/out/ on every change, about 1.5 s
+    pnpm --dir apps/desktop build:watch     # rebuilds apps/desktop/out/ on every change, about 1.5 s
 
 A renderer change needs only a page reload; an engine or main-process change needs the bridge restarted. Asked to
 "start the server", start these two, not the Electron app (`pnpm dev`, `pnpm live`). Only one bridge can hold the

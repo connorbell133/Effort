@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/prepare-macos-release.py"
-PACKAGE = "mac-app/package.json"
+PACKAGE = "apps/desktop/package.json"
 BRANCH = "release/v0.10.0"
 REF = f"refs/heads/{BRANCH}"
 
@@ -34,7 +34,7 @@ class ReleaseRepo(unittest.TestCase):
         self.git("config", "user.name", "Maintainer")
         self.git("config", "user.email", "maintainer@example.test")
         self.package = self.checkout / PACKAGE
-        self.package.parent.mkdir()
+        self.package.parent.mkdir(parents=True)
         self.original = '{\n  "name": "effort",\n  "version": "0.9.9",\n  "extra": { "version": "0.9.9" }\n}\n'
         self.package.write_text(self.original)
         self.git("add", ".")
@@ -226,6 +226,18 @@ class LandedMacOSRelease(ReleaseRepo):
         self.assertEqual(self.run_step("detect"), {})
         self.assertEqual(self.run_step("detect", BEFORE_SHA="0" * 40), {})
         self.assertEqual(self.git("tag", cwd=self.origin), "")
+
+    def test_detect_across_desktop_package_move(self):
+        historical = "mac-app/package.json"
+        (self.checkout / historical).parent.mkdir()
+        self.git("mv", PACKAGE, historical)
+        self.git("commit", "-m", "Historical desktop package location")
+        previous = self.git("rev-parse", "HEAD")
+        self.git("mv", historical, PACKAGE)
+        self.git("commit", "-m", "Move desktop package without a release")
+        self.assertEqual(self.run_step("detect", BEFORE_SHA=previous), {})
+        self.bump()
+        self.assertEqual(self.run_step("detect", BEFORE_SHA=previous), {"tag": self.tag})
 
     def test_merge_squash_and_multi_commit_push_select_exact_landed_tip(self):
         self.git("switch", "-c", "arbitrary-name")
