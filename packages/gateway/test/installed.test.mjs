@@ -168,6 +168,40 @@ test("installed gateways preserve browser permissions and remote recovery across
       { operation: "terminal.capture", params: { effort, block: newBlock, lines: 400 } },
     ]);
 
+    const plain = { session_id: "session:plain", label: "Plain Rex" };
+    let sessions = [plain];
+    let loseReply = false;
+    const writes = [];
+    const registration = browserSdkHandlers({
+      requestEngine: async (operation, params) => {
+        if (operation === "call") {
+          assert.deepEqual(params, { method: "session.list" });
+          return { sessions };
+        }
+        writes.push({ operation, params });
+        if (operation === "block.send") return { status: "delivered" };
+        if (loseReply) throw Error("reply lost");
+        return { phase: "complete", effort: {} };
+      },
+    }, () => {}).handlers;
+    const binding = { effort, block: lead, project: '["local","/project"]', session: "thread", kind: "codex", terminal: true };
+    await registration.send(effort, lead, "hello", binding);
+    assert.deepEqual(writes.shift(), { operation: "block.send", params: { effort, block: lead, text: "hello", binding } });
+    for (const name of [plain.label, plain.session_id]) {
+      await registration.init(name);
+      const write = writes.shift();
+      assert.equal(write.operation, "effort.init");
+      assert.ok(write.params.requestId);
+      assert.deepEqual(write.params, { host: "local", session: plain.session_id, requestId: write.params.requestId });
+    }
+    await assert.rejects(registration.init("Plain"), /exact live Rex session/);
+    sessions = [plain, { ...plain, session_id: "session:other" }];
+    await assert.rejects(registration.init(plain.label), /exact live Rex session/);
+    assert.deepEqual(writes, []);
+    loseReply = true;
+    await assert.rejects(registration.init(plain.session_id), /reply lost/);
+    assert.equal(writes.length, 1, "do not replay registration after dispatch");
+
     writeFileSync(env.GIT_CONFIG_GLOBAL, "[user]\nname=Fixture\nemail=fixture@example.invalid\n");
     isolatedExec("git", ["init", "-q", "-b", "main"], repo);
     isolatedExec("git", ["commit", "--allow-empty", "-qm", "fixture"], repo);

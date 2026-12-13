@@ -159,7 +159,12 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
       if (result.status !== "delivered") throw Error(result.message ?? "The engine did not confirm delivery. Check the block before retrying.");
     },
     inspectProject: (effort: string) => client.requestEngine("project.inspect", { host: "local", effort }),
-    init: async (session: string) => {
+    init: async (name: string) => {
+      const { sessions } = await client.requestEngine("call", { method: "session.list" });
+      const matches = sessions.filter(item => item.label === name || item.session_id === name);
+      const session = matches[0]?.session_id;
+      if (matches.length !== 1 || typeof session !== "string" || !/^session:[A-Za-z0-9_-]{1,128}$/.test(session))
+        throw Error("Choose an exact live Rex session to register.");
       const requestId = randomUUID();
       await provision(requestId, client.requestEngine("effort.init", { host: "local", session, requestId }, undefined, provisioningTimeout));
     },

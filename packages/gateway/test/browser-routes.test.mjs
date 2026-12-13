@@ -31,10 +31,10 @@ test("only selected identities direct or transform a host-qualified request", ()
     args: ["Board", "block:new@studio"],
   });
   const block = "block:known@studio";
-  const binding = { block, session: "session:history", kind: "codex" };
+  const binding = { effort: "Board@studio", project: '["studio","/work@studio"]', block, session: "session:history", kind: "codex" };
   assert.deepEqual(browserCall("send", ["Board@studio", block, task, binding], hosts), {
     host: "studio",
-    args: ["Board", "block:known", task, { ...binding, block: "block:known" }],
+    args: ["Board", "block:known", task, { ...binding, effort: "Board", project: '["local","/work@studio"]', block: "block:known" }],
   });
   assert.throws(() => browserCall("send", ["Board@studio", "block:known@laptop", "message"], hosts), /more than one host/);
   assert.throws(() => browserCall("send", ["Board", block, "message"], hosts), /more than one host/);
@@ -63,4 +63,16 @@ test("peer history qualifies only its binding and leaves author text untouched",
     binding: { ...transcript.binding, block: "block:agent@studio" },
   });
   assert.equal(browserResult("capture", "block:looks-like-an-id", "studio"), "block:looks-like-an-id");
+});
+
+test("send preserves lead and terminal bindings and checks both target identities", () => {
+  const target = { effort: "Board", block: "block:known", project: '["local","/work"]' };
+  const send = binding => browserCall("send", [target.effort, target.block, "hello", binding], hosts);
+  const codex = { ...target, kind: "codex", session: "thread@studio" };
+  for (const binding of [codex, { ...codex, terminal: true }, { ...codex, kind: "claude" }, { ...target, kind: "opencode" }])
+    assert.deepEqual(send(binding).args[3], binding);
+  for (const overrides of [{ effort: "Other" }, { block: "block:other" }, { project: null }, { kind: "unsupported" },
+    { kind: "opencode" }, { terminal: false }, { kind: "claude", terminal: true }, { unknown: true }])
+    assert.throws(() => send({ ...codex, ...overrides }), /Invalid parameters/);
+  assert.throws(() => send({ ...codex, effort: "Board@studio" }), /more than one host/);
 });

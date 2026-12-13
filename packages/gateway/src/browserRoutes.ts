@@ -1,4 +1,4 @@
-import { hostOf, qualify, resultFromHost, validHostName } from "./hostIds.ts";
+import { hostOf, projectKey, qualify, resultFromHost, validHostName } from "./hostIds.ts";
 
 type HostArgument = "effort" | "block";
 type Route = {
@@ -133,12 +133,19 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     args[1] = identity(args[1], "block");
     text(args[2], method);
     if (args[3] !== undefined && args[3] !== null) {
-      const binding = record(args[3], method, ["block", "session", "kind"]);
+      const binding = record(args[3], method, ["effort", "block", "project", "kind", "session", "terminal"]);
+      const effort = identity(binding.effort, "effort");
       const block = identity(binding.block, "block");
-      if (block !== args[1]) throw invalid(method);
-      text(binding.session, method);
-      text(binding.kind, method);
-      args[3] = { block, session: binding.session, kind: binding.kind };
+      if (effort !== args[0] || block !== args[1]) throw invalid(method);
+      text(binding.project, method);
+      if (binding.kind === "opencode") {
+        if ("session" in binding || "terminal" in binding) throw invalid(method);
+      } else {
+        if (binding.kind !== "claude" && binding.kind !== "codex") throw invalid(method);
+        text(binding.session, method);
+        if (binding.terminal !== undefined && !(binding.kind === "codex" && binding.terminal === true)) throw invalid(method);
+      }
+      args[3] = { ...binding, effort, block, project: projectKey(binding.project, host, "local") };
     }
   } else if (route.extra === "burst") {
     if (args[1] !== undefined) {

@@ -25,7 +25,7 @@ export function hostOf(id: unknown, hosts: readonly string[]): string | null {
 
 // A project key is JSON.stringify([host, root]) (engine/project.ts): the host is rewritten in place.
 const keyPrefix = (host: string) => `[${JSON.stringify(host)},`;
-function projectKey(v: string, from: string, to: string): string {
+export function projectKey(v: string, from: string, to: string): string {
   if (!v.startsWith(keyPrefix(from))) return v;
   try {
     const parsed: unknown = JSON.parse(v);
