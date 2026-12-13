@@ -1,13 +1,25 @@
+import { posix } from "node:path";
 import { checkedEdit, fileMap } from "./moves.mjs";
 const [root] = process.argv.slice(2);
-const { change, write } = fileMap(root);
+const { change, write, sources } = fileMap(root);
 const base = "engine/node";
+for (const [path, source] of sources) {
+  if (!path.startsWith(base + "/src/") || !/from "(?:\.\.\/)+mac-app\/package\.json"/.test(source)) continue;
+  const release = posix.relative(posix.dirname(path), base + "/package.json");
+  write(path, source.replace(/from "(?:\.\.\/)+mac-app\/package\.json"/g, 'from "' + release + '"'));
+}
+change("bin/rex-effort-guard/git", text => checkedEdit(text,
+  'engine="$(dirname -- "$0")/../../mac-app/src/engine/guard.ts"',
+  'root="$(dirname -- "$0")/../.."\n      engine="$root/engine/node/src/engine/guard.ts"\n      if [ ! -f "$engine" ]; then engine="$root/src/engine/guard.ts"; fi',
+  "Git guard executable"));
+
 
 write(base + "/scripts/check-boundary.mjs", String.raw`import { readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const top = fileURLToPath(new URL("../src/", import.meta.url));
+const manifest = fileURLToPath(new URL("../package.json", import.meta.url));
 for (const entry of readdirSync(top, { recursive: true })) {
   if (!entry.endsWith(".ts")) continue;
   const file = resolve(top, entry);
@@ -18,7 +30,7 @@ for (const entry of readdirSync(top, { recursive: true })) {
     const relative = specifier.startsWith(".");
     if (specifier === "electron" || specifier.startsWith("electron/") ||
         specifier.includes("mac-app/") || specifier.includes("apps/") ||
-        isAbsolute(specifier) || relative && !destination.startsWith(top)) {
+        isAbsolute(specifier) || relative && destination !== manifest && !destination.startsWith(top)) {
       throw Error(entry + " imports outside the standalone engine: " + specifier);
     }
   }
