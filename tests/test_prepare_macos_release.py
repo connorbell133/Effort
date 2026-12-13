@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/prepare-macos-release.py"
-PACKAGE = "mac-app/package.json"
+PACKAGE = "apps/desktop/package.json"
 BRANCH = "release/v0.10.0"
 REF = f"refs/heads/{BRANCH}"
 

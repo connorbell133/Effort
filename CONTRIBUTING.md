@@ -14,9 +14,10 @@ From the repository root:
 
 ```sh
 pnpm --dir engine/node install --frozen-lockfile
-pnpm --dir mac-app install --frozen-lockfile
+pnpm --dir apps/web install --frozen-lockfile
+pnpm --dir apps/desktop install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
-pnpm --dir mac-app dev
+pnpm --dir apps/desktop dev
 ```
 
 `dev` runs the Electron development app with live reload. `live` builds and runs the production renderer with rebuilds on source changes. `build` builds once; `start` previews that build.
@@ -28,9 +29,9 @@ Use a separate test effort, test checkout, settings directory, and bridge port f
 From the repository root:
 
 ```sh
-pnpm --dir mac-app typecheck
-pnpm --dir mac-app test
-pnpm --dir mac-app build
+pnpm --dir apps/desktop typecheck
+pnpm --dir apps/desktop test
+pnpm --dir apps/desktop build
 
 uv run python -m unittest discover tests
 ```
@@ -82,7 +83,7 @@ The push to `main` automatically tags the landed commit, signs and verifies the 
 
 For behavior involving Rex, exercise the changed flow in an isolated live session. A UI change should be checked in its actual page, including narrow layouts and light/dark appearance when affected.
 
-After building, `node mac-app/scripts/check-runtime.mjs` checks runtime behavior against a private Rex server.
+After building, `node apps/desktop/scripts/check-runtime.mjs` checks runtime behavior against a private Rex server.
 
 In the PR, say exactly what you ran and what remains unverified. For example, testing a chat view does not establish that a burst, harness switch, or reconnect works.
 
@@ -92,8 +93,8 @@ In the PR, say exactly what you ran and what remains unverified. For example, te
 | --- | --- |
 | CLI entry point | `bin/rex-effort` |
 | Engine, model, config, launches, supervision | `engine/node/src/engine/` |
-| Bridge handlers, HTTP bridge, host connections, harness readers | `mac-app/src/main/` (`handlers.ts`, `bridgeServer.ts`, `hosts.ts` and `headless.ts` load no Electron; `bridge.ts` and `index.ts` are the desktop app) |
-| React interface | `mac-app/src/renderer/` |
+| Bridge handlers, HTTP bridge, host connections, harness readers | `apps/desktop/src/main/` (`handlers.ts`, `bridgeServer.ts`, `hosts.ts` and `headless.ts` load no Electron; `bridge.ts` and `index.ts` are the desktop app) |
+| React interface | `apps/web/` |
 | Shared app and CLI contract | `engine/node/src/shared/effort.ts` |
 | Rex scripting and terminal integration | `rex/`, `rex_effort/*.lua` |
 | Built-in profiles, prompts, and finish modes | `starter/` |

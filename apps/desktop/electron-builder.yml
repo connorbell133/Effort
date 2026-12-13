@@ -1,0 +1,54 @@
+appId: com.connorbell133.effort
+productName: Effort
+artifactName: 'Effort-${version}-${arch}.${ext}'
+directories:
+  output: dist
+# Koffi loads libtranscribe and its sibling libraries by real filesystem path.
+asar: false
+npmRebuild: false
+files:
+  - out/**/*
+  # The renderer dependencies are already bundled by Vite.
+  - '!node_modules/!(@transcribe-cpp|transcribe-cpp|@koromix|koffi|undici|@opentelemetry)/**/*'
+extraResources:
+  # Keep the CLI, supervisor, plugin and Lua paths relative to one real root.
+  - from: ../..
+    to: .
+    filter:
+      - LICENSE
+      - bin/rex-effort*
+      - bin/rex-effort-guard/git
+      - rex/*.lua
+      - skills/**/*
+      - .claude-plugin/*.json
+      - hooks/hooks.json
+      - hooks/codex.json
+      - apps/desktop/package.json
+      # `rex-effort live` and `serve --http` run the main process's handlers by Node, with no Electron.
+      - apps/desktop/src/main/**/*.ts
+      - apps/web/server/**/*.ts
+      - apps/cli/src/**/*.ts
+      - apps/cli/package.json
+      - '!**/*.test.ts'
+  - from: ../../engine/node/dist
+    to: engine/node
+publish:
+  provider: github
+  owner: connorbell133
+  repo: Effort
+  private: false
+dmg:
+  writeUpdateInfo: false
+mac:
+  icon: ../web/public/icon-512.png
+  target:
+    - target: zip
+      arch: [arm64]
+    - target: dmg
+      arch: [arm64]
+  type: distribution
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Effort uses the microphone when you dictate a message.

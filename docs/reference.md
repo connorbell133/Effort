@@ -93,7 +93,7 @@ thread's `$` picker. Effort Settings checks the direct `rex-effort` skill and it
 that one skill. A plugin-only install can work in Codex while Effort still offers to link the direct skill.
 
 Codex transcript association uses the daemon thread or a matching rollout. A Codex burst
-starts its thread in that daemon instead (`mac-app/src/engine/codex.ts`: `thread/start` with the harness's `thread`
+starts its thread in that daemon instead (`apps/desktop/src/engine/codex.ts`: `thread/start` with the harness's `thread`
 settings, the profile's model and effort, then a first turn on the brief, since Codex writes no rollout before one) and
 the block runs `codex resume <thread>` (the harness's `resume` line), so the record is exact (`transcripts`, with
 `kind: "codex"`) and the TUI is a client of the daemon: the Mac app can then send to it without typing (below). The
@@ -146,7 +146,7 @@ answering its trust dialog does.
     rex-effort archive [--yes] # archive the effort (alias: close): final handoff, archive every block, kill its Rex session;
                                # the app files it under Archived
 
-JSON for the Mac app (`mac-app/`; the shapes are `mac-app/src/shared/effort.ts`, every one with `host`: `"local"` as an engine prints it, a connection's name once the app has read it from another host, see [Remote hosts](#remote-hosts)):
+JSON for the Mac app (`apps/desktop/`; the shapes are `apps/desktop/src/shared/effort.ts`, every one with `host`: `"local"` as an engine prints it, a connection's name once the app has read it from another host, see [Remote hosts](#remote-hosts)):
 
     rex-effort portfolio --json      # EffortSummary[]: every config in ~/.rex-effort/efforts, live or not, with doctor's problems
                                      # and needs_you (asks and merge-ready PRs); `inbox` also includes completion reports
@@ -176,7 +176,7 @@ preview (no `--yes`) and a read are no action and are not recorded; `--json` run
 (the effort's name; for `new`, the new one), `at` (ISO, UTC) and `by`: the block that ran it (`$REX_BLOCK`), `app` (the
 Mac app sets `REX_EFFORT_BY=app`), `board` (the Board's retire), or null (a plain shell, or a block of another session).
 A line is under 2 KB: long text and lists are cut, and `"cut": true` says so. The shapes are `EffortAction` in
-`mac-app/src/shared/effort.ts`.
+`apps/desktop/src/shared/effort.ts`.
 
 Bounded, not a cache: once `actions.jsonl` passes 128 KB it is renamed `actions.1.jsonl` (replacing the one before), so
 at most about 256 KB is kept per effort; an EffortHome carries the last 200 actions. Several writers (CLI, Board,
@@ -250,11 +250,11 @@ Codex shows `Working (… esc to interrupt)`, else idle, so it leaves Needs you.
 ### Runtime
 
 The CLI, Mac app bridge, background service, hooks and terminal Board share the TypeScript engine in
-`mac-app/src/engine/`. The CLI runs from a source checkout with Node 24 and Rex on PATH. The Mac app
+`apps/desktop/src/engine/`. The CLI runs from a source checkout with Node 24 and Rex on PATH. The Mac app
 uses Electron's own Node runtime. The terminal Board presents its inbox, status and settings as a keyboard-
 and mouse-navigable list. POSIX job control and advisory locking use the system Perl on macOS.
 Python and uv are needed only to run the release-script tests.
-After building the Mac app, `node mac-app/scripts/check-runtime.mjs` checks the app and CLI against a private Rex server.
+After building the Mac app, `node apps/desktop/scripts/check-runtime.mjs` checks the app and CLI against a private Rex server.
 
 The app connects with `rex-effort serve --connect`. The first connection starts a detached service and
 later connections reuse it, including after the app quits. Existing effort configs, state, action logs,
@@ -300,7 +300,7 @@ observer you started with `rex-effort live serve`.
 - **The Mac app keeps no cache of its own.** Its main process asks serve's model for the portfolio and each board
   and passes serve's `{"patch": …}` lines straight to every window (IPC `rexEffort:patch`, and the
   HTTP bridge's event stream as `{"patch": P}`). One renderer store applies them to the portfolio and the boards on
-  screen (`patchHome` / `patchSummaries` in `mac-app/src/shared/effort.ts`); a patch for a block the store does not
+  screen (`patchHome` / `patchSummaries` in `apps/desktop/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
   checked) and the engine (Running = serve, Board, or Stopped). An effort whose session is gone gets an empty board from
   the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
@@ -441,7 +441,7 @@ merge decision or a problem (a lost connection, a failed collect, a session that
 The Effort dashboard keeps one effort's current work, asks, unread reports, bursts, linked tickets and PRs. It links back
 to its Project dashboard for shared setup; effort settings retain execution controls.
 
-Every view reads one status per block (`mac-app/src/shared/blockStatus.ts`): the sidebar, the dashboard's Blocks table
+Every view reads one status per block (`apps/desktop/src/shared/blockStatus.ts`): the sidebar, the dashboard's Blocks table
 and At a glance counts, the checkout map, the right panel's Bursts tab and the handoff. **Needs you** means an open ask
 or merge decision for it is in the inbox; Rex's blocked state alone is not (the engine makes it an ask unless that
 question was answered). Then **Working**, **Accepted** (the orchestrator accepted it and nothing new has happened since),
@@ -463,7 +463,7 @@ The app runs every command without `$REX_BLOCK`, so a burst it starts records th
 by default.
 
 The app's main process also serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199), and
-`rex-effort serve --http` serves the same bridge with no app (`mac-app/src/main/headless.ts`; both share
+`rex-effort serve --http` serves the same bridge with no app (`apps/desktop/src/main/headless.ts`; both share
 `bridgeServer.ts` and `handlers.ts`, which load no Electron). Only one of them holds the port: the app carries on over
 IPC when it is taken, the command says so and exits. `rex-effort serve --http --install` writes a second launchd agent
 (`com.rex-effort.bridge`, log in `bridge.log`) beside the engine's; `--http --uninstall` removes it.
@@ -475,19 +475,19 @@ proxies `/bridge` to it, so a browser on another device (through `tailscale serv
 A browser with no bridge shows fixtures, badged "Sample data". Over HTTP the bridge leaves out what needs the
 desktop: Keychain writes for the Linear key and setup commands in Terminal.
 
-The same server also serves the built renderer (`mac-app/out/renderer`, from `pnpm build`; its own page's Origin
+The same server also serves the built renderer (`apps/desktop/out/renderer`, from `pnpm build`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
 `/local/<Effort>/<block>`; `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
 revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
 not. For another device, prefer it to the dev server (about 16 requests and 420 KB on first load, not 290 and 18.5 MB):
-run `pnpm live` in `mac-app` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload
+run `pnpm live` in `apps/desktop` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload
 the page) and restarted when main-process code changed (`pnpm build:watch` only rebuilds, beside an app you run
 yourself), then point
 `tailscale serve` at the bridge port instead of the dev port, for example `tailscale serve --bg --https=8445
 http://127.0.0.1:5199`. The dev server and its `/bridge` proxy stay for development (live reload).
 
 Added to the Home Screen (iPhone: Share → Add to Home Screen; Android: Install), that URL opens as its own app: the
-page links `manifest.webmanifest` (scope and start `/`, standalone) and the Effort icons (`mac-app/src/renderer/public`).
+page links `manifest.webmanifest` (scope and start `/`, standalone) and the Effort icons (`apps/web/public`).
 A chat link to the app's own origin (a block, `?file=` included) opens in place; GitHub and other sites still open in
 the browser. No service worker: offline, it shows nothing.
 
@@ -523,29 +523,29 @@ DONE inbox item (right panel or dashboard) and an archived block's report (its r
 there too. The bridge's `readFile` serves only real paths (symlinks resolved) inside the block's cwd or its git
 checkout (never the home folder itself), the effort's state dir and the configured prompts directory (`$REX_EFFORT_HOME/prompts`, default `~/.rex-effort/prompts`); text up to 1 MiB (cut
 there, `truncated`), images as data URLs; never `.env*`, `*.pem`, `*.key`, `id_*` keys, `credentials*`, `.netrc` or
-anything under `.ssh`, `.aws`, `.gnupg` or `.git` (`mac-app/src/main/files.ts`).
+anything under `.ssh`, `.aws`, `.gnupg` or `.git` (`apps/desktop/src/main/files.ts`).
 
 What the chat reads of a block's agent depends on its harness `kind` (the board's `harness`): one module per kind in
-`mac-app/src/main/harness/` (`claude.ts`, `codex.ts`, `opencode.ts`, looked up in `index.ts`) says how that kind's
+`apps/desktop/src/main/harness/` (`claude.ts`, `codex.ts`, `opencode.ts`, looked up in `index.ts`) says how that kind's
 transcript is read into chat rows, its slash commands and its models; a function a kind does not have yet is `null`
 and the block is treated as a shell there. Which kind wrote a transcript comes from its session record in effort
 state (`kind`; a record without one is Claude Code's SessionStart hook's). Claude Code and Codex have a chat; opencode
 has none yet.
 
-A Codex chat is its thread's items as Codex records each one when it completes (`mac-app/src/main/harness/rollout.ts`):
+A Codex chat is its thread's items as Codex records each one when it completes (`apps/desktop/src/main/harness/rollout.ts`):
 your messages, its messages, reasoning summaries (when Codex keeps one), commands with their output and exit code, file
 changes (a row per file, with its diff), MCP calls, web searches, image views (the image itself, from the rollout),
 subagents started and ended, compactions, errors and interrupted turns; an exec script that ran nothing of these
 (interrupted, or JavaScript only) is a row of its own. The rollout's tool-call lines repeat these for the model and are
 skipped; a line or item it does not know shows raw. Not shown yet: a command while it runs (Codex writes it when it
 ends), plan updates, approvals. The slash commands that open terminal controls are per kind too
-(`TERMINAL_COMMANDS` in `mac-app/src/shared/effort.ts`; Codex and opencode use Claude Code's list for now).
+(`TERMINAL_COMMANDS` in `apps/desktop/src/shared/effort.ts`; Codex and opencode use Claude Code's list for now).
 
 Typing `/` at the start of a block's chat opens its harness's slash commands (arrows or tap to pick, Enter or Tab
 inserts, Enter again sends; `send` types it into the block). The bridge's `commands` reads the block's foreground
 process (`rex block call process`) for the folder, and for the harness when the board names none (a burst's harness
 `kind`, else Rex's status, comes first). Claude Code: the built-ins that work typed in
-(`mac-app/src/main/harnessCommands.ts`), then the skills and commands it loads: `~/.claude/{skills,commands}`,
+(`apps/desktop/src/main/harnessCommands.ts`), then the skills and commands it loads: `~/.claude/{skills,commands}`,
 `.claude/{skills,commands}` in the block's folder and its parents, and the enabled plugins (`installed_plugins.json`
 and `enabledPlugins`, synced plugins, and any `--plugin-dir` on its command line) as `plugin:name`, each with its
 SKILL.md `description`; `user-invocable: false` is left out. Codex: its 0.174.0 built-ins, then its skills as `$name`
@@ -557,7 +557,7 @@ reads Working at once; a send that fails stays with its error and Retry. Text ty
 answers) gets its Enter at once, except in Codex: there Enter waits 300 ms, since Codex reads an Enter that follows input within
 about 120 ms as a newline. A Codex block whose TUI is a client of Codex's app-server daemon (a burst started on its own
 thread, above) is not typed into: a send is a `turn/start` on its recorded thread over the daemon's socket
-(`mac-app/src/main/harness/appserver.ts`, `codexLive.ts`), which starts a turn, or joins the running one (a steer); the
+(`apps/desktop/src/main/harness/appserver.ts`, `codexLive.ts`), which starts a turn, or joins the running one (a steer); the
 TUI shows it as if typed. A slash command is still typed (it is the TUI's). The bridge's `models` says which way a block
 goes (`channel`: `send` `"server"` or `"typed"`, `steer`, `approvals`, `live`; the UI reads these, never the kind), and the composer's placeholder says "to
 its thread, not typed" when it is the server. The daemon not there, the thread not loaded in it (a block started the old
@@ -609,7 +609,7 @@ Code also saves it as the default for new sessions); Codex `/model <model>`, and
 --reasoning=<level>` (the bridge's `effortLine`; Codex has no fast from the line). A Codex `/model` line in a TUI that is
 the daemon's client changes its thread's model for the next turn, whoever sends it; there is no request that changes it
 outside a turn, so a pick stays typed. The bridge's `models` answers the block's list and current choice: Claude Code's
-aliases and older models (`mac-app/src/main/harnessModels.ts`), Codex's from the daemon's `model/list` with the
+aliases and older models (`apps/desktop/src/main/harnessModels.ts`), Codex's from the daemon's `model/list` with the
 thread's model and effort now (`thread/read`) when it is the daemon's client, else from `~/.codex/models_cache.json`
 and the rollout, plus the model on the block's command
 line (its profile's) when the list lacks it. The current model and effort come from the transcript (Claude Code: an
@@ -1168,7 +1168,7 @@ host's efforts is stored on the client except its last portfolio.
   skipped.
 - **Ids carry the host.** A host's engine only knows its own ids and reports itself as `local`. The app adds
   `@name` to every effort name and block id a host answers (`main@studio`, `block:ab12@studio`), rewrites `host` and
-  project keys to the connection's name, and takes the suffix off what it asks (`mac-app/src/shared/hostIds.ts`). A
+  project keys to the connection's name, and takes the suffix off what it asks (`apps/desktop/src/shared/hostIds.ts`). A
   bridge call goes to the host its first argument, its host argument or any block id in it names, otherwise to this
   machine. Local ids are never changed: with no connections, nothing is rewritten.
 - **One portfolio.** `portfolio` answers this machine's rows, then each host's. A host's rows are read when its
@@ -1195,7 +1195,7 @@ host's efforts is stored on the client except its last portfolio.
 **Access.** With no bridge password, access is the tailnet's: whoever can reach a bridge can do on that host
 whatever its own browser page can. `rex-effort serve --password show | reset | off` keeps a random password in
 `~/.rex-effort/bridge-password` (mode 600); `REX_EFFORT_BRIDGE_PASSWORD` comes before it. It is read again when the
-file changes, so no restart is needed. With one set (`mac-app/src/main/bridgeAuth.ts`, `http.ts`):
+file changes, so no restart is needed. With one set (`apps/desktop/src/main/bridgeAuth.ts`, `http.ts`):
 
 - Every `/bridge` path but `GET /bridge/info` answers 401 unless the request carries `Authorization: Bearer
   PASSWORD` (another Effort) or the session cookie. `info` says `auth: true` and lists no methods until then.
@@ -1334,7 +1334,7 @@ Browser/mobile exposes status only; enter keys in the native desktop app. Other 
 Linear support. The active engine refreshes after save/remove; disconnected or older engines show refresh pending
 until reconnection (an older engine needs updating). No key is passed to the engine or placed in child environments.
 To reproduce native storage verification with isolated synthetic credentials, run
-`node mac-app/scripts/check-linear-keychain.ts` from the repository root on macOS; this never changes the default/search-list keychains.
+`node apps/desktop/scripts/check-linear-keychain.ts` from the repository root on macOS; this never changes the default/search-list keychains.
 
 ### Local incident history
 
@@ -1355,7 +1355,7 @@ The desktop app keeps at most 40 incident groups, with counts for the most recen
 | `tickets` | tickets this effort owns besides its bursts' (a burst's own ticket counts already); a PR naming one is the effort's |
 | `tickets_dir` | markdown briefs (`# ID — Title`, `Parent: ID`, `Status: X`) for progress, and for `burst ID` |
 | `folders` | `[{"name", "match"}]` regex overrides of the default folder |
-| `recorder` | proof-recording plugin, see `mac-app/src/engine/recorder.ts` |
+| `recorder` | proof-recording plugin, see `apps/desktop/src/engine/recorder.ts` |
 | `theme` | terminal Board theme |
 | `proof_marker` | a PR comment is proof when it contains this and its first line names a commit; default `user-attachments/assets` (a GitHub upload) |
 | `roles` | optional `[{"match", "role"}]` by block name (`agent`, `service`, `recorder`, `shell`, `orchestrator`), before the role is guessed from the block's process |
@@ -1512,7 +1512,7 @@ blocks concerned (`texts.collision`, `texts.outside`). A touch older than the fi
 
 ### Checkout map
 
-The same checkouts drawn as a tree, one line per checkout (`mac-app/src/shared/checkoutMap.ts`, one model for all three
+The same checkouts drawn as a tree, one line per checkout (`apps/desktop/src/shared/checkoutMap.ts`, one model for all three
 views):
 
 - **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
@@ -1670,6 +1670,6 @@ reference pair `.env.*`; `REX_EFFORT_HOME` moves it), runtime state
 
 ## Layout
 
-The engine lives in `mac-app/src/engine/`, with Rex-hosted Lua in `rex_effort/`.
-Run `pnpm --dir mac-app typecheck` and `pnpm --dir mac-app test`. The release-script tests run separately
+The engine lives in `apps/desktop/src/engine/`, with Rex-hosted Lua in `rex_effort/`.
+Run `pnpm --dir apps/desktop typecheck` and `pnpm --dir apps/desktop test`. The release-script tests run separately
 with `uv run python -m unittest discover tests`.

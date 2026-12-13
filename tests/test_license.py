@@ -4,14 +4,14 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-T3_NOTICE = Path("mac-app/src/renderer/src/components/ui/LICENSE-t3code")
+T3_NOTICE = Path("apps/web/src/components/ui/LICENSE-t3code")
 
 
 class ProjectLicense(unittest.TestCase):
     def test_effort_declares_mit_and_preserves_the_t3_notice(self):
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
         self.assertTrue(license_text.startswith("MIT License\n\nCopyright (c) "))
-        package = json.loads((ROOT / "mac-app/package.json").read_text(encoding="utf-8"))
+        package = json.loads((ROOT / "apps/desktop/package.json").read_text(encoding="utf-8"))
         self.assertEqual(package["license"], "MIT")
         for document in ("README.md", "CONTRIBUTING.md"):
             with self.subTest(document=document):
