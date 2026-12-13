@@ -502,5 +502,14 @@
     "params": "terminal-v1.schema.json#/$defs/service-startParams",
     "result": "terminal-v1.schema.json#/$defs/service-startResult",
     "fixtures": "service-start-v1.fixtures.json"
+  },
+  "archived.screen": {
+    "version": 1,
+    "advertise": "archived.screen",
+    "legacy": false,
+    "needsRex": false,
+    "params": "operations-v1.schema.json#/$defs/archivedScreenParams",
+    "result": "operations-v1.schema.json#/$defs/archivedScreen",
+    "fixtures": "archived-screen-v1.fixtures.json"
   }
 }

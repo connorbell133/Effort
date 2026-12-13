@@ -9,7 +9,7 @@ export const operations = [
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
-  "screen", "call", "block", "poll", "linear-credential-changed",
+  "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
 ] as const;
@@ -19,7 +19,7 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
-  "operation.lookup", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -136,6 +136,7 @@ type Contracts = TerminalOperations & {
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.create": [BurstParams, BurstCreateReceipt];
   portfolio: [Record<string, never>, WireObject[]];
+  "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];

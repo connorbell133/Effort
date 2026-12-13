@@ -76,6 +76,8 @@ when a late rejection carries an otherwise eligible fallback code.
   Neither a missing receipt nor missing Rex evidence proves a launch failed.
   Surface uncertainty for reconciliation without starting another burst.
 
+- [Archived screen](archived-screen-v1.fixtures.json) takes a block ID. A host can return its saved terminal tail even when Rex is down. A null result means it has no saved screen for that block.
+
 ### Remaining gaps
 
 Every v1 operation now has parameter and result examples. Board row

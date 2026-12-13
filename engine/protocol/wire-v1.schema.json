@@ -85,6 +85,7 @@
             "checkout.run",
             "switch.check",
             "switch.harness",
+            "archived.screen",
             "screen",
             "call",
             "block",
