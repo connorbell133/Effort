@@ -113,7 +113,7 @@ export function freePinned(path: string, br: string, tip: string): string {
     const r = spawnSync("git", ["-C", path, ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw Error(r.stderr.trim() || "git " + args[0] + " failed");
   };
-  git("switch", "-q", "--detach", base);
+  git("switch", "-q", "--detach", "--no-overwrite-ignore", base);
   git("update-ref", "-d", "refs/heads/" + br, tip);
   return base;
 }
