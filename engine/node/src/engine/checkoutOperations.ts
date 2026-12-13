@@ -94,7 +94,7 @@ export async function runWorkflowOperation(op: CheckoutOperation, params: Checko
         return holdsIn(cfg);
       case "checkout.writer": {
         const { by } = request.params;
-        const path = request.params.path ? topLevel(request.params.path) ?? request.params.path : undefined;
+        const path = request.params.path ? topLevel(request.params.path) ?? undefined : undefined;
         const warnings: string[] = [];
         const message = await writerCommand(cfg, request.params, { path, by, signal, warn: (warning) => warnings.push(warning) });
         return { message, warnings };

@@ -747,7 +747,8 @@
         },
         "target": {
           "type": "string",
-          "pattern": "^(?=[^\\u0000]*\\S)[^\\u0000]{1,8192}$"
+          "pattern": "^[^\u0000]*[^\\s\u0000][^\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
         }
       },
       "required": [
