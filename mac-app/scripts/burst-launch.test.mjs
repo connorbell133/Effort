@@ -326,14 +326,14 @@ async function mixedVersionTests() {
       const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
       assert.deepEqual(events.filter(row => row.event === "block_created").map(row => row.block), [f.ids.Cold]);
       await stop(bridge);
-      const launches = trace ? tracedExecutables(f.dir, "trace-bridge").filter(({ executable, args }) =>
-        executable === process.execPath && args.includes(JSON.stringify(entry)) && args.includes(', "burst",')) : null;
-      if (launches) {
+      if (trace) {
+        const launches = tracedCli(f.dir, "trace-bridge")
+          .filter(args => args[0] === "-e" && args[1] === effort && args[2] === "burst");
         assert.equal(launches.length, 2, "one direct CLI invocation per legacy launch request");
         for (const name of ["Cold", "Queued"])
-          assert.equal(launches.filter(({ args }) => args.includes(`, "--name", ${JSON.stringify(name)},`)).length, 1);
+          assert.equal(launches.filter(args => args.some((arg, i) => arg === "--name" && args[i + 1] === name)).length, 1);
       }
-      return { protocol: 1, advertisedOperations: ["board"], typedMutations: 0, intermediaryCli: launches?.length ?? null,
+      return { protocol: 1, advertisedOperations: ["board"], typedMutations: 0, intermediaryCli: trace ? 2 : null,
         immediate: "one block", queued: "one entry", stdoutParity: true };
     } finally {
       await stop(bridge);
