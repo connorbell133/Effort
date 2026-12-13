@@ -1,0 +1,53 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "archived",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "id": "block:archived",
+            "name": "helper",
+            "role": "agent",
+            "profile": null,
+            "task": "",
+            "cwd": "/fixture",
+            "transcript": null,
+            "screen": null,
+            "report": null,
+            "prs": [],
+            "branch": null,
+            "closed_at": "2026-12-13T10:00:00Z"
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "archived",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    [
+      {}
+    ]
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.changed",
+        "params": {"effort":"Fixture","block":"block:worker"}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "block": "block:worker",
+          "checkout": "/work/demo",
+          "rows": [{"path":"src/a","how":["edit"],"committed":false}]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.changed",
+        "params": {"effort":"Fixture","block":"block:worker","extra":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {"version":1,"id":1,"op":"checkout.changed","params":{"effort":"Fixture"}},
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"block":"block:worker","checkout":"/work/demo","rows":[{"path":"src/a"}]}]
+}

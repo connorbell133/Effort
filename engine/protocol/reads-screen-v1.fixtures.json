@@ -1,0 +1,50 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "screen",
+        "params": {
+          "block": "block:example",
+          "bytes": 1024
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "fixture screen output"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "screen",
+        "params": {
+          "block": "block:example",
+          "bytes": 1024,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "screen",
+        "params": {
+          "block": "block:example",
+          "bytes": 0
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

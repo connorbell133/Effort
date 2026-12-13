@@ -7,8 +7,7 @@
   "bin": { "rex-effort-gateway": "./bin/rex-effort-gateway.mjs" },
   "files": ["bin", "dist", "README.md"],
   "dependencies": {
-    "@effort/client-ts": "0.1.0",
-    "undici": "7.30.5"
+    "@effort/client-ts": "0.1.0"
   },
   "scripts": {
     "build": "node scripts/build.mjs",

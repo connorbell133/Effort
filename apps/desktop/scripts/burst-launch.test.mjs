@@ -214,21 +214,23 @@ function cliProcesses(dir, prefix) {
   return totals;
 }
 
-function tracedCli(dir, prefix) {
+function tracedCli(dir, prefix, entry = "rex-effort") {
   return tracedExecutables(dir, prefix).flatMap(({ executable, args }) => {
-    const entryAt = args.findIndex(arg => /(?:^|\/)bin\/rex-effort$/.test(arg) || arg === "rex-effort");
+    const entryAt = args.findIndex(arg => arg.endsWith("/bin/" + entry) || arg === "bin/" + entry || arg === entry);
     if (entryAt >= 0) return [args.slice(entryAt + 1)];
-    return basename(executable) === "rex-effort" ? [args.slice(1)] : [];
+    return basename(executable) === entry ? [args.slice(1)] : [];
   });
 }
 
 function bridgeProcesses(dir, prefix = "trace-bridge") {
   const commands = tracedCli(dir, prefix);
-  const relay = commands.filter(args => args.length === 2 && args[0] === "serve" && args[1] === "--connect").length;
+  const privateCommands = tracedCli(dir, prefix, "rex-effort-engine");
+  assert.deepEqual(privateCommands, [["serve", "--connect"]], "The app starts exactly one private relay");
+  const relay = privateCommands.length;
   const bursts = commands.filter(args => args[0] === "burst" || (args[0] === "-e" && args[2] === "burst"));
   const preflightCli = bursts.filter(args => args.includes("--check")).length;
   const mutationCli = bursts.length - preflightCli;
-  const otherCli = commands.length - bursts.length - relay;
+  const otherCli = commands.length - bursts.length;
   const counts = { relay, mutationCli, preflightCli, otherCli };
   const otherCommands = commands.filter(args => args[0] !== "serve").map(args => args[args[0] === "-e" ? 2 : 0]);
   assert.deepEqual(counts, { relay: 1, mutationCli: 0, preflightCli: 0, otherCli: 0 },

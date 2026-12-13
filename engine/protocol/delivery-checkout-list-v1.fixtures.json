@@ -1,0 +1,49 @@
+{
+  "accepted": [
+    {
+      "request": {"version":1,"id":1,"op":"checkout.list","params":{"effort":"Fixture"}},
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "path": "/work/demo",
+            "main": "/work/demo",
+            "kind": "main",
+            "branch": "main",
+            "head": "abc123",
+            "base": null,
+            "base_commit": null,
+            "parent": null,
+            "made_by": null,
+            "writer": "worker",
+            "helpers": [],
+            "writers": 1,
+            "blocks": ["block:worker"],
+            "changes": 0,
+            "pr": null,
+            "orphan": false,
+            "missing": false,
+            "areas": {"worker":["src"]}
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.list",
+        "params": {"effort":"Fixture","extra":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {"version":1,"id":1,"op":"checkout.list","params":{"effort":"a/b"}},
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [[{"path":"/work/demo"}]]
+}

@@ -5,7 +5,6 @@ import { parseArgs } from "node:util";
 import { canUseLegacyPath, createClient, EngineError, type Client } from "@effort/client-ts";
 import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
-import { Agent } from "undici";
 import type { BridgeEvent, BurstRequest } from "../../../engine/node/src/shared/effort.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
@@ -151,13 +150,12 @@ export async function main(args: string[], version: string) {
   const client = createClient({
     connect: socketTransport(socket),
     onPatch: patch => emit({ patch } as unknown as BridgeEvent),
-    onState: () => emit({ setup: true }),
+    onState: () => emit({ host: "local", setup: true, portfolio: true }),
     onEvent: event => {
       if (event.block) emit({ block: event.block });
-      else emit({});
+      else emit({ host: "local" });
     },
   });
-  const dispatcher = new Agent({ headersTimeout: 0 });
   const router = routeHosts(namedHandlers(client), {
     subscribe, version,
     hosts: () => config().hosts,
@@ -166,8 +164,7 @@ export async function main(args: string[], version: string) {
     addProject: async () => unavailable(),
     dictate: async () => unavailable(),
     checkPassword: (name, url, cleartext) => checkPassword(name, url, cleartext, fetch),
-    connect: (host, peer) => new HostConnection(host, { ...peer, version, stateDir: stateDir(),
-      fork: { timeoutMs: 2_147_483_647 - 5000, dispatcher } }),
+    connect: (host, peer) => new HostConnection(host, { ...peer, version, stateDir: stateDir() }),
   });
   client.start();
   const server = serveBridge(httpSurface(router, client.up, false), router.subscribe, undefined, assets && resolve(assets), {
@@ -192,6 +189,5 @@ export async function main(args: string[], version: string) {
     process.off("SIGTERM", interrupted);
     router.stop();
     client.stop();
-    await dispatcher.destroy();
   }
 }

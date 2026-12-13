@@ -52,8 +52,8 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     REX_EFFORT_HOME: home, REX_EFFORT_STATE: state, EFFORT_BURST_FIXTURE: temp,
     REX_EFFORT_BRIDGE_PASSWORD: "", ELECTRON_RUN_AS_NODE: "",
   };
-  const isolatedExec = (command, args, cwd) =>
-    execFileSync(command, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const isolatedExec = (command, args, cwd, environment = env) =>
+    execFileSync(command, args, { cwd, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
   let daemon, server, peer, browser, client;
   try {
@@ -102,10 +102,14 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     const rexFixture = readFileSync(join(root, "apps/desktop/scripts/fixtures/burst-rex.cjs"), "utf8");
     writeFileSync(join(bin, "rex"), "#!" + node + "\n" + rexFixture, { mode: 0o700 });
 
-    daemon = child(repo, env, join(engine, "bin/rex-effort"), "serve", "--daemon");
+    const engineCli = join(engine, "bin/rex-effort");
+    daemon = child(repo, env, join(engine, "bin/rex-effort-engine"), "serve", "--daemon");
     await until(() => existsSync(socket), "engine socket");
     const launcher = join(gateway, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs");
-    const password = isolatedExec(node, [launcher, "--password", "show"], gateway).trim();
+    const selected = { ...env, REX_EFFORT_GATEWAY_ENTRY: launcher, REX_EFFORT_ENGINE_SOCKET: socket,
+      REX_EFFORT_WEB_ROOT: web, REX_EFFORT_HTTP_PORT: "0" };
+    const password = isolatedExec(node, [engineCli, "serve", "--password", "show"], gateway, selected).trim();
+    assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     assert.match(password, /^[A-Za-z0-9_-]{20,}$/);
     const portOf = service => until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(service.stderr())?.[1], "gateway port");
     const peerHome = join(temp, "peer-home");
@@ -115,7 +119,7 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     const peerUrl = "http://127.0.0.1:" + await portOf(peer);
     writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: peerUrl } }));
     writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: peerPassword }), { mode: 0o600 });
-    server = child(gateway, env, launcher, "--socket", socket, "--port", "0", "--web-root", web);
+    server = child(gateway, selected, engineCli, "serve", "--http");
     const port = await portOf(server);
     const url = "http://127.0.0.1:" + port;
     const auth = { authorization: "Bearer " + password };

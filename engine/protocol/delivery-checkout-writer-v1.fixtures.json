@@ -1,0 +1,53 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.writer",
+        "params": {
+          "effort": "Fixture",
+          "name": "worker",
+          "checkout": "/work/demo",
+          "path": "/work/demo",
+          "owns": ["src"]
+        }
+      },
+      "reply": {"version":1,"id":1,"result":{"message":"Writer selected.","warnings":[]}}
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.writer",
+        "params": {
+          "effort": "Fixture",
+          "name": "worker",
+          "checkout": "/work/demo",
+          "path": "/work/demo",
+          "owns": ["src"],
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.writer",
+        "params": {
+          "effort": "Fixture",
+          "name": "worker",
+          "checkout": "/work/demo",
+          "path": "relative",
+          "owns": ["src"]
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"message":"Missing warnings"}]
+}

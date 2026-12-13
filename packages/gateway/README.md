@@ -18,7 +18,7 @@ Supply the engine socket and a web build from any directory. Without an asset pa
 /path/to/gateway/node_modules/.bin/rex-effort-gateway --socket /path/to/serve.sock --web-root /path/to/web/dist --port 5199
 ```
 
-Set `REX_EFFORT_GATEWAY_ENTRY` to the installed `bin/rex-effort-gateway.mjs` to route `rex-effort serve --http` and `rex-effort serve --password` to the artifact. Configure its paths through `REX_EFFORT_ENGINE_SOCKET` and `REX_EFFORT_WEB_ROOT`. Without this setting the installed desktop continues to provide its existing bridge.
+Set `REX_EFFORT_GATEWAY_ENTRY` to the installed `bin/rex-effort-gateway.mjs` to route `rex-effort serve --http` and `rex-effort serve --password` from either the desktop CLI or the standalone distribution's compatibility CLI to the artifact. Configure its paths through `REX_EFFORT_ENGINE_SOCKET` and `REX_EFFORT_WEB_ROOT`. Without this setting the installed desktop continues to provide its existing bridge.
 
 Peer discovery reports the Effort host release baked into the build. The gateway package has its own npm version, also shown in discovery as `artifactVersion`.
 

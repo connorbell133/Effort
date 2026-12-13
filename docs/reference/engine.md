@@ -28,6 +28,10 @@ later connections reuse it, including after the app quits. Existing effort confi
 transcripts and locks keep their paths and formats. If the previous service owns the socket, restart it
 using the new CLI. For a launchd installation run `rex-effort serve --install` from the new checkout.
 
+A standalone installation runs `bin/rex-effort-engine serve --daemon` from the engine artifact. The artifact's
+manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
+executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
+
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an

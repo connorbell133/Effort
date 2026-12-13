@@ -158,6 +158,19 @@ inherited `LINEAR_API_KEY` for CLI and engine. Never put a key into config, prom
 **Remove saved key** does not revoke it and may reveal an environment fallback. Browser/mobile shows status only;
 other platforms use the environment. Saving while disconnected works; engine refresh stays pending until reconnect.
 
+## Browser gateway
+
+On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. A separate
+gateway uses the installed `rex-effort-gateway` executable and a running `rex-effort-engine serve --daemon`.
+To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-effort-gateway.mjs`, set
+`REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
+the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
+desktop. Stopping the gateway leaves the engine running.
+
+The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
+saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
+for chat history, review actions, file and attachment access, dictation and native setup.
+
 ## Switching harnesses
 
 Use the model picker beside Send or `rex-effort switch BLOCK --agent codex --model MODEL`.

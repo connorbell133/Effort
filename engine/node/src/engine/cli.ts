@@ -12,7 +12,6 @@ import {
   loadConfig,
   loadState,
   rawBlocks,
-  recordTranscript,
   scope,
   sessionId,
   sessionLabel,
@@ -26,6 +25,7 @@ const exportOutcome: Record<CommandOutcome["outcome"], RemoteUsageOutcome> = {
 
 type ClientCommands = { live: (args: string[]) => Promise<unknown>; serve: import("./serve.ts").ServeBridge };
 
+/** Temporary source CLI wrapper for older developer entry points and engine-only tests. */
 export async function main(argv: string[], clients?: ClientCommands) {
   let effort = "";
   if (argv[0]?.startsWith("--effort=")) argv = ["-e", argv[0].slice(9), ...argv.slice(1)];
@@ -39,13 +39,52 @@ export async function main(argv: string[], clients?: ClientCommands) {
   const [cmd, ...raw] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") return console.log(help());
   if (!Object.hasOwn(schema, cmd)) throw Error("unknown command: " + cmd);
+  return runEngineCommand({
+    command: cmd, effort, raw,
+    options() {
+      const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
+      if ((cmd === "supervise" ? raw.length === 1 : true) && before.some((s) => s === "--help" || s === "-h")) {
+        console.log(help(cmd));
+        return;
+      }
+      return parse(cmd, raw);
+    },
+    stdin: () => readFileSync(0, "utf8"),
+    write(output) {
+      if (output.kind === "raw") process.stdout.write(output.text);
+      else if (output.kind === "json") console.log(JSON.stringify(output.value, null, output.pretty ? 2 : undefined));
+      else console.log(output.text);
+    },
+  }, clients);
+}
+
+type EngineOutput =
+  | { kind: "text"; text: string }
+  | { kind: "raw"; text: string }
+  | { kind: "json"; value: unknown; pretty?: boolean };
+
+type EngineInvocation = {
+  command: string;
+  effort: string;
+  raw: string[];
+  options(): Record<string, unknown> | undefined;
+  stdin(): string;
+  write(output: EngineOutput): void;
+  withInterruption?<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>;
+};
+
+/** Transitional execution adapter. The caller owns shell I/O and argv parsing. */
+export async function runEngineCommand(request: EngineInvocation, clients?: ClientCommands): Promise<void> {
+  const { command: cmd, raw } = request;
   const started = shouldCountCommand(cmd, raw) ? Date.now() : null;
   let outcome: CommandOutcome["outcome"] = "succeeded";
   try {
-    if (["serve", "tui", "supervise", "live"].includes(cmd)) return await execute(cmd, raw, effort, clients);
-    const output = await traceOperation("cli", cmd, () => withProjectResolution(() => execute(cmd, raw, effort, clients)));
+    if (["serve", "tui", "supervise", "live"].includes(cmd)) {
+      await execute(request, clients);
+      return;
+    }
+    await traceOperation("cli", cmd, () => withProjectResolution(() => execute(request, clients)));
     if (process.exitCode) outcome = commandFailure({ exitCode: Number(process.exitCode) });
-    return output;
   } catch (error) {
     outcome = commandFailure(error);
     throw error;
@@ -57,46 +96,21 @@ export async function main(argv: string[], clients?: ClientCommands) {
     await flushTelemetry();
   }
 }
-async function execute(cmd: string, raw: string[], effort: string, clients?: ClientCommands) {
-  const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
-  if ((cmd === "supervise" ? raw.length === 1 : true) && before.some((s) => s === "--help" || s === "-h"))
-    return console.log(help(cmd));
-  const a = parse(cmd, raw);
-  if (cmd === "scorecard") return (await import("./scorecardCli.ts")).scorecardCommand(a, effort);
-  if (cmd === "transcript") {
-    try {
-      const bid = process.env.REX_BLOCK;
-      if (bid) {
-        const hook = JSON.parse(readFileSync(0, "utf8"));
-        const target = JSON.parse(process.env.REX_EFFORT_HOOK_TARGET || "null");
-        const bound = !effort && target?.block === bid && typeof target.effort === "string" && target.effort;
-        const cfg = loadConfig(bound || effort);
-        if ((cfg._path || bound) && hook.session_id)
-          recordTranscript(cfg, bid, hook, undefined, process.env.REX_EFFORT_GENERATION);
-      }
-    } catch {
-      /* A SessionStart hook must stay silent even outside Rex. */
-    }
-    return;
-  }
-  if (cmd === "touched") {
-    try {
-      const out = await (await import("./checkoutClient.ts")).touchCheckout(a, readFileSync(0, "utf8"), effort);
-      if (out) console.log(out);
-    } catch {
-      /* A tool hook must never stop the harness. */
-    }
-    return;
-  }
+async function execute(request: EngineInvocation, clients?: ClientCommands) {
+  const { command: cmd, effort, raw, stdin, write } = request;
+  const a = request.options() as Bag | undefined;
+  if (!a) return;
+  const text = (line: string) => write({ kind: "text", text: line });
+  if (cmd === "scorecard") return write(await (await import("./scorecardCli.ts")).scorecardCommand(a, effort, stdin));
+  if (cmd === "transcript") return (await import("./hookCommands.ts")).transcriptHook(effort, stdin);
+  if (cmd === "touched") return (await import("./hookCommands.ts")).touchHook(a, effort, stdin, text);
   if (cmd === "live") {
     if (!clients) throw Error("The live command requires the Effort CLI client");
     return clients.live(a.args);
   }
   if (cmd === "serve") return (await import("./serve.ts")).serveCommand(raw, clients?.serve);
   if (cmd === "init")
-    return console.log(
-      initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort))),
-    );
+    return text(initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort))));
   const global = { ...structuredClone(defaults), session: "", name: "" };
   if (cmd === "project-lead" && a.repo !== undefined && effort) throw Error("Choose either --repo or -e");
   const independent = ["portfolio", "new", "supervise"].includes(cmd) || (cmd === "project-lead" && a.repo !== undefined) || (a.glob && cmd === "settings");
@@ -113,25 +127,28 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
         throw err;
     }
   }
-  if (cmd === "send" || cmd === "ask" || cmd === "done" || cmd === "wait")
-    return console.log(await (await import("./signalClient.ts")).signalCommand(cmd, a, cfg));
+  if (cmd === "send" || cmd === "ask" || cmd === "done" || cmd === "wait") {
+    const { signalCommand } = await import("./signalClient.ts");
+    const run = (signal?: AbortSignal) => signalCommand(cmd, a, cfg, signal);
+    return text(await (request.withInterruption ? request.withInterruption(run) : run()));
+  }
   if (cmd === "pr" || cmd === "proof" || cmd === "checks" || cmd === "record" || cmd === "recorded" || cmd === "record-blocked")
     return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a);
-  if (cmd === "note") return console.log(note(cfg, a));
+  if (cmd === "note") return text(note(cfg, a));
   if (cmd === "kickoff") {
     if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
     const k = await import("./kickoff.ts");
-    if (a.ack === undefined) return console.log(k.showKickoff(cfg, a.json));
+    if (a.ack === undefined) return text(k.showKickoff(cfg, a.json));
     const { loadBurst } = await import("./burst.ts");
-    return console.log(await k.ackKickoff(cfg, a.ack, loadBurst(cfg).texts));
+    return text(await k.ackKickoff(cfg, a.ack, loadBurst(cfg).texts));
   }
-  if (cmd === "config") return console.log(config(cfg, a));
+  if (cmd === "config") return text(config(cfg, a));
   if (cmd === "writer" || cmd === "changed") {
     if (await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
     const commands = await import("./sharedCheckouts.ts");
-    return console.log(await (cmd === "writer" ? commands.writerCommand : commands.changedCommand)(cfg, a));
+    return text(await (cmd === "writer" ? commands.writerCommand : commands.changedCommand)(cfg, a));
   }
-  if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
+  if (cmd === "project-config") return write({ kind: "json", value: a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), pretty: true });
   let caller: ReturnType<typeof scope> = null;
   if (cfg.session && !(cmd === "project-lead" && (a.inspect || a.provider)) && !["settings", "profiles", "prompt"].includes(cmd)) {
     try {
@@ -143,11 +160,11 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
   if (["hold", "release", "holds", "checkouts"].includes(cmd)
     && await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
   if (cmd === "accept" || cmd === "reject")
-    return console.log(await (await import("./reviewClient.ts")).cliVerdict(cfg, cmd, a.block, a.text.join(" ")));
-  if (cmd === "queue") return console.log(await (await import("./reviewClient.ts")).cliQueue(cfg, a));
+    return text(await (await import("./reviewClient.ts")).cliVerdict(cfg, cmd, a.block, a.text.join(" ")));
+  if (cmd === "queue") return text(await (await import("./reviewClient.ts")).cliQueue(cfg, a));
   if (cmd === "burst" && a.check) {
     const { burstCheck } = await import("./burstCheck.ts");
-    return console.log(JSON.stringify(await burstCheck(cfg, a)));
+    return write({ kind: "json", value: await burstCheck(cfg, a) });
   }
   if (cmd === "burst") {
     const { tryHostBurst } = await import("./burstClient.ts");
@@ -156,7 +173,7 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
       if ("message" in result) throw Object.assign(Error(result.message + " Request " + result.requestId + "."), {
         commandOutcome: result.phase === "failed" ? "failed" : "uncertain",
       });
-      return console.log(burstResultLine(result));
+      return text(burstResultLine(result));
     }
   }
   if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
@@ -166,7 +183,7 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
   if (cmd === "tui") return (await import("./boardTui.ts")).tuiCommand(cfg);
   if (cmd === "reopen") {
     const r = await (await import("./reopen.ts")).reopen(cfg, a.agent);
-    return console.log(a.json ? JSON.stringify(r) : r.reopened ? `reopened ${a.agent} in ${r.block}` : `${a.agent} is still open in ${r.block}`);
+    return a.json ? write({ kind: "json", value: r }) : text(r.reopened ? `reopened ${a.agent} in ${r.block}` : `${a.agent} is still open in ${r.block}`);
   }
   if (cmd === "detach") {
     const sid = sessionId(cfg.session),
@@ -181,9 +198,9 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
       api(sid, "session.detach_block", { block_id: b.id });
       moved.push(label);
     }
-    return console.log(moved.join("\n") || "nothing to detach");
+    return text(moved.join("\n") || "nothing to detach");
   }
   if (["hold", "release", "holds", "capture", "place", "key", "port", "service"].includes(cmd))
-    return console.log(await blockCommand(cmd, cfg, a, caller));
+    return text(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
 }

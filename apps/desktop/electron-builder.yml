@@ -32,6 +32,7 @@ extraResources:
       - packages/gateway/index.ts
       - packages/gateway/node.ts
       - packages/gateway/src/**/*.ts
+      - '!packages/gateway/src/standalone.ts'
       - '!**/*.test.ts'
   - from: ../../engine/node/dist
     to: engine/node

@@ -1,0 +1,49 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.config",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "key": "local:/fixture",
+          "host": "local",
+          "root": "/fixture",
+          "name": "Example",
+          "folders": [
+            {
+              "path": "/fixture"
+            }
+          ],
+          "burst": {},
+          "linear_projects": [],
+          "conflicts": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.config",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}
