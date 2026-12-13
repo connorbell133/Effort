@@ -46,6 +46,8 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
 
+The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
+
 ## Quickstart
 
 ### 1. Prepare your Mac

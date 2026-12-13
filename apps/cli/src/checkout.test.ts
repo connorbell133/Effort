@@ -84,7 +84,7 @@ test("the public CLI uses the existing owner for a service invocation", async t 
     await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   });
-  const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const entry = process.env.EFFORT_TEST_CLI_ENTRY ?? fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "block:caller", PATH: "/usr/bin:/bin" };
   const { stdout } = await promisify(execFile)(process.execPath,
     [entry, "-e", "Fixture", "service", "start", "fixture", "--json", "--", "printf", "hello"], { cwd: dir, env, timeout: 12_000 });

@@ -398,3 +398,6 @@ Hotkeys: ⌥⌘A what needs me, ⌥⌘S Board (reopens it if closed; or `rex-eff
 
 
 For a configured effort, the SDK-backed CLI uses the local engine for holds, checkout actions, service startup, port leases, harness switches, and terminal placement. After an unconfirmed hold or service request, check the Board or run `rex-effort holds` before retrying.
+
+
+The CLI artifact build uses an explicit command inventory and built SDK. When testing an installed CLI, verify the help and the typed workflow against that artifact's `bin/rex-effort` and a separate engine socket.
