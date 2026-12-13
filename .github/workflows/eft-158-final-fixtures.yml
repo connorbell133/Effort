@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   PREVIOUS: b3e05b532deb8f16ea3e55947a933ac410a8a257
-  CANDIDATE: 8bac34ceeec3b6d1f6c07631d0e895d856ef7bce
+  CANDIDATE: aa7218abe88ec610eeefec1774457c0463710fa1
   CHROMIUM_PATH: /usr/bin/google-chrome
 jobs:
   fixtures:
@@ -34,6 +34,9 @@ jobs:
           pnpm --dir engine/node smoke
           pnpm --dir apps/web build
           pnpm --dir apps/desktop build
+      - name: Verify relocated setup, checkout, and release entry points
+        run: |
+          node --test apps/desktop/src/main/headless.test.ts apps/desktop/scripts/release.test.mjs
       - name: Trace the browser and verify rollback with the standalone engine
         run: |
           command -v strace || sudo apt-get install -y strace
