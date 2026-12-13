@@ -8,6 +8,7 @@ import { burstFingerprint, receiptBeforeAdmissionFailure, submitBurst, type Burs
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig, stateDir, type Bag } from "./core.ts";
 import { autoQueue, checkQueueStart, finishHostQueueClaim, recoverHostQueue, startQueued, type QueueOwner } from "./queue.ts";
+import { workflowEnvironment } from "./workflowEnvironment.ts";
 
 type Work = (
   | { kind: "burst"; params: BurstSubmission }
@@ -70,7 +71,9 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
     if (stopping || slots() < 1) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
     const token = randomUUID();
     const job: Work = { kind: "manualQueue", cfg, params, owner, token, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
-    const worker = new Worker(new URL(import.meta.url), { workerData: job, execArgv: [], stdout: true, stderr: true });
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: job, execArgv: [], stdout: true, stderr: true, env: workflowEnvironment(),
+    });
     worker.stdout.resume();
     worker.stderr.resume();
     const tracked = track(worker);

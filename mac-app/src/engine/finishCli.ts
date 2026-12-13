@@ -11,8 +11,8 @@ type Operation = keyof FinishOperations;
 export async function finishCommand(cfg: Bag, cmd: Command, args: Bag) {
   const block = process.env.REX_BLOCK || undefined;
   const caller = { effort: cfg.name, block };
-  // Credential overrides and hooks need the invoking process's environment. The daemon uses its own Git and
-  // GitHub configuration. The private protocol carries the caller's block and checkout, never credentials.
+  // Explicit CLI credential and tooling overrides need the invoking process's environment. Hosted delivery
+  // uses default on-disk tool configuration with a restricted environment.
   const useCallerEnvironment = Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
   const validCaller = !block || /^block:[\w-]{1,64}$/.test(block);
   async function call<K extends Operation>(op: K, params: FinishOperations[K][0]): Promise<FinishOperations[K][1]> {
