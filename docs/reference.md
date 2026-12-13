@@ -624,7 +624,8 @@ Notifications (Settings → Notifications, this device): when an inbox item appe
 shows a system notification: ASK (the block's name, the question), DONE (its name, the done line), MERGE (the PR's
 number, its title). A click brings the window up and opens the block's chat, or the effort's dashboard for MERGE.
 Never for items already there when the app starts (nor for an effort's first loaded inbox), once per item (id and
-text, so a block asking a new question notifies again), and not for the chat (or, for MERGE, the dashboard) on screen
+text, so a block asking a new question notifies again; for MERGE also the PR's head commit, so a ready PR that comes
+back ready after a push notifies again, while the same head after a failed collect does not), and not for the chat (or, for MERGE, the dashboard) on screen
 in the focused window. Each kind can be turned off, and Send a test shows one. The input is the portfolio the sidebar
 already holds (`inbox` per effort, kept current by serve's `{summary}` patches): no polling of its own, so an item
 shows as soon as serve sees it. The dock badge

@@ -29,8 +29,9 @@ export type OnScreen = { host: string; effort: string; block: string | null } | 
 /**
  * The notifications for items in `next` that no earlier portfolio held. An effort's items count as new only once its
  * inbox was known before, so what was there at start (or when an effort first loads) never notifies. An item notifies
- * once: by id and text, so a block that asks again with another question notifies again, and one that drops out of a
- * portfolio (a failed collect) and comes back does not. Kinds turned off, and items whose chat (ask, done) or
+ * once: by id and text (and a merge item's PR head), so a block that asks again with another question, or a ready PR
+ * that comes back ready with a new head, notifies again, and one that drops out of a portfolio (a failed collect) and
+ * comes back does not. Kinds turned off, and items whose chat (ask, done) or
  * dashboard (merge) is on screen, are seen without notifying.
  * Implementation note: `items` grows for the run, by every distinct item; prune to the present ones if a run ever lasts weeks.
  */
@@ -46,7 +47,9 @@ export function inboxNotes(
     if (!e.inbox) continue;
     const effortKey = `${e.host}\n${e.name}`;
     for (const item of e.inbox) {
-      const key = `${effortKey}\n${item.id}\n${item.text}`;
+      // A merge item is also its PR's head: a push to a ready PR makes it a new decision. Not `generation`, whose
+      // update time changes on any edit to the PR.
+      const key = `${effortKey}\n${item.id}\n${item.text}` + (item.kind === "merge" && item.head ? `\n${item.head}` : "");
       if (items.has(key)) continue;
       items.add(key);
       const note: Note = {

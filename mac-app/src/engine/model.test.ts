@@ -340,6 +340,8 @@ test("notification generations follow question signals and PR revisions, with co
   assert.deepEqual(generations(), [revision("2"), base.since]);
   delete d.merge[0].updated;
   assert.equal(generations()[0], undefined);
+  // The head alone, for notifications: a new head is a new merge decision (EFT-42).
+  assert.equal(inbox(d)[0].head, d.merge[0].head);
   assert.equal(inbox({ asks: [{ id: "a", name: "old", question: "Legacy" }], merge: [], done: [] })[0].generation, undefined);
 });
 
