@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { canUseLegacyPath, serveLink } from "../main/serve.ts";
+import { canUseLegacyPath, serveLink } from "../node/engineClient.ts";
 import { DIRECT_ENGINE_ENV, EngineError, type EngineOperation, type EngineParams, type EngineResult } from "../shared/engineProtocol.ts";
 import { effortHome, serveSocketPath, type Bag } from "./core.ts";
 

@@ -4,7 +4,7 @@ import { withCommandDeadline } from "./commandDeadline.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 
 const kind = "effort-workflow";
-const capacity = { workflow: 4, delivery: 2, wait: 8 };
+const capacity = { workflow: 4, delivery: 2, wait: 8, hook: 8 };
 type Pool = keyof typeof capacity;
 type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: object; deadline: number };
 type Reply = { result: unknown } | { error: string; code?: unknown };
@@ -14,11 +14,14 @@ let stopping = false;
 
 /** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
 export function runWorkflowInWorker<K extends EngineOperation>(
-  entry: URL, op: K, params: EngineParams<K>, options?: { timeoutMs?: number; signal?: AbortSignal; pool?: Pool },
+  entry: URL, op: K, params: EngineParams<K>, options?: {
+    timeoutMs?: number; signal?: AbortSignal; pool?: Pool; onBusy?: () => EngineResult<K>;
+  },
 ): Promise<EngineResult<K>> {
   const { timeoutMs = 25_000, signal, pool = "workflow" } = options ?? {};
   if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
   if ([...running].filter(work => work.pool === pool).length >= capacity[pool]) {
+    if (options?.onBusy) return Promise.resolve(options.onBusy());
     return Promise.reject(new EngineError("operation_failed", "The engine is busy running commands. Try again."));
   }
   const job: Job = { kind, entry: entry.href, op, params, deadline: Date.now() + timeoutMs };
