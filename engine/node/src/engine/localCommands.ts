@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
 import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
@@ -25,11 +26,12 @@ import { fill, loadBurst, starter } from "./burst.ts";
 import type { Note } from "../shared/effort.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
-export function config(cfg: Bag, a: Bag) {
+export function config(cfg: Bag, a: Bag, effortOnly = false) {
   if (!a.op) return JSON.stringify(cfg, null, 2);
   if (!a.key || (a.value === undefined && a.op !== "unset"))
     throw Error("usage: rex-effort config set KEY VALUE | patch KEY OBJECT | unset KEY");
   if (!a.glob && projectOwnedKey(a.key) && projectIdentity(cfg)) {
+    if (effortOnly) throw Error("Use project.config.update for a project-owned key.");
     if (a.op === "patch") {
       let fields;
       try { fields = JSON.parse(a.value); } catch { throw Error("patch: expected an object"); }
@@ -86,13 +88,29 @@ function noteRows(notes: string[]): Note[] {
 
 export const readNotes = (cfg: Bag) => noteRows(loadState(cfg).notes);
 
-export function note(cfg: Bag, a: Bag) {
+export function note(cfg: Bag, a: Bag, requestId?: string) {
+  let repeated = false;
   const change = (st: Bag): string[] => {
     const notes: string[] = st.notes;
     if (a.clear !== undefined) {
       if (a.clear < 1 || a.clear > notes.length) throw Error("no note " + a.clear);
       notes.splice(a.clear - 1, 1);
     } else if (a.text) {
+      if (requestId !== undefined) {
+        // The receipt and note share one locked state rename. Keep the receipt
+        // even after a user clears the note so a lost reply cannot restore it.
+        const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+        const key = digest(JSON.stringify([cfg.name, requestId]));
+        const input = digest(JSON.stringify(a.text));
+        const receipts = st.noteRequests ??= {};
+        if (!object(receipts)) throw Error("Invalid note request history.");
+        if (Object.hasOwn(receipts, key)) {
+          if (receipts[key] !== input) throw Error("This note request ID already has different text.");
+          repeated = true;
+          return notes;
+        }
+        receipts[key] = input;
+      }
       const now = new Date();
       const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
         .toISOString()
@@ -104,7 +122,7 @@ export function note(cfg: Bag, a: Bag) {
   };
   const mutating = a.clear !== undefined || !!a.text;
   const notes: string[] = mutating ? updateState(cfg, change) : loadState(cfg).notes;
-  if (mutating) record(cfg, "note", a.clear !== undefined ? { cleared: a.clear } : { text: a.text });
+  if (mutating && !repeated) record(cfg, "note", a.clear !== undefined ? { cleared: a.clear } : { text: a.text });
   if (!a.json) return notes.map((s, i) => i + 1 + ". " + s).join("\n") || "no notes";
   return JSON.stringify(noteRows(notes));
 }

@@ -1,0 +1,43 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "notes.append",
+        "params": {"effort":"Fixture","requestId":"note-1","text":"Line one\nLine two"}
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": [{"n":1,"text":"Line one\nLine two","at":"2026-12-13 09:15"}]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "notes.append",
+        "params": {"effort":"Fixture","requestId":"wrong/id","text":"Line one\nLine two"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "notes.append",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "note-1",
+          "text": "Line one\nLine two",
+          "remote": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{}]
+}

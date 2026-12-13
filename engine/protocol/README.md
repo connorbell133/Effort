@@ -144,3 +144,28 @@ interrupt controls out of requests supplied by remote users.
 Conformance checks require a portable contract for every advertised operation. Add the parameter and result definitions and include a successful call, rejected request and rejected result when changing capabilities. Keep the legacy set and minimum operation names in [the v1 compatibility floor](v1-compatibility-floor.json). A new name can be advertised independently. Changes that break an existing v1 peer require explicit negotiation.
 
 Run `node --test engine/protocol/portable.test.mjs` with only the protocol files present. The Node conformance suite runs this corpus plus the engine validator and inventory checks. Shape, authorization and retry behavior have separate coverage.
+
+## Scoped edits
+
+The [edit contracts](config-v1.schema.json) are local-only. A peer must
+advertise each name. The authenticated browser bridge gains no new method.
+File edits use a registered effort name, never a config path. Settings
+select either an effort or the global burst file. Global keys include
+the `burst.` prefix. Pass a JSON-encoded value or plain string to
+`settings.set`, a string-valued field map to `settings.patch`, and no value
+to `settings.unset`. Replies contain the matching refreshed setting rows.
+
+Use `project.config.update` for project-owned keys. A null change removes
+the override. A prompt's effort supplies context, while the named Markdown
+override belongs to the user's prompts directory. Pass literal text including
+newlines from stdin. A null prompt write restores the built-in when present.
+Keep credentials, command templates and trusted host settings outside the
+generic settings editor. The offline CLI retains its existing command paths.
+
+A `notes.append` request ID identifies one append in the effort state.
+Persist the ID at the caller before dispatch. If the reply is lost, an
+explicit recovery using the same ID, effort and exact text returns the
+current list without adding a second entry. A different payload for that
+ID fails. The host saves ID and input hashes in the same locked atomic
+state write as the note. Receipts survive note removal and remain with
+the effort state. They do not survive deletion of that state.
