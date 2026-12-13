@@ -1,3 +1,8 @@
+import type { EffortHome, EffortSummary, Patch } from "../shared/effort.ts";
+import {
+  ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
+  rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
+} from "../shared/engineProtocol.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
 import { clearLinearCaches } from "./tickets.ts";
 import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
@@ -54,9 +59,9 @@ import { leadProblems } from "./leadHealth.ts";
 import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.ts";
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
-const state = (up: boolean) => ({ link: up ? "up" : "down", engine: "typescript" });
+const state = (up: boolean): EngineUpdate => ({ link: up ? "up" : "down", engine: "typescript" });
 const changed = (old: Bag, next: Bag) => Object.fromEntries(Object.entries(next).filter(([k, v]) => !equal(old[k], v)));
-export function patches(effort: string, old: Bag | null, next: Bag): Bag[] {
+export function patches(effort: string, old: Bag | null, next: Bag): Patch[] {
   if (
     !old ||
     !equal(
@@ -64,8 +69,8 @@ export function patches(effort: string, old: Bag | null, next: Bag): Bag[] {
       next.blocks.map((b: Bag) => b.id),
     )
   )
-    return [{ effort, home: next }];
-  const out: Bag[] = [];
+    return [{ effort, home: next as EffortHome }];
+  const out: Patch[] = [];
   next.blocks.forEach((b: Bag, i: number) => {
     const fields = changed(old.blocks[i], b);
     if (Object.keys(fields).length) out.push({ effort, block: b.id, fields });
@@ -87,9 +92,9 @@ export class Link {
   private id = 0;
   private pending = new Map<number, Pending>();
   private writes = Promise.resolve();
-  private event: Callback;
+  private event: (msg: RexEvent) => void;
   private status: (up: boolean) => void;
-  constructor(event: Callback, status: (up: boolean) => void) {
+  constructor(event: (msg: RexEvent) => void, status: (up: boolean) => void) {
     this.event = event;
     this.status = status;
   }
@@ -148,7 +153,7 @@ export class Link {
         } catch {
           return;
         }
-        if (msg.event) {
+        if (rexEvent(msg)) {
           this.event(msg);
           return;
         }
@@ -435,14 +440,14 @@ class Live {
     this.page = next;
     if (!equal(info, this.info)) {
       this.info = info;
-      this.model.push({ patch: { summary: info } });
+      this.model.push({ patch: { summary: info as EffortSummary } });
     }
   }
 }
 
 export class ServiceModel {
   link: Link;
-  push: Callback;
+  push: (update: EngineUpdate) => void;
   lives = new Map<string, Live>();
   offline: Bag[] = [];
   plain: string[] = [];
@@ -452,7 +457,7 @@ export class ServiceModel {
   private timer?: NodeJS.Timeout;
   private busy?: Promise<void>;
   private again = false;
-  constructor(link: Link, push: Callback) {
+  constructor(link: Link, push: (update: EngineUpdate) => void) {
     this.link = link;
     this.push = push;
   }
@@ -464,8 +469,8 @@ export class ServiceModel {
     for (const lv of this.lives.values()) void lv.mark(true, true);
     this.wake();
   }
-  event(m: Bag) {
-    const lv = this.lives.get(m.session);
+  event(m: RexEvent) {
+    const lv = m.session === undefined ? undefined : this.lives.get(m.session);
     if (["session_created", "session_destroyed", "session_label_changed"].includes(m.event) || (m.session && !lv)) {
       this.files = null;
       this.wake();
@@ -534,7 +539,7 @@ export class ServiceModel {
       for (const [sid, lv] of this.lives)
         if (!live.has(sid)) {
           lv.stop();
-          this.push({ patch: { summary: await summary(lv.cfg, false) } });
+          this.push({ patch: { summary: summary(lv.cfg, false) as EffortSummary } });
         }
       this.lives = live;
       this.ready = true;
@@ -571,6 +576,7 @@ export class ServiceModel {
             .map((l) => l.cfg.name)
             .sort(),
           runtime: "typescript",
+          protocol: engineCapabilities,
           pid: process.pid,
         };
       case "call":
@@ -877,8 +883,10 @@ export async function serveCommand(args: string[]) {
   }
   const writers = new Set<Callback>(),
     sockets = new Set<Socket>();
-  const broadcast = (msg: Bag) => {
-    for (const write of writers) write(msg);
+  const push = (msg: EngineUpdate): EnginePush => ({ ...msg, version: ENGINE_PROTOCOL_VERSION });
+  const broadcast = (msg: EngineUpdate) => {
+    const message = push(msg);
+    for (const write of writers) write(message);
   };
   let model: ServiceModel;
   const link = new Link(
@@ -909,23 +917,43 @@ export async function serveCommand(args: string[]) {
       }
       output.write(JSON.stringify(m) + "\n");
     };
+    async function answer(q: Record<string, unknown>) {
+      if (!Object.hasOwn(q, "version")) {
+        try {
+          write({ id: q.id ?? null, result: (await model.query(q)) ?? null });
+        } catch (error) {
+          write({ id: q.id ?? null, error: error instanceof Error ? error.message : String(error) });
+        }
+        return;
+      }
+      const id = engineRequestId(q.id) ? q.id : null;
+      try {
+        const request = validateEngineRequest(q);
+        const result = await model.query({ ...request.params, op: request.op });
+        write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
+      } catch (error) {
+        write({
+          version: ENGINE_PROTOCOL_VERSION,
+          id,
+          code: engineRejection(error instanceof EngineError ? error.code : null),
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies EngineReply);
+      }
+    }
     const requests = new Set<Promise<void>>();
     writers.add(write);
-    write(state(link.up));
+    write(push(state(link.up)));
     try {
       for await (const line of createInterface({ input, crlfDelay: Infinity })) {
-        let q: Bag;
+        let q: unknown;
         try {
           q = JSON.parse(line);
         } catch {
           write({ error: "not JSON" });
           continue;
         }
-        if (!q || typeof q !== "object" || Array.isArray(q)) continue;
-        const task = model
-          .query(q)
-          .then((result) => write({ id: q.id ?? null, result: result ?? null }))
-          .catch((e) => write({ id: q.id ?? null, error: e instanceof Error ? e.message : String(e) }));
+        if (!engineRecord(q)) continue;
+        const task = answer(q);
         requests.add(task);
         void task.finally(() => requests.delete(task));
         if (requests.size >= 64) await Promise.race(requests);

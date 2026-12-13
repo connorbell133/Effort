@@ -1,0 +1,107 @@
+import type { ArchivedBlock, EffortHome, EffortSummary, Handoff, Patch } from "./effort.ts";
+
+export const ENGINE_PROTOCOL_VERSION = 1;
+type Empty = Record<string, never>;
+type Effort = { effort: string };
+type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
+type Operations = {
+  portfolio: [Empty, EffortSummary[]];
+  board: [Effort, EffortHome];
+  archived: [Effort, ArchivedBlock[]];
+  handoff: [Effort, Handoff];
+  screen: [{ block: string; bytes?: number }, string];
+  call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
+  block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
+  poll: [{ effort?: string }, { ok: true }];
+  "linear-credential-changed": [Empty, { ok: true }];
+};
+export type EngineOperation = keyof Operations;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed">;
+export type EngineParams<K extends EngineOperation> = Operations[K][0];
+export type EngineResult<K extends EngineOperation> = Operations[K][1];
+
+export type EngineRequest = {
+  [K in EngineOperation]: { version: typeof ENGINE_PROTOCOL_VERSION; id: number; op: K; params: EngineParams<K> }
+}[EngineOperation];
+
+const rejected = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
+export type EngineRejection = (typeof rejected)[number];
+export type EngineErrorCode = EngineRejection | "unavailable_before_dispatch" | "cancelled_before_dispatch"
+  | "timeout_after_dispatch" | "disconnected_after_dispatch";
+
+export class EngineError extends Error {
+  readonly code: EngineErrorCode;
+
+  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "EngineError";
+    this.code = code;
+  }
+}
+
+export function engineRejection(value: unknown): EngineRejection {
+  return rejected.find(code => code === value) ?? "operation_failed";
+}
+
+export type EngineReply = { version: typeof ENGINE_PROTOCOL_VERSION; id: number; result: unknown }
+  | { version: typeof ENGINE_PROTOCOL_VERSION; id: number | null; code: EngineRejection; error: string };
+export type RexEvent = { event: string; session?: string; block?: string };
+export type EngineUpdate =
+  | { link: "up" | "down"; engine: "typescript" }
+  | { event: RexEvent }
+  | { patch: Patch };
+export type EnginePush = EngineUpdate & { version: typeof ENGINE_PROTOCOL_VERSION };
+
+export function engineRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+export function rexEvent(value: unknown): value is RexEvent {
+  return engineRecord(value) && typeof value.event === "string"
+    && (value.session === undefined || typeof value.session === "string")
+    && (value.block === undefined || typeof value.block === "string");
+}
+
+const validEffort = (value: unknown) => typeof value === "string" && /^[^/\\\-\0][^/\\\0]*$/.test(value);
+const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
+const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+type Field = (value: unknown) => boolean;
+type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Field } };
+
+// The private socket also accepts unversioned requests from existing clients. Version 1 advertises only the operations
+// with checked parameters. In particular, its Rex adapters accept the read methods the app uses.
+const validators: Validators = {
+  portfolio: {},
+  board: { effort: validEffort },
+  archived: { effort: validEffort },
+  handoff: { effort: validEffort },
+  screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
+  call: { method: value => value === "session.list" },
+  block: { block: validBlock, method: value => value === "process" },
+  poll: { effort: value => value === undefined || validEffort(value) },
+  "linear-credential-changed": {},
+};
+
+export const engineCapabilities = {
+  version: ENGINE_PROTOCOL_VERSION,
+  operations: Object.keys(validators) as EngineOperation[],
+};
+
+export const engineRequestId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+export function validateEngineRequest(value: Record<string, unknown>): EngineRequest {
+  if (value.version !== ENGINE_PROTOCOL_VERSION)
+    throw new EngineError("unsupported_version", "Unsupported engine protocol version");
+  if (!engineRequestId(value.id) || typeof value.op !== "string" || !engineRecord(value.params)
+    || Object.keys(value).some(key => !["id", "op", "version", "params"].includes(key)))
+    throw new EngineError("invalid_request", "Expected an engine request ID, operation and parameter object");
+  if (!Object.hasOwn(validators, value.op))
+    throw new EngineError("unsupported_operation", "Unsupported engine operation");
+  const fields: Record<string, Field> = validators[value.op as EngineOperation];
+  const params = value.params;
+  if (Object.keys(params).some(key => !Object.hasOwn(fields, key))
+    || Object.entries(fields).some(([key, valid]) => !valid(Object.hasOwn(params, key) ? params[key] : undefined)))
+    throw new EngineError("invalid_request", "Invalid engine operation parameters");
+  return value as EngineRequest;
+}
