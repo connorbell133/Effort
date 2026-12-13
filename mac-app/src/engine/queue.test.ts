@@ -670,6 +670,22 @@ test("queue defer closes only an untouched burst, keeps what git would lose, and
   assert.equal(readFileSync(join(wt, "notes"), "utf8"), "mine");
   assert.equal(branchGone("x3"), false);
 
+  wt = setup("ignored-before-capture");
+  const shim = join(bin, "git");
+  const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(shim, `#!${process.execPath}
+    const fs = require("node:fs"), args = process.argv.slice(2);
+    const file = ${JSON.stringify(join(wt, "notes"))};
+    if (args[args.indexOf("-C") + 1] === ${JSON.stringify(wt)} && args.includes("ls-files") && args.includes("--ignored") && !fs.existsSync(file))
+      fs.writeFileSync(file, "work saved just before the snapshot");
+    const child = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+    process.exit(child.status ?? 1);`, { mode: 0o700 });
+  try {
+    assert.match(await deferBurst(cfg, "ignored-before-capture", "W"), /kept its worktree.*it has ignored files/);
+    assert.equal(readFileSync(join(wt, "notes"), "utf8"), "work saved just before the snapshot");
+    assert.equal(branchGone("ignored-before-capture"), false);
+  } finally { rmSync(shim); }
+
   wt = setup("racing-ignored");
   writeFileSync(live + ".on-close", JSON.stringify({ file: join(wt, "notes"), text: "new ignored work" }));
   assert.match(await deferBurst(cfg, "racing-ignored", "W"), /kept its worktree.*files changed during defer/);
@@ -785,4 +801,15 @@ test("queue defer removes a worktree that holds only its bootstrap's copies, and
   assert.equal(existsSync(join(wt, ".env")), true);
   assert.equal(git(wt, "branch", "--show-current"), "");
   assert.equal(git(repo, "branch", "--list", "p1"), "");
+
+  // The pinned checkout's base can begin tracking an existing ignored file.
+  wt = setup("p2", { pinned: true });
+  writeFileSync(join(repo, ".env"), "tracked config\n");
+  git(repo, "add", "-f", ".env");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "track config");
+  git(repo, "remote", "add", "origin", repo);
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.match(await deferBurst(cfg, "p2", "W"), /kept its worktree.*overwritten/);
+  assert.equal(readFileSync(join(wt, ".env"), "utf8"), "KEY=1\n");
+  assert.equal(git(wt, "branch", "--show-current"), "p2");
 });
