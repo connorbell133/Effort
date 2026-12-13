@@ -1,4 +1,4 @@
-import type { Bridge } from "@effort/ui";
+import type { Bridge } from "@effort/ui/bridge";
 import { legacyHarnessRead } from "./cli.ts";
 
 type Discovery = Required<Pick<Bridge, "commands" | "models" | "profileModels">>;

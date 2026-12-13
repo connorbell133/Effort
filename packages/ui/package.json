@@ -48,6 +48,8 @@
   "exports": {
     ".": "./src/bootstrap.ts",
     "./http": "./src/lib/httpBridge.ts",
+    "./terminal": "./src/shared/terminal.ts",
+    "./bridge": "./src/bridge.ts",
     "./terminal-layout": "./src/components/chat/terminalLayout.ts",
     "./terminal-interaction": "./src/components/chat/terminalInteraction.ts",
     "./checkout-map": "./src/components/dashboard/CheckoutMap.logic.ts",

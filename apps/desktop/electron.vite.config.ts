@@ -8,7 +8,22 @@ import { defineConfig } from "electron-vite";
 const ui = dirname(fileURLToPath(import.meta.resolve("@effort/ui")));
 
 export default defineConfig({
-  main: { build: { externalizeDeps: { exclude: ["electron-updater"] } } },
+  main: {
+    build: { externalizeDeps: { exclude: ["electron-updater", "@effort/ui"] } },
+    plugins: [{
+      // The installed main process has no workspace link to UI source.
+      name: "bundle-native-ui-contracts",
+      generateBundle(_options, bundle) {
+        for (const output of Object.values(bundle)) {
+          if (output.type !== "chunk") continue;
+          for (const id of [...output.imports, ...output.dynamicImports]) {
+            if (id === "@effort/ui" || id.startsWith("@effort/ui/"))
+              this.error(`${output.fileName} still imports ${id} at runtime`);
+          }
+        }
+      },
+    }],
+  },
   // CommonJS: a sandboxed renderer only runs a CJS preload.
   preload: { build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } } },
   renderer: {

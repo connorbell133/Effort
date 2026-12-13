@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
-import type { FileText } from "../../../../engine/node/src/shared/effort.ts";
+import type { FileText } from "@effort/ui/bridge";
 import { checkEffort, effortHome, STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
 
 /** The most text readFile answers; a longer file comes back cut there, with truncated set. */

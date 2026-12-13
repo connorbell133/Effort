@@ -5,7 +5,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
 import { MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
-import type { BridgeEvent } from "../../../../engine/node/src/shared/effort.ts";
+import type { BridgeEvent } from "@effort/ui/bridge";
 import { authorized, passwordMatches, SESSION_COOKIE, sessionToken, signInPage } from "./bridgeAuth.ts";
 import { allowedHost, PENDING, type Handlers } from "../../../../packages/gateway/index.ts";
 

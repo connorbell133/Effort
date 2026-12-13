@@ -6,7 +6,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Agent } from "undici";
 import { advancedWorkflowTimeout } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
-import type { BridgeEvent, EffortSummary } from "../../../../engine/node/src/shared/effort.ts";
+import type { BridgeEvent, EffortSummary } from "@effort/ui/bridge";
 import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
 import {
   argsToHost, checkHostUrl, eventFromHost, parseHosts, resultFromHost, routeHosts as createRouter, summaryFromHost,
