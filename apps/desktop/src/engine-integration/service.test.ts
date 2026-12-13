@@ -751,6 +751,9 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   }));
   mkdirSync(join(dir, "forks"));
   writeFileSync(join(dir, "checkout-root"), repo);
+  updateState({ state: join(dir, "fixture", "state.json") }, st => {
+    st.predecessors = { "block:b": "block:previous" };
+  });
   fakeRex(dir);
   const daemon = runner(env, "--daemon");
   t.after(async () => {
@@ -768,6 +771,10 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   });
   desktop.start();
   await until(desktop.up, daemon.errors);
+  assert.deepEqual(await desktop.requestEngine("caller.resolve", { effort: "fixture", block: "block:previous" }),
+    { effort: "fixture", block: "block:b" });
+  assert.deepEqual(await desktop.requestEngine("caller.resolve", { effort: "fixture", block: "block:unrelated" }),
+    { effort: "fixture" });
 
   const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
   const cli = async (cwd: string, ...args: string[]) => {
