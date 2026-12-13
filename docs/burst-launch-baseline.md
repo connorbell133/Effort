@@ -2,6 +2,8 @@
 
 EFT-114 captures the launch path before moving execution behind the Effort service. Use the same fixture and timing endpoints for the Effort Core comparison. [EFT-114](https://linear.app/connorbell/issue/EFT-114/capture-current-behavior-and-benchmark-the-launch-path) · [Effort Core plan](https://linear.app/connorbell/document/effort-core-architecture-and-implementation-plan-143cd4b85501)
 
+See the [Milestone 7 release comparison](engine-release-comparison.md) for the repeated baseline, regression measurements and rollback drill.
+
 ## Current path from code inspection
 
 | Stage | Current behavior |
