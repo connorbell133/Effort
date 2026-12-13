@@ -1,11 +1,12 @@
+import { once } from "node:events";
 import { lstatSync, mkdirSync } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { engineResources, projectBlocks, type Bag } from "../../../../engine/node/src/engine/core.ts";
-import { serveLink } from "./serve.ts";
+import { serveLink } from "../node/engineClient.ts";
+import { engineResources, projectBlocks, stateDir, type Bag } from "./core.ts";
 
 const lua = join(engineResources, "rex_effort");
 const run = promisify(execFile);
@@ -140,4 +141,14 @@ export function readEngine(path: string) {
     server.close();
   }
   return { server, stop };
+}
+
+export async function serveReadObserver() {
+  const path = process.env.REX_EFFORT_READ_SOCKET || join(stateDir, "read-engine", "serve.sock");
+  process.umask(0o077);
+  const observer = readEngine(path);
+  await once(observer.server, "listening");
+  console.error(`TypeScript read engine listening on ${path}`);
+  process.once("SIGINT", observer.stop);
+  process.once("SIGTERM", observer.stop);
 }
