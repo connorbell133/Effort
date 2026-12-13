@@ -1,6 +1,5 @@
 import { burstResultLine } from "../shared/burstResult.ts";
 import { projectConfig, projectConfigUpdate, withProjectResolution } from "./projectConfig.ts";
-import { readFileSync } from "node:fs";
 import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
 import { recordRemoteUsage, type RemoteUsageOutcome } from "../node/telemetryExport.ts";
 import { help, parse, schema } from "./args.ts";
@@ -12,7 +11,6 @@ import {
   loadConfig,
   loadState,
   rawBlocks,
-  recordTranscript,
   scope,
   sessionId,
   sessionLabel,
@@ -63,31 +61,8 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
     return console.log(help(cmd));
   const a = parse(cmd, raw);
   if (cmd === "scorecard") return (await import("./scorecardCli.ts")).scorecardCommand(a, effort);
-  if (cmd === "transcript") {
-    try {
-      const bid = process.env.REX_BLOCK;
-      if (bid) {
-        const hook = JSON.parse(readFileSync(0, "utf8"));
-        const target = JSON.parse(process.env.REX_EFFORT_HOOK_TARGET || "null");
-        const bound = !effort && target?.block === bid && typeof target.effort === "string" && target.effort;
-        const cfg = loadConfig(bound || effort);
-        if ((cfg._path || bound) && hook.session_id)
-          recordTranscript(cfg, bid, hook, undefined, process.env.REX_EFFORT_GENERATION);
-      }
-    } catch {
-      /* A SessionStart hook must stay silent even outside Rex. */
-    }
-    return;
-  }
-  if (cmd === "touched") {
-    try {
-      const out = await (await import("./checkoutClient.ts")).touchCheckout(a, readFileSync(0, "utf8"), effort);
-      if (out) console.log(out);
-    } catch {
-      /* A tool hook must never stop the harness. */
-    }
-    return;
-  }
+  if (cmd === "transcript") return (await import("./hookCommands.ts")).transcriptHook(effort);
+  if (cmd === "touched") return (await import("./hookCommands.ts")).touchHook(a, effort);
   if (cmd === "live") {
     if (!clients) throw Error("The live command requires the Effort CLI client");
     return clients.live(a.args);

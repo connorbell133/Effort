@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { EngineError } from "../shared/engineProtocol.ts";
 import type { TerminalOperations } from "../shared/terminalProtocol.ts";
 import { homedir } from "node:os";
-import { recordedLog } from "../adapters/transcriptHistory.ts";
+import { recordedHistory } from "../adapters/transcriptHistory.ts";
 import { harnessFor } from "../adapters/harness/index.ts";
 import { lockDeliveryWork } from "./signalDelivery.ts";
 import { keyArgs } from "./blockControl.ts";
@@ -127,8 +127,9 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
         return async () => {
           const lock = await lockDeliveryWork(cfg, current.id, signal);
           try {
-            const logged = await recordedLog(stateDir, current.id, cfg.state);
-            const server = logged?.session && harnessFor(logged.kind)?.server;
+            const history = await recordedHistory(stateDir, current.id, cfg.state);
+            const logged = history?.current === current.id ? history.sessions.at(-1) : undefined;
+            const server = logged?.path && logged.block === current.id && logged.session && harnessFor(logged.kind)?.server;
             const applied = !!(server && logged?.session
               && await server.approve(homedir(), logged.session, input.params.approvalId, input.params.decision));
             return done({ applied });

@@ -55,8 +55,8 @@ export function recordedHistory(stateDir: string, blockId: string, effortState?:
 }
 
 /** The current file alone is used for sending, model selection and live approvals. */
-export async function recordedLog(stateDir: string, blockId: string, effortState?: string) {
-  const history = await recordedHistory(stateDir, blockId, effortState);
+export async function recordedLog(stateDir: string, blockId: string) {
+  const history = await recordedHistory(stateDir, blockId);
   const last = history?.sessions.at(-1);
   return last?.path && last.block === history?.current ? { path: last.path, kind: last.kind, session: last.session } : null;
 }
