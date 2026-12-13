@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
 import { clashes, describeArea, handOver, installGuard, needsGuard, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
@@ -570,7 +570,11 @@ function configuredPin(c: Bag, destination: string): boolean {
   if (!pins.length) return false;
   const canonical = canonicalCheckoutPath(destination);
   return pins.some((pin) => {
-    try { return canonicalCheckoutPath(pin) === canonical; }
+    try {
+      // The legacy selector resolves a pin inside a worktree to the checkout root.
+      const nested = relative(canonical, canonicalCheckoutPath(pin));
+      return !isAbsolute(nested) && nested !== ".." && !nested.startsWith(".." + sep);
+    }
     catch { return false; }
   });
 }
@@ -1154,6 +1158,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
         fromLastCommit: a.from_last_commit,
         askWriter: a.ask_writer,
         caller: { cwd: context.cwd, block: context.callerBlock, actor: context.actor },
+        signal: context.signal,
         claimDestination: async (path) => {
           context.signal?.throwIfAborted();
           if (configuredPin(c, path))

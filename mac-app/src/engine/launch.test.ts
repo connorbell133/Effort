@@ -936,13 +936,16 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
   try {
     const env = { ...process.env, PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
     execFileSync("git", ["init", "-q", repo]);
-    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    mkdirSync(join(repo, "tracked"));
+    writeFileSync(join(repo, "tracked", "file.txt"), "base\n");
+    execFileSync("git", ["-C", repo, "add", "tracked/file.txt"]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]);
     mkdirSync(join(dir, "efforts"));
     mkdirSync(join(dir, "trees"));
     symlinkSync(join(dir, "trees"), join(dir, "tree-alias"));
     writeFileSync(join(dir, "efforts", "race.json"), JSON.stringify({
       session: sid, state, project: { host: "local", root: repo },
-      burst: { worktrees: join(dir, "trees"), checkout_policy: { pinned: [join(dir, "tree-alias", "repo-reserved")] },
+      burst: { worktrees: join(dir, "trees"), checkout_policy: { pinned: [join(dir, "tree-alias", "repo-reserved", "tracked")] },
         agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
         profiles: { fixture: { agent: "fixture" } }, default: "fixture" },
     }));
@@ -952,7 +955,8 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     writeFileSync(join(dir, "setup.sh"), `touch ${JSON.stringify(join(dir, "late"))}; echo installed > setup.out
       perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 7' ${JSON.stringify(state + ".burst.lock")} || exit
       case "$PWD" in
-        *repo-reserved) perl -e 'open(F,"<",$ARGV[0]) or exit 8; flock(F,6) and exit 8' ${JSON.stringify(join(dir, "pinned.lock"))} || exit;;
+        *repo-reserved) test -d tracked || exit
+          perl -e 'open(F,"<",$ARGV[0]) or exit 8; flock(F,6) and exit 8' ${JSON.stringify(join(dir, "pinned.lock"))} || exit;;
         *) perl -e 'open(F,"<",$ARGV[0]) or exit 0; flock(F,6) or exit 8' ${JSON.stringify(join(dir, "pinned.lock"))} || exit;;
       esac
       case "$PWD" in *repo-fourth) ${JSON.stringify(process.execPath)} -e 'const fs = require("node:fs"), s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -983,7 +987,7 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
       import {projectConfigUpdate} from ${JSON.stringify(new URL("./projectConfig.ts", import.meta.url).href)};
       projectConfigUpdate(loadConfig("race"), {"bootstrap.setup": ${JSON.stringify("sh " + join(dir, "setup.sh"))}});
       const burst = (name, flags = {repo: ${JSON.stringify(repo)}}) => launchCommand("burst", {prompt: "Do it", name, ...flags}, loadConfig("race"), true).then(() => "ok", (e) => e.message);
-      const outcomes = [await burst("Late"), await burst("First"), await burst("Third", {repo: ${JSON.stringify(repo)}, holds: "db:x"}),
+      const outcomes = [await burst("Late"), await burst("Reserved-neighbor"), await burst("Third", {repo: ${JSON.stringify(repo)}, holds: "db:x"}),
         await burst("Fourth", {repo: ${JSON.stringify(repo)}, holds: "db:z"})];
       const beforeFork = JSON.parse(readFileSync(${JSON.stringify(state)}, "utf8"));
       outcomes.push(await burst("Reserved"));
@@ -1004,7 +1008,7 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     assert.match(late, /a block named Late already exists/);
     assert.equal(existsSync(join(dir, "trees", "repo-late")), false);
     assert.equal(first, "ok");
-    assert.equal(st.spawned[bid].bootstrap.passed, true, "setup ran while the burst and unrelated pin locks were free");
+    assert.equal(st.spawned[bid].bootstrap.passed, true, "a worktree with a similar name kept its setup independent");
     assert.match(readFileSync(st.spawned[bid].brief, "utf8"), /checkout setup `sh .*setup\.sh` ran here and passed/, "the brief says what the bootstrap did");
     // Other claimed db:x while Third was starting: Third is refused rather than holding it as well.
     assert.match(third, /already held: db:x \(held by Other\)/);
@@ -1016,7 +1020,7 @@ test("a repo burst runs its setup outside the burst lock, then checks its name a
     assert.ok(!calls.includes('"window","new","Fourth"'), "no agent started for Fourth");
     assert.equal(existsSync(join(dir, "trees", "repo-fourth")), false);
     assert.equal(reservedOutcome, "ok");
-    assert.equal(reserved.bootstrap.passed, true, "setup kept the lock when the new worktree resolved to a future pin");
+    assert.equal(reserved.bootstrap.passed, true, "setup kept the lock when a configured pin resolved inside the future worktree");
     assert.match(competing, /Another launch is preparing/);
     assert.ok(!calls.includes('"window","new","Competing"'), "no agent started while the fork was being prepared");
     assert.equal(fork, "ok");
