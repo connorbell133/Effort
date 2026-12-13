@@ -1,18 +1,16 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { EngineError } from "../shared/engineProtocol.ts";
 import type { TerminalOperations } from "../shared/terminalProtocol.ts";
-import { homedir } from "node:os";
-import { recordedHistory } from "../adapters/transcriptHistory.ts";
-import { harnessFor } from "../adapters/harness/index.ts";
 import { lockDeliveryWork } from "./signalDelivery.ts";
 import { keyArgs } from "./blockControl.ts";
 import { leasePort, startService } from "./checkoutRuntime.ts";
-import { loadConfig, loadState, rawBlocks, record, rex, sessionId, stateDir, successor, terminalPrompt, type Bag } from "./core.ts";
+import { loadConfig, loadState, rawBlocks, record, rex, sessionId, successor, terminalPrompt, type Bag } from "./core.ts";
 import { changePlacement } from "./terminalPlacement.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { agentBlock, reopen } from "./reopen.ts";
 
-type Operation = Exclude<keyof TerminalOperations, "terminal.history">;
+type Operation = Exclude<keyof TerminalOperations, "terminal.history" | "terminal.live">;
+type WorkerOperation = Exclude<Operation, "terminal.approve">;
 type Params<O extends Operation> = TerminalOperations[O][0];
 type Mutation = Exclude<Operation, "terminal.capture">;
 type Input = { [O in Operation]: { operation: O; params: Params<O> } }[Operation];
@@ -79,8 +77,25 @@ function readSavedTail(path: string) {
 const screenTail = (source: string, lines: number) =>
   source.replace(/\r?\n$/, "").split(/\r?\n/).slice(-lines).join("\n").slice(-64 * 1024);
 
-export async function runWorkflowOperation(operation: Operation, params: Params<Operation>, signal?: AbortSignal) {
-  const input = { operation, params } as Input;
+export async function approveTerminal(
+  params: Params<"terminal.approve">,
+  answer: (block: string, state: string, id: number | string, decision: string) => Promise<boolean>,
+  signal?: AbortSignal,
+) {
+  const cfg = loadConfig(params.effort, { allowPath: false });
+  if (!cfg._path) throw new EngineError("operation_failed", "The selected effort is not configured.");
+  return mutate({ operation: "terminal.approve", params }, async () => async () => {
+    const lock = await lockDeliveryWork(cfg, params.block, signal);
+    try {
+      return done({ applied: await answer(params.block, cfg.state, params.approvalId, params.decision) });
+    } finally {
+      lock.release();
+    }
+  }, signal);
+}
+
+export async function runWorkflowOperation(operation: WorkerOperation, params: Params<WorkerOperation>, signal?: AbortSignal) {
+  const input = { operation, params } as Extract<Input, { operation: WorkerOperation }>;
   const cfg = loadConfig(params.effort, { allowPath: false });
   if (!cfg._path) throw new EngineError("operation_failed", "Select a configured effort.");
   signal?.throwIfAborted();
@@ -117,22 +132,6 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
             if (!option) return done({ applied: false });
             for (const key of option.keys) rex("send-key", "-b", current.id, key);
             return done({ applied: true });
-          } finally {
-            lock.release();
-          }
-        };
-      }
-      case "terminal.approve": {
-        const { current } = liveBlock(cfg, input.params.block, false);
-        return async () => {
-          const lock = await lockDeliveryWork(cfg, current.id, signal);
-          try {
-            const history = await recordedHistory(stateDir, current.id, cfg.state);
-            const logged = history?.current === current.id ? history.sessions.at(-1) : undefined;
-            const server = logged?.path && logged.block === current.id && logged.session && harnessFor(logged.kind)?.server;
-            const applied = !!(server && logged?.session
-              && await server.approve(homedir(), logged.session, input.params.approvalId, input.params.decision));
-            return done({ applied });
           } finally {
             lock.release();
           }

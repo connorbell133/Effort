@@ -82,7 +82,7 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
 test("desktop terminal writes stay scoped and interrupted sends stay uncertain", async t => {
   const dir = mkdtempSync("/tmp/effort-terminal-route-");
   const requests: { op: string; params: Record<string, unknown> }[] = [];
-  const operations = ["terminal.key", "terminal.answer", "terminal.reopen", "block.send"];
+  const operations = ["terminal.key", "terminal.live", "terminal.answer", "terminal.reopen", "block.send"];
   const server = createServer(socket => {
     const send = (entry: object) => socket.write(JSON.stringify(entry) + "\n");
     send({ link: "up", engine: "typescript", version: 1 });
@@ -94,6 +94,11 @@ test("desktop terminal writes stay scoped and interrupted sends stay uncertain",
       }
       requests.push({ op, params });
       if (op === "block.send") { socket.destroy(); return; }
+      if (op === "terminal.live") {
+        send({ version: 1, id, result: { approvals: [], text: "streamed by the owner" } });
+        send({ version: 1, event: { event: "effort.terminal_live_changed", block: "block:worker" } });
+        return;
+      }
       const value = op === "terminal.key" ? { block: params.block, name: "Worker", keys: params.keys }
         : op === "terminal.answer" ? { applied: false }
         : { effort: "Fixture", block: "block:replacement", session: "session:fixture", agent: "codex", reopened: true };
@@ -110,9 +115,13 @@ test("desktop terminal writes stay scoped and interrupted sends stay uncertain",
   const script = `
     import assert from "node:assert/strict";
     import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
-    import { start, stop } from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    import { start, stop, subscribe } from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
     start();
+    let off;
+    const liveChange = new Promise(resolve => { off = subscribe(event => { if (event.block === "block:worker") resolve(); }); });
     try {
+      assert.equal((await handlers.live("block:worker")).text, "streamed by the owner");
+      await liveChange;
       await handlers.key("Fixture", "block:worker", "enter");
       await assert.rejects(() => handlers.answerPrompt("Fixture", "block:worker", "codex-hooks", "Review hooks"), /no longer on/);
       assert.equal((await handlers.reopen("Fixture", "block:worker")).block, "block:replacement");
@@ -120,18 +129,19 @@ test("desktop terminal writes stay scoped and interrupted sends stay uncertain",
       await assert.rejects(() => handlers.upkeepApply("Fixture", "sweep", [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }]),
         /connected Effort engine/);
       await assert.rejects(() => handlers.send("Fixture", "block:worker", "one message"), { name: "UnknownDelivery" });
-    } finally { stop(); }
+    } finally { off(); stop(); }
   `;
   await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 12_000 });
   assert.deepEqual(requests.map(({ op, params }) => [op, params.effort, params.block]), [
+    ["terminal.live", undefined, "block:worker"],
     ["terminal.key", "Fixture", "block:worker"],
     ["terminal.answer", "Fixture", "block:worker"],
     ["terminal.reopen", "Fixture", "block:worker"],
     ["block.send", "Fixture", "block:worker"],
   ]);
-  assert.deepEqual(requests[0]!.params.keys, ["enter"]);
-  assert.equal(requests[1]!.params.label, "Review hooks");
-  const ids = requests.slice(0, 3).map(({ params }) => params.requestId);
+  assert.deepEqual(requests[1]!.params.keys, ["enter"]);
+  assert.equal(requests[2]!.params.label, "Review hooks");
+  const ids = requests.filter(({ op }) => ["terminal.key", "terminal.answer", "terminal.reopen"].includes(op)).map(({ params }) => params.requestId);
   for (const id of ids) assert.match(String(id), /^[a-f0-9-]{36}$/);
   assert.equal(new Set(ids).size, 3);
 });

@@ -412,12 +412,13 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   async function readyBoard(): Promise<Bag> {
     for (let attempts = 0; attempts < 100; attempts++) {
       const response = await call("board", "Fixture");
-      if (response.status === 200) return response.result;
+      if (response.status === 200 && response.result.revision) return response.result;
       await delay(25);
     }
     throw Error("The HTTP bridge did not reconnect: " + stderr);
   }
-  assert.equal((await readyBoard()).blocks.find((block: Bag) => block.id === "block:b")?.work_round, 0, stderr);
+  const initial = await readyBoard();
+  assert.equal(initial.blocks.find((block: Bag) => block.id === "block:b")?.work_round, 0, stderr);
   const stale = await call("reviewAction", "Fixture", {
     op: "verdict.accept", block: "block:b", expectedRound: 0, expectedCheckout: join(dir, "older-checkout"), text: "",
   });
@@ -495,6 +496,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   daemon = runner(env, "--daemon");
   await until(() => loadState(state).queue[0].status === "failed", daemon.errors);
   assert.match((await cli("queue", "--json")).out, /Launch outcome unknown/);
+  assert.notEqual((await readyBoard()).revision.epoch, initial.revision.epoch);
   const retry = await submit();
   assert.notEqual(retry.status, 200);
   assert.match(JSON.stringify(retry.result), /may have started in Rex/);

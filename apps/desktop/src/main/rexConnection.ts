@@ -15,7 +15,10 @@ const serve = serveLink({
     return child;
   },
   engine: "typescript",
-  onEvent: (e) => rexEvent(e.session, e.block),
+  onEvent: (e) => {
+    if (e.event === "effort.terminal_live_changed" && e.block) liveChanged(e.block);
+    else rexEvent(e.session, e.block);
+  },
   onPatch: patched,
   onState: (up) => {
     if (up) {

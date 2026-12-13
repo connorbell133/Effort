@@ -8,6 +8,8 @@ import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
+import { createTerminalLive } from "./terminalLive.ts";
+import { approveTerminal } from "./terminalOperations.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
@@ -954,6 +956,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   model = new ServiceModel(link, broadcast, bursts.schedule);
   const delivery = hostDelivery(link);
   const history = createTerminalHistoryReader();
+  const terminalLive = createTerminalLive(block => broadcast({ event: { event: "effort.terminal_live_changed", block } }));
   const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -1021,11 +1024,11 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "terminal.history": return history.query(request.params);
+            case "terminal.live": return terminalLive.live(request.params.block);
+            case "terminal.approve": return approveTerminal(request.params, terminalLive.approve, disconnected.signal);
             case "terminal.capture":
-
             case "terminal.key":
             case "terminal.answer":
-            case "terminal.approve":
             case "terminal.place":
             case "terminal.detach":
             case "terminal.reopen":

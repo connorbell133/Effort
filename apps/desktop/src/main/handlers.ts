@@ -147,31 +147,6 @@ async function leadBinding(effort: string, block: string, project: string): Prom
   return resolveLeadBinding(effort, block, project, cfg, JSON.parse(await readFile(cfg.state, "utf8")), () => foregroundOf(block));
 }
 
-/** session (a thread) → the block it is recorded for: whose chat a server's live change is. */
-const sessionBlocks = new Map<string, string>();
-const listening = new Set<unknown>();
-
-/**
- * A block's harness server and the session its record names: only a session recorded for a block of the human's
- * efforts (effort state), so a caller never names a thread itself.
- */
-async function serverOf(blockId: unknown) {
-  if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw new Error("a block id");
-  const known = await recordedLog(STATE_DIR, blockId);
-  const server = (known?.session && harnessFor(known.kind)?.server) || null;
-  if (server && known?.session) {
-    sessionBlocks.set(known.session, blockId);
-    if (!listening.has(server)) {
-      listening.add(server);
-      server.onChange((session) => {
-        const block = sessionBlocks.get(session);
-        if (block) rex.liveChanged(block);
-      });
-    }
-  }
-  return { server, session: known?.session ?? null };
-}
-
 /**
  * A block's slash commands: from its foreground process (which harness, in which folder, with which command line) and
  * what that harness loads, read on each ask. Implementation note: reads this Mac's files, also for a block on another host.
@@ -435,10 +410,8 @@ export const handlers = {
     if (typeof result !== "string") for (const warning of result.warnings ?? []) console.error(warning);
     return typeof result === "string" ? result : result.block;
   },
-  live: async (blockId: string): Promise<BlockLive> => {
-    const { server, session } = await serverOf(blockId);
-    return server && session ? server.live(homedir(), session) : { approvals: [], text: null };
-  },
+  live: (blockId: string): Promise<BlockLive> => rex.viaEngineMutation("terminal.live", { block: blockId },
+    async () => ({ approvals: [], text: null })),
   // The block's current session as its harness recorded it (the record names the file, never the caller), followed as
   // the chat is: a write to it is the block's change.
   session: async (blockId: string): Promise<BlockSession | null> => {

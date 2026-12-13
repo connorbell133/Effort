@@ -1,7 +1,7 @@
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
-  "terminal.capture", "terminal.history", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
+  "terminal.capture", "terminal.history", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes", "burst.check",
@@ -19,7 +19,7 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
-  "operation.lookup", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "terminal.capture", "terminal.history", "terminal.live", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -118,9 +118,20 @@ type Receipt<T> =
   | { status: "done"; value: T }
   | { status: "in_progress" | "uncertain"; message: string };
 
+interface TerminalApproval {
+  id: number | string;
+  kind: "command" | "file";
+  command: string | null;
+  cwd: string | null;
+  reason: string | null;
+  files: string[];
+  at: string | null;
+}
+
 export interface TerminalOperations {
   "terminal.capture": [Block & { lines: number }, { block: string; text: string }];
   "terminal.history": [Block & { query?: TranscriptQuery }, TranscriptSlice];
+  "terminal.live": [{ block: string }, { approvals: TerminalApproval[]; text: string | null }];
   "terminal.key": [Block & Mutation & { keys: string[] }, Receipt<{ block: string; name: string; keys: string[] }>];
   "terminal.place": [Mutation, Receipt<{ moved: string[] }>];
   "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];

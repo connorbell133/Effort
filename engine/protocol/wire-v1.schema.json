@@ -49,6 +49,7 @@
             "signal.wait",
             "terminal.capture",
             "terminal.history",
+            "terminal.live",
             "terminal.key",
             "terminal.answer",
             "terminal.approve",

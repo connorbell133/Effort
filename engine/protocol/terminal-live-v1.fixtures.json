@@ -1,0 +1,56 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.live",
+        "params": {
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "approvals": [
+            {
+              "id": 5,
+              "kind": "command",
+              "command": "git status",
+              "cwd": "/fixture",
+              "reason": null,
+              "files": [],
+              "at": null
+            }
+          ],
+          "text": null
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.live",
+        "params": {
+          "block": "block:agent",
+          "session": "caller-supplied"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "approvals": [
+        {
+          "id": 5
+        }
+      ],
+      "text": null
+    }
+  ]
+}

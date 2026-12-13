@@ -255,7 +255,7 @@
     "version": 1,
     "advertise": "upkeep.preview",
     "legacy": false,
-    "needsRex": true,
+    "needsRex": false,
     "localOnly": false,
     "params": "delivery-v1.schema.json#/$defs/preview",
     "result": "delivery-v1.schema.json#/$defs/previewResult",
@@ -265,7 +265,7 @@
     "version": 1,
     "advertise": "upkeep.apply",
     "legacy": false,
-    "needsRex": true,
+    "needsRex": false,
     "localOnly": false,
     "params": "delivery-v1.schema.json#/$defs/apply",
     "result": "delivery-v1.schema.json#/$defs/applyResult",
@@ -520,5 +520,14 @@
     "params": "terminal-v1.schema.json#/$defs/terminal-approveParams",
     "result": "terminal-v1.schema.json#/$defs/terminal-approveResult",
     "fixtures": "terminal-approve-v1.fixtures.json"
+  },
+  "terminal.live": {
+    "version": 1,
+    "advertise": "terminal.live",
+    "legacy": false,
+    "needsRex": false,
+    "params": "terminal-v1.schema.json#/$defs/terminal-liveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-liveResult",
+    "fixtures": "terminal-live-v1.fixtures.json"
   }
 }
