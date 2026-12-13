@@ -60,12 +60,15 @@ test("a waiting hold does not retry a request whose reply was lost", async () =>
   assert.deepEqual(ops, ["checkout.tryHold"]);
 });
 
-test("the public CLI uses the existing owner for a service invocation", async t => {
+test("the public CLI waits for the existing owner to reconnect to Rex before starting a service", async t => {
   const dir = mkdtempSync("/tmp/effort-cli-owner-");
   const requests: { op: string; params: Record<string, unknown> }[] = [];
   const server = createServer(socket => {
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
-    write({ link: "up", engine: "typescript", version: 1 });
+    let rexReady = false;
+    let reconnect: NodeJS.Timeout | undefined;
+    socket.once("close", () => clearTimeout(reconnect));
+    write({ link: "down", engine: "typescript", version: 1 });
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
@@ -73,9 +76,19 @@ test("the public CLI uses the existing owner for a service invocation", async t 
         return;
       }
       requests.push({ op, params });
-      const result = op === "caller.resolve" ? { effort: "Fixture", block: "block:caller" }
-        : { status: "done", value: { block: "block:service", name: "fixture", cwd: dir, port: 32001, label: "services/fixture" } };
-      write({ version: 1, id, result });
+      if (op === "caller.resolve") {
+        write({ version: 1, id, result: { effort: "Fixture", block: "block:caller" } });
+        reconnect = setTimeout(() => {
+          rexReady = true;
+          write({ link: "up", engine: "typescript", version: 1 });
+        }, 150);
+        return;
+      }
+      assert.equal(op, "service.start");
+      assert.equal(rexReady, true, "the Rex operation must wait until the link is ready");
+      write({ version: 1, id, result: { status: "done", value: {
+        block: "block:service", name: "fixture", cwd: dir, port: 32001, label: "services/fixture",
+      } } });
     });
   });
   server.listen(join(dir, "serve.sock"));

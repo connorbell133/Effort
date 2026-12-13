@@ -30,8 +30,9 @@ async function dispatch(invocation: ShellInvocation) {
   }
   let enteredWorkflow = false;
   try {
-    return await engine.withCliEngine(async client => {
+    return await engine.withCliEngine(async (client, waitFor) => {
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+      if (selected) await waitFor("checkout.run");
       enteredWorkflow = true;
       if (!selected) return legacy(invocation);
       return runCheckout(invocation, options, client, selected.effort, {
