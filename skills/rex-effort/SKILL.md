@@ -158,6 +158,19 @@ inherited `LINEAR_API_KEY` for CLI and engine. Never put a key into config, prom
 **Remove saved key** does not revoke it and may reveal an environment fallback. Browser/mobile shows status only;
 other platforms use the environment. Saving while disconnected works; engine refresh stays pending until reconnect.
 
+## Browser gateway
+
+On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. A separate
+gateway uses the installed `rex-effort-gateway` executable and a running `rex-effort-engine serve --daemon`.
+To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-effort-gateway.mjs`, set
+`REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
+the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
+desktop. Stopping the gateway leaves the engine running.
+
+The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
+saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
+for chat history, review actions, file and attachment access, dictation and native setup.
+
 ## Switching harnesses
 
 Use the model picker beside Send or `rex-effort switch BLOCK --agent codex --model MODEL`.
@@ -228,7 +241,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   the same launch. Effort records late confirmation when the matching row appears. It keeps bounded local timing and
   incident summaries on the desktop or in the browser, using times, outcome categories, and generated identifiers.
   See **Settings → Setup → Local incident history** for recent incidents.
-  If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or the Rex session is gone. Dismiss the notice only after checking the Board or Rex.
+  If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or Rex is disconnected while the Effort engine is running. Dismiss the notice only after checking the Board or Rex.
   In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides. For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
@@ -319,7 +332,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
-  If `rex-effort pr` times out during the push, check the current branch and PR before retrying. The remote may have accepted the push.
+  Proof files are read relative to the directory where you run `rex-effort proof post`. If the push times out or the
+  engine loses its reply, check the current branch and PR before retrying. The remote may already have accepted the write.
   In a checkout with no GitHub origin there is no PR: its `pr`, `green` and `proof` checks are dropped, so commit, write
   your report and run `rex-effort done`. Do not add a remote or ask for one.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
@@ -338,6 +352,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   report and PRs, readable in the Mac app.
 
 ## Commands
+
+An engine-only installation starts the owner with `rex-effort-engine serve --daemon`. Install the public `rex-effort` CLI separately if you use its workflow commands.
 
 For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 

@@ -1,0 +1,46 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.inspect",
+        "params": {
+          "host": "local",
+          "checkout": "/tmp/fixture"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 42,
+        "result": {
+          "host": "local",
+          "key": "[\"local\",\"/tmp/fixture\"]",
+          "name": "Fixture",
+          "root": "/tmp/fixture",
+          "selected": "/tmp/fixture",
+          "known": null
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.inspect",
+        "params": {
+          "host": "remote",
+          "checkout": "/tmp/fixture"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    }
+  ]
+}

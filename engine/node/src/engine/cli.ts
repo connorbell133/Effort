@@ -131,7 +131,7 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
     return text(await (request.withInterruption ? request.withInterruption(run) : run()));
   }
   if (cmd === "pr" || cmd === "proof" || cmd === "checks" || cmd === "record" || cmd === "recorded" || cmd === "record-blocked")
-    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a);
+    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a, effort);
   if (cmd === "note") return text(note(cfg, a));
   if (cmd === "kickoff") {
     if (!cfg._path) throw Error(cfg.session + " is not a configured effort");

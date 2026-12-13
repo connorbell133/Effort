@@ -16,13 +16,14 @@ import { handlers, launchProjectLead, setOpenPath } from "./handlers.ts";
 import { createProjectFolder } from "./projectFolder.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 import { registerTerminalBridge } from "./terminalBridge.ts";
+import { sdkRelay } from "./sdkRelay.ts";
 
 /** The desktop's bridge: the shared handlers (bridgeServer.ts) over IPC, and what only a desktop window can do. */
 export function registerBridge() {
   setAppPath(app.getAppPath());
   setOpenPath((file) => shell.openPath(file));
   registerTerminalBridge(handlers.board);
-  const bridge = startBridge();
+  const bridge = startBridge({ ...sdkRelay, trace: (op, run) => traceOperation("client", op, run) });
   bridge.subscribe((event) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if ("patch" in event) win.webContents.send("rexEffort:patch", event.patch);

@@ -32,7 +32,11 @@ A standalone installation runs `bin/rex-effort-engine serve --daemon` from the e
 manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
+Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The standard build also contains the compatibility shell.
+
 The separately assembled CLI delegates local `serve` controls to `rex-effort-engine` on PATH and keeps the relay on standard input and output. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway executable for HTTP and password commands. The desktop installation provides its built-in bridge and HTTP login service.
+
+The independent CLI artifact currently verifies checkout, service controls and relay streaming. Use the compatibility package for commands still being migrated to the public SDK.
 
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that

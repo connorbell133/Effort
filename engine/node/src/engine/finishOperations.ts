@@ -1,8 +1,11 @@
-import type { FinishOperations } from "../shared/finishOperations.ts";
+import { realpathSync } from "node:fs";
+import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type FinishOperations } from "../shared/finishOperations.ts";
+import { executeCallerOperation, type CallerExecutionContext } from "./callerExecution.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { loadConfig, type Bag } from "./core.ts";
 import { checkBurstPr, finishFailure, openBurstPr, postBurstProof } from "./finish.ts";
-import { callerBlock, finishTexts } from "./localCommands.ts";
+import { topLevel } from "./gitinfo.ts";
+import { callerBlock, callerBurst, finishTexts } from "./localCommands.ts";
 import { collect } from "./model.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 import { findPr, recorderAnswerOutcome, RecordingRefusal, requestRecordingOutcome } from "./recorder.ts";
@@ -38,6 +41,30 @@ export async function runFinishOperation<K extends Operation>(cfg: Bag, op: K, p
     if (error instanceof RecordingRefusal) return { status: "refused", message: error.message };
     return finishFailure(error);
   }
+}
+
+function hostedFinish(cfg: Bag, params: FinishOperations[Operation][0]) {
+  if (params.block && !/^block:[\w-]{1,64}$/.test(params.block)) return false;
+  if ("wait" in params && params.wait) return false;
+  if (!("cwd" in params)) return true;
+  // File targets and other working directories must use the caller's own filesystem and tools.
+  if (!params.block || !cfg._path || !/^https?:\/\//.test(params.target)) return false;
+  try {
+    const checkout = topLevel(params.cwd);
+    const { rec } = callerBurst(cfg, {}, params.block);
+    return !!checkout && !!rec?.dir && realpathSync(checkout) === realpathSync(rec.dir);
+  } catch {
+    return false;
+  }
+}
+
+export function runCallerFinishOperation<K extends Operation>(
+  cfg: Bag, caller: CallerExecutionContext, op: K, params: Params<K>, options: Options = {},
+): Promise<Result<K>> {
+  return executeCallerOperation(cfg, caller, op, params, () => runFinishOperation(cfg, op, params, options), {
+    timeoutMs: op === "pr.open" ? PR_OPEN_TIMEOUT_MS : FINISH_OPERATION_TIMEOUT_MS,
+    hostCompatible: () => hostedFinish(cfg, params),
+  });
 }
 
 export function runWorkflowOperation<K extends Operation>(op: K, params: Params<K>, signal?: AbortSignal): Promise<Result<K>> {
