@@ -13,7 +13,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
-import { clashes, describeArea, handOver, installGuard, needsGuard, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
+import { clashes, describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
+import { syncGuard } from "./sharedCheckouts.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
@@ -885,13 +886,10 @@ async function startBlock(
       (s.checkout_policy ??= {})[key] = pol;
       return pol;
     });
-    if (policy && needsGuard(policy) && !jjOnly(key)) {
-      try {
-        installGuard({ stateDir: state, checkout: key, effort: cfg.name, state: cfg.state, texts: c.texts, members: policy });
-      } catch (e) {
-        context.report?.("diagnostic", "warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + (e as Error).message);
-      }
-    }
+    if (policy) await syncGuard(cfg, key, {
+      texts: c.texts, installOnly: true,
+      onFailure: error => context.report?.("diagnostic", "warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + error.message),
+    });
     const firstTurn = turn;
     turn = null;
     let readiness: "settled" | "waiting" = "settled";

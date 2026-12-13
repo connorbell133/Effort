@@ -2,11 +2,11 @@
 // (`writer`), list what a block changed (`changed`), and record an edit (`touched`, a Claude Code or Codex hook).
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { CheckoutChange, CheckoutChanges, CheckoutTouch } from "../shared/engineProtocol.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { changedPaths } from "./checkouts.ts";
-import { findBlock, loadState, rawBlocks, record, sessionId, successor, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, findBlock, loadState, rawBlocks, record, sessionId, successor, updateState, withLock, type Bag } from "./core.ts";
 import { blockChain } from "../shared/blockChain.ts";
 import { editCheck, tell, type EditGuard } from "./guard.ts";
 import { commandTimeout } from "./commandDeadline.ts";
@@ -92,7 +92,7 @@ const mtimes = (checkout: string, paths: string[]) =>
  * After a look at the checkouts (the engine's, which may write): keep each shared checkout's policy to the blocks
  * working there now, rewrite or remove its guard to match, and add what the timeline shows.
  */
-export function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty: Map<string, string[]>) {
+export async function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty: Map<string, string[]>) {
   const st = loadState(cfg);
   const saved: Record<string, Policy> = st.checkout_policy ?? {};
   if (!Object.keys(saved).length) return;
@@ -121,25 +121,44 @@ export function keepCheckouts(cfg: Bag, rows: Bag[], blocks: Bag[], dirty: Map<s
   }
   addTouches(cfg.state, found);
   if (!Object.keys(changed).length && !Object.keys(observed).length) return;
-  updateState(cfg, (s) => {
+  const applied = updateState(cfg, (s) => {
+    const paths: string[] = [];
     s.checkout_policy ??= {};
     for (const [path, pol] of Object.entries(changed)) {
+      // A writer may have changed the policy since the Board observed these blocks.
+      if (JSON.stringify(s.checkout_policy[path]) !== JSON.stringify(saved[path])) continue;
       if (pol) s.checkout_policy[path] = pol;
       else delete s.checkout_policy[path];
+      paths.push(path);
     }
     s.observed = { ...(s.observed ?? {}), ...observed };
+    return paths;
   });
-  for (const [path, pol] of Object.entries(changed)) syncGuard(cfg, path, pol);
+  for (const path of applied) await syncGuard(cfg, path);
 }
 
-/** Write the guard a checkout's policy needs, or remove it when nothing is left to guard. */
-export function syncGuard(cfg: Bag, path: string, pol: Policy | null, texts?: Bag, warn = console.error) {
+/** Serialize guard publication without keeping the effort's state lock across Git calls. */
+export async function syncGuard(cfg: Bag, path: string, {
+  texts, installOnly = false, warn = console.error,
+  onFailure = (error: Error) => warn("warning: " + path + ": the checkout guard could not be updated: " + error.message),
+}: {
+  texts?: Bag; installOnly?: boolean; warn?: (message: string) => void; onFailure?: (error: Error) => void;
+} = {}) {
+  const stateDir = dirname(cfg.state);
+  const dir = guardDir(stateDir, path);
+  let release: (() => void) | null = null;
   try {
+    release = await acquireLock(join(stateDir, "guard-locks", basename(dir) + ".lock"));
+    // Read after acquiring the lock so an earlier caller cannot publish its superseded policy.
+    const st = loadState(cfg);
+    const pol: Policy | undefined = st.closed ? undefined : st.checkout_policy?.[path];
     if (pol && needsGuard(pol) && !jjOnly(path))
-      installGuard({ stateDir: dirname(cfg.state), checkout: path, effort: cfg.name, state: cfg.state, texts: texts ?? loadBurst(cfg).texts, members: pol });
-    else removeGuard(guardDir(dirname(cfg.state), path));
+      installGuard({ stateDir, checkout: path, effort: cfg.name, state: cfg.state, texts: texts ?? loadBurst(cfg).texts, members: pol });
+    else if (!installOnly) removeGuard(dir);
   } catch (e) {
-    warn("warning: " + path + ": the checkout guard could not be updated: " + (e as Error).message);
+    onFailure(e as Error);
+  } finally {
+    release?.();
   }
 }
 
@@ -178,7 +197,9 @@ function checkoutOf(spec: string, bl: Bag[]): string {
 }
 
 /** `rex-effort writer CHECKOUT BLOCK [--owns AREA]...`: BLOCK writes there; writers whose area overlaps become helpers. */
-export function writerCommand(cfg: Bag, a: Bag, host?: { path?: string; by?: string; warn: (message: string) => void }): string {
+export async function writerCommand(
+  cfg: Bag, a: Bag, host?: { path?: string; by?: string; warn: (message: string) => void; signal?: AbortSignal },
+): Promise<string> {
   const sid = sessionId(cfg.session);
   const st0 = loadState(cfg);
   const bl = roles(cfg, rawBlocks(sid, cfg), st0);
@@ -205,7 +226,8 @@ export function writerCommand(cfg: Bag, a: Bag, host?: { path?: string; by?: str
   const owns = parseOwns(a.owns, path);
   const here = bl.filter((x) => ["agent", "orchestrator"].includes(x.role) && topLevel(x.cwd) === path);
   const demoted: string[] = [];
-  const pol = updateState(cfg, (s) => {
+  host?.signal?.throwIfAborted();
+  updateState(cfg, (s) => {
     for (const x of here) x.chain = blockChain(s, x.id);
     const pol = policyFor(s.checkout_policy?.[path], here, s.spawned);
     const others = Object.fromEntries(Object.entries(pol).filter(([id]) => id !== b.id));
@@ -217,9 +239,8 @@ export function writerCommand(cfg: Bag, a: Bag, host?: { path?: string; by?: str
     for (const [id, m] of Object.entries(pol))
       if (s.spawned[id]) Object.assign(s.spawned[id], { shared: m.role === "helper", checkout_role: m.role, owns: m.owns });
     (s.checkout_policy ??= {})[path] = pol;
-    return pol;
   });
-  syncGuard(cfg, path, pol, undefined, host?.warn);
+  await syncGuard(cfg, path, { warn: host?.warn });
   record(cfg, "writer", {
     checkout: path, block: b.id, name: b.name, owns, helpers: demoted, ...(host ? { by: host.by ?? null } : {}),
   });
@@ -427,6 +448,7 @@ export function runTouch(
     return allowed;
   });
   const hits = files.map(file => editCheck(file, block, session, accept));
+  if (host) commandTimeout(); // Git's lookup can return no guard after swallowing a timed-out read.
   if (unsupported) return null;
   const reserved: EditHit[] = [];
   for (const hit of hits) {
@@ -440,5 +462,6 @@ export function runTouch(
     tell(hit.reg, hit.ctx, verdict, { blocks: verdict.blocks, path: hit.rel, by: by ?? null }, host?.warn);
     return editDenial(verdict.refuse);
   }
+  if (host && check) commandTimeout();
   return "";
 }

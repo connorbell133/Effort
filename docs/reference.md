@@ -973,7 +973,7 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   proof check reads: `Proof of <head SHA>` as the first line, then the URL or the text file's contents, which must
   hold `proof_marker` (default `user-attachments/assets`, GitHub's upload URLs). It refuses a PR that is not open, a checkout
   whose commit is not the PR's head, whatever its branch or a detached HEAD (push first, or check out the head; a jj-only
-  workspace has no Git HEAD to compare and is refused), a binary file (upload it to GitHub and post the URL), and proof without the marker. An identical proof already visible in the PR's last 10 comments is reused.
+  workspace has no Git HEAD to compare and is refused), a binary file (upload it to GitHub and post the URL), and proof without the marker. Effort serializes local posts for the same PR and reuses an identical proof visible in its last 10 comments.
 
 BLOCK is a block label, a block id, or its last 6+ characters.
 

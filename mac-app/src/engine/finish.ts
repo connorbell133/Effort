@@ -2,11 +2,13 @@
 // Each reads the burst's own record (its checkout, branch, base, report and checks) so an agent never
 // needs raw git or gh to finish, and each judges with the engine's own `unmet`.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { effortState } from "../main/effortPaths.ts";
 import type { CheckRow, FinishFailure, PrChecksParams, PrChecksReport, PrChecksResult, PrOpenParams, PrOpenResult, ProofPostParams, ProofPostResult, PullRequestIdentity } from "../shared/finishOperations.ts";
-import { type Bag } from "./core.ts";
+import { acquireLock, type Bag } from "./core.ts";
 import { branch, changedSince, jjOnly, proofOf, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { recorderConf } from "./recorder.ts";
@@ -179,7 +181,8 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       if (pr?.state === "MERGED") throw new FinishIssue("refused", fill(texts.pr_merged, { n: pr.n, url: pr.url }), identity(pr));
     };
     // A merged PR's deleted branch must not be recreated with commits no PR holds.
-    checkMerged(read());
+    const beforePush = read();
+    checkMerged(beforePush);
     const label = ticketIds(cfg.ticket, rec.name.toUpperCase())[0] || rec.name;
     const has = (t: string) => t.toUpperCase().includes(label.toUpperCase());
     const line = String(rec.task || "").trim().split("\n")[0].trim();
@@ -202,16 +205,32 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       throw new FinishIssue("uncertain", message, pr ? identity(pr) : undefined);
     }
 
-    const uncommitted = git(rec.dir, "status", "--porcelain").split("\n").filter(Boolean).length;
-    const pr = read();
+    let pr: Bag | null;
+    let uncommitted: number;
+    const afterPush = (error: unknown, known: Bag | null): FinishFailure => ({
+      status: "uncertain",
+      message: fill(texts.push_confirmed, { branch: rec.branch, error: finishFailure(error).message }),
+      push: { branch: rec.branch, status: "confirmed" },
+      ...(known ? { pr: identity(known) } : {}),
+    });
+    try {
+      pr = read();
+    } catch (error) {
+      return afterPush(error, beforePush);
+    }
     checkMerged(pr);
+    try {
+      uncommitted = git(rec.dir, "status", "--porcelain").split("\n").filter(Boolean).length;
+    } catch (error) {
+      return afterPush(error, pr);
+    }
     if (pr?.state === "OPEN") {
       if (a.title && pr.title !== title) {
         try {
           gh("pr", "edit", String(pr.n), "-R", repo, "--title", title);
         } catch (error) {
           const updated = tryReadPr(() => findPr(repo, { n: pr.n }));
-          if (updated?.title !== title) throw new FinishIssue("uncertain", (error as Error).message, identity(pr));
+          if (updated?.title !== title) return afterPush(error, updated ?? pr);
         }
       }
       return { status: "updated", branch: rec.branch, pr: identity(pr), uncommitted };
@@ -231,7 +250,7 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       const existing = tryReadPr(read);
       checkMerged(existing);
       if (existing?.state === "OPEN") return { status: "reconciled", branch: rec.branch, pr: identity(existing), uncommitted };
-      throw new FinishIssue("uncertain", (error as Error).message);
+      return afterPush(error, existing);
     }
   } catch (error) {
     return finishFailure(error);
@@ -355,40 +374,52 @@ export function proofComment(head: string, proof: string): string {
 }
 
 /** Post proof of the PR's exact head from the supplied caller's checkout. */
-export function postBurstProof(cfg: Bag, a: Omit<ProofPostParams, "effort">, conf: Bag): ProofPostResult {
+export async function postBurstProof(
+  cfg: Bag, a: Omit<ProofPostParams, "effort">, conf: Bag, signal?: AbortSignal,
+): Promise<ProofPostResult> {
   const texts = conf.texts.finish_commands;
   try {
     const dir = topLevel(a.cwd) || (a.block && cfg._path ? callerBurst(cfg, texts, a.block).rec?.dir : null);
     if (!dir) refuse(texts.not_burst);
     const marker = proofMarker(cfg);
     const repo = githubRepo(dir, texts);
-    const pr = findPr(repo, a.pr ? { n: a.pr } : { branch: branch(dir) }, marker);
-    if (!pr) refuse(texts.no_pr);
-    if (pr.state !== "OPEN") refuse(fill(texts.proof_closed, { n: pr.n, state: pr.state.toLowerCase() }));
-    // A recorder's checkout may be detached. It still must be at the PR head.
-    const local = jjOnly(dir) ? "@" : git(dir, "rev-parse", "HEAD");
-    if (local !== pr.head) refuse(fill(texts.proof_unpushed, { n: pr.n, local: local.slice(0, 7), head: pr.head.slice(0, 7) }));
-    let proof = String(a.target ?? "");
-    if (!/^https?:\/\//.test(proof)) {
-      const file = resolve(a.cwd, proof);
-      if (!proof || !statSync(file, { throwIfNoEntry: false })?.isFile()) refuse(fill(texts.proof_target, { target: proof }));
-      const bytes = readFileSync(file);
-      if (bytes.includes(0)) refuse(fill(texts.proof_binary, { file: proof, marker }));
-      proof = bytes.toString("utf8");
-    }
-    if (marker && !proof.includes(marker)) refuse(fill(texts.proof_marker, { marker }));
-    const body = proofComment(pr.head, proof);
-    const normalize = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
-    const hasBody = (observed: Bag | null) => observed?.comments.some((comment: Bag) => normalize(comment.body) === normalize(body));
-    const result = { pr: identity(pr), head: pr.head };
-    if (hasBody(pr)) return { status: "already_posted", ...result };
+    const number = a.pr || findPr(repo, { branch: branch(dir) })?.n;
+    if (!number) refuse(texts.no_pr);
+    // Use the same kernel lock in daemon and standalone callers, including callers in other efforts.
+    // The last reader must see a concurrent caller's comment before deciding to write it again.
+    const key = createHash("sha256").update(repo.toLowerCase() + "#" + number).digest("hex");
+    const release = await acquireLock(join(effortState(), ".delivery-locks", key + ".lock"), false, signal);
     try {
-      run("gh", ["pr", "comment", String(pr.n), "-R", repo, "--body-file", "-"], body);
-    } catch (error) {
-      if (hasBody(tryReadPr(() => findPr(repo, { n: pr.n })))) return { status: "already_posted", ...result };
-      throw new FinishIssue("uncertain", (error as Error).message, identity(pr));
+      const pr = findPr(repo, { n: number }, marker);
+      if (!pr) refuse(texts.no_pr);
+      if (pr.state !== "OPEN") refuse(fill(texts.proof_closed, { n: pr.n, state: pr.state.toLowerCase() }));
+      // A recorder's checkout may be detached. It still must be at the PR head.
+      const local = jjOnly(dir) ? "@" : git(dir, "rev-parse", "HEAD");
+      if (local !== pr.head) refuse(fill(texts.proof_unpushed, { n: pr.n, local: local.slice(0, 7), head: pr.head.slice(0, 7) }));
+      let proof = String(a.target ?? "");
+      if (!/^https?:\/\//.test(proof)) {
+        const file = resolve(a.cwd, proof);
+        if (!proof || !statSync(file, { throwIfNoEntry: false })?.isFile()) refuse(fill(texts.proof_target, { target: proof }));
+        const bytes = readFileSync(file);
+        if (bytes.includes(0)) refuse(fill(texts.proof_binary, { file: proof, marker }));
+        proof = bytes.toString("utf8");
+      }
+      if (marker && !proof.includes(marker)) refuse(fill(texts.proof_marker, { marker }));
+      const body = proofComment(pr.head, proof);
+      const normalize = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
+      const hasBody = (observed: Bag | null) => observed?.comments.some((comment: Bag) => normalize(comment.body) === normalize(body));
+      const result = { pr: identity(pr), head: pr.head };
+      if (hasBody(pr)) return { status: "already_posted", ...result };
+      try {
+        run("gh", ["pr", "comment", String(pr.n), "-R", repo, "--body-file", "-"], body);
+      } catch (error) {
+        if (hasBody(tryReadPr(() => findPr(repo, { n: pr.n })))) return { status: "already_posted", ...result };
+        throw new FinishIssue("uncertain", (error as Error).message, identity(pr));
+      }
+      return { status: "posted", ...result };
+    } finally {
+      release?.();
     }
-    return { status: "posted", ...result };
   } catch (error) {
     return finishFailure(error);
   }
@@ -399,7 +430,7 @@ export function formatProofPost(result: ProofPostResult, texts: Bag): string {
   return fill(texts.proof_posted, { ...result.pr, head: result.head.slice(0, 7) });
 }
 
-export function postProof(cfg: Bag, a: Partial<Omit<ProofPostParams, "effort">>, conf = loadBurst(cfg)): string {
-  const result = postBurstProof(cfg, { block: process.env.REX_BLOCK, cwd: process.cwd(), target: "", ...a }, conf);
+export async function postProof(cfg: Bag, a: Partial<Omit<ProofPostParams, "effort">>, conf = loadBurst(cfg)): Promise<string> {
+  const result = await postBurstProof(cfg, { block: process.env.REX_BLOCK, cwd: process.cwd(), target: "", ...a }, conf);
   return formatProofPost(result, conf.texts.finish_commands);
 }

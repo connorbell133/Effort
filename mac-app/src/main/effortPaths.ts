@@ -7,7 +7,8 @@ function expandHome(path: string, home: string): string {
   return path.startsWith("~/") ? join(home, path.slice(2)) : path;
 }
 
-export const STATE_DIR = expandHome(process.env.REX_EFFORT_STATE || "~/.local/state/rex-effort", homedir());
+export const effortState = (home = homedir()) => expandHome(process.env.REX_EFFORT_STATE || "~/.local/state/rex-effort", home);
+export const STATE_DIR = effortState();
 export const effortHome = (home = homedir()) => expandHome(process.env.REX_EFFORT_HOME || "~/.rex-effort", home);
 
 /** An effort's name as a single path segment (effort.py names its state dir after it). */

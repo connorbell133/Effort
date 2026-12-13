@@ -106,7 +106,7 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (cmd === "writer" || cmd === "changed") {
     if (await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
     const commands = await import("./sharedCheckouts.ts");
-    return console.log((cmd === "writer" ? commands.writerCommand : commands.changedCommand)(cfg, a));
+    return console.log(await (cmd === "writer" ? commands.writerCommand : commands.changedCommand)(cfg, a));
   }
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
   let caller: ReturnType<typeof scope> = null;

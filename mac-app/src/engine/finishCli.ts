@@ -32,7 +32,7 @@ export async function finishCommand(cfg: Bag, cmd: Command, args: Bag) {
     return console.log(formatPrOpen(result, texts()));
   }
   if (cmd === "proof") {
-    const result = await call("proof.post", { ...caller, cwd: process.cwd(), target: args.target, pr: args.pr });
+    const result = await call("proof.post", { ...caller, cwd: process.cwd(), target: args.target, pr: args.pr || undefined });
     if (!("head" in result)) throw Error(result.message);
     return console.log(formatProofPost(result, texts()));
   }
