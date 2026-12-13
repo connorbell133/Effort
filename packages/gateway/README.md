@@ -20,6 +20,8 @@ Supply the engine socket and a web build from any directory. Without an asset pa
 
 Set `REX_EFFORT_GATEWAY_ENTRY` to the installed `bin/rex-effort-gateway.mjs` to route `rex-effort serve --http` and `rex-effort serve --password` from either the desktop CLI or the standalone distribution's compatibility CLI to the artifact. Configure its paths through `REX_EFFORT_ENGINE_SOCKET` and `REX_EFFORT_WEB_ROOT`. Without this setting the installed desktop continues to provide its existing bridge.
 
+On macOS, use `rex-effort serve --http --install` with the gateway selected, or `rex-effort-gateway --install` with the same socket, port and web arguments. The existing `com.rex-effort.bridge` job retains those paths, Effort home and state directory. It uses `dev-env` when the Effort home contains `.env.onepass`. Configure persistent authentication through the existing password file or credential runner. `--uninstall` removes the bridge job and keeps the engine running.
+
 Peer discovery reports the Effort host release baked into the build. The gateway package has its own npm version, also shown in discovery as `artifactVersion`.
 
 The independent gateway advertises the engine-backed operations it implements. Desktop-native operations such as dictation, local attachment access, and desktop setup retain the desktop bridge. Unknown routes return HTTP 404 and do not dispatch an engine operation.

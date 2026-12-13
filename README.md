@@ -266,6 +266,8 @@ rex-effort serve --http
 
 Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway serves the HTTP API and event stream. Stop the gateway independently of the engine.
 
+On macOS, keep the configured gateway running at login with `rex-effort serve --http --install`. Run `rex-effort serve --http --uninstall` before removing the gateway. The engine's login service is controlled separately by `rex-effort serve --install`.
+
 This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
 
 ## Remote hosts

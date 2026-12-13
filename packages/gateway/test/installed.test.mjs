@@ -119,6 +119,12 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.throws(() => isolatedExec(node, [engineCli, "serve", "--password", "reset", "--unknown"],
       gateway, selected, 5000), { status: 1 });
     assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
+    if (process.platform !== "darwin") {
+      for (const flags of [["--install"], ["--uninstall"]]) {
+        assert.throws(() => isolatedExec(node, [engineCli, "serve", "--http", ...flags], gateway, selected, 5000),
+          error => error.status === 1 && error.stderr.includes("launchd requires macOS"));
+      }
+    }
     const portOf = service => until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(service.stderr())?.[1], "gateway port");
     const peerHome = join(temp, "peer-home");
     const peerPassword = "independent-fixture-peer";

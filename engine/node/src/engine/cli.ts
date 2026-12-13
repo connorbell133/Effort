@@ -6,16 +6,13 @@ import { recordRemoteUsage, type RemoteUsageOutcome } from "../node/telemetryExp
 import { help, parse, schema } from "./args.ts";
 import { commandFailure, recordCommandOutcome, shouldCountCommand, type CommandOutcome } from "./commandMetrics.ts";
 import {
-  defaults,
-  initConfig,
-  loadConfig,
   loadState,
   scope,
   sessionId,
-  sessionLabel,
   type Bag,
 } from "./core.ts";
-import { blockCommand, config, note } from "./localCommands.ts";
+import { blockCommand, note } from "./localCommands.ts";
+import { isOfflineRepair, loadInvocationConfig, repairCommand } from "./repairCommands.ts";
 
 const exportOutcome: Record<CommandOutcome["outcome"], RemoteUsageOutcome> = {
   succeeded: "success", failed: "failure", denied: "failure", cancelled: "cancelled", uncertain: "unknown", unknown: "unknown",
@@ -99,7 +96,12 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
   const a = request.options() as Bag | undefined;
   if (!a) return;
   const text = (line: string) => write({ kind: "text", text: line });
-  if (cmd === "scorecard") return write(await (await import("./scorecardCli.ts")).scorecardCommand(a, effort, stdin));
+  if (isOfflineRepair(cmd)) {
+    const result = await repairCommand(cmd, a, effort, stdin);
+    write(result.output);
+    if (result.exitCode) process.exitCode = result.exitCode;
+    return;
+  }
   if (cmd === "transcript") return (await import("./hookCommands.ts")).transcriptHook(effort, stdin);
   if (cmd === "touched") return (await import("./hookCommands.ts")).touchHook(a, effort, stdin, text);
   if (cmd === "live") {
@@ -107,24 +109,9 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
     return clients.live(a.args);
   }
   if (cmd === "serve") return (await import("./serve.ts")).serveCommand(raw, clients?.serve);
-  if (cmd === "init")
-    return text(initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort))));
-  const global = { ...structuredClone(defaults), session: "", name: "" };
+
   if (cmd === "project-lead" && a.repo !== undefined && effort) throw Error("Choose either --repo or -e");
-  const independent = ["portfolio", "new", "supervise"].includes(cmd) || (cmd === "project-lead" && a.repo !== undefined) || (a.glob && cmd === "settings");
-  let cfg: Bag = global;
-  if (!independent) {
-    try {
-      cfg = loadConfig(effort);
-    } catch (err) {
-      const unavailable =
-        ((err as NodeJS.ErrnoException).code === "ENOENT" &&
-          (err as NodeJS.ErrnoException).syscall?.startsWith("spawnSync rex")) ||
-        (err instanceof Error && /^(rex:|not in a Rex session)/.test(err.message));
-      if (!unavailable || effort || !(["profiles", "settings", "burst"].includes(cmd) || (cmd === "config" && a.glob)))
-        throw err;
-    }
-  }
+  const cfg = loadInvocationConfig(cmd, a, effort);
   if (cmd === "send" || cmd === "ask" || cmd === "done" || cmd === "wait") {
     const { signalCommand } = await import("./signalClient.ts");
     const run = (signal?: AbortSignal) => signalCommand(cmd, a, cfg, signal);
@@ -140,7 +127,6 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
     const { loadBurst } = await import("./burst.ts");
     return text(await k.ackKickoff(cfg, a.ack, loadBurst(cfg).texts));
   }
-  if (cmd === "config") return text(config(cfg, a));
   if (cmd === "writer" || cmd === "changed") {
     if (await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
     const commands = await import("./sharedCheckouts.ts");
@@ -174,7 +160,7 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
       return text(burstResultLine(result));
     }
   }
-  if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
+  if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
   if (["fork", "checkpoint", "merge-back", "catch-up", "abandon"].includes(cmd))
     return (await import("./forks.ts")).forkCommand(cmd, a, cfg);
