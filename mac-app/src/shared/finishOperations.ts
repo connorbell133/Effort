@@ -11,7 +11,12 @@ export type ProofPostParams = BurstCaller & { cwd: string; target: string; pr?: 
 export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string };
 export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string };
 
-export type FinishFailure = { status: "refused" | "unavailable" | "uncertain"; message: string; pr?: PullRequestIdentity };
+export type FinishFailure = {
+  status: "refused" | "unavailable" | "uncertain";
+  message: string;
+  pr?: PullRequestIdentity;
+  push?: { branch: string; status: "confirmed" };
+};
 export type PullRequestIdentity = { n: number; url: string };
 export type PrOpenResult = FinishFailure | { status: "created" | "updated" | "reconciled"; branch: string; pr: PullRequestIdentity; uncommitted: number };
 export type ProofPostResult = FinishFailure | { status: "posted" | "already_posted"; pr: PullRequestIdentity; head: string };
