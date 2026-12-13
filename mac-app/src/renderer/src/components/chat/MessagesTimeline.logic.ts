@@ -140,3 +140,14 @@ export function elapsed(ms: number): string {
 
 /** A block's "now" line without the harness's own timer and key hint ("… (8m 27s • esc to interrupt)"): the line has its own. */
 export const withoutHint = (now: string): string => now.replace(/\s*\([^()]*esc to interrupt[^()]*\)\s*$/i, "").trim();
+
+/**
+ * What the top of a fully loaded conversation says: where it starts, or that what came before it is not available (its
+ * first message is not one of the human's, as when a transcript was resumed or compacted). null while earlier messages
+ * can still load, or with nothing to show.
+ */
+export function historyMarker(earlier: number, messages: ReadonlyArray<ChatMessage> | null): string | null {
+  if (earlier > 0 || !messages?.length) return null;
+  const first = messages.find((m) => m.role === "user" || m.role === "assistant");
+  return first?.role === "user" ? "Start of the conversation" : "Earlier history isn’t available";
+}

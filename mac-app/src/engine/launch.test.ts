@@ -19,6 +19,7 @@ import { parse } from "./args.ts";
 import { unframe } from "../main/harness/appserver.ts";
 import type { Bag } from "./core.ts";
 import { guardOf, readRegistry } from "./ownership.ts";
+import { conventions } from "./launch.ts";
 
 /** The harness argv a supervisor command carries in its private argv file. */
 const harnessArgv = (command: string[]): string[] => {
@@ -354,6 +355,9 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   const brief = execFileSync("find", [root, "-name", "Local.md", "-path", "*briefs*"], { encoding: "utf8" }).trim();
   assert.match(readFileSync(brief, "utf8"), /no GitHub origin, so there is no pull request to open/);
   assert.doesNotMatch(readFileSync(brief, "utf8"), /rex-effort checks --wait/);
+  // Nor do the PR rules in the conventions: no `rex-effort pr`, checks or proof to post (EFT-93).
+  assert.doesNotMatch(readFileSync(brief, "utf8"), /rex-effort (pr|checks|proof)\b/);
+  assert.match(readFileSync(brief, "utf8"), /- Never merge a PR/);
   assert.throws(() => launch("tree"), launchedAt(join(trees, "repo-tester")));
   assert.throws(() => run(burstArgs("target", { profile: "read", repo: checkout, name: "Explicit", task: "task" })),
     /launch directory .*repo-explicit\nhas repo skill false/);
@@ -1385,3 +1389,13 @@ test("burst --repo of a worktree records the main checkout it really started fro
   }
 });
 
+
+test("the conventions' {pr} line is the PR rules, and goes when there is no PR to open", () => {
+  const file = "- You are `{name}`.\n- {pr}\n- Never merge a PR.";
+  assert.equal(conventions(file, "Open `{name}` with `rex-effort pr`.", { name: "A" }),
+    "- You are `A`.\n- Open `A` with `rex-effort pr`.\n- Never merge a PR.");
+  assert.equal(conventions(file, "", { name: "A" }), "- You are `A`.\n- Never merge a PR.");
+  assert.equal(conventions("- {name}\n- {pr}", "", { name: "A" }), "- A");
+  // A conventions file of the user's own without the placeholder is left as it is.
+  assert.equal(conventions("- You are {name}.", "", { name: "A" }), "- You are A.");
+});

@@ -470,6 +470,10 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
+// The conventions file's `{pr}` line is the PR rules; a checkout with no GitHub origin has none, so the line goes.
+export function conventions(template: string, pr: string, values: Bag) {
+  return fill(pr ? template : template.replace(/^.*\{pr\}.*(\n|$)/gm, ""), { pr, ...values }).trimEnd();
+}
 function footer(
   cfg: Bag, c: Bag, p: Bag, name: string, report: string, sharing: string[], others: Bag[],
   boot: BootstrapResult | null = null, follows?: Bag, role: CheckoutRole = "helper", owns: string[] = [], checkout = "",
@@ -482,7 +486,9 @@ function footer(
     "",
     "---",
     "## rex-effort conventions (added by burst)",
-    fill(promptFile(c, c.conventions), { name, session: cfg.session, ask: cfg.ask_marker, finish }),
+    conventions(promptFile(c, c.conventions), local ? "" : texts.pr_conventions ?? "", {
+      name, session: cfg.session, ask: cfg.ask_marker, finish,
+    }),
   ];
   if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: JSON.stringify(projectConfig(cfg)) }));
   if (follows) out.push(fill(texts.follows, follows));

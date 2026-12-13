@@ -50,6 +50,7 @@ import { bindDraft, draftKey } from "~/lib/projectOpening";
 import { useLeadChannel } from "~/lib/useLeadChannel";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useLeadRecovery } from "./LeadRecovery";
+import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { SampleDataBadge } from "./SampleDataBadge";
 import { SidebarInset, useSidebar } from "./ui/sidebar";
@@ -111,7 +112,7 @@ export default function ChatView(props: ChatViewProps) {
   destination.current = channel.writable;
   const delivery = useLeadDelivery(guarded ? owner : null, effort, chatState);
   const leadDisabled = delivery ? "Check the saved delivery before sending again." :
-    guarded && !channel.writable ? channel.recovery ?? "Opening the native conversation…" : null;
+    guarded && !channel.writable ? channel.unreachable?.composer ?? "Opening the native conversation…" : null;
   const draftSlot = guarded ? draftKey(owner, blockId) : undefined;
   const [activeDraft, setActiveDraft] = useState<{ project: string; block: string; key: string }>();
   useLayoutEffect(() => {
@@ -200,10 +201,12 @@ export default function ChatView(props: ChatViewProps) {
     return <SidebarInset className="flex h-dvh min-h-0 flex-col overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="gap-3 border-b"><h1 className="text-sm font-medium">Team Lead</h1>
         <span className="truncate text-xs text-muted-foreground">{selected?.name ?? listed?.projectName ?? inspected?.name}{selected && " · " + selected.root}</span></WorkspacePageHeader>
-      {leadDisabled && <p role="status" className="break-words px-5 py-2 text-sm">{channel.recovery ?? leadDisabled} {reopen}</p>}
+      {channel.unreachable ? <div className="px-5 py-2"><LeadUnreachableNotice notice={channel.unreachable} /></div> :
+        leadDisabled && <p role="status" className="break-words px-5 py-2 text-sm">{leadDisabled} {reopen}</p>}
       {homeError && <div role="status" className="flex items-center gap-2 px-5 py-2 text-sm">Project panels unavailable.
         <Button size="xs" variant="outline" onClick={() => void refreshEffortHome(effort)}>Retry panels</Button></div>}
-      <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} pending={delivery ? [delivery] : []} author="Team Lead" contentInsetEnd={0} /></div>
+      <div className="relative flex min-h-0 flex-1 flex-col"><MessagesTimeline messages={chatState.messages} earlier={chatState.start}
+        onEarlier={() => loadEarlier(blockId)} marker pending={delivery ? [delivery] : []} author="Team Lead" contentInsetEnd={0} /></div>
       <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5"><ComposerSurface.Shell><ComposerSurface.Host>
         <ChatComposer key={draft ?? blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
           upload={async f => api.upload(effort, blockId, f.name, await base64(f))}
@@ -362,9 +365,10 @@ export default function ChatView(props: ChatViewProps) {
               onClick={() => void recovery.open({ kind: "lead", host, effort, historyBlock: block.id })}>Check Team Lead</Button>
           </div>}
           {noLeadHistory && <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-            <span role={channel.detached ? "status" : undefined} className="min-w-0 break-words">{channel.recovery ?? (guarded && !terminalLead ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
+            {channel.unreachable ? <LeadUnreachableNotice notice={channel.unreachable} /> :
+            <span className="min-w-0 break-words">{(guarded && !terminalLead ? (channel.error || chatState.error || leadDisabled) : terminalChat ? (block.harness === "opencode" ? "This agent uses the Rex terminal." :
               "The live terminal is shown while structured chat history is unavailable.") :
-              "Structured chat history is unavailable for this Team Lead.")}</span>
+              "Structured chat history is unavailable for this Team Lead.")}</span>}
             {browserTerminal && <Button size="sm" variant="outline" onClick={() => view.select(!view.terminal)}>
               {view.terminal ? "Show conversation" : "Open Team Lead terminal"}
             </Button>}
@@ -387,6 +391,7 @@ export default function ChatView(props: ChatViewProps) {
                       messages={messages}
                       earlier={chatState.start}
                       onEarlier={() => loadEarlier(block.id)}
+                      marker={!!teamLeadId}
                       pending={delivery ? [...chatState.pending, delivery] : chatState.pending}
                       onRetry={(key) => void retrySend(home.name, block.id, key).catch(() => {})}
                       onDiscard={(key) => discardSend(block.id, key)}

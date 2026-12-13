@@ -1,0 +1,375 @@
+// Characterize the current CLI and built browser path against disposable Git, Rex and supervisor fixtures.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { arch, cpus, platform, release, tmpdir } from "node:os";
+import { basename, delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+import { address } from "../src/engine/supervisor.ts";
+import { burstArgs } from "../src/main/args.ts";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const entry = join(root, "bin/rex-effort");
+const worker = join(root, "mac-app/scripts/fixtures/burst-bridge.mjs");
+const rex = readFileSync(new URL("./fixtures/burst-rex.cjs", import.meta.url), "utf8");
+const effort = "Baseline";
+const profile = "fixture";
+const task = "- preserve this literal task";
+const denied = /Checkout policy .* refuses this burst: .* is protected/;
+const failed = /Failed exited right after starting/;
+const cliOnly = process.argv.includes("--cli-only");
+const trace = process.argv.includes("--trace");
+const countArg = process.argv.find(arg => arg.startsWith("--samples="));
+const samples = Number(countArg?.split("=")[1] ?? "1");
+assert.ok(Number.isSafeInteger(samples) && samples > 0, "--samples must be a positive integer");
+if (!cliOnly) {
+  assert.ok(process.env.CHROMIUM_PATH, "Set CHROMIUM_PATH to an installed Chromium or Chrome");
+  assert.ok(existsSync(join(root, "mac-app/out/renderer/index.html")), "Run pnpm --dir mac-app build first");
+}
+
+const readJson = path => JSON.parse(readFileSync(path, "utf8"));
+const json = (path, value) => writeFileSync(path, JSON.stringify(value));
+const git = (env, cwd, ...args) => execFileSync("git", args, { env, cwd, encoding: "utf8", stdio: "pipe" }).trim();
+const stop = async ({ child, done }) => {
+  if (child.exitCode === null && child.signalCode === null) child.kill();
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+  try { await done; } finally { clearTimeout(timeout); }
+};
+
+async function withFixture(run) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "eft114-")));
+  const repo = join(dir, "repo");
+  const state = join(dir, "state");
+  const config = join(dir, "config", "efforts");
+  const bin = join(dir, "bin");
+  const trees = join(dir, "trees");
+  const gitConfig = join(dir, "gitconfig");
+  const id = () => "block:" + randomUUID();
+  const ids = { Cold: id(), Warm: id(), Failed: id(), Lead: id(), Predecessor: id() };
+  const env = {
+    PATH: bin + delimiter + process.env.PATH,
+    HOME: dir, TMPDIR: dir, XDG_CACHE_HOME: join(dir, "cache"), XDG_CONFIG_HOME: join(dir, "config-xdg"),
+    SHELL: "/bin/sh", LANG: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: gitConfig,
+    GIT_TERMINAL_PROMPT: "0", REX_EFFORT_HOME: join(dir, "config"), REX_EFFORT_STATE: state,
+    EFFORT_BURST_FIXTURE: dir,
+  };
+  const launchers = [];
+  const supervisors = [];
+  function start(args, ipc = false) {
+    const [cmd, ...argv] = trace && ipc
+      ? traceCommand(join(dir, "trace-bridge"), args, true)
+      : [process.execPath, ...args];
+    const child = spawn(cmd, argv, { cwd: repo, env, stdio: ["ignore", "ignore", "pipe", ...(ipc ? ["ipc"] : [])] });
+    let stderr = "";
+    child.stderr.on("data", data => { stderr += data; });
+    const processHandle = { child, done: once(child, "close"), stderr: () => stderr };
+    launchers.push(processHandle);
+    return processHandle;
+  }
+  try {
+    for (const path of [repo, state, config, bin, trees]) mkdirSync(path, { recursive: true });
+    writeFileSync(gitConfig, "[user]\nname = Fixture\nemail = fixture@example.invalid\n");
+    git(env, repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "README.md"), "A local benchmark fixture.\n");
+    git(env, repo, "add", "README.md");
+    git(env, repo, "commit", "-qm", "fixture");
+    git(env, repo, "worktree", "add", "-qb", "predecessor", join(trees, "predecessor"));
+    const stateFile = join(state, "state.json");
+    json(stateFile, { spawned: { [ids.Predecessor]: { name: "Predecessor", dir: join(trees, "predecessor"), kind: "opencode" } } });
+    json(join(config, effort + ".json"), {
+      session: effort, state: stateFile, orchestrator: "Lead", auto_detach: false, nudge_max: 0,
+      burst: { default: profile, worktrees: trees, agents: { fixture: { cmd: "fixture-harness", kind: "opencode" } },
+        profiles: { fixture: { agent: "fixture", place: "worktree", until: "report", skills: [] } } },
+    });
+    json(join(dir, "rex.json"), { sid: "session:" + randomUUID(), ids });
+    json(join(dir, "blocks.json"), Object.fromEntries(["Lead", "Predecessor"].map(name => [ids[name], {
+      block: { block_id: ids[name], label: name, creator_name: "com.superlogical.terminal" },
+      status: { records: [{ app: "opencode", state: "working" }] },
+      process: { foreground: { cwd: name === "Lead" ? repo : join(trees, "predecessor"), name: "fixture-harness" } },
+    }])));
+    writeFileSync(join(dir, "events.jsonl"), "");
+    writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
+    for (const name of ["Cold", "Warm", "Failed"]) {
+      const socket = address(ids[name], true);
+      const server = createServer(peer => peer.once("data", data => {
+        assert.equal(JSON.parse(data), "status");
+        peer.end(JSON.stringify({ running: name !== "Failed" }) + "\n");
+      }));
+      server.listen(socket);
+      await once(server, "listening");
+      supervisors.push(server);
+    }
+    return await run({ dir, repo, env, ids, trees, start, state: () => readJson(stateFile),
+      blocks: () => readJson(join(dir, "blocks.json")),
+      actions: () => {
+        const path = join(state, "actions.jsonl");
+        return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
+      } });
+  } finally {
+    for (const launcher of launchers.reverse()) await stop(launcher);
+    for (const server of supervisors) await new Promise(resolve => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const request = (name, where = {}) => ({ profile, name, task, ...where });
+const label = (name, id) => `repo/${name} ${id}`;
+const queued = "queued Queued after Predecessor: it starts in its checkout once rex-effort accept Predecessor";
+
+function verifyState(f, names) {
+  const { spawned, queue } = f.state();
+  const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  const eventsFor = id => events.filter(event => event.block === id).map(event => event.event);
+  assert.deepEqual(Object.keys(spawned).sort(), [f.ids.Predecessor, ...names.map(name => f.ids[name])].sort());
+  for (const name of names) {
+    const id = f.ids[name];
+    const saved = spawned[id];
+    assert.equal(saved.task, task);
+    assert.equal(saved.profile, profile);
+    assert.equal(saved.approved, true);
+    assert.equal(saved.dir, join(f.trees, "repo-" + name.toLowerCase()));
+    assert.equal(saved.base_commit, git(f.env, f.repo, "rev-parse", "HEAD"));
+    assert.equal(git(f.env, saved.dir, "rev-parse", "HEAD"), saved.base_commit);
+    assert.ok(readFileSync(saved.brief, "utf8").includes(task));
+    assert.equal(f.blocks()[id].block.label, "repo/" + name);
+    assert.deepEqual(eventsFor(id), ["block_created", "block_label_changed", "session_view_changed"]);
+    assert.equal(f.actions().filter(row => row.action === "burst" && row.block === id).length, 1);
+  }
+  assert.deepEqual(queue.map(({ name, after, status }) => [name, after, status]), [["Queued", f.ids.Predecessor, "queued"]]);
+  assert.equal(f.actions().filter(row => row.action === "queue" && row.name === "Queued").length, 1);
+  assert.deepEqual(Object.keys(f.blocks()).sort(), [f.ids.Lead, f.ids.Predecessor, ...names.map(name => f.ids[name])].sort());
+  assert.deepEqual(eventsFor(f.ids.Failed), ["block_created", "block_closed"]);
+  assert.ok(existsSync(join(f.env.REX_EFFORT_STATE, "briefs", "Failed.md")));
+  assert.ok(!existsSync(join(f.env.REX_EFFORT_STATE, "briefs", "Denied.md")));
+  assert.ok(!f.actions().some(row => row.name === "Failed" || row.name === "Denied"));
+  for (const name of ["failed", "denied", "queued"]) {
+    assert.ok(!existsSync(join(f.trees, "repo-" + name)));
+    assert.equal(git(f.env, f.repo, "branch", "--list", name), "");
+  }
+}
+
+function traceCommand(path, args, detachedTracer = false) {
+  return ["strace", ...(detachedTracer ? ["-D"] : []), "-qq", "-ff", "-s", "256",
+    "-e", "trace=execve", "-o", path, process.execPath, ...args];
+}
+
+function tracedExecutables(dir, prefix) {
+  return readdirSync(dir).filter(name => name.startsWith(prefix + ".")).flatMap(file => {
+    // strace also creates files for threads and failed PATH lookups.
+    const exec = readFileSync(join(dir, file), "utf8").match(/^execve\("([^"]+)", (.*) = 0$/m);
+    return exec ? [{ executable: exec[1], args: exec[2] }] : [];
+  });
+}
+
+function cliProcesses(dir, prefix) {
+  const totals = {};
+  for (const { executable } of tracedExecutables(dir, prefix)) {
+    const name = basename(executable);
+    const key = executable === process.execPath ? "cli" : name.startsWith("git-") ? "git" : name;
+    totals[key] = (totals[key] ?? 0) + 1;
+  }
+  assert.equal(totals.cli, 1);
+  return totals;
+}
+
+function bridgeProcesses(dir) {
+  const cli = tracedExecutables(dir, "trace-bridge").filter(({ executable, args }) =>
+    executable === process.execPath && args.includes(JSON.stringify(entry)));
+  const bursts = cli.filter(({ args }) => args.includes(', "burst",'));
+  const preflightCli = bursts.filter(({ args }) => args.includes(', "--check"]')).length;
+  const mutationCli = bursts.length - preflightCli;
+  assert.equal(mutationCli, 5); // four form submits and one deliberately forced refusal
+  assert.ok(preflightCli >= 5);
+  return { mutationCli, preflightCli, otherCli: cli.length - bursts.length };
+}
+
+async function cliCase(f, name, where, expected) {
+  const argv = burstArgs(effort, request(name, where));
+  const prefix = "trace-" + name;
+  const args = [entry, ...argv];
+  const [cmd, ...commandArgs] = trace ? traceCommand(join(f.dir, prefix), args) : [process.execPath, ...args];
+  const child = spawn(cmd, commandArgs, { cwd: f.repo, env: f.env });
+  let stdout = "", stderr = "";
+  child.stdout.setEncoding("utf8").on("data", data => { stdout += data; });
+  child.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
+  const [code, signal] = await once(child, "close");
+  assert.equal(signal, null);
+  assert.equal(code, typeof expected === "string" ? 0 : 1, stderr);
+  if (typeof expected === "string") {
+    assert.equal(stdout, expected + "\n");
+    assert.equal(stderr, "");
+  } else {
+    assert.equal(stdout, "");
+    assert.match(stderr, expected);
+  }
+  const safe = text => text.replaceAll(f.dir, "<fixture>").replaceAll(root, "<checkout>");
+  return { code, stdout: safe(stdout), stderr: safe(stderr), ...(trace ? { processes: cliProcesses(f.dir, prefix) } : {}) };
+}
+
+async function cliTests() {
+  return withFixture(async f => {
+    const results = {
+      success: await cliCase(f, "Cold", {}, label("Cold", f.ids.Cold)),
+      queued: await cliCase(f, "Queued", { after: f.ids.Predecessor }, queued),
+      denied: await cliCase(f, "Denied", { dir: f.repo }, denied),
+      failed: await cliCase(f, "Failed", {}, failed),
+    };
+    verifyState(f, ["Cold"]);
+    return results;
+  });
+}
+
+async function post(url, method, ...args) {
+  const res = await fetch(url + "/bridge/" + method, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+// Timestamp form submit and the first animation frame with rendered matching DOM on the browser's clock.
+// The two confirmations are independent: a layout event may make a block visible before settlement completes.
+async function observeSubmit(page, toast, description, row, name) {
+  await page.evaluate(({ toast, description, row, name }) => {
+    window.burstTiming = {};
+    document.querySelector("#burst-task").form.addEventListener("submit", () => {
+      const start = performance.now();
+      const result = window.burstTiming;
+      const visible = element => element.getClientRects().length && getComputedStyle(element).visibility === "visible";
+      const toastShown = () => [...document.querySelectorAll('[data-slot="toast-title"]')].some(element => {
+        if (element.textContent !== toast || !visible(element)) return false;
+        const text = element.closest("[data-position][data-type]")?.querySelector('[data-slot="toast-description"]')?.textContent ?? "";
+        return typeof description === "string" ? text === description : description.test(text);
+      });
+      const rowShown = () => [...document.querySelectorAll(row)].some(element => element.textContent === name && visible(element));
+      function frame() {
+        const ms = performance.now() - start;
+        if (result.toastMs === undefined && toastShown()) result.toastMs = ms;
+        if (row && result.rowMs === undefined && rowShown()) result.rowMs = ms;
+        if (ms < 15_000 && (result.toastMs === undefined || (row && result.rowMs === undefined))) requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }, { once: true, capture: true });
+  }, { toast, description, row, name });
+}
+
+async function browserTests(browser) {
+  return withFixture(async f => {
+    // Own the daemon explicitly so fixture teardown can always stop it. The bridge still uses its real --connect relay.
+    const daemon = f.start([entry, "serve", "--daemon"]);
+    // Have the daemon report readiness through its public socket before the bridge can try auto-starting one.
+    const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
+    const deadline = Date.now() + 5000;
+    while (!existsSync(socket) && daemon.child.exitCode === null && Date.now() < deadline)
+      await delay(20);
+    assert.ok(existsSync(socket), daemon.stderr());
+    const bridge = f.start([worker], true);
+    const [port] = await once(bridge.child, "message", { signal: AbortSignal.timeout(10_000) });
+    const url = "http://127.0.0.1:" + port;
+    let board = await post(url, "board", effort);
+    for (let tries = 0; board.status === 202 && tries < 100; tries++) {
+      await delay(50);
+      board = await post(url, "board", effort);
+    }
+    assert.equal(board.status, 200, JSON.stringify(board.body));
+    assert.ok(board.body.blocks.some(block => block.id === f.ids.Predecessor), JSON.stringify(board.body.blocks));
+    const context = await browser.newContext({ reducedMotion: "reduce" });
+    await context.route("**/*", route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+    try {
+      const page = await context.newPage();
+      const errors = [];
+      const submitted = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("request", req => {
+        if (req.url() === url + "/bridge/burst" && req.method() === "POST")
+          submitted.push(req.postDataJSON()[1]);
+      });
+      page.setDefaultTimeout(15_000);
+      await page.goto(url + "/local/" + effort + "/");
+      const dialog = page.getByRole("dialog", { name: "Start a burst" });
+      const open = async name => {
+        await page.getByRole("button", { name: "Burst", exact: true }).click();
+        await dialog.getByLabel("Task", { exact: true }).fill(task);
+        await dialog.getByLabel("Name", { exact: true }).fill(name);
+      };
+      const waitForCall = method => page.waitForResponse(r =>
+        r.url() === url + "/bridge/" + method && r.request().method() === "POST");
+      const submit = async ({ name, button = "Start burst", toast, description, row, status = 200 }) => {
+        await observeSubmit(page, toast, description, row, name);
+        const [response] = await Promise.all([
+          waitForCall("burst"),
+          dialog.getByRole("button", { name: button, exact: true }).click(),
+        ]);
+        assert.equal(response.status(), status, await response.text());
+        const body = await response.json();
+        await response.finished();
+        const responseMs = response.request().timing().responseEnd;
+        assert.ok(responseMs >= 0, "Chromium did not report the response timing");
+        if (typeof description === "string") assert.equal(body, description);
+        else assert.match(body.error, description);
+        await page.locator('[data-slot="toast-description"]').filter({ hasText: description }).waitFor();
+        await page.waitForFunction(wantsRow => window.burstTiming.toastMs !== undefined
+          && (!wantsRow || window.burstTiming.rowMs !== undefined), Boolean(row));
+        return { responseMs, ...await page.evaluate(() => window.burstTiming) };
+      };
+      const measurements = {};
+      for (const [key, name] of [["cold", "Cold"], ["warm", "Warm"]]) {
+        await open(name);
+        measurements[key] = await submit({ name, toast: "Burst started", description: label(name, f.ids[name]),
+          row: '[data-slot="settings-row"] a' });
+        await dialog.waitFor({ state: "hidden" });
+      }
+
+      await open("Queued");
+      await dialog.getByLabel("Run", { exact: true }).selectOption(f.ids.Predecessor);
+      measurements.queued = await submit({ name: "Queued", button: "Approve and queue", toast: "Burst submitted", description: queued,
+        row: '[data-checkout-plan="queued"] span.font-medium' });
+      await dialog.waitFor({ state: "hidden" });
+
+      await open("Denied");
+      await dialog.getByLabel("Checkout", { exact: true }).selectOption("directory");
+      await dialog.getByLabel("Directory path").fill(f.repo);
+      await dialog.getByText(denied).waitFor();
+      assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      const deniedAt = performance.now();
+      const direct = await post(url, "burst", effort, request("Denied", { dir: f.repo }));
+      measurements.denied = { responseMs: performance.now() - deniedAt };
+      assert.equal(direct.status, 500);
+      assert.match(direct.body.error, denied);
+
+      await open("Failed");
+      measurements.failed = await submit({ name: "Failed", toast: "Could not start the burst", description: failed, status: 500 });
+      assert.ok(await dialog.isVisible());
+      assert.equal(await dialog.getByLabel("Task", { exact: true }).inputValue(), task);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(submitted, [request("Cold"), request("Warm"), request("Queued", { after: f.ids.Predecessor }), request("Failed")]);
+      verifyState(f, ["Cold", "Warm"]);
+      if (!trace) return measurements;
+    } finally {
+      await context.close();
+    }
+    await stop(bridge);
+    return bridgeProcesses(f.dir);
+  });
+}
+
+const cli = await cliTests();
+const browser = cliOnly ? null : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
+const timings = [];
+try {
+  if (browser) for (let i = 0; i < samples; i++) timings.push(await browserTests(browser));
+  console.log(JSON.stringify({
+    host: { os: platform(), kernel: release(), arch: arch(), cpu: cpus()[0]?.model, logicalCpus: cpus().length },
+    build: { commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
+      node: process.version, git: execFileSync("git", ["--version"], { encoding: "utf8" }).trim(), chromium: browser?.version() },
+    cli, ...(trace ? { bridgeProcesses: timings } : { timings }),
+  }, null, 2));
+} finally {
+  await browser?.close();
+}
