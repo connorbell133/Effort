@@ -369,7 +369,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort reopen NAME` | an agent whose block or session is gone resumes its recorded conversation in a new block (name or any block ID it ran in) |
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
-| `rex-effort scorecard [--week DATE] [--release VERSION] [--json]` | read the device’s weekly product and release aggregates with source coverage |
+| `rex-effort scorecard [--week DATE] [--release VERSION] [--json]` | read the device’s weekly product and release aggregates, including burst work timing and observation coverage |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
 | `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost (a pinned checkout stays, detached at the base), free the holds of blocks that are gone, and update the checkouts |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |

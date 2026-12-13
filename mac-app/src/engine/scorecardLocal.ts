@@ -1,6 +1,6 @@
 import { configFiles, loadConfig, stateDir } from "./core.ts";
 import { readCommandOutcomes } from "./commandMetrics.ts";
-import { readWorkTiming } from "./workTiming.ts";
+import { readWorkTiming, type WorkTimingSample } from "./workTiming.ts";
 import { readWorkOutcomeEvidence } from "./workOutcomeEvidence.ts";
 import { readDesktopBurstConfirmationMetrics } from "../main/burstConfirmationMetrics.ts";
 import { readDesktopIncidents } from "../main/incidentStore.ts";
@@ -83,6 +83,7 @@ function category(code: string): UiFailure["category"] | null {
 /** Read bounded local producers. A missing source never becomes a zero-incident or success-rate denominator. */
 export function readLocalScorecard(window: ScorecardWindow): ScorecardInput {
   const observations: ScorecardObservation[] = [];
+  const workTiming: WorkTimingSample[] = [];
   const coverage: Coverage = {};
   const unallocated: Unallocated = {};
   const commands = readCommandOutcomes(window.from, window.to);
@@ -138,7 +139,8 @@ export function readLocalScorecard(window: ScorecardWindow): ScorecardInput {
     if (states.has(cfg.state)) continue;
     states.add(cfg.state);
     try {
-      const timing = readWorkTiming(cfg, { from: window.from, to: Math.max(window.from, window.asOf) });
+      const timing = readWorkTiming(cfg, { from: window.from, to: Math.max(window.from, window.asOf) }, window.to);
+      for (const sample of timing.samples) workTiming.push(sample);
       for (const [kind, rows] of [["ask", timing.asks.rows], ["queue", timing.queue.rows]] as const) {
         if (rows.length) coverage[kind] = "partial";
         for (const row of rows) observations.push({ ...unknownOrigin, kind, id: row.id, at: row.startedAt,
@@ -151,5 +153,5 @@ export function readLocalScorecard(window: ScorecardWindow): ScorecardInput {
       outcomeRows(launches, window, observations, unallocated);
     } catch { /* A broken effort cannot hide facts from other efforts. */ }
   }
-  return { observations, coverage, unallocated, scope: "device" };
+  return { observations, coverage, unallocated, workTiming, scope: "device" };
 }

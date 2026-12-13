@@ -1,5 +1,6 @@
 // Weekly aggregates over durable product observations. A trace is diagnostic evidence, never a product subject.
 import commands from "./commands.json" with { type: "json" };
+import type { WorkTimingSample } from "./workTiming.ts";
 export const SCORECARD_DAY_MS = 86_400_000;
 const weekMs = 7 * SCORECARD_DAY_MS;
 const kinds = ["launch", "ask", "queue", "completion", "prConversion", "recovery", "uiFailure", "command"] as const;
@@ -37,6 +38,8 @@ export interface ScorecardInput {
   observations: ScorecardObservation[];
   coverage?: Partial<Record<ScorecardKind, ScorecardCoverage>>;
   sampledRowsExcluded?: number;
+  /** Local interval samples clipped to this week's reporting window. These have no release labels. */
+  workTiming?: WorkTimingSample[];
   /** Observations whose date or retention loss prevents assigning them to this week's cohort. */
   unallocated?: Partial<Record<ScorecardKind, number>>;
   scope?: "device" | "input";
@@ -183,6 +186,26 @@ function timing(rows: Timing[]) {
   return { cohort: rows.length, eligible, missing: eligible - samples.length, outcomes, duration: durationStats(samples) };
 }
 
+function workTimingSummary(samples: WorkTimingSample[], release?: string) {
+  const rows = release === undefined ? samples : [];
+  const known = rows.filter(row => row.workingMs + row.waitingMs > 0);
+  const observed = known.map(row => row.workingMs + row.waitingMs);
+  const unknown = rows.map(row => row.unknownMs);
+  const observedMs = observed.reduce((sum, value) => sum + value, 0);
+  const totalMs = observedMs + unknown.reduce((sum, value) => sum + value, 0);
+  const state: ScorecardCoverage = rows.length ? "partial" : "missing";
+  return {
+    coverage: {
+      state, observedMs, totalMs, ratio: totalMs ? observedMs / totalMs : null,
+      bursts: rows.length, ongoing: rows.filter(row => row.ongoing).length, unknownRelease: samples.length,
+    },
+    working: durationStats(known.map(row => row.workingMs)),
+    waiting: durationStats(known.map(row => row.waitingMs)),
+    observed: durationStats(observed),
+    unknown: durationStats(unknown),
+  };
+}
+
 function splitByOrigin<T extends Header, R>(rows: T[], summarize: (rows: T[]) => R) {
   return {
     interactive: summarize(rows.filter(row => row.origin === "interactive")),
@@ -257,6 +280,7 @@ export function buildScorecard(input: ScorecardInput, window: ScorecardWindow) {
       unknownPhase: launch.filter(row => row.phase === null).length,
     },
     askToResume: timing(matched.filter(row => row.kind === "ask")),
+    workTiming: workTimingSummary(input.workTiming ?? [], window.release),
     queueAge: {
       ...timing(queue),
       pendingAge: durationStats(queue.flatMap(row => row.outcome === "pending" ? [row.observedAt - row.at] : [])),
@@ -307,7 +331,11 @@ export function scorecardText(report: Scorecard): string {
   };
   const timingLine = (label: string, kind: ScorecardKind, data: ReturnType<typeof timing>) =>
     `${label} · ${source(kind)} · ${stats(data.duration)} · ${data.missing} missing, ${data.outcomes.excluded} excluded`;
-  const { window, releaseCohort, launchToVisible, askToResume, queueAge, verifiedCompletion, prConversion, recovery, uiFailures, commandOutcomes } = report;
+  const { window, releaseCohort, launchToVisible, askToResume, queueAge, workTiming, verifiedCompletion, prConversion, recovery, uiFailures, commandOutcomes } = report;
+  const workCoverage = workTiming.coverage;
+  const excludedWork = window.release && workCoverage.unknownRelease ? ` · ${workCoverage.unknownRelease} bursts excluded with unknown release` : "";
+  const covered = workCoverage.ratio === null ? "coverage unavailable"
+    : `${workCoverage.observedMs}/${workCoverage.totalMs} ms observed (${(workCoverage.ratio * 100).toFixed(1)}%)`;
   const lines = [
     `Effort weekly scorecard · ${day(window.from)} through ${day(window.to - 1)} UTC`,
     `Observed through ${new Date(window.asOf).toISOString()}${window.release ? " · release " + window.release : ""}`,
@@ -317,6 +345,14 @@ export function scorecardText(report: Scorecard): string {
     timingLine("Launch to visible", "launch", launchToVisible),
     `  Started · ${stats(launchToVisible.started.duration)} · queued feedback · ${stats(launchToVisible.queued.duration)}`,
     timingLine("Ask to resume", "ask", askToResume),
+    `Burst work timing · ${workCoverage.state} source · ${covered}${excludedWork}`,
+    ...(workCoverage.bursts ? [
+      `  ${workCoverage.bursts} bursts · ${workCoverage.ongoing} ongoing at cutoff`,
+      `  Working · ${stats(workTiming.working)}`,
+      `  Waiting · ${stats(workTiming.waiting)}`,
+      `  Observed · ${stats(workTiming.observed)}`,
+      `  Unknown · ${stats(workTiming.unknown)}`,
+    ] : []),
     timingLine("Queue age at start", "queue", queueAge),
     `  Age at last pending observation · ${stats(queueAge.pendingAge)}`,
     `Verified completion · ${source("completion")} · ${rate(verifiedCompletion.rate)} · ${verifiedCompletion.missing} pending or unknown`,
