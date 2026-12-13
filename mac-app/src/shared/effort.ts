@@ -737,6 +737,15 @@ export type BurstCreateResult = {
   afterName: string;
 };
 
+/** A first burst request can be in flight or require investigation before the host can confirm its outcome. */
+export type BurstCreateReceipt = BurstCreateResult | {
+  phase: "in_progress" | "failed" | "uncertain";
+  requestId: string;
+  effort: string;
+  block?: string;
+  message: string;
+};
+
 /** One skill as `burst --check` / `switch --check` judge it for the harness the run would use. */
 export interface SkillStatus {
   name: string; // its folder's name, as the agent sees it

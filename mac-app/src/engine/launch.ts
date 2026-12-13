@@ -518,12 +518,14 @@ export interface BurstCreateOptions extends BurstCheckOptions {
 
 export interface BurstCreateContext {
   requestId: string;
+  signal?: AbortSignal;
   cwd: string;
   callerBlock?: string;
   actor?: string;
   readStdin?: () => string;
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
+  onBlockChange?: (event: "creating" | "created" | "removed", block?: string) => void;
 }
 
 async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreateContext) {
@@ -542,6 +544,7 @@ async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreate
 async function startBlock(
   cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }, context: BurstCreateContext,
 ) {
+  context.signal?.throwIfAborted();
   let { name } = a;
   let snapshot: Bag[] | undefined, session: string | undefined;
   const sidOf = () => session ??= sessionId(cfg.session);
@@ -671,7 +674,7 @@ async function startBlock(
     // It touches only the new worktree, so other bursts go ahead while a long setup runs.
     lock.release!();
     lock.release = null;
-    ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
+    ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main), context.signal));
     if (boot) context.report?.("diagnostic", bootstrapLine(boot));
     lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
@@ -730,10 +733,13 @@ async function startBlock(
     // A Codex thread's first turn waits until its block is recorded and in the checkout guard, so the guard knows
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
+    context.signal?.throwIfAborted();
+    context.onBlockChange?.("creating");
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
     );
     bid = made.block_ids[0];
+    context.onBlockChange?.("created", bid);
     if (!(await settle(sid, bid, h.dialogs || {})))
       throw Error(
         name +
@@ -748,6 +754,7 @@ async function startBlock(
     const saved = {
       name,
       request_id: context.requestId,
+      label: fold + "/" + name + " " + bid,
       dir: path,
       brief: briefPath,
       report,
@@ -828,11 +835,14 @@ async function startBlock(
         context.report?.("diagnostic", "warning: " + name + ": Codex did not start its first turn (" + (e as Error).message + "); send it the brief with rex-effort send " + name);
       }
     }
-    return { label: fold + "/" + name + " " + bid, bid, saved, readiness };
+    return { label: saved.label, bid, saved, readiness };
   } catch (e) {
     turn?.drop();
     if (thread) await interruptThread(thread.session_id);
-    if (bid) rex("block", "close", "-s", sid, bid);
+    if (bid) {
+      rex("block", "close", "-s", sid, bid);
+      context.onBlockChange?.("removed", bid);
+    }
     if (pinnedFrom) {
       // Put an untouched pinned checkout back where it was.
       try {

@@ -328,6 +328,11 @@ Desktop and browser preflight use the `burst.check` query when the selected host
 the read-only check in a worker, leaving the service free to answer other requests. Hosts without support use
 the existing CLI preflight. An error from a supported host is shown by the client.
 
+The versioned `burst.create` command records intent in this host's state directory under `burst-receipts/`.
+The request ID identifies one submission and its input fingerprint. A repeat can return the recorded result or
+an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
+receipt keeps its identity across an engine restart.
+
 ##### Local command traces
 
 Set `REX_EFFORT_TRACE_FILE` to an absolute path for newline-delimited trace output. Tracing is off by default.
