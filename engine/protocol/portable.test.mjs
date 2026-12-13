@@ -102,14 +102,29 @@ test("Board stream examples preserve other hosts during gaps and restart", () =>
     assert.ok(matches(boardSchema, snapshot));
     if (snapshot.revision) latest.set(snapshot.host, snapshot.revision);
   }
-  for (const { host, message, outcome } of stream.events) {
+  const retired = new Map();
+  for (const { host, message, snapshot, outcome } of stream.events) {
+    const previous = latest.get(host);
+    const epochs = retired.get(host) ?? new Set();
+    if (snapshot) {
+      assert.ok(matches(boardSchema, snapshot));
+      assert.equal(snapshot.host, host);
+      const revision = snapshot.revision;
+      assert.ok(revision && !epochs.has(revision.epoch));
+      assert.ok(!previous || previous.epoch !== revision.epoch || revision.sequence > previous.sequence);
+      if (previous && previous.epoch !== revision.epoch) epochs.add(previous.epoch);
+      retired.set(host, epochs);
+      latest.set(host, revision);
+      assert.equal(outcome, "apply");
+      continue;
+    }
     assert.ok(matches(wire.$defs.patch, message));
     assert.ok(matches(patchSchema, message.patch));
     const { revision, home } = message.patch;
-    const previous = latest.get(host);
     if (revision) assert.equal(revision.host, host);
     if (home) assert.deepEqual(home.revision, revision);
-    const decision = !revision ? "legacy" : home ? "apply"
+    const decision = !revision ? previous ? "refresh" : "legacy"
+      : revision.host !== host || epochs.has(revision.epoch) ? "ignore"
       : previous?.epoch !== revision.epoch ? "refresh"
       : revision.sequence <= previous.sequence ? "ignore"
       : revision.sequence === previous.sequence + 1 ? "apply" : "refresh";

@@ -37,7 +37,7 @@
     {
       "name": "Shared",
       "session": "Shared",
-      "host": "local",
+      "host": "legacy",
       "orchestrator": null,
       "blocks": [],
       "inbox": [],
@@ -153,10 +153,96 @@
           }
         }
       },
+      "outcome": "refresh"
+    },
+    {
+      "host": "local",
+      "snapshot": {
+        "name": "Shared",
+        "session": "Shared",
+        "host": "local",
+        "orchestrator": null,
+        "blocks": [],
+        "inbox": [],
+        "prs": [],
+        "tickets": [],
+        "at": "2026-12-13T10:00:00Z",
+        "revision": {
+          "host": "local",
+          "epoch": "d",
+          "sequence": 2,
+          "observedAt": "2026-12-13T10:00:00Z"
+        }
+      },
       "outcome": "apply"
     },
     {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {
+            "prs_at": null
+          },
+          "revision": {
+            "host": "local",
+            "epoch": "a",
+            "sequence": 4,
+            "observedAt": "2026-12-13T10:00:00Z"
+          }
+        }
+      },
+      "outcome": "ignore"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "home": {
+            "name": "Shared",
+            "session": "Shared",
+            "host": "local",
+            "orchestrator": null,
+            "blocks": [],
+            "inbox": [],
+            "prs": [],
+            "tickets": [],
+            "at": "2026-12-13T10:00:00Z",
+            "revision": {
+              "host": "local",
+              "epoch": "d",
+              "sequence": 2,
+              "observedAt": "2026-12-13T10:00:00Z"
+            }
+          },
+          "revision": {
+            "host": "local",
+            "epoch": "d",
+            "sequence": 2,
+            "observedAt": "2026-12-13T10:00:00Z"
+          }
+        }
+      },
+      "outcome": "ignore"
+    },
+    {
       "host": "remote",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {
+            "prs_at": null
+          }
+        }
+      },
+      "outcome": "refresh"
+    },
+    {
+      "host": "legacy",
       "message": {
         "version": 1,
         "patch": {
