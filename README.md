@@ -44,6 +44,8 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - Follow a running effort from an authorized browser on your private network.
 - When a burst launch is unconfirmed, **Check request** reads its saved result while the Effort engine is reachable, even during a Rex outage.
 
+The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
+
 ## Quickstart
 
 ### 1. Prepare your Mac

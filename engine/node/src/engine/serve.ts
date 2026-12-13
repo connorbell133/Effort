@@ -1034,6 +1034,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
                 timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
               });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "caller.resolve":
             case "profiles":
             case "settings":
             case "settings.global":

@@ -5,7 +5,7 @@ export const operations = [
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes", "burst.check",
-  "upkeep.preview", "upkeep.apply", "operation.lookup", "checkout.hold", "checkout.tryHold", "checkout.release",
+  "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
@@ -19,7 +19,7 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
-  "operation.lookup", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -177,6 +177,7 @@ type CheckoutChange = { path: string; how: string[]; committed: boolean };
 type CheckoutHold = { block: string; items: string[] };
 type CheckoutHoldParams = Effort & { items: string[]; forBlock?: string; caller?: string };
 type Contracts = TerminalOperations & {
+  "caller.resolve": [{ effort?: string; block?: string; session?: string }, (Effort & { block?: string }) | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
   "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
   "checkout.release": [CheckoutHoldParams, CheckoutHold];

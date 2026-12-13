@@ -69,6 +69,7 @@
             "upkeep.preview",
             "upkeep.apply",
             "operation.lookup",
+            "caller.resolve",
             "checkout.hold",
             "checkout.tryHold",
             "checkout.release",
