@@ -12,7 +12,7 @@
     "live": "node scripts/build-watch.mjs --run",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --test 'src/**/*.test.ts' scripts/release.test.mjs",
+    "test": "node --test 'src/**/*.test.ts' scripts/release.test.mjs scripts/engine-artifact.test.mjs",
     "build:engine": "node scripts/build-engine.mjs",
     "package:mac": "pnpm build:engine && pnpm build && electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },

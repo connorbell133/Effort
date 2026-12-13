@@ -393,3 +393,6 @@ In chat, **From** opens the recorded sender and **To** opens the recipient. Each
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.
 
 Hotkeys: ⌥⌘A what needs me, ⌥⌘S Board (reopens it if closed; or `rex-effort open`). The Board window's label carries live counts: ⟳ working, ✋ blocked, ✉ needs you.
+
+
+For desktop packaging verification with a prebuilt engine, set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the directory containing its manifest. Use the existing package verification and signed rehearsal procedures for the resulting bundle.
