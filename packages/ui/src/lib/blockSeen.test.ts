@@ -81,7 +81,8 @@ test("read and archive persist independently, revive new events and never resolv
   assert.equal(notificationArchived(home, nullBlock), true);
   setNotificationArchived(home, nullBlock, false);
 
-  const reloaded = await import(new URL("./blockSeen.store.ts?independent-reload", import.meta.url).href);
+  // @ts-expect-error Node uses the query to create a second module instance with the same exports.
+  const reloaded: typeof import("./blockSeen.store.ts") = await import("./blockSeen.store.ts?independent-reload");
   for (const item of [report, ask, merge]) {
     assert.equal(reloaded.notificationRead(home, item), true);
     assert.equal(reloaded.notificationArchived(home, item), true);
