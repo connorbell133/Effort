@@ -19,6 +19,13 @@
       "required": ["effort"],
       "additionalProperties": false
     },
+    "archivedScreenParams": {
+      "type": "object",
+      "properties": { "block": { "type": "string", "pattern": "^block:[A-Za-z0-9_-]{1,64}$" } },
+      "required": ["block"],
+      "additionalProperties": false
+    },
+    "archivedScreen": { "type": ["string", "null"] },
     "lookupParams": {
       "type": "object",
       "properties": {
