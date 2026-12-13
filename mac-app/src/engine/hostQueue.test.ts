@@ -136,13 +136,17 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   let browser = await connect();
   const desktop = await connect();
   await browser.requestEngine("board", { effort: "Fixture" });
-  assert.equal((await browser.requestEngine("burst.create", request)).phase, "starting");
+  const admission = await browser.requestEngine("burst.create", request);
+  // A state writer can own the lock during the host's first scheduling pass.
+  assert.ok(admission.phase === "queued" || admission.phase === "starting", JSON.stringify(admission));
   await waitFor(() => existsSync(blocked), "the hosted queue worker's Git call");
   const interrupted = readState().queue[0].claim;
   assert.equal(interrupted.running, true);
   assert.ok(interrupted.owner?.epoch);
   assert.equal(interrupted.dispatching, undefined);
-  assert.equal((await desktop.requestEngine("burst.create", request)).phase, "starting");
+  assert.deepEqual(await desktop.requestEngine("burst.create", request), admission);
+  const operation = { effort: request.effort, requestId: request.requestId };
+  assert.equal((await desktop.requestEngine("operation.lookup", operation))?.result.phase, "starting");
   const immediate = { effort: "Fixture", requestId: "second-worker", name: "Concurrent", task: "Run independently", dir: repos[2] };
   const pending = (async () => {
     // The original submitting worker keeps its slot until it has actually exited.
@@ -184,7 +188,7 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   await waitFor(() => readState().spawned[block], "the recovered handoff");
   assert.equal(readState().notes.length, 2);
   assert.equal(readFileSync(created, "utf8").trim().split("\n").length, 1);
-  assert.equal((await browser.requestEngine("operation.lookup", { effort: request.effort, requestId: request.requestId }))?.result.phase, "started");
+  assert.equal((await browser.requestEngine("operation.lookup", operation))?.result.phase, "started");
   assert.equal(readState().spawned["block:a"].handed_to_block, block);
 
   const uncertain = { ...request, requestId: "lost-handoff", after: "X", name: "Lost" };
