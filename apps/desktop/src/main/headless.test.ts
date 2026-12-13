@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import type { OperationReceipt } from "../../../../engine/node/src/shared/effort.ts";
+import { httpHandlers } from "../../../../packages/gateway/index.ts";
 
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
 // make a host need the desktop app again.
 test("the bridge's handlers load with no Electron", async () => {
-  const [{ handlers, httpHandlers }, { startBridge, bridgePort }, { httpCommand }] = await Promise.all([
+  const [{ handlers }, { startBridge, bridgePort }, { httpCommand }] = await Promise.all([
     import("./handlers.ts"),
     import("./bridgeServer.ts"),
     import("../../../web/server/headless.ts"),
@@ -22,7 +23,7 @@ test("the bridge's handlers load with no Electron", async () => {
   assert.equal(typeof httpCommand, "function");
   assert.equal(bridgePort(), Number(process.env.REX_EFFORT_HTTP_PORT) || 5199);
   // Over HTTP nothing that needs the desktop is offered: no Keychain writes, no Terminal window.
-  const offered = Object.keys(httpHandlers(handlers));
+  const offered = Object.keys(httpHandlers(handlers, { ready: () => true }));
   for (const name of ["portfolio", "board", "send", "burst", "setupStatus"]) assert.ok(offered.includes(name), name);
   for (const name of ["saveLinearKey", "removeLinearKey", "openSetupTerminal"]) assert.ok(!offered.includes(name), name);
   await assert.rejects(() => handlers.openSetupTerminal("codex-install"), /desktop app/);

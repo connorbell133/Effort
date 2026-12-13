@@ -1,0 +1,234 @@
+import {
+  ENGINE_PROTOCOL_VERSION, EngineError, engineOperationNeedsRex, legacyOperations, operations, rejections,
+  type EngineOperation, type EngineParams, type EngineResult, type Patch, type RexEvent, type WireObject,
+} from "./protocol.js";
+export * from "./protocol.js";
+
+export interface Transport {
+  write(line: string): void;
+  close(): void;
+}
+export interface Receiver {
+  line(line: string): void;
+  closed(): void;
+}
+export interface ClientOptions {
+  connect(receiver: Receiver): Transport;
+  onEvent?(event: RexEvent): void;
+  onPatch?(patch: Patch): void;
+  onState?(up: boolean): void;
+  retryMs?: number;
+  timeoutMs?: number;
+}
+export interface RequestOptions {
+  timeoutMs?: number;
+  traceparent?: string;
+}
+export interface Client {
+  start(): void;
+  stop(): void;
+  up(): boolean;
+  ready(op: EngineOperation): boolean;
+  requestEngine<K extends EngineOperation>(
+    op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
+  ): Promise<EngineResult<K>>;
+}
+
+const engineRecord = (value: unknown): value is WireObject =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+function validate(op: EngineOperation, params: unknown) {
+  if (!operations.includes(op)) throw new EngineError("unsupported_operation", "Unsupported engine operation");
+  const invalid = () => new EngineError("invalid_request", "Invalid engine operation parameters");
+  if (!engineRecord(params)) throw invalid();
+  if (op !== "board" && op !== "operation.lookup" && op !== "burst.create") return;
+  if (typeof params.effort !== "string" || !/^[^/\\\-\0][^/\\\0]*$/.test(params.effort)) throw invalid();
+  if (op !== "board" && (typeof params.requestId !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(params.requestId))) throw invalid();
+  if (op === "burst.create") {
+    if (typeof params.task !== "string" || params.task.includes("\0")) throw invalid();
+  } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId"))) {
+    throw invalid();
+  }
+}
+
+type Negotiated = { version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean } | { version: 0 };
+function negotiate(reply: unknown): Negotiated {
+  if (!engineRecord(reply) || reply.runtime !== "typescript")
+    throw new EngineError("unavailable_before_dispatch", "The TypeScript engine did not identify itself");
+  if (!Object.hasOwn(reply, "protocol")) return { version: 0 };
+  const capability = reply.protocol;
+  if (!engineRecord(capability) || capability.version !== ENGINE_PROTOCOL_VERSION
+    || !Array.isArray(capability.operations) || !capability.operations.every(op => typeof op === "string"))
+    throw new EngineError("unsupported_version", "Unsupported engine capabilities");
+  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c" };
+}
+
+const cancelled = () => new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
+function untilDispatch<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(cancelled());
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+
+const unavailable = (cause?: unknown) => new EngineError("unavailable_before_dispatch", "Engine unavailable", { cause });
+
+export function createClient(opts: ClientOptions): Client {
+  let peer: Transport | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  let up = false;
+  let identified = false;
+  let stopped = false;
+  let next = 1;
+  // The host probe survives Rex loss. Keep Rex-dependent discovery on its own probe so it still fails immediately.
+  const negotiation: Record<"rex" | "host", Promise<Negotiated> | undefined> = { rex: undefined, host: undefined };
+  const pending = new Map<number, {
+    versioned: boolean;
+    needsRex: boolean;
+    resolve: (v: unknown) => void;
+    reject: (e: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  const ready = (op: EngineOperation) => engineOperationNeedsRex(op) ? up : identified;
+  const setUp = (v: boolean) => {
+    if (v === up) return;
+    up = v;
+    opts.onState?.(v);
+  };
+  const failPending = (why: string, onlyRex = false) => {
+    negotiation.rex = undefined;
+    if (!onlyRex) negotiation.host = undefined;
+    for (const [id, p] of pending) {
+      if (onlyRex && !p.needsRex) continue;
+      clearTimeout(p.timer);
+      p.reject(new EngineError("disconnected_after_dispatch", why));
+      pending.delete(id);
+    }
+  };
+
+  function receive(line: string) {
+    let m: unknown;
+    try { m = JSON.parse(line); } catch { return; }
+    if (!engineRecord(m)) return;
+    if (m.link === "up" || m.link === "down") {
+      identified = m.engine === "typescript";
+      const rexUp = identified && m.link === "up";
+      if (!rexUp) failPending("Rex link down", identified);
+      setUp(rexUp);
+    } else if (up && engineRecord(m.event) && typeof m.event.event === "string"
+      && (m.event.session === undefined || typeof m.event.session === "string")
+      && (m.event.block === undefined || typeof m.event.block === "string")) {
+      opts.onEvent?.(m.event as RexEvent);
+    } else if (up && engineRecord(m.patch)) {
+      opts.onPatch?.(m.patch as Patch);
+    } else if (typeof m.id === "number" && Number.isSafeInteger(m.id) && m.id > 0) {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      clearTimeout(p.timer);
+      if ((p.versioned && m.version !== ENGINE_PROTOCOL_VERSION) || ("error" in m) === ("result" in m)) {
+        p.reject(new EngineError("disconnected_after_dispatch", "Invalid engine response after dispatch"));
+      } else if ("error" in m) {
+        const code = rejections.find(c => c === m.code) ?? "operation_failed";
+        p.reject(new EngineError(code, String(m.error), { afterDispatch: true }));
+      } else p.resolve(m.result);
+    }
+  }
+
+  function launch() {
+    if (stopped || peer || retry) return;
+    const connected = ++generation;
+    function closed() {
+      if (generation !== connected) return;
+      generation++;
+      peer = undefined;
+      identified = false;
+      failPending("Engine disconnected");
+      retry = setTimeout(() => { retry = undefined; launch(); }, opts.retryMs ?? 500);
+      setUp(false);
+    }
+    try {
+      const transport = opts.connect({
+        line: line => { if (generation === connected) receive(line); },
+        closed,
+      });
+      if (generation === connected) peer = transport;
+      else transport.close();
+    } catch { closed(); }
+  }
+
+  function dispatch<T>(op: string, params: object = {}, {
+    versioned = false, traceparent, needsRex = true, timeoutMs,
+  }: { versioned?: boolean; traceparent?: string; needsRex?: boolean; timeoutMs?: number } = {}): Promise<T> {
+    const input = peer;
+    if (!(needsRex ? up : identified) || !input) return Promise.reject(unavailable());
+    const id = next++;
+    const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
+    const line = JSON.stringify(message) + "\n";
+    // The launch worker reports its outcome just after its execution deadline.
+    const timeout = timeoutMs ?? (versioned && op === "burst.create" ? 125_000 : opts.timeoutMs ?? 30_000);
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new EngineError("timeout_after_dispatch", `rex-effort serve: no answer to ${op}`));
+      }, timeout);
+      pending.set(id, { versioned, needsRex, resolve: resolve as (v: unknown) => void, reject, timer });
+      try { input.write(line); } catch (cause) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(new EngineError("disconnected_after_dispatch", "Write failed", { cause }));
+      }
+    });
+  }
+
+
+  return {
+    start: launch,
+    up: () => up,
+    ready,
+    async requestEngine<K extends EngineOperation>(
+      op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
+    ): Promise<EngineResult<K>> {
+      if (signal?.aborted) throw cancelled();
+      // Snapshot before discovery. Validate the exact payload a peer will see.
+      let payload: object;
+      try { payload = JSON.parse(JSON.stringify(params)); }
+      catch (cause) { throw new EngineError("invalid_request", "Expected JSON parameters", { cause }); }
+      validate(op, payload);
+      const { traceparent, timeoutMs } = options ?? {};
+      if (!ready(op) || !peer) throw unavailable();
+      const needsRex = engineOperationNeedsRex(op);
+      const scope = needsRex ? "rex" : "host";
+      const probe = negotiation[scope] ??= dispatch<unknown>("ping", {}, { needsRex }).then(negotiate).catch(error => {
+        if (negotiation[scope] === probe) negotiation[scope] = undefined;
+        throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
+      });
+      const capability = await untilDispatch(probe, signal);
+      if (signal?.aborted) throw cancelled();
+      if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
+      const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
+      if (!(versioned ? capability.operations.includes(op) : legacyOperations.some(name => name === op)))
+        throw new EngineError("unsupported_operation", "Unsupported engine operation");
+      // The caller can cancel before this write. Once dispatched, preserve the response or report uncertainty.
+      return dispatch<EngineResult<K>>(op, payload, {
+        versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex, timeoutMs,
+      });
+    },
+    stop() {
+      stopped = true;
+      generation++;
+      clearTimeout(retry);
+      const previous = peer;
+      peer = undefined;
+      identified = false;
+      failPending("Client stopped");
+      setUp(false);
+      previous?.close();
+    },
+  };
+}

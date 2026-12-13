@@ -7,7 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { flushTelemetry, traceOperation } from "../../../../engine/node/src/node/telemetry.ts";
 import { recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
 import type { ProjectSelection } from "../../../../engine/node/src/shared/projectOpen.ts";
-import { desktopSetupMethods } from "../../../../engine/node/src/shared/setup.ts";
+import { desktopSetupMethods } from "../../../../packages/gateway/index.ts";
 import { setAppPath } from "./appPath.ts";
 import { effortArgs } from "../../../../engine/node/src/adapters/args.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";

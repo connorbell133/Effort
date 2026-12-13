@@ -16,7 +16,7 @@ import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.
 import { loadBurst } from "../../../../engine/node/src/engine/burst.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { collectSetup } from "./setup.ts";
-import { publicHandlers } from "../../../../engine/node/src/shared/setup.ts";
+import type { GlossarySource } from "../../../../packages/gateway/index.ts";
 import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -39,7 +39,6 @@ import type {
   BridgeEvent,
   BurstRequest,
   SkillCheck,
-  EffortHome,
   NewEffort,
   Note,
   TranscriptQuery,
@@ -327,12 +326,6 @@ async function effortGlossary(effort: string, blockId: string | null, from: Glos
   const vocab = rows.find((r) => r.key === "dictation_vocabulary")?.value;
   const [general, others, own] = home ? boardTerms(home, blockId) : [[effort], [], []];
   return glossary([general!, others!, Array.isArray(vocab) ? vocab.map(String) : [], own!, (diff?.files ?? []).slice(0, 40).map((f) => f.path)]);
-}
-/** Where a dictation's glossary is read: this host's handlers, or another host's through its connection. */
-export interface GlossarySource {
-  board(effort: string): Promise<EffortHome | null>;
-  settings(effort: string): Promise<SettingRow[]>;
-  diff(effort: string, blockId: string): Promise<BlockDiff>;
 }
 /** Speech to text on this machine, whichever host the effort is on: only the glossary is read from `from`. */
 export const dictateWith = (from: GlossarySource, effort: string, blockId: string | null, pcm: string): ReturnType<typeof transcribe> =>
@@ -678,23 +671,6 @@ export function noteEvent(event: BridgeEvent) {
 export function stopHandlers() {
   rex.stop();
   disposeModel();
-}
-
-/**
- * The handlers a bridge over HTTP serves, from `all` (this host's, or the ones routed by host). portfolio and board
- * never wait for a CLI run: a phone's browser drops a request held ~30 s (iOS Safari when the page loses focus). serve
- * down: answer from reachable hosts if possible, or return 202 until a connection change prompts a fresh read.
- */
-export function httpHandlers<T extends Pick<typeof handlers, "setupStatus" | "portfolio" | "board">>(
-  all: T, offlineReads?: { portfolio: () => unknown; board: (effort: string) => unknown },
-) {
-  return {
-    ...publicHandlers(all),
-    setupStatus: async (...args: Parameters<T["setupStatus"]>) =>
-      ({ ...(await (all.setupStatus as (...a: unknown[]) => ReturnType<typeof setupStatus>)(...args)), canManageLinearKey: false, canOpenSetupTerminal: false }),
-    portfolio: async () => (rex.up() ? all.portfolio() : offlineReads?.portfolio() ?? PENDING),
-    board: async (effort: string) => (rex.up() ? all.board(effort) : offlineReads?.board(effort) ?? PENDING),
-  };
 }
 
 /** A project's Team lead for a checkout on this host, named by its path. */
