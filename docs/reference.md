@@ -356,6 +356,8 @@ arguments, responses, terminal content, error messages and baggage. Each process
 SDK once when tracing is enabled. Export is local and best-effort. On orderly CLI exit, the SDK has up to
 250 ms to flush. Export failures leave command output and exit status intact.
 
+Remote diagnostic logs and usage events have separate local opt-ins. [Telemetry and privacy](effort-telemetry-privacy.md)
+
 ##### Local command outcomes
 
 The CLI keeps unsampled outcomes for settled commands in `command-outcomes/` under the local Effort state directory.

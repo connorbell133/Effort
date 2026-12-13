@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -68,4 +68,36 @@ test("exporter exceptions and a stalled batch do not change command results or h
     assert.equal(result.status, 0, result.stderr);
     assert.ok(JSON.parse(result.stdout).length > 0);
   }
+});
+
+test("remote exporter failures preserve command stdout, stderr and status without disclosing errors", t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-cli-remote-export-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const exportModule = new URL("./telemetryExport.ts", import.meta.url).href;
+  const cli = new URL("../engine/cli.ts", import.meta.url).href;
+  const source = `
+    import { recordRemoteUsage, telemetryDeliveryStats } from ${JSON.stringify(exportModule)};
+    import { main } from ${JSON.stringify(cli)};
+    let attempts = 0;
+    globalThis.fetch = async () => { attempts++; throw Error('seeded export credential/path/argv'); };
+    recordRemoteUsage('settings', 'success');
+    await main(['settings', '--global', '--json']);
+    const expected = Number(process.env.EFFORT_FIXTURE_EXPECTED_EXPORTS);
+    if (attempts !== expected || telemetryDeliveryStats().usage.dropped.transport !== expected) throw Error('Unexpected export count');
+  `;
+  const run = (usage: boolean) => {
+    writeFileSync(join(dir, "telemetry-consent.json"), JSON.stringify({ usage }), { mode: 0o600 });
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], {
+      env: {
+        ...process.env, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_EFFORT_TRACE_FILE: "",
+        REX_EFFORT_POSTHOG_PROJECT_TOKEN: "phc_synthetic_project_token", EFFORT_FIXTURE_EXPECTED_EXPORTS: usage ? "1" : "0",
+      },
+      encoding: "utf8", timeout: 5000,
+    });
+    assert.ifError(result.error);
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const baseline = run(false);
+  assert.equal(baseline.status, 0, baseline.stderr);
+  assert.deepEqual(run(true), baseline);
 });
