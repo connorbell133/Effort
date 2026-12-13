@@ -4,9 +4,11 @@ import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
+import { archivedScreen } from "../adapters/transcriptHistory.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
@@ -952,6 +954,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   }, log);
   model = new ServiceModel(link, broadcast, bursts.schedule);
   const delivery = hostDelivery(link);
+  const history = createTerminalHistoryReader();
   const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -1018,7 +1021,20 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
           switch (request.op) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
+            case "terminal.history": return history.query(request.params);
+            case "terminal.capture":
+
+            case "terminal.key":
+            case "terminal.place":
+            case "terminal.detach":
+            case "terminal.reopen":
+            case "port.lease":
+            case "service.start":
+              return runWorkflowInWorker(new URL("./terminalOperations.ts", import.meta.url), request.op, request.params, {
+                timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
+              });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "profiles":
             case "settings":
             case "settings.global":
@@ -1156,7 +1172,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
-    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop()]);
+    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop(), history.close().then(() => true)]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);

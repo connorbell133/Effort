@@ -1,0 +1,51 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.history",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "query": {
+            "limit": 20
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "log": "fixture",
+          "rev": 0,
+          "total": 0,
+          "start": 0,
+          "messages": [],
+          "changed": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.history",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "query": {
+            "limit": 20
+          },
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}
