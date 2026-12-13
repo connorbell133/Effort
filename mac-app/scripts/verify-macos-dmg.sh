@@ -46,6 +46,7 @@ if [[ ${1:-} != --local ]]; then
   done < "$temp/machos"
 fi
 for resource in starter/prompts/backend.md rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
+  mac-app/src/node/engineClient.ts \
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }
 done
