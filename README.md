@@ -75,6 +75,8 @@ In Effort, open **Settings → Setup → Check again**. Look for Rex’s version
 
 For PR workflows, run `gh auth login` and verify access to the project repository. A local report can run without GitHub or Linear, even though Setup includes GitHub in its overall readiness check. Configure optional Linear access in the native app. [Setup and Keychain details](docs/reference.md#setup-on-this-mac)
 
+Open **Settings → Setup → View local incident history** to inspect recent renderer errors and desktop hangs on this device. [Local incident history](docs/reference.md#local-incident-history)
+
 Review **Settings → Agents** before launching. The starter Claude and Codex commands bypass approval prompts, and the starter Codex thread has full filesystem access.
 
 ### 4. Get one result

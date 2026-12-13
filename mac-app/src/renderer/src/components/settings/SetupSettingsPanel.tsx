@@ -5,6 +5,7 @@ import { useSetup } from "../../hooks/useSetup";
 import { isSetupReminderDismissed, setSetupReminderDismissed } from "../../lib/setupReminders.store";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { IncidentHistory } from "../IncidentBoundary";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 export function SetupSettingsPanel() {
@@ -40,6 +41,9 @@ export function SetupSettingsPanel() {
         </form>}
         <p role="status" aria-live="polite" className="py-2 text-sm">{busy ? "Validating credential change…" : message}</p>
       </SettingsRow>
+    </SettingsSection>
+    <SettingsSection title="Local incident history" description="Recent errors and hangs from this device. The preview contains event codes, build information and counts.">
+      <div className="p-4"><IncidentHistory /></div>
     </SettingsSection>
   </SettingsPageContainer>;
 }
