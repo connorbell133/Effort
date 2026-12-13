@@ -36,6 +36,9 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const typing = join(dir, "typing");
   const captures = join(dir, "captures");
   const markers = join(dir, "markers");
+  const observedMarker = join(dir, "observed-marker");
+  const pausedSend = join(dir, "paused-send");
+  const releaseSend = join(dir, "release-send");
   const port = join(dir, "serve.sock");
   const daemonPid = join(dir, "daemon-pid");
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin" };
@@ -64,9 +67,18 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     };
     if (a.includes("--all")) {
       const { fifo } = JSON.parse(a.at(-1));
+      let announced = false;
+      setInterval(() => {
+        if (!announced && fs.existsSync(${JSON.stringify(markers)})) {
+          announced = true;
+          console.log(JSON.stringify({ event: "terminal.program_status_changed", session: sid, block: blocks[1] }));
+        }
+      }, 20).unref();
       require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
         const q = JSON.parse(line);
         const result = q.method === "session.list" ? sessions : q.method === "process" ? { foreground: proc } : snap(q.args);
+        if (q.op === "snap" && result.blocks?.some(row => row.screen.content.includes("Verified fixture")))
+          fs.writeFileSync(${JSON.stringify(observedMarker)}, "");
         console.log(JSON.stringify({ id: q.id, result }));
       });
     } else if (a[0] === "session") console.log(JSON.stringify(sessions));
@@ -77,6 +89,10 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     } else if (a[0] === "send" || a[0] === "send-key") {
       fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args: a, parent: process.ppid }) + "\\n");
       if (a.includes("Rex reply lost")) process.exit(1);
+      if (a.includes("Paused host send")) {
+        fs.writeFileSync(${JSON.stringify(pausedSend)}, "");
+        setInterval(() => { if (fs.existsSync(${JSON.stringify(releaseSend)})) process.exit(0); }, 20);
+      }
       if (a.includes("Host reply lost")) {
         process.kill(Number(fs.readFileSync(${JSON.stringify(daemonPid)}, "utf8")), "SIGKILL");
       }
@@ -96,7 +112,9 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const connection = serveLink({ start: () => createConnection(port), engine: "typescript", onEvent() {}, onState() {} });
   t.after(async () => {
     connection.stop();
+    writeFileSync(releaseSend, "");
     if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill("SIGTERM");
+    if (!await Promise.race([exited.then(() => true), delay(1500, false, { ref: false })])) daemon.kill("SIGKILL");
     await exited;
     rmSync(dir, { recursive: true, force: true });
   });
@@ -106,6 +124,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   }, "the daemon socket");
   connection.start();
   await eventually(connection.up, "the Rex connection");
+  await connection.requestEngine("board", { effort });
   const args = (...words: string[]) => [cli, "-e", effort, ...words];
   const run = (...words: string[]) => exec(node, args(...words), { env: agentEnv });
   const lines = (path: string) => existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean) : [];
@@ -166,20 +185,32 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   rmSync(typing);
   assert.match((await messages).stdout, /sent to Recipient/);
 
-  // Observing the same screen in consecutive snapshots produces one logical signal.
+  const stalled = connection.requestEngine("block.send", { effort, block: marked, text: "Paused host send" }).catch(error => error);
+  await eventually(() => existsSync(pausedSend), "the app send holding its work lock");
+  // Both markers appeared while the same block's send was in flight.
   writeFileSync(markers, "");
-  await eventually(() => actions().some(row => row.block === marked && row.action === "done"), "the screen signal");
-  await connection.requestEngine("board", { effort });
-  await delay(2200);
+  await eventually(() => existsSync(observedMarker), "the daemon's snapshot of the marker");
+  await delay(150);
+  const ping = await Promise.race([
+    connection.request<{ runtime: string }>("ping"),
+    delay(1000, null, { ref: false }),
+  ]);
+  assert.equal(ping?.runtime, "typescript", "the daemon remains responsive while the send holds the work lock");
+  assert.equal(actions().filter(row => row.block === marked && row.action === "done").length, 0);
+  rmSync(markers); // a later screen observation alone cannot recover the captured marker
+  writeFileSync(releaseSend, "");
+  assert.deepEqual(await stalled, { status: "delivered", message: "Message sent." });
+  await eventually(() => actions().some(row => row.block === marked && row.action === "done"), "the deferred screen signal");
   assert.equal(actions().filter(row => row.block === marked && row.action === "done").length, 1);
 
-  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key"]);
+  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key"]);
+  assert.equal(sent().filter(row => row.args.includes("Paused host send")).length, 1);
   assert.ok(sent().every(row => row.parent === daemon.pid), "the CLI let the host own delivery");
   assert.deepEqual(actions().find(row => row.action === "send")?.source, { host: "local", effort, block });
   const ambiguous = await connection.requestEngine("block.send", { effort, block: marked, text: "Rex reply lost" });
   assert.equal(ambiguous.status, "unknown");
   assert.match(ambiguous.message, /could not confirm delivery/);
-  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send"], "an uncertain write never sends Enter or retries");
+  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key", "send"], "an uncertain write never sends Enter or retries");
   await assert.rejects(run("send", "Recipient", "--force", "--", "Host reply lost"), /could not confirm delivery/);
   assert.deepEqual(await exited, [null, "SIGKILL"]);
   assert.equal(sent().filter(row => row.args.includes("Host reply lost")).length, 1, "the CLI did not fall back after loss of the host reply");
