@@ -207,7 +207,7 @@ def serve(args, contract):
                                 "Recovery used a different durable request")
                         payload = receipt
                     wire.send({"id": request_id, "version": 1, "result": payload})
-                    if op == "board":
+                    if op == "board" and not args.tamper:
                         wire.send(patch)
                 if args.tamper:
                     require(counts == {"ping": 1, "board": 1}, "The client continued beyond invalid Board data")
