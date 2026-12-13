@@ -97,5 +97,13 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
     await new Promise(resolve => observer.close(resolve));
   }
 
+  const missingOwner = call(["-e", "Fixture", "hold", "port:3000"], {
+    env: { HOME: workspace, REX_EFFORT_HOME: workspace, REX_EFFORT_STATE: workspace, PATH: workspace },
+    timeout: 12_000,
+  });
+  assert.equal(missingOwner.status, 1, missingOwner.stderr);
+  assert.equal(missingOwner.stdout, "");
+  assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
+
   await assertServiceThroughOwner(t, entry);
 });
