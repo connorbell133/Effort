@@ -60,7 +60,7 @@ test("a waiting hold does not retry a request whose reply was lost", async () =>
   assert.deepEqual(ops, ["checkout.tryHold"]);
 });
 
-test("the public CLI waits for the existing owner to reconnect to Rex before starting a service", async t => {
+test("the public CLI waits for Rex before resolving a caller and before starting a service", async t => {
   const dir = mkdtempSync("/tmp/effort-cli-owner-");
   const requests: { op: string; params: Record<string, unknown> }[] = [];
   const server = createServer(socket => {
@@ -68,7 +68,15 @@ test("the public CLI waits for the existing owner to reconnect to Rex before sta
     let rexReady = false;
     let reconnect: NodeJS.Timeout | undefined;
     socket.once("close", () => clearTimeout(reconnect));
-    write({ link: "down", engine: "typescript", version: 1 });
+    const reconnectRex = () => {
+      rexReady = false;
+      write({ link: "down", engine: "typescript", version: 1 });
+      reconnect = setTimeout(() => {
+        rexReady = true;
+        write({ link: "up", engine: "typescript", version: 1 });
+      }, 150);
+    };
+    reconnectRex();
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
@@ -77,11 +85,9 @@ test("the public CLI waits for the existing owner to reconnect to Rex before sta
       }
       requests.push({ op, params });
       if (op === "caller.resolve") {
+        assert.equal(rexReady, true, "resolving an ambient block requires a live Rex session");
+        reconnectRex();
         write({ version: 1, id, result: { effort: "Fixture", block: "block:caller" } });
-        reconnect = setTimeout(() => {
-          rexReady = true;
-          write({ link: "up", engine: "typescript", version: 1 });
-        }, 150);
         return;
       }
       assert.equal(op, "service.start");
