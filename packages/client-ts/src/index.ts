@@ -217,7 +217,7 @@ export function createClient(opts: ClientOptions): Client {
   }
 
 
-  return {
+  const client: Client = {
     start: launch,
     up: () => up,
     connectionState: () => state,
@@ -274,4 +274,5 @@ export function createClient(opts: ClientOptions): Client {
       previous?.close();
     },
   };
+  return client;
 }
