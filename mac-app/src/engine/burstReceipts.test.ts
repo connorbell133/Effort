@@ -153,11 +153,13 @@ test("receipt lookup only reconciles an exact request identity", (t) => {
   const dir = mkdtempSync("/tmp/effort-identity-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "burst-receipts"));
+  mkdirSync(join(dir, "efforts"));
   const state = join(dir, "state.json");
+  writeFileSync(join(dir, "efforts/Fixture.json"), JSON.stringify({ session: "Fixture", state }));
   const file = join(dir, "burst-receipts/candidate.json");
   writeFileSync(file, JSON.stringify({
     version: 1, requestId: "candidate", effort: "Fixture", fingerprint: "fingerprint",
-    state: { path: state, effort: "Fixture" }, outcome: { phase: "pending" },
+    outcome: { phase: "pending" },
   }));
   writeFileSync(state, JSON.stringify({ spawned: { "block:old": { name: "Candidate", request_id: "another" } } }));
   const program = `
@@ -173,8 +175,10 @@ test("receipt lookup only reconciles an exact request identity", (t) => {
     const result = (await lookup()).result;
     assert.equal(result.phase, "started");
     assert.equal(result.block, "block:exact");
+    writeFileSync(${JSON.stringify(state)}, JSON.stringify({}));
+    assert.deepEqual((await lookup()).result, result);
   `;
   execFileSync(process.execPath, ["--input-type=module", "-e", program], {
-    cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_STATE: dir }, stdio: "pipe",
+    cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir }, stdio: "pipe",
   });
 });

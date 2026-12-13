@@ -1,5 +1,6 @@
 import type { BurstCreateReceipt, OperationReceipt } from "../shared/effort.ts";
 import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
+import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig, loadState, type Bag } from "./core.ts";
 import { operationFingerprint, operationJournal, type OperationRecord } from "./operationJournal.ts";
 import { createBurst, type BurstCreateContext } from "./launch.ts";
@@ -102,27 +103,43 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
   }
 }
 
-/** Read the current result without dispatching the operation. Only recorded identities prove a launch. */
-export async function lookupBurstOperation(effort: string, requestId: string): Promise<OperationReceipt | null> {
-  let record = journal.read(requestId);
-  if (!record || record.effort !== effort) return null;
-  let result: BurstCreateReceipt;
-  if (record.outcome.phase === "pending" || record.outcome.phase === "uncertain") {
-    const release = await journal.lock(requestId);
-    if (!release) {
-      result = { phase: "in_progress", effort, requestId, message: "The host is still handling this burst request." };
-    } else {
-      try {
-        record = journal.read(requestId);
-        if (!record || record.effort !== effort) return null;
-        if (record.outcome.phase !== "pending" && record.outcome.phase !== "uncertain") result = record.outcome;
-        else result = (record.state && recover({ state: record.state.path, name: record.state.effort }, record)) ?? uncertain(record);
-      } finally { release(); }
-    }
-  } else if (record.state && (record.outcome.phase === "queued" || record.outcome.phase === "starting")) {
-    result = recover({ state: record.state.path, name: record.state.effort }, record) ?? uncertain(record);
-  } else result = record.outcome;
+const needsReconciliation = (record: Receipt) =>
+  ["pending", "uncertain", "queued", "starting"].includes(record.outcome.phase);
+
+function receiptView(record: Receipt, result: BurstCreateReceipt): OperationReceipt {
   const { operation, host, createdAt, updatedAt } = record;
   const resources = { ...record.resources, ...("block" in result && result.block ? { block: result.block } : {}) };
   return { operation, host, createdAt, updatedAt, resources, result };
+}
+
+/** Read the current result without dispatching the operation. Only recorded identities prove a launch. */
+export async function lookupBurstOperation(effort: string, requestId: string): Promise<OperationReceipt | null> {
+  const before = journal.read(requestId);
+  if (!before || before.effort !== effort) return null;
+  if (!needsReconciliation(before)) return receiptView(before, before.outcome as BurstCreateReceipt);
+
+  const release = await journal.lock(requestId);
+  if (!release) {
+    return receiptView(before, { phase: "in_progress", effort, requestId, message: "The host is still handling this burst request." });
+  }
+  try {
+    const record = journal.read(requestId);
+    if (!record || record.effort !== effort) return null;
+    if (!needsReconciliation(record)) return receiptView(record, record.outcome as BurstCreateReceipt);
+    let proven: BurstCreateReceipt | null;
+    try {
+      // Older receipts have only an effort name. Bound the legacy config lookup so a sleeping Rex can't block lookup.
+      const cfg = record.state ? { state: record.state.path, name: record.state.effort }
+        : withCommandDeadline(Date.now() + 250, () => loadConfig(effort, { allowPath: false }));
+      proven = recover(cfg, record);
+    } catch {
+      return receiptView(record, uncertain(record));
+    }
+    if (!proven) return receiptView(record, uncertain(record));
+    if (proven.phase !== record.outcome.phase) {
+      const resources = { ...record.resources, ...("block" in proven && proven.block ? { block: proven.block } : {}) };
+      journal.save({ ...record, resources, outcome: proven });
+    }
+    return receiptView(record, proven);
+  } finally { release(); }
 }
