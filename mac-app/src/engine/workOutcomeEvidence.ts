@@ -71,7 +71,8 @@ export function rememberWorkLaunch(state: Bag, id: string, launchedAt: string, c
   try {
     const launches = (state.work_outcomes ??= {}) as Record<string, StoredLaunch>;
     if (typeof launches !== "object" || Array.isArray(launches)) return;
-    launches[id] ??= { id, launchedAt, ...context, currentRound: workRound(state, id).number, rounds: [] };
+    const initialRound = workRound(state, id).number;
+    launches[id] ??= { id, launchedAt, ...context, initialRound, currentRound: initialRound, rounds: [] };
   } catch { /* A measurement record cannot prevent a successful launch. */ }
 }
 
@@ -359,22 +360,29 @@ export function readWorkOutcomeEvidence(cfg: Bag): LaunchEvidence[] {
   for (const [id, launch] of Object.entries<StoredLaunch>(state.work_outcomes ?? {})) {
     if (id === launch?.id && hasFinishContract(launch.finish) && Array.isArray(launch.rounds)) {
       const { launchedAt, finish, currentRound, rounds } = launch;
-      out.set(id, { id, launchedAt, finish, currentRound, rounds });
+      const initialRound = launch.initialRound ?? (currentRound === 0 ? 0 : undefined);
+      out.set(id, { id, launchedAt, finish, initialRound, currentRound, rounds });
     }
   }
   for (const [block, row] of Object.entries<Bag>({ ...state.archived, ...state.spawned })) {
     if (successor(state, block) !== block) continue;
     const modern = stored(state, block);
-    const currentRound = workRound(state, block).number;
+    const work = workRound(state, block);
+    const currentRound = work.number;
+    const currentRoundStartedAt = [work.startedAt, work.done?.at].find(timestamp);
     if (modern) {
       const launch = out.get(modern.id);
-      if (launch) launch.currentRound = Math.max(launch.currentRound, currentRound);
+      if (launch && currentRound >= launch.currentRound) {
+        launch.currentRound = currentRound;
+        launch.currentRoundStartedAt = currentRoundStartedAt;
+      }
       continue;
     }
     // Legacy records establish a burst existed; they do not establish the frozen contract or an attributable PR.
     if (!row.until && !row.request_id) continue;
     const first = blockChain(state, block)[0] ?? block;
-    out.set(`legacy:${first}`, { id: `legacy:${first}`, launchedAt: timestamp(row.at) ? row.at : null, finish: null, currentRound, rounds: [], incomplete: true });
+    out.set(`legacy:${first}`, { id: `legacy:${first}`, launchedAt: timestamp(row.at) ? row.at : null,
+      finish: null, initialRound: currentRound === 0 ? 0 : undefined, currentRound, currentRoundStartedAt, rounds: [], incomplete: true });
   }
   return [...out.values()];
 }

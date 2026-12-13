@@ -4,7 +4,7 @@ import { readWorkTiming, type WorkTimingSample } from "./workTiming.ts";
 import { readWorkOutcomeEvidence } from "./workOutcomeEvidence.ts";
 import { readDesktopBurstConfirmationMetrics } from "../main/burstConfirmationMetrics.ts";
 import { readDesktopIncidents } from "../main/incidentStore.ts";
-import { workRoundOutcomes, type LaunchEvidence } from "../shared/workOutcomes.ts";
+import { workRoundOutcomes, type LaunchEvidence, type WorkPrEvidence } from "../shared/workOutcomes.ts";
 import { SCORECARD_DAY_MS, type ScorecardInput, type ScorecardObservation, type ScorecardWindow } from "./scorecard.ts";
 
 type Unallocated = NonNullable<ScorecardInput["unallocated"]>;
@@ -28,15 +28,25 @@ function atOrBefore(time: string | null | undefined, cutoff: number): boolean {
 
 /** Strip evidence that arrived after the cutoff rather than treating it as a fact the operator already knew. */
 function evidenceThrough(launch: LaunchEvidence, asOf: number): LaunchEvidence {
-  const rounds = launch.rounds.map(round => ({
-    ...round,
-    verdict: atOrBefore(round.verdict?.at, asOf) ? round.verdict : undefined,
-    verification: atOrBefore(round.verification?.at, asOf) ? round.verification : undefined,
-    noPrAt: atOrBefore(round.noPrAt, asOf) ? round.noPrAt : undefined,
-    prs: round.prs?.filter(pr => atOrBefore(pr.attributedAt, asOf)).map(pr =>
-      atOrBefore(pr.observedAt, asOf) ? pr : { ...pr, observedAt: pr.attributedAt, state: null }),
-  }));
-  return { ...launch, rounds };
+  const rounds = launch.rounds.flatMap(round => {
+    const verdict = atOrBefore(round.verdict?.at, asOf) ? round.verdict : undefined;
+    const verification = atOrBefore(round.verification?.at, asOf) ? round.verification : undefined;
+    const noPrAt = atOrBefore(round.noPrAt, asOf) ? round.noPrAt : undefined;
+    const prs = round.prs?.flatMap((pr): WorkPrEvidence[] => {
+      if (!atOrBefore(pr.attributedAt, asOf)) return [];
+      if (atOrBefore(pr.observedAt, asOf)) return [pr];
+      const receipt = atOrBefore(pr.acknowledged?.at, asOf) ? pr.acknowledged : undefined;
+      return [{ ...pr, head: receipt?.head ?? null, state: null, observedAt: receipt?.at ?? pr.attributedAt, acknowledged: receipt }];
+    });
+    if (!verdict && !verification && !noPrAt && !prs?.length) return [];
+    return [{ ...round, verdict, verification, noPrAt, prs }];
+  });
+  // An undated generation counter is not evidence that a round had already started.
+  const active = atOrBefore(launch.currentRoundStartedAt, asOf) ? launch.currentRound : launch.initialRound;
+  const currentRound = rounds.reduce((latest, round) => Math.max(latest, round.round), active ?? -1);
+  if (currentRound >= 0 && !rounds.some(round => round.round === currentRound))
+    return { ...launch, currentRound, rounds: [...rounds, { round: currentRound }] };
+  return { ...launch, currentRound, rounds };
 }
 
 function outcomeRows(
@@ -46,7 +56,7 @@ function outcomeRows(
   unallocated.completion = (unallocated.completion ?? 0) + missingDates;
   unallocated.prConversion = (unallocated.prConversion ?? 0) + missingDates;
   const dated = input.filter(launch => atOrBefore(launch.launchedAt, window.asOf)).map(launch => evidenceThrough(launch, window.asOf));
-  const { rounds, launches24h } = workRoundOutcomes(dated, window.asOf);
+  const { rounds, launches24h } = workRoundOutcomes(dated, window.asOf, { includeUnobservedCurrent: false });
   const refsByLaunch = new Map<string, Set<string>>();
   const updateByLaunch = new Map<string, number>();
   for (const round of rounds) {

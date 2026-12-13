@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { advanceWork, type Bag } from "./core.ts";
 import { buildScorecard, durationStats, parseScorecardInput, scorecardText, scorecardWindow } from "./scorecard.ts";
+import { rememberWorkLaunch } from "./workOutcomeEvidence.ts";
 
 const fixturePath = fileURLToPath(new URL("../../../tests/fixtures/weekly-scorecard.json", import.meta.url));
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
@@ -168,6 +170,60 @@ test("local scorecard reads producers without Rex or rewriting their records", t
   assert.equal(report.coverage.ask.state, "missing");
   assert.deepEqual(sources.map(path => readFileSync(path, "utf8")), recorded);
   assert.doesNotMatch(rendered, /private-|renderer\.dashboard|command-outcomes/);
+});
+
+test("historical scorecards keep the verified heads and work rounds known at the cutoff", t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-scorecard-history-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin" };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const start = scorecardWindow().from;
+  const iso = (offset: number) => new Date(start + offset).toISOString();
+  const path = join(dir, "state.json");
+  mkdirSync(join(dir, "efforts"));
+  writeFileSync(join(dir, "efforts", "fixture.json"), JSON.stringify({ session: "Fixture", state: path }));
+  const st: Bag = { spawned: {}, work_rounds: { inherited: { number: 7 } }, work_outcomes: {} };
+  const context = { finish: { version: 1 as const, intent: "pr" as const, checks: ["pr"], custom: {} },
+    repository: "fixture/repo", branch: "fixture", initialHead: "0".repeat(40) };
+  for (const id of ["receipt", "receipt-changed", "exact", "inherited"]) {
+    st.spawned[id] = { outcome_id: id };
+    rememberWorkLaunch(st, id, iso(1000), context);
+  }
+  st.work_outcomes.legacy = { id: "legacy", launchedAt: iso(1000), finish: context.finish, currentRound: 13, rounds: [] };
+  const head = "a".repeat(40);
+  for (const id of ["receipt", "receipt-changed", "exact"]) {
+    const proofHead = id === "receipt-changed" ? "c".repeat(40) : head;
+    const proof = { id, head: proofHead, state: "open", observedAt: iso(2000), attributedAt: iso(2000) };
+    const pr = id === "exact" ? { ...proof, source: "exact_head" } : { ...proof, source: "receipt", action: "created",
+      acknowledged: { head: proofHead, at: iso(2000), action: "created" } };
+    st.work_outcomes[id].rounds.push({ round: 0, verification: { status: "verified", at: iso(2000), head, prId: id }, prs: [pr] });
+  }
+  const run = (cutoff: number) => {
+    writeFileSync(path, JSON.stringify(st));
+    return JSON.parse(execFileSync(process.execPath, [cli, "scorecard", "--week", iso(0).slice(0, 10), "--as-of", iso(cutoff), "--json"],
+      { cwd: dir, env, encoding: "utf8" }));
+  };
+  const before = run(3000);
+  for (const id of ["receipt", "receipt-changed", "exact"]) {
+    Object.assign(st.work_outcomes[id].rounds[0].prs[0], { head: "b".repeat(40), observedAt: iso(4000), state: "closed" });
+  }
+  advanceWork(st, "receipt", iso(4000));
+  advanceWork(st, "inherited", iso(4000));
+  st.work_outcomes.receipt.rounds.push({ round: 1, verification: { at: iso(4500), status: "pending" } });
+  const historical = run(3000);
+  assert.deepEqual(historical.verifiedCompletion, before.verifiedCompletion);
+  assert.equal(historical.verifiedCompletion.cohort, 4);
+  assert.equal(historical.verifiedCompletion.outcomes.verified, 2);
+  assert.equal(historical.verifiedCompletion.outcomes.unknown, 2);
+  assert.equal(historical.prConversion.cohort, 5, "a launch without a known numeric generation still belongs to the PR launch cohort");
+  const advanced = run(4200);
+  assert.equal(advanced.verifiedCompletion.cohort, 5);
+  assert.equal(advanced.verifiedCompletion.outcomes.unknown, 5);
+  const latest = run(5000);
+  assert.equal(latest.verifiedCompletion.cohort, 5);
+  assert.equal(latest.verifiedCompletion.outcomes.verified, 0);
+  assert.equal(latest.verifiedCompletion.outcomes.pending, 1);
+  assert.equal(latest.verifiedCompletion.outcomes.unknown, 4);
 });
 
 test("scorecard pools burst timing across efforts, clips it to the week and excludes unknown releases", t => {

@@ -390,6 +390,7 @@ function recordAction(cfg: Bag, action: string, fields: Bag, workRecorded: boole
 
 interface WorkRound {
   number: number;
+  startedAt?: string;
   done?: { digest: string; at: string };
 }
 const workIdentity = (st: Bag, block: string) => blockChain(st, block)[0] ?? block;
@@ -408,6 +409,7 @@ export function advanceWork(st: Bag, block: string, at: string, done?: string): 
   if (digest && digest === round.done?.digest) return false;
   (st.work_rounds ??= {})[workIdentity(st, block)] = {
     number: round.number + 1,
+    startedAt: at,
     ...(digest ? { done: { digest, at } } : {}),
   };
   // Older readers still look at the stale marker.
