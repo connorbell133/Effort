@@ -9,7 +9,8 @@ import type { BridgeEvent, EffortHome, EffortSummary } from "../../../../engine/
 import * as fixtures from "../../../../engine/node/src/shared/fixtures.ts";
 import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
 import { checkHostUrl, hostPasswords, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
-import { handlers, httpHandlers } from "./handlers.ts";
+import { httpHandlers } from "../../../../packages/gateway/index.ts";
+import { handlers } from "./handlers.ts";
 import { type Handlers, PENDING, serveBridge } from "./http.ts";
 
 const until = async (ok: () => unknown, what: string, ms = 5000) => {
@@ -164,7 +165,7 @@ test("browser HTTP and SSE recover remote revisions and a downstream restart wit
   assert.ok(r.events.some((e) => !("patch" in e) && e.host === "studio" && !e.legacyBoards));
   assert.ok(r.events.some((e) => !("patch" in e) && e.host === "laptop" && e.legacyBoards));
 
-  const gateway = serveBridge(httpHandlers(handlers, r.offlineReads), r.subscribe);
+  const gateway = serveBridge(httpHandlers(handlers, { ready: () => false, offlineReads: r.offlineReads }), r.subscribe);
   await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
   const post = (method: string, ...args: string[]) => fetch(`${url}/bridge/${method}`, {
@@ -279,6 +280,16 @@ test("a host that is not reachable shows its last portfolio with nothing live, a
   const started = Date.now();
   await assert.rejects(() => again.handlers.board("main@studio"), /studio is not reachable/);
   assert.ok(Date.now() - started < 500);
+  assert.deepEqual(await again.handlers.board("main"), { name: "main" });
+
+  const web = await host(t, httpHandlers({ ...handlers, board: again.handlers.board }, { ready: () => true }));
+  const board = (effort: string) => fetch(web.url + "/bridge/board", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([effort]),
+  });
+  assert.equal((await board("main@studio")).status, 500);
+  const local = await board("main");
+  assert.equal(local.status, 200);
+  assert.deepEqual(await local.json(), { name: "main" });
 });
 
 test("a host comes back by itself", async (t) => {

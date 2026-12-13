@@ -12,7 +12,8 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 - `engine/protocol/` — the versioned wire contract between the engine and its clients: JSON Schema, fixtures and a conformance test.
 - `apps/web/` — the renderer (React) and `server/headless.ts`, the bridge with no app (`serve --http`). `apps/cli/` — the shell client behind `bin/rex-effort`.
 - `apps/desktop/src/main/` — the Electron shell and bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts`, `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts`.
-- `engine/node/src/shared/effort.ts` — the JSON contract for the app and CLI. `hostIds.ts` names another host's efforts and blocks (`main@studio`).
+- `engine/node/src/shared/effort.ts` — the JSON contract for the app and CLI.
+- `packages/gateway/` — host qualification (`main@studio`), named routing, and the public bridge policy used by the desktop and browser.
 - `starter/` — `burst.json` (built-in burst defaults) and `prompts/*.md`.
 - `skills/rex-effort/SKILL.md` — the skill agents in an effort load.
 - `skills/effort-*` — the orchestrator's slash commands (burst, status, sweep, unstick, handoff, doctor, close). How one

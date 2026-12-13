@@ -6,8 +6,11 @@ module.exports = function retainEnginePaths({ appOutDir, electronPlatformName, p
   const resources = electronPlatformName === "darwin"
     ? join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources")
     : join(appOutDir, "resources");
-  // A daemon from the previous layout may still have lazy worker URLs in this bundle.
   const aliases = {
+    // Raw headless bridge modules resolve bare imports from Resources, beside the app tree.
+    "node_modules/undici": "app/node_modules/undici",
+    "node_modules/transcribe-cpp": "app/node_modules/transcribe-cpp",
+    // A daemon from the previous layout may still have lazy worker URLs in this bundle.
     "mac-app/src/engine": "engine/node/src/engine",
     "mac-app/src/node": "engine/node/src/node",
     "mac-app/src/shared": "engine/node/src/shared",
@@ -17,7 +20,7 @@ module.exports = function retainEnginePaths({ appOutDir, electronPlatformName, p
   for (const [oldPath, newPath] of Object.entries(aliases)) {
     const link = join(resources, oldPath);
     const source = join(resources, newPath);
-    if (!existsSync(source)) throw new Error("Missing packaged engine resource " + newPath);
+    if (!existsSync(source)) throw new Error("Missing packaged resource " + newPath);
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(relative(dirname(link), source), link, "dir");
   }

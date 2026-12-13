@@ -29,6 +29,8 @@ extraResources:
       - apps/web/server/**/*.ts
       - apps/cli/src/**/*.ts
       - apps/cli/package.json
+      - packages/gateway/index.ts
+      - packages/gateway/src/**/*.ts
       - '!**/*.test.ts'
   - from: ../../engine/node/dist
     to: engine/node

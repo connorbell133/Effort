@@ -27,9 +27,8 @@ function editable(key: string, global: boolean) {
   return /^burst\.(?:default|profiles\.[\w-]+(?:\.(?:agent|model|effort|until|place|dir|shared|skills|prompt|proof|plugin|tools|readonly))?|checkout_policy(?:\.[\w-]+)?|texts(?:\.[\w-]+)+)$/.test(key);
 }
 
-// Parse the same JSON-or-plain-string form as config(). Reject a whole
-// object replacing a validated subtree before touching the locked file.
-function validateValue(key: string, value: unknown) {
+// Decode native scalar and array settings while preserving literal patch text for string fields.
+function decodeSettingValue(key: string, input: string, patch = false): unknown {
   const parts = key.split(".");
   let expected: unknown = key.startsWith("burst.") ? starter : defaults;
   for (const field of key.startsWith("burst.") ? parts.slice(1) : parts) {
@@ -40,9 +39,13 @@ function validateValue(key: string, value: unknown) {
     if (parts.length !== 4) throw Error("Patch individual profile fields.");
     expected = ["proof", "shared", "readonly"].includes(parts[3]!) ? false : parts[3] === "skills" ? [] : "";
   }
+  let value: unknown = input;
+  if (!patch || typeof expected !== "string") {
+    try { value = JSON.parse(input); } catch { /* A plain string is still a valid string input. */ }
+  }
   if (Array.isArray(expected)) {
-    if (Array.isArray(value) && value.every(item => typeof item === "string")) return;
-  } else if (expected !== undefined && typeof expected !== "object" && typeof value === typeof expected) return;
+    if (Array.isArray(value) && value.every(item => typeof item === "string")) return value;
+  } else if (expected !== undefined && typeof expected !== "object" && typeof value === typeof expected) return value;
   throw Error("Invalid setting value.");
 }
 
@@ -87,13 +90,11 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
         const fields = request.params.fields;
         if (Object.keys(fields).some(field => !/^[\w-]+$/.test(field) || !editable(key + "." + field, glob)))
           throw Error("Unsupported patch field.");
-        for (const [field, entry] of Object.entries(fields)) validateValue(key + "." + field, entry);
-        value = JSON.stringify(fields);
+        const decoded = Object.fromEntries(Object.entries(fields).map(([field, entry]) => [field, decodeSettingValue(key + "." + field, entry, true)]));
+        value = JSON.stringify(decoded);
       } else if (request.op === "settings.set") {
         value = request.params.value;
-        let parsed: unknown;
-        try { parsed = JSON.parse(value); } catch { parsed = value; }
-        validateValue(key, parsed);
+        decodeSettingValue(key, value);
       }
       config(cfg, { glob, key, value, op: request.op.slice("settings.".length) }, true);
       return settings(read(), { initialize: false }).filter(row => row.key === key || row.key.startsWith(key + "."));

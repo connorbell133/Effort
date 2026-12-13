@@ -59,6 +59,23 @@ test("scoped settings compose under concurrent writers and unset reveals inherit
   assert.equal((await request("project.config.update", { ...project, changes: { name: null } })).name, "repo");
 });
 
+test("settings patches decode booleans, numbers and lists while preserving literal string fields", async t => {
+  const { request } = isolated(t);
+  const profile = "burst.profiles.ui";
+  const rows = await request("settings.patch", { scope, key: profile,
+    fields: { model: "007", shared: "true", skills: '["fixture-one", "fixture-two"]' } });
+  const select = (key: string) => rows.find((row: { key: string }) => row.key === profile + "." + key)?.value;
+  assert.equal(select("model"), "007");
+  assert.equal(select("shared"), true);
+  assert.deepEqual(select("skills"), ["fixture-one", "fixture-two"]);
+  const policy = await request("settings.patch", { scope, key: "burst.checkout_policy", fields: { max_checkouts: "2" } });
+  assert.equal(policy.find((row: { key: string }) => row.key === "burst.checkout_policy.max_checkouts")?.value, 2);
+  await assert.rejects(request("settings.patch", { scope, key: profile, fields: { model: "unwritten", shared: "123" } }),
+    /Invalid setting value/);
+  const after = await request("settings", { effort });
+  assert.equal(after.find((row: { key: string }) => row.key === profile + ".model")?.value, "007");
+});
+
 test("literal prompt text and restore use the existing global override and default", async t => {
   const { request } = isolated(t);
   const params = { effort, name: "ui.md" };

@@ -169,3 +169,5 @@ current list without adding a second entry. A different payload for that
 ID fails. The host saves ID and input hashes in the same locked atomic
 state write as the note. Receipts survive note removal and remain with
 the effort state. They do not survive deletion of that state.
+
+`settings.patch` preserves literal text for string fields. Boolean, numeric, and list fields use their JSON form inside the wire field string. The engine validates the whole patch before applying it.

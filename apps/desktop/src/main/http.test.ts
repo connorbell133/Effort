@@ -356,9 +356,13 @@ test("with a password, the bridge answers a request that carries it or a signed-
 });
 
 test("remote callers cannot dispatch engine protocol requests or bypass bridge authentication", async (t) => {
-  const { handlers, httpHandlers } = await import("./handlers.ts");
+  const { handlers } = await import("./handlers.ts");
+  const { httpHandlers } = await import("../../../../packages/gateway/index.ts");
   let polls = 0;
-  const publicSurface = httpHandlers({ ...handlers, poll: async () => { polls++; } });
+  let privateCalls = 0;
+  const denied = ["linear-credential-changed", "requestEngine", "saveLinearKey", "removeLinearKey", "openSetupTerminal"];
+  const privateHandlers = Object.fromEntries(denied.map(name => [name, async () => { privateCalls++; }]));
+  const publicSurface = httpHandlers({ ...handlers, ...privateHandlers, poll: async () => { polls++; } }, { ready: () => true });
   const subscribe = () => () => {};
   const server = serveBridge(publicSurface, subscribe, undefined, undefined, {
     auth: () => ({ password: "fixture", names: [] }),
@@ -373,9 +377,12 @@ test("remote callers cannot dispatch engine protocol requests or bypass bridge a
   assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: forwarded })).status, 401);
   const authorized = { ...forwarded, authorization: "Bearer fixture" };
   assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: authorized })).status, 500);
-  for (const name of ["linear-credential-changed", "requestEngine"]) {
-    assert.equal((await call(port, "POST", "/bridge/" + name, { host, body, headers: authorized })).status, 404);
+  const discovered = JSON.parse((await call(port, "GET", "/bridge/info", { host, headers: authorized })).body);
+  for (const name of denied) {
+    assert.equal(discovered.methods.includes(name), false);
+    assert.equal((await call(port, "POST", "/bridge/" + name, { host, body: "[]", headers: authorized })).status, 404);
   }
+  assert.equal(privateCalls, 0);
   assert.equal(polls, 0);
   assert.equal((await call(port, "POST", "/bridge/poll", { host, body: "[]", headers: authorized })).status, 200);
   assert.equal(polls, 1);
