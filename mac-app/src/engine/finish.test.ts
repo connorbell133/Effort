@@ -36,6 +36,7 @@ if (args[0] === "api" && args[1] === "graphql") {
     process.exit(0);
   }
   if (q.includes("ref(qualifiedName")) {
+    if (world.partialBase) { console.log(JSON.stringify({ data: { repository: {} } })); process.exit(0); }
     const ref = args.find((a) => a.startsWith("ref=")).slice("ref=refs/heads/".length);
     console.log(JSON.stringify({ data: { repository: { ref: (world.branches || ["main"]).includes(ref) ? { name: ref } : null } } }));
     process.exit(0);
@@ -44,6 +45,7 @@ if (args[0] === "api" && args[1] === "graphql") {
   const repository = q.includes("pullRequests(") ? { pullRequests: { nodes: world.pr ? [node()] : [] } } : { pullRequest: node() };
   console.log(JSON.stringify({ data: { repository } }));
 } else if (args[0] === "pr" && args[1] === "create") {
+  if (world.noCreateUrl) process.exit(0);
   const get = (f) => args[args.indexOf(f) + 1];
   world.publisher = process.env.FIXTURE_PUBLISHER;
   world.pr = { title: get("--title"), branch: get("--head"), base: args.includes("--base") ? get("--base") : "main", state: "OPEN", draft: args.includes("--draft"), body: get("--body") };
@@ -165,6 +167,22 @@ test("GitHub lookup failure cannot be mistaken for a missing PR; an identically 
   f.setWorld({ unavailable: false, pr: { ...currentPr, fork: true } });
   assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Our own branch" })).status, "created");
   assert.equal(f.calls().filter(([, action]) => action === "edit").length, 0);
+});
+
+test("incomplete GitHub responses use the configured finish messages", async (t) => {
+  const f = fixture(t);
+  Object.assign(f.conf.texts.finish_commands, {
+    pr_lookup_unavailable: "NO LOOKUP {repo} {branch}",
+    pr_base_unavailable: "NO BASE {repo} {base}",
+    pr_create_unconfirmed: "NO CREATED URL {repo} {branch}",
+  });
+  f.setWorld({ unavailable: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO LOOKUP owner\/r dev-42$/);
+  await assert.rejects(checksReport(f.cfg, {}, f.conf), /^Error: NO LOOKUP owner\/r dev-42$/);
+  f.setWorld({ unavailable: false, partialBase: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /^Error: NO BASE owner\/r main$/);
+  f.setWorld({ partialBase: false, noCreateUrl: true });
+  assert.throws(() => openPr(f.cfg, {}, f.conf), /pushed dev-42.*NO CREATED URL owner\/r dev-42/);
 });
 
 test("a timed-out real Git push can leave the branch and a concurrently opened PR; retry reuses them", async (t) => {
