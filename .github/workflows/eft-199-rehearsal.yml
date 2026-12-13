@@ -72,10 +72,44 @@ jobs:
           }));
           writeFileSync("artifacts.json", JSON.stringify({ version: 1, mode: "isolated", artifacts }));
           MANIFEST
+      - name: Stage the installed Milestone 8 end point
+        run: |
+          revision=a994ca5bb717c9481df67f7d15ec6cd0f13cd87c
+          source="$RUNNER_TEMP/eft-m8"
+          stage="$RUNNER_TEMP/eft-rehearsal-m8"
+          git worktree add --detach "$source" "$revision"
+          pnpm --dir "$source/engine/node" install --frozen-lockfile
+          pnpm --dir "$source/apps/web" install --frozen-lockfile
+          pnpm --dir "$source/apps/desktop" install --frozen-lockfile
+          pnpm --dir "$source/apps/desktop" build:engine
+          pnpm --dir "$source/apps/desktop" build
+          pnpm --dir "$source/apps/desktop" exec electron-builder --linux dir --publish never
+          mkdir -p "$stage/install"
+          cp -a "$source/apps/desktop/dist/linux-unpacked/." "$stage/install/"
+          tar -czf "$stage/desktop.tgz" -C "$stage/install" .
+          cd "$stage"
+          export EFT_M8_REVISION="$revision"
+          node --input-type=module <<'MANIFEST'
+          import { execFileSync } from "node:child_process";
+          import { writeFileSync } from "node:fs";
+          const project = {
+            desktop: "rex-effort-mac",
+            cli: "resources/bin/rex-effort",
+            engine: "resources/engine/node/bin/rex-effort",
+            gateway: "resources/bin/rex-effort",
+            web: "resources/app/out/renderer/index.html",
+          };
+          const archive = "desktop.tgz";
+          const sha256 = execFileSync("sha256sum", [archive], { encoding: "utf8" }).split(" ")[0];
+          const artifacts = Object.fromEntries(Object.entries(project).map(([name, entry]) => [
+            name, { root: "install", entry, archive, revision: process.env.EFT_M8_REVISION, sha256 },
+          ]));
+          writeFileSync("artifacts.json", JSON.stringify({ version: 1, mode: "milestone-8", artifacts }));
+          MANIFEST
       - name: Rehearse the installed shared-owner scenario
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y strace xvfb xauth
           export CHROMIUM_PATH="$(command -v google-chrome)"
           xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
-            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-recovery --trace
+            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-baseline="$RUNNER_TEMP/eft-rehearsal-m8/artifacts.json" --installed-skew
