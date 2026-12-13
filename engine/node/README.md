@@ -1,6 +1,6 @@
 # Effort Core on Node
 
-Effort Core owns the service, execution state, recovery, harnesses, and Rex and Git integration. Client packages use the engine's versioned socket boundary. The checkout's `bin/rex-effort` still provides the existing command syntax and the optional browser bridge. The artifact's entry point runs engine commands and the daemon.
+Effort Core owns the service, execution state, recovery, harnesses, and Rex and Git integration. Client packages use the engine's versioned socket boundary. The checkout's `bin/rex-effort` still provides the existing command syntax and the optional browser bridge. The artifact provides a separate engine executable for the daemon, relay, and private helpers.
 
 Run from the repository root using Node 24 and pnpm 10.26.2.
 
@@ -10,7 +10,15 @@ pnpm --dir engine/node typecheck
 pnpm --dir engine/node test
 pnpm --dir engine/node build
 pnpm --dir engine/node smoke
-engine/node/dist/bin/rex-effort serve --daemon
+engine/node/dist/bin/rex-effort-engine serve --daemon
 ~~~
 
-The artifact under `engine/node/dist/` contains runtime code, locked production dependencies, defaults, Lua, and the resources used by launch and checkout helpers. The smoke test copies that artifact out of the checkout before starting it. Desktop packaging uses the same build and includes it at `Resources/engine/node`. [Wire contract](../protocol/README.md)
+## Running the artifact
+
+Move the full `engine/node/dist/` directory to its installation location. `engine-artifact.json` lists its executables, required Node version, and runtime resources. The executable requires Node 24 or newer, Git, Perl and a Rex installation for live sessions. It resolves its files relative to the artifact, including its production dependencies, starter defaults and prompts, Lua, and harness and checkout resources. It does not need app packages, a renderer build, or a repository checkout at runtime.
+
+Run `bin/rex-effort-engine serve --daemon` to own the service or `bin/rex-effort-engine serve --connect` to relay over stdin and stdout. The relay detects the existing service at the normal Effort state path and starts the private daemon entry point when needed. `REX_EFFORT_HOME` and `REX_EFFORT_STATE` keep their existing meanings. The desktop ships this artifact at `Resources/engine/node`.
+
+The private `transcript` and `touched` helpers consume the harness's existing stdin payloads. `supervise` and `guard` also support the existing private arguments. Legacy installed launchers, the artifact's `bin/rex-effort`, and direct helper paths remain usable. The public CLI still supplies its existing commands and optional HTTP bridge.
+
+The smoke test copies the artifact away from the checkout, removes the compatibility executable after checking it, negotiates with the running daemon, and uses a scripted Rex peer and real Git to launch and settle work. [Wire contract](../protocol/README.md)
