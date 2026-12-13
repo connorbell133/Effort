@@ -14,7 +14,7 @@ import { engineResources, loadConfig, terminalPrompt } from "../../../../engine/
 import { lockDeliveryWork } from "../../../../engine/node/src/engine/signalDelivery.ts";
 import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
-import { collectSetup } from "./setup.ts";
+import { collectSetup, setupHarnessConfig, setupHarnessKind } from "./setup.ts";
 import type { GlossarySource } from "../../../../packages/gateway/index.ts";
 import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
@@ -394,9 +394,7 @@ export const handlers = {
   openSetupTerminal: async (id: string) => {
     const open = openPath;
     if (!open) throw new Error("Setup actions open a Terminal window: use the Effort desktop app on this Mac.");
-    const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
-    const selected = harness.kind || profile.agent || "claude";
-    const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
+    const kind = setupHarnessKind(setupHarnessConfig(await globalSettings().catch(() => [])));
     await openSetupTerminal(setupAction(id,kind,effortRoot(),effortHome(),process.env.GH_HOST || "github.com"),file => open(file));
   },
   saveLinearKey: (key: string) => changeLinearKey(key, false),

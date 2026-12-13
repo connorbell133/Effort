@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PROVISIONING_TIMEOUT_MS, type EngineParams, type EngineResult, type Note, type ProvisionedEffort,
+import { PROVISIONING_TIMEOUT_MS, type EngineParams, type Note, type ProvisionedEffort,
   type ProvisioningReceipt } from "@effort/client-ts";
 
 type SetupMutation = "effort.create" | "effort.init" | "project.lead.open";
 type NewEffort = Omit<ProvisionedEffort, "host"> & { host?: string };
 type Dispatch = <K extends SetupMutation | "provisioning.resume" | "notes.append", F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
-) => Promise<EngineResult<K> | F>;
+) => Promise<Note[] | ProvisioningReceipt | null | F>;
 
 const uncertain = (id: string) => Error("Effort has not confirmed this setup request. Retry the same action to check its receipt (" + id + ").");
 
@@ -82,23 +82,26 @@ export function setupRequests(
       forget(key, requestId);
       throw error;
     });
-    let result: ProvisioningReceipt | NewEffort | null;
+    const standalone = Symbol("standalone setup");
+    const direct = async () => ({ [standalone]: await fallback() });
+    let result: Note[] | ProvisioningReceipt | Awaited<ReturnType<typeof direct>> | null;
     try {
       result = prior
         ? await send("provisioning.resume", { requestId }, async () => null)
         : params
-          ? await send(op, { ...params, requestId } as EngineParams<K>, fallback, undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 })
-          : await fallback();
+          ? await send(op, { ...params, requestId } as EngineParams<K>, direct, undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 })
+          : await direct();
     } catch (error) {
       if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);
       throw error;
     }
-    if (result === null) throw uncertain(requestId);
-    if (!("phase" in result)) {
+    if (!result || typeof result !== "object" || Array.isArray(result)) throw uncertain(requestId);
+    if (standalone in result) {
       forget(key, requestId);
-      return result;
+      return result[standalone];
     }
+    if (result.requestId !== requestId || result.operation !== op) throw uncertain(requestId);
     if (result.phase === "complete" || result.phase === "failed") forget(key, requestId);
     if (result.phase === "complete") return result.effort;
     if (result.problem) throw Error(formatProblem(result.problem));
@@ -109,15 +112,17 @@ export function setupRequests(
     const key = journalKey("notes.append", { effort, text });
     const prior = pending.get(key);
     const requestId = prior ?? reserve(key);
+    let result: Note[] | ProvisioningReceipt | null;
     try {
-      const result = await send("notes.append", { effort, text, requestId }, prior ? async () => { throw uncertain(requestId); } : fallback);
-      forget(key, requestId);
-      return result;
+      result = await send("notes.append", { effort, text, requestId }, prior ? async () => { throw uncertain(requestId); } : fallback);
     } catch (error) {
       if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);
       throw error;
     }
+    if (!Array.isArray(result)) throw uncertain(requestId);
+    forget(key, requestId);
+    return result;
   }
   return { provision, note, useJournal };
 }

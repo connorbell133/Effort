@@ -60,6 +60,12 @@ export function setupHarnessConfig(rows: readonly SettingRow[]): HarnessSetup {
   };
 }
 
+export function setupHarnessKind(conf: HarnessSetup) {
+  const profile = conf.profiles?.[conf.default ?? ""] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
+  const kind = harness.kind || profile.agent || "claude";
+  return (kind === "claude" || kind === "codex") && new RegExp(`^${kind}(?:\\s|$)`).test(harness.cmd || "") ? kind : "custom";
+}
+
 export async function harnessItems(run: RunProbe, c: HarnessSetup, home = homedir()): Promise<SetupItem[]> {
   const p = c.profiles?.[c.default ?? ""] ?? {};
   const name = p.agent || "claude", h = c.agents?.[name] ?? {};
@@ -104,10 +110,7 @@ export async function collectSetup(
     catch {state="attention";detail="Linear identity check failed. Check the key and connection; previous saved key is unchanged.";}
   }
   items.push({id:"linear",label:"Linear",required:false,state,detail,evidence:state === "ready" ? "API identity verified" : undefined});
-  const conf = await config.catch((): HarnessSetup => ({}));
-  const profile = conf.profiles?.[conf.default ?? ""] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
-  const selected = harness.kind || profile.agent || "claude";
-    const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
+  const kind = setupHarnessKind(await config.catch((): HarnessSetup => ({})));
   for (const item of items) item.action = setupAction(item.id,kind,effortRoot(),effortHome,process.env.GH_HOST || "github.com");
   return {checkedAt:new Date().toISOString(),items,linearSource:source,canManageLinearKey:process.platform === "darwin",canOpenSetupTerminal:process.platform === "darwin",engineRefreshPending:pending};
 }
