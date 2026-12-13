@@ -2,10 +2,11 @@ import { basename, join } from "node:path";
 import { EngineError } from "../shared/engineProtocol.ts";
 import type {
   EffortCreate, EffortInit, LocalProjectSelection, ProjectLeadOpen, ProvisionedEffort,
-  ProvisioningId, ProvisioningOperation, ProvisioningReceipt,
+  ProvisioningId, ProvisioningOperation, ProvisioningReceipt, ProjectGitSetup, ProjectLeadBindingRequest,
 } from "../shared/provisioning.ts";
-import { configFiles, effortHome, initConfig, loadConfig, loadState, sessions } from "./core.ts";
-import { holdEffortName, inspectProject, newEffort, openProjectLead, resumeProvisionedLead } from "./launch.ts";
+import { configFiles, effortHome, initConfig, loadConfig, loadState, rex, sessions } from "./core.ts";
+import { resolveLeadBinding } from "../adapters/leadBinding.ts";
+import { holdEffortName, inspectProject, inspectProjectProvider, newEffort, openProjectLead, projectSetupGit, resumeProvisionedLead } from "./launch.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 
@@ -156,10 +157,30 @@ async function provision(work: Work, signal?: AbortSignal): Promise<Provisioning
   } finally { release(); }
 }
 
-export function runWorkflowOperation(op: Work["op"] | "project.inspect" | "provisioning.lookup" | "provisioning.resume",
-  params: Work["params"] | LocalProjectSelection | ProvisioningId, signal?: AbortSignal) {
+function provider(params: LocalProjectSelection) {
+  return inspectProjectProvider(params.effort ? loadConfig(params.effort, { allowPath: false }) : {}, params.host, params.checkout);
+}
+
+function leadBinding({ effort, block, project }: ProjectLeadBindingRequest) {
+  const cfg = loadConfig(effort, { allowPath: false });
+  if (!cfg._path) return null;
+  return resolveLeadBinding(effort, block, project, cfg, loadState(cfg), async () => {
+    const process = JSON.parse(rex("block", "call", "-s", block, "-b", block, "process", "{}"));
+    return process.foreground ?? process.child ?? {};
+  });
+}
+
+export function runWorkflowOperation(op: Work["op"] | "project.inspect" | "project.provider" | "project.git" | "project.lead.binding" |
+  "provisioning.lookup" | "provisioning.resume", params: Work["params"] | LocalProjectSelection | ProjectGitSetup | ProjectLeadBindingRequest |
+  ProvisioningId, signal?: AbortSignal) {
   switch (op) {
     case "project.inspect": return projectOf(params as LocalProjectSelection);
+    case "project.provider": return provider(params as LocalProjectSelection);
+    case "project.git": {
+      const request = params as ProjectGitSetup;
+      return projectSetupGit(loadConfig(request.effort, { allowPath: false }), request.host, undefined, request.expectedProject);
+    }
+    case "project.lead.binding": return leadBinding(params as ProjectLeadBindingRequest);
     case "provisioning.lookup": return existing((params as ProvisioningId).requestId, false);
     case "provisioning.resume": return existing((params as ProvisioningId).requestId, true);
     default: return provision({ op, params } as Work, signal);

@@ -1,3 +1,4 @@
+import { scopedSettingEditable } from "../shared/settingsPolicy.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { EngineParams, EngineRequest } from "../shared/engineProtocol.ts";
@@ -13,18 +14,6 @@ function configured(effort: string) {
   const cfg = loadConfig(effort, { allowPath: false });
   if (!cfg._path) throw Error("Select a configured effort.");
   return cfg;
-}
-
-// The local CLI remains the authority for credentials, command templates,
-// host trust and arbitrary file paths. Only editor-owned keys cross this API.
-function editable(key: string, global: boolean) {
-  if (key.split(".").some(part => ["__proto__", "prototype", "constructor"].includes(part))) return false;
-  if (!key.startsWith("burst.")) return !global && [
-    "theme", "auto_detach", "notify_orchestrator", "nudge_after", "nudge_max", "interval", "pr_poll_seconds",
-    "since_days", "merge_ready", "board_window", "dictation_vocabulary",
-  ].includes(key);
-  if (global && ["burst.model_favorites", "burst.dictation_model"].includes(key)) return true;
-  return /^burst\.(?:default|profiles\.[\w-]+(?:\.(?:agent|model|effort|until|place|dir|shared|skills|prompt|proof|plugin|tools|readonly))?|checkout_policy(?:\.[\w-]+)?|texts(?:\.[\w-]+)+)$/.test(key);
 }
 
 // Parse the same JSON-or-plain-string form as config(). Reject a whole
@@ -79,7 +68,7 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
     case "settings.unset": {
       const { scope, key } = request.params;
       const glob = scope.kind === "global";
-      if (!editable(key, glob)) throw Error("This setting is outside the selected scope.");
+      if (!scopedSettingEditable(key, glob)) throw Error("This setting is outside the selected scope.");
       const read = () => scope.kind === "global" ? { ...defaults, name: "", session: "" } : configured(scope.effort);
       const cfg = read();
       let value: string | undefined;

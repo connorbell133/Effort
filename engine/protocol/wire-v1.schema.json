@@ -100,7 +100,10 @@
             "project.config.update",
             "prompt.read",
             "prompt.write",
-            "notes.append"
+            "notes.append",
+            "project.provider",
+            "project.git",
+            "project.lead.binding"
           ]
         },
         "params": {

@@ -459,6 +459,26 @@ export function inspectProject(cfg: Bag, host: unknown, checkout?: string): Proj
     known: block ? { host: project.host, effort: lead!.name, block } : null };
 }
 
+export function inspectProjectProvider(cfg: Bag, host: unknown, checkout?: string) {
+  const project = inspectProject(cfg, host, checkout);
+  const lead = project.known && loadConfig(project.known.effort);
+  return { agent: lead?.agent_cmd || effectiveAgent(cfg, loadBurst({ project })), existing: !!lead };
+}
+
+export async function projectSetupGit(cfg: Bag, host: unknown, checkout?: string, expectedProject?: string) {
+  const project = selectedOwner(cfg, host, checkout);
+  if (expectedProject === undefined) return projectGitState(project.root);
+  const lock = leadJournalPath(project.key).replace(/\.json$/, ".git.lock");
+  const release = await acquireLock(lock);
+  try {
+    const current = cfg._path ? loadConfig(cfg._path) : cfg;
+    const owner = selectedOwner(current, host, checkout);
+    if (owner.key !== expectedProject || owner.key !== project.key) throw Error("Confirm the project before initializing Git.");
+    initializeProjectGit(owner.root);
+    return projectGitState(owner.root);
+  } finally { release!(); }
+}
+
 /** All callers for one canonical project serialize, including separate windows and CLI processes. */
 export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string, expectedKey?: string, provisioning?: ProvisioningAttempt) {
   const project = selectedOwner(cfg, host, checkout);
@@ -1063,19 +1083,11 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "new") return newEffort(name!, a);
   if (cmd === "project-lead") {
     if (a.git_state || a.initialize_git) {
-      const project = selectedOwner(cfg, a.host, a.repo);
-      if (a.initialize_git) {
-        if (project.key !== a.project_key) throw Error("Confirm the project before initializing Git.");
-        initializeProjectGit(project.root);
-      }
-      return json(projectGitState(project.root));
+      if (a.initialize_git && !a.project_key) throw Error("Confirm the project before initializing Git.");
+      return json(await projectSetupGit(cfg, a.host, a.repo, a.initialize_git ? a.project_key : undefined));
     }
     if (a.inspect) return json(inspectProject(cfg, a.host, a.repo));
-    if (a.provider) {
-      const project = inspectProject(cfg, a.host, a.repo);
-      const lead = project.known && loadConfig(project.known.effort);
-      return json({ agent: lead?.agent_cmd || effectiveAgent(cfg, loadBurst({ project })), existing: !!lead });
-    }
+    if (a.provider) return json(inspectProjectProvider(cfg, a.host, a.repo));
     return json(await openProjectLead(cfg, a.host, a.repo, a.agent, a.project_key));
   }
   if (cmd === "open") {
