@@ -1,9 +1,10 @@
-import type { ArchivedBlock, BurstRequest, EffortHome, EffortSummary, Handoff, Patch, SkillCheck } from "./effort.ts";
+import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, Patch, SkillCheck } from "./effort.ts";
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
 type BurstCheckParams = Effort & Omit<BurstRequest, "task">;
+type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
 type Operations = {
   portfolio: [Empty, EffortSummary[]];
@@ -11,6 +12,7 @@ type Operations = {
   archived: [Effort, ArchivedBlock[]];
   handoff: [Effort, Handoff];
   "burst.check": [BurstCheckParams, SkillCheck];
+  "burst.create": [BurstCreateParams, BurstCreateReceipt];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -18,7 +20,7 @@ type Operations = {
   "linear-credential-changed": [Empty, { ok: true }];
 };
 export type EngineOperation = keyof Operations;
-export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed">;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -75,6 +77,7 @@ export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
   if (req.after && (req.repo || req.dir || req.base)) throw Error("A dependent burst uses the preceding burst's checkout.");
 }
 
+export const validOperationId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value);
 const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
 const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 type Field = (value: unknown) => boolean;
@@ -82,14 +85,18 @@ type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Fi
 
 // The private socket also accepts unversioned requests from existing clients. Version 1 advertises only the operations
 // with checked parameters. In particular, its Rex adapters accept the read methods the app uses.
+const burstFields = {
+  effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
+  parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
+};
 const validators: Validators = {
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
-  "burst.check": {
-    effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
-    parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
+  "burst.check": burstFields,
+  "burst.create": {
+    ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },

@@ -383,7 +383,8 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
     assert.equal(versioned.result.orchestrator, home.result.orchestrator);
     for (const [i, [op, version, params, code]] of [
       ["board", 2, { effort: "fixture" }, "unsupported_version"],
-      ["burst.create", 1, {}, "unsupported_operation"],
+      ["operation.unknown", 1, {}, "unsupported_operation"],
+      ["burst.create", 1, { effort: "fixture", requestId: "../escape", task: "task" }, "invalid_request"],
       ["burst.check", 1, { effort: "/etc/private.json" }, "invalid_request"],
       ["burst.check", 1, { effort: "fixture", skills: ["", 5] }, "invalid_request"],
       ["burst.check", 1, { effort: "fixture", approved: true }, "invalid_request"],

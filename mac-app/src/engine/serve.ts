@@ -3,6 +3,7 @@ import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
+import { createBurstInWorker } from "./burstCreateWorker.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -933,6 +934,7 @@ export async function serveCommand(args: string[]) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, () =>
           request.op === "burst.check" ? checkBurstInWorker(request.params)
+            : request.op === "burst.create" ? createBurstInWorker(request.params)
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
