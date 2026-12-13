@@ -167,7 +167,7 @@ test("a burst into another worktree of a repository records the branch its new w
     );
     const launch = new URL("./launch.ts", import.meta.url).href,
       core = new URL("./core.ts", import.meta.url).href;
-    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Do the task",repo:${JSON.stringify(side)},name:"tester"},loadConfig(${JSON.stringify(config)}),true);`;
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Do the task",repo:${JSON.stringify(side)},name:"tester",until:"pr",base:"HEAD"},loadConfig(${JSON.stringify(config)}),true);`;
     await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
       env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
     });
