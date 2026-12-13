@@ -3,6 +3,7 @@ import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
+import { traceOperation } from "../node/telemetry.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
 import { clearLinearCaches } from "./tickets.ts";
 import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
@@ -924,7 +925,8 @@ export async function serveCommand(args: string[]) {
       const id = engineRequestId(q.id) ? q.id : null;
       try {
         const request = validateEngineRequest(q);
-        const result = await model.query({ ...request.params, op: request.op });
+        const result = await traceOperation("host", request.op, () =>
+          model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
         write({

@@ -1,15 +1,16 @@
 import type { ChildProcess } from "node:child_process";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
+import { traceOperation } from "../node/telemetry.ts";
 import type { Patch } from "../shared/effort.ts";
 import {
-  ENGINE_PROTOCOL_VERSION, EngineError, engineRecord, engineRejection, rexEvent, validateEngineRequest,
+  ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, engineRecord, engineRejection, rexEvent, validateEngineRequest,
   type EngineOperation, type EngineParams, type EngineResult, type RexEvent,
 } from "../shared/engineProtocol.ts";
 
 export type { RexEvent } from "../shared/engineProtocol.ts";
 
-type Negotiated = { version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[] } | { version: 0 };
+type Negotiated = { version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean } | { version: 0 };
 const legacyOperations: ReadonlySet<EngineOperation> = new Set([
   "portfolio", "board", "archived", "handoff", "screen", "call", "block", "poll", "linear-credential-changed",
 ]);
@@ -22,7 +23,7 @@ function negotiate(reply: unknown): Negotiated {
   if (!engineRecord(capability) || capability.version !== ENGINE_PROTOCOL_VERSION
     || !Array.isArray(capability.operations) || !capability.operations.every(op => typeof op === "string"))
     throw new EngineError("unsupported_version", "Unsupported engine capabilities");
-  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations };
+  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c" };
 }
 
 const cancelled = () => new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
@@ -125,11 +126,11 @@ export function serveLink(opts: {
   const unavailable = (cause?: unknown) => new EngineError("unavailable_before_dispatch",
     opts.engine ? "TypeScript engine is disconnected" : "rex-effort serve is not up", { cause });
 
-  function dispatch<T>(op: string, params: object = {}, versioned = false): Promise<T> {
+  function dispatch<T>(op: string, params: object = {}, versioned = false, traceparent?: string): Promise<T> {
     const input = writer();
     if (!up || !input?.writable) return Promise.reject(unavailable());
     const id = next++;
-    const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params } : { ...params, id, op };
+    const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
     const line = JSON.stringify(message) + "\n";
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -146,24 +147,27 @@ export function serveLink(opts: {
     up: () => up,
     pid: () => child && "pid" in child ? child.pid : undefined,
     request: <T>(op: string, params?: object) => dispatch<T>(op, params),
-    async requestEngine<K extends EngineOperation>(op: K, params: EngineParams<K>, signal?: AbortSignal): Promise<EngineResult<K>> {
-      if (signal?.aborted) throw cancelled();
-      // V1 fields are primitive. Take a copy before the asynchronous ping runs.
-      const payload = engineRecord(params) ? { ...params } : params;
-      validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params: payload });
-      if (!up || !writer()?.writable) throw unavailable();
-      const probe = negotiation ??= dispatch<unknown>("ping").then(negotiate).catch(error => {
-        if (negotiation === probe) negotiation = undefined;
-        throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
+    requestEngine<K extends EngineOperation>(op: K, params: EngineParams<K>, signal?: AbortSignal): Promise<EngineResult<K>> {
+      const operation = engineCapabilities.operations.includes(op) ? op : "unknown";
+      return traceOperation("client", operation, async ({ traceparent }) => {
+        if (signal?.aborted) throw cancelled();
+        // V1 fields are primitive. Take a copy before the asynchronous ping runs.
+        const payload = engineRecord(params) ? { ...params } : params;
+        validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params: payload });
+        if (!up || !writer()?.writable) throw unavailable();
+        const probe = negotiation ??= dispatch<unknown>("ping").then(negotiate).catch(error => {
+          if (negotiation === probe) negotiation = undefined;
+          throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
+        });
+        const capability = await untilDispatch(probe, signal);
+        if (signal?.aborted) throw cancelled();
+        if (negotiation !== probe || !up) throw unavailable();
+        const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
+        if (!(versioned ? capability.operations.includes(op) : legacyOperations.has(op)))
+          throw new EngineError("unsupported_operation", "Unsupported engine operation");
+        // The caller can cancel before this write. Once dispatched, preserve the response or report uncertainty.
+        return dispatch<EngineResult<K>>(op, payload, versioned, versioned && capability.traceContext ? traceparent : undefined);
       });
-      const capability = await untilDispatch(probe, signal);
-      if (signal?.aborted) throw cancelled();
-      if (negotiation !== probe || !up) throw unavailable();
-      const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
-      if (!(versioned ? capability.operations.includes(op) : legacyOperations.has(op)))
-        throw new EngineError("unsupported_operation", "Unsupported engine operation");
-      // The caller can cancel before this write. Once dispatched, preserve the response or report uncertainty.
-      return dispatch<EngineResult<K>>(op, payload, versioned);
     },
     /** Quit: its stdin closes, and serve exits with its Rex link child. */
     stop() {

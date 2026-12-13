@@ -3,7 +3,12 @@ import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { flushTelemetry, initializeTelemetry } from "../node/telemetry.ts";
 import { type RexEvent, serveLink } from "./serve.ts";
+
+const exporter = new InMemorySpanExporter();
+initializeTelemetry(exporter);
 
 /** A stand-in `rex-effort serve`: what the client wrote, and a way to answer as serve would. */
 function fakeServe() {
@@ -214,4 +219,27 @@ test("a dispatched command times out without legacy retry or replay on a new con
   next.say({ link: "down" });
   await disconnected;
   assert.deepEqual(next.sent, [{ id: 3, op: "ping" }, { id: 4, version: 1, op: "poll", params: {} }]);
+});
+
+test("an active tracer keeps the original wire format for earlier V1 and legacy peers", async (t) => {
+  await flushTelemetry();
+  exporter.reset();
+  const peers = [capabilities("poll"), { runtime: "typescript" }];
+  for (const [index, greeting] of peers.entries()) {
+    const f = fakeServe();
+    const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+    t.after(() => link.stop());
+    link.start();
+    const peer = f.kids[0]!;
+    peer.say({ link: "up" });
+    const poll = link.requestEngine("poll", {});
+    peer.say({ id: 1, result: greeting });
+    await tick();
+    const fields = index === 0 ? { version: 1, params: {} } : {};
+    assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }, { id: 2, op: "poll", ...fields }]);
+    peer.say({ id: 2, result: { ok: true }, ...(index === 0 ? { version: 1 } : {}) });
+    assert.deepEqual(await poll, { ok: true });
+  }
+  await flushTelemetry();
+  assert.deepEqual(exporter.getFinishedSpans().map(span => span.name), ["effort.client.poll", "effort.client.poll"]);
 });

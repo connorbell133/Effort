@@ -21,7 +21,7 @@ export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
 export type EngineRequest = {
-  [K in EngineOperation]: { version: typeof ENGINE_PROTOCOL_VERSION; id: number; op: K; params: EngineParams<K> }
+  [K in EngineOperation]: { version: typeof ENGINE_PROTOCOL_VERSION; id: number; op: K; params: EngineParams<K>; traceparent?: unknown }
 }[EngineOperation];
 
 const rejected = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
@@ -85,6 +85,7 @@ const validators: Validators = {
 export const engineCapabilities = {
   version: ENGINE_PROTOCOL_VERSION,
   operations: Object.keys(validators) as EngineOperation[],
+  traceContext: "w3c",
 };
 
 export const engineRequestId = (value: unknown): value is number =>
@@ -94,7 +95,7 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
   if (value.version !== ENGINE_PROTOCOL_VERSION)
     throw new EngineError("unsupported_version", "Unsupported engine protocol version");
   if (!engineRequestId(value.id) || typeof value.op !== "string" || !engineRecord(value.params)
-    || Object.keys(value).some(key => !["id", "op", "version", "params"].includes(key)))
+    || Object.keys(value).some(key => !["id", "op", "version", "params", "traceparent"].includes(key)))
     throw new EngineError("invalid_request", "Expected an engine request ID, operation and parameter object");
   if (!Object.hasOwn(validators, value.op))
     throw new EngineError("unsupported_operation", "Unsupported engine operation");

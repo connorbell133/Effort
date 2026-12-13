@@ -4,6 +4,7 @@ import { access, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { desktopSetupMethods } from "../shared/setup.ts";
@@ -28,7 +29,14 @@ export function registerBridge() {
       else win.webContents.send("rexEffort:change", event);
     }
   });
-  app.on("will-quit", bridge.stop);
+  app.once("will-quit", (event) => {
+    bridge.stop();
+    const flushed = flushTelemetry();
+    if (flushed) {
+      event.preventDefault();
+      void flushed.then(() => app.quit());
+    }
+  });
   const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
   ipcMain.handle("desktop:openRexApp", async (event) => {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
@@ -99,10 +107,9 @@ export function registerBridge() {
   });
   for (const [name, handler] of Object.entries(bridge.handlers) as [string, (...a: unknown[]) => Promise<unknown>][])
     ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {
-      if (desktopSetupMethods.has(name)) {
-        if (!trustedCredentialFrame(e.senderFrame, e.sender.mainFrame, e.senderFrame?.url ?? "", expected)) throw Error("Setup actions require the trusted desktop main frame");
-      }
-      return handler(...args);
+      const trusted = trustedCredentialFrame(e.senderFrame, e.sender.mainFrame, e.senderFrame?.url ?? "", expected);
+      if (desktopSetupMethods.has(name) && !trusted) throw Error("Setup actions require the trusted desktop main frame");
+      return trusted ? traceOperation("ipc", name, () => handler(...args)) : handler(...args);
     });
   // The built renderer (`pnpm build`), for a browser pointed at this port; dev keeps the Vite server and its proxy.
   bridge.listen(bridgePort(), join(__dirname, "../renderer"))
