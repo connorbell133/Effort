@@ -49,6 +49,7 @@ import {
   configFiles,
   effortHome,
   engineOf,
+  engineExecutable,
   loadConfig,
   loadState,
   projectBlocks,
@@ -819,7 +820,6 @@ export class ServiceModel {
     await Promise.all([...this.lives.values()].map((lv) => lv.running));
   }
 }
-const executable = () => join(root, "bin", "rex-effort");
 
 async function connect(): Promise<Socket | null> {
   return new Promise((resolve, reject) => {
@@ -927,7 +927,7 @@ async function connectDaemon() {
         probe();
         const fd = openSync(join(stateDir, "serve.log"), "a", 0o600);
         try {
-          const child = spawn(process.execPath, [executable(), "serve", "--daemon"], {
+          const child = spawn(process.execPath, [engineExecutable, "serve", "--daemon"], {
             detached: true,
             stdio: ["ignore", fd, fd],
             env: { ...process.env, REX_EFFORT_CONNECT_DAEMON: "1" },
@@ -979,7 +979,7 @@ export function plist(argv: string[], pathEnv: string, workdir: string, logPath:
   ].join("\n");
 }
 
-function install(remove: boolean, http: boolean, entry = executable()) {
+function install(remove: boolean, http: boolean, entry = engineExecutable) {
   if (process.platform !== "darwin") throw new Error("launchd requires macOS");
   const label = http ? bridgeLabel : launchLabel,
     mode = http ? "--http" : "--daemon",
@@ -1013,7 +1013,8 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   }
   if (args.includes("--install") || args.includes("--uninstall")) {
     if (args.includes("--http") && !bridge) throw Error("The HTTP bridge requires an Effort client");
-    return install(args.includes("--uninstall"), args.includes("--http"), bridge?.entry);
+    const http = args.includes("--http");
+    return install(args.includes("--uninstall"), http, http ? bridge?.entry : undefined);
   }
   mkdirSync(stateDir, { recursive: true });
   delete process.env.REX_BLOCK;

@@ -1,64 +1,130 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createConnection } from "node:net";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const temp = mkdtempSync(join(tmpdir(), "effort-engine-smoke-"));
-let host;
+const supervisors = [];
+let host, client;
+
+const json = (path, value) => writeFileSync(path, JSON.stringify(value));
+async function until(check, detail) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await sleep(40);
+  }
+  throw Error("Timed out waiting for " + detail);
+}
+
 try {
   const artifact = join(temp, "engine");
   const state = join(temp, "state");
+  const home = join(temp, "config");
+  const repo = join(temp, "repo");
+  const trees = join(temp, "trees");
+  const bin = join(temp, "fixture-bin");
   cpSync(fileURLToPath(new URL("../dist/", import.meta.url)), artifact, { recursive: true, verbatimSymlinks: true });
-  const entry = join(artifact, "bin/rex-effort");
-  const env = { HOME: temp, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: join(temp, "config"), REX_EFFORT_STATE: state };
-  const profiles = execFileSync(process.execPath, [entry, "profiles", "--json"], { cwd: temp, env, encoding: "utf8" });
-  assert.ok(JSON.parse(profiles).length > 0, "packaged defaults are readable");
+  const manifest = JSON.parse(readFileSync(join(artifact, "engine-artifact.json"), "utf8"));
+  assert.equal(manifest.executable, "bin/rex-effort-engine");
+  for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
+  const entry = join(artifact, manifest.executable);
+  const legacy = join(artifact, manifest.compatibilityExecutable);
+  const env = { HOME: temp, PATH: bin + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: state,
+    EFFORT_BURST_FIXTURE: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  const run = (args, options = {}) => execFileSync(process.execPath, args, { cwd: temp, env, encoding: "utf8", ...options });
+  assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
   const trace = join(temp, "trace.jsonl");
-  execFileSync(process.execPath, [entry, "settings", "--global", "--json"], { cwd: temp, env: { ...env, REX_EFFORT_TRACE_FILE: trace }, encoding: "utf8" });
+  run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
   const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
+  rmSync(legacy);
+
+  for (const dir of [bin, repo, trees, state, join(home, "efforts")]) mkdirSync(dir, { recursive: true });
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" });
+  git("init", "-qb", "main");
+  writeFileSync(join(repo, "README.md"), "Standalone engine fixture\n");
+  git("add", "README.md");
+  git("-c", "user.name=Effort fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+  const ids = Object.fromEntries(["Lead", "Launch", "Failed"].map(name => [name, "block:" + randomUUID()]));
+  const stateFile = join(state, "state.json");
+  json(join(home, "efforts", "Baseline.json"), {
+    session: "Baseline", state: stateFile, orchestrator: "Lead", auto_detach: false, nudge_max: 0,
+    burst: { default: "fixture", worktrees: trees, agents: { fixture: { cmd: "fixture-harness", kind: "opencode" } },
+      profiles: { fixture: { agent: "fixture", place: "worktree", until: "report" } } },
+  });
+  json(join(temp, "rex.json"), { sid: "session:" + randomUUID(), ids });
+  json(join(temp, "blocks.json"), { [ids.Lead]: {
+    block: { block_id: ids.Lead, label: "Lead", creator_name: "com.superlogical.terminal" },
+    status: { records: [{ app: "opencode", state: "working" }] },
+    process: { foreground: { cwd: repo, name: "fixture-harness" } },
+  } });
+  writeFileSync(join(temp, "events.jsonl"), "");
+  // Reuse the protocol fixture without loading the desktop app or any of its dependencies.
+  const rex = readFileSync(new URL("../../../apps/desktop/scripts/fixtures/burst-rex.cjs", import.meta.url), "utf8");
+  writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
+  const engineModule = path => pathToFileURL(join(artifact, "src", path)).href;
+  const { address } = await import(engineModule("engine/supervisor.ts"));
+  for (const name of ["Launch", "Failed"]) {
+    const peer = createServer(socket => socket.once("data", data => {
+      assert.equal(JSON.parse(data), "status");
+      socket.end(JSON.stringify({ running: name === "Launch" }) + "\n");
+    }));
+    peer.listen(address(ids[name], true));
+    await once(peer, "listening");
+    supervisors.push(peer);
+  }
   host = spawn(process.execPath, [entry, "serve", "--daemon"], { cwd: temp, env, stdio: ["ignore", "ignore", "inherit"] });
-  const socketPath = join(state, "serve.sock");
-  const deadline = Date.now() + 10_000;
-  let socket;
-  while (!socket && Date.now() < deadline) {
-    const connecting = createConnection(socketPath);
-    socket = await new Promise(resolve => {
-      connecting.once("connect", () => resolve(connecting));
-      connecting.once("error", () => resolve(null));
-    });
-    if (!socket) await sleep(40);
-  }
-  assert.ok(socket, "the standalone daemon opened a socket");
-  const lines = createInterface({ input: socket });
-  function read() {
-    return once(lines, "line", { signal: AbortSignal.timeout(5_000) }).then(([line]) => JSON.parse(line));
-  }
-  try {
-    const hello = await read();
-    assert.equal(hello.version, 1);
-    assert.equal(hello.engine, "typescript");
-    const reply = read();
-    socket.write(JSON.stringify({ id: 1, op: "ping" }) + "\n");
-    const info = await reply;
-    assert.equal(info.result.protocol.version, 1);
-    assert.ok(info.result.protocol.operations.includes("operation.lookup"));
-  } finally {
-    lines.close();
-    socket.destroy();
-  }
-  console.log("Standalone artifact resolved its defaults and answered protocol discovery");
+  const socket = join(state, "serve.sock");
+  await until(() => existsSync(socket), "the standalone daemon socket");
+  const { serveLink } = await import(engineModule("node/engineClient.ts"));
+  client = serveLink({ start: () => createConnection(socket), engine: "typescript", onState() {}, onEvent() {} });
+  client.start();
+  await until(client.up, "the Rex link");
+  const info = await client.request("ping");
+  assert.equal(info.pid, host.pid);
+  assert.equal(info.protocol.version, 1);
+  assert.ok(info.protocol.operations.includes("operation.lookup"));
+  assert.ok((await client.requestEngine("settings.global", {})).length > 0);
+  assert.equal((await client.requestEngine("board", { effort: "Baseline" })).name, "Baseline");
+
+  const submit = name => client.requestEngine("burst.create", {
+    effort: "Baseline", requestId: randomUUID(), task: "Standalone fixture", profile: "fixture", repo, name,
+  });
+  const launched = await submit("Launch");
+  assert.equal(launched.phase, "started", JSON.stringify(launched));
+  assert.equal(launched.block, ids.Launch);
+  assert.equal(git("worktree", "list", "--porcelain").includes(join(trees, "repo-launch")), true);
+  const failed = await submit("Failed");
+  assert.equal(failed.phase, "failed", JSON.stringify(failed));
+  assert.match(failed.message, /exited right after starting/);
+  assert.equal(existsSync(join(trees, "repo-failed")), false);
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(join(temp, "blocks.json"), "utf8")), ids.Failed), false);
+  run([entry, "transcript"], {
+    input: JSON.stringify({ session_id: "fixture-thread", transcript_path: join(temp, "fixture.jsonl") }),
+    env: { ...env, REX_BLOCK: ids.Launch, REX_EFFORT_HOOK_TARGET: JSON.stringify({ block: ids.Launch, effort: "Baseline" }) },
+  });
+  assert.equal(JSON.parse(readFileSync(stateFile, "utf8")).transcripts[ids.Launch].session_id, "fixture-thread");
+
+  client.stop();
+  const exited = once(host, "exit", { signal: AbortSignal.timeout(10_000) });
+  host.kill("SIGTERM");
+  assert.deepEqual(await exited, [0, null]);
+  assert.equal(existsSync(socket), false);
+  console.log("Standalone engine negotiated, launched with real Git and scripted Rex, ran a private hook, and cleaned up");
 } finally {
+  client?.stop();
   if (host && host.exitCode === null && host.signalCode === null) {
-    const closed = once(host, "exit", { signal: AbortSignal.timeout(10_000) }).catch(() => host.kill("SIGKILL"));
+    const exited = once(host, "exit", { signal: AbortSignal.timeout(10_000) }).catch(() => host.kill("SIGKILL"));
     host.kill("SIGTERM");
-    await closed;
+    await exited;
   }
+  for (const peer of supervisors) await new Promise(resolve => peer.close(resolve));
   rmSync(temp, { recursive: true, force: true });
 }
