@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 env:
-  BASE_COMMIT: bc3cc851a51f4b62fa8e169f07284e8365fef191
-  CANDIDATE_BRANCH: connor/eft-158-organize-effort-clients-under-appsdesktop
+  BASE_COMMIT: b2e36b07799cac4b99fd78d155928dde8bcb285f
+  CANDIDATE_BRANCH: connor/eft-158-relocate-desktop-cli-and-web
   CHROMIUM_PATH: /usr/bin/google-chrome
 jobs:
   build:
