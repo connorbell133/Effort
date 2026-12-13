@@ -26,6 +26,7 @@ import { runtimeCommand } from "./supervisor.ts";
 
 export type QueueStatus = "queued" | "starting" | "failed";
 export interface QueueEntry {
+  request_id?: string; // stable identity across the wait and the launch
   name: string; // the block name it will start as
   after: string; // block id of the block it waits for, or the name of a queued burst it waits for
   after_name: string;
@@ -168,7 +169,10 @@ export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, str
 }
 
 /** `burst --after BLOCK`: add a queued burst. Its name is fixed now, so later bursts can queue after it. */
-export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string, deferredFrom?: QueueEntry["deferredFrom"]): QueueEntry {
+export function queueBurst(
+  cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string, deferredFrom?: QueueEntry["deferredFrom"],
+  context?: { requestId: string; cwd: string; callerBlock?: string },
+): QueueEntry {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["in", "--in"], ["fork", "--fork"], ["replace", "--replace"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
     if (a[k]) throw Error(flag + " does not go with --after: a queued burst starts in that block's checkout, on its branch");
@@ -180,7 +184,8 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
   const [after, afterName] = resolveAfter(st, blocks, a.after);
   const taken = new Set([...blocks.map((b) => b.name), ...queueOf(st).map((e) => e.name)]);
   if (replacing) taken.delete(replacing.name);
-  const parent = successor(st, a.parent || process.env.REX_BLOCK || "");
+  const caller = context ? context.callerBlock : process.env.REX_BLOCK;
+  const parent = successor(st, a.parent || caller || "");
   return updateState(cfg, (s) => {
     const name = a.name || ticket || nextName(s, taken);
     if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
@@ -194,9 +199,10 @@ export function queueBurst(cfg: Bag, a: Bag, ticket: string | null, replacing?: 
       args.brief = join(dirname(cfg.state), "briefs", name + ".queued.md");
       mkdirSync(dirname(args.brief), { recursive: true });
       writeFileSync(args.brief, briefText);
-    } else if (args.brief) args.brief = resolve(expand(args.brief));
+    } else if (args.brief) args.brief = resolve(context?.cwd ?? process.cwd(), expand(args.brief));
     if (parent && blocks.some((b) => b.id === parent && b.role === "agent")) args.parent = parent;
-    const entry: QueueEntry = { name, after, after_name: afterName, args, at: new Date().toISOString(), by: process.env.REX_BLOCK || null, status: "queued" };
+    const entry: QueueEntry = { name, after, after_name: afterName, args, at: new Date().toISOString(), by: caller || null, status: "queued" };
+    if (context) entry.request_id = context.requestId;
     if (deferredFrom) entry.deferredFrom = deferredFrom;
     // `queue defer`: what waited for the closed block now waits for the burst queued in its place.
     if (replacing && !deferredFrom) for (const o of queueOf(s)) if (afterId(s, o.after) === replacing.id) Object.assign(o, { after: name, after_name: name });
@@ -272,6 +278,7 @@ export async function startQueued(cfg: Bag, name: string): Promise<string> {
     const a: Bag = {
       ...parse("burst", []),
       ...e.args,
+      request_id: e.request_id,
       name: e.name,
       dir: checkout,
       takeover: blocks.filter((b) => b.id === id).map((b) => b.id),

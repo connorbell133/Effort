@@ -69,15 +69,26 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
     chmodSync(fake, 0o700);
     const launch = new URL("./launch.ts", import.meta.url).href,
       core = new URL("./core.ts", import.meta.url).href;
-    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:${JSON.stringify(ticket)},dir:${JSON.stringify(dir)},holds:"port:8084"},loadConfig(${JSON.stringify(config)}),true);`;
+    const program = `
+      import { createBurst } from ${JSON.stringify(launch)};
+      import { loadConfig } from ${JSON.stringify(core)};
+      const result = await createBurst(loadConfig(${JSON.stringify(config)}), {
+        prompt: ${JSON.stringify(ticket)}, dir: ".", holds: "port:8084", approved: true,
+      }, { requestId: "fixture-immediate", cwd: ${JSON.stringify(dir)}, actor: "fixture" });
+      console.log(JSON.stringify(result));
+    `;
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
       env: { ...process.env, PATH: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
     });
-    assert.equal(stdout.trim(), "Other/" + ticket + " " + bid);
+    assert.deepEqual(JSON.parse(stdout), {
+      phase: "started", requestId: "fixture-immediate", effort: "effort", name: ticket,
+      block: bid, label: "Other/" + ticket + " " + bid, harness: "settled",
+    });
     const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")),
       sp = state.spawned[bid];
     assert.deepEqual(state.holds[bid], ["port:8084"]);
     assert.equal(sp.name, ticket);
+    assert.equal(sp.request_id, "fixture-immediate");
     assert.equal(sp.kind, "opencode");
     // What it runs with is recorded on the block: harness, model and where it came from, the skills it was handed.
     assert.deepEqual([sp.agent, sp.model, sp.model_source, sp.skills], ["fixture", null, "default", []]);
@@ -99,6 +110,8 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
     const logRow: Bag = JSON.parse(readFileSync(join(dir, "actions.jsonl"), "utf8"));
     assert.equal(logRow.action, "burst");
     assert.equal(logRow.block, bid);
+    assert.equal(logRow.by, "fixture");
+    assert.equal(logRow.request_id, "fixture-immediate");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
@@ -429,6 +442,23 @@ test("burst --after --check previews the live checkout through queued dependenci
   const run = (args: string[]) => execFileSync(process.execPath, [cli, ...args], { cwd: repo, env, encoding: "utf8", stdio: "pipe" });
   assert.match(run(burstArgs("target", { name: "Followup", after: "Review", task: "Follow up" })), /queued Followup after Review/);
   assert.match(run(burstArgs("target", { name: "Verify", after: "Followup", task: "Verify the result" })), /queued Verify after Followup/);
+
+  const direct = `
+    import { createBurst } from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
+    import { loadConfig } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+    const result = await createBurst(loadConfig("target"), {
+      name: "NativeFollowup", after: "Verify", prompt: "Check the followup", approved: true,
+    }, { requestId: "fixture-queued", cwd: ${JSON.stringify(repo)} });
+    console.log(JSON.stringify(result));
+  `;
+  const created = execFileSync(process.execPath, ["--input-type=module", "-e", direct], { cwd: repo, env, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(created), {
+    phase: "queued", requestId: "fixture-queued", effort: "target", name: "NativeFollowup",
+    queueId: "fixture-queued", after: "Verify", afterName: "Verify",
+  });
+  const queued = JSON.parse(readFileSync(state, "utf8")).queue.find((entry: Bag) => entry.name === "NativeFollowup");
+  assert.equal(queued.request_id, "fixture-queued");
+  assert.equal(queued.args.approved, true);
 
   const before = readFileSync(state, "utf8");
   const check = (after: string) => JSON.parse(run(burstCheckArgs("target", { after })));

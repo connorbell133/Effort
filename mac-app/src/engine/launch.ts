@@ -3,9 +3,10 @@ import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
-import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity } from "./projectConfig.ts";
+import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -72,7 +73,7 @@ import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff
 import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
-import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun } from "./burstCheck.ts";
+import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun, type BurstCheckOptions } from "./burstCheck.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -501,28 +502,54 @@ function footer(
   return out.join("\n") + "\n";
 }
 
-export async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag) {
+/** Launch options after argv or the client request has been decoded. */
+export interface BurstCreateOptions extends BurstCheckOptions {
+  prompt?: string;
+  brief?: string;
+  parent?: string;
+  holds?: string;
+  owns?: string[];
+  from_last_commit?: boolean;
+  ask_writer?: boolean;
+  takeover?: string[];
+  deferredFrom?: { block: string; checkout: string };
+  follows?: { after: string; checkout: string; branch: string; report: string };
+}
+
+export interface BurstCreateContext {
+  requestId: string;
+  cwd: string;
+  callerBlock?: string;
+  actor?: string;
+  readStdin?: () => string;
+  report?: (kind: "progress" | "diagnostic", text: string) => void;
+  onResult?: (result: BurstCreateResult) => void;
+}
+
+async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreateContext) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
   // Pinned checkouts are shared by every effort: one burst at a time may claim one.
   const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock")) : null;
   const lock = { release: await acquireLock(cfg.state + ".burst.lock") };
   try {
-    return await startBlock(cfg, c, p, a, lock);
+    return await startBlock(cfg, c, p, a, lock, context);
   } finally {
     lock.release?.();
     pins?.();
   }
 }
-async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }) {
+async function startBlock(
+  cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }, context: BurstCreateContext,
+) {
   let { name } = a;
   let snapshot: Bag[] | undefined, session: string | undefined;
   const sidOf = () => session ??= sessionId(cfg.session);
   const readBlocks = () => snapshot ??= roles(cfg, rawBlocks(sidOf(), cfg));
-  let { source: src, useDir } = burstLocation(p, a, readBlocks);
+  let { source: src, useDir } = burstLocation(p, a, readBlocks, context.cwd);
   if (!src) throw Error("Choose a Repo or Directory for this burst.");
   if (!a.dir && !a.repo && p.dir) mkdirSync(src, { recursive: true });
-  const briefText = a.brief && a.brief !== "-" ? readFileSync(expand(a.brief), "utf8") : a.ticketText;
+  const briefText = a.brief && a.brief !== "-" ? readFileSync(resolve(context.cwd, expand(a.brief)), "utf8") : a.ticketText;
   if (!a.brief && !briefText && !a.task) throw Error("give a prompt and/or --brief FILE");
   const text =
     [
@@ -547,7 +574,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   const layout = planCheckout({
     c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned,
     name: name || nextName(structuredClone(st), names),
-    worktrees: expand(c.worktrees), fetch: true, warn: (s) => console.error("warning: " + s),
+    worktrees: expand(c.worktrees), fetch: true, warn: (s) => context.report?.("diagnostic", "warning: " + s),
   });
   if (layout.refused) throw Error(layout.refused);
   const asked = src;
@@ -555,7 +582,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
   name = name || updateState(cfg, (s) => nextName(s, names));
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
   if (names.includes(name)) throw Error("a block named " + name + " already exists");
-  const spec = successor(st, a.parent || process.env.REX_BLOCK || "");
+  const spec = successor(st, a.parent || context.callerBlock || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
   for (const b of blocks) b.holds = st.holds[b.id] || [];
   const refuseHeld = (live: Bag[], holds: Bag) => {
@@ -645,7 +672,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     lock.release!();
     lock.release = null;
     ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main)));
-    if (boot) console.error(bootstrapLine(boot));
+    if (boot) context.report?.("diagnostic", bootstrapLine(boot));
     lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
@@ -720,6 +747,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     api(sid, "session.detach_block", { block_id: bid });
     const saved = {
       name,
+      request_id: context.requestId,
       dir: path,
       brief: briefPath,
       report,
@@ -785,20 +813,22 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
       try {
         installGuard({ stateDir: state, checkout: key, effort: cfg.name, state: cfg.state, texts: c.texts, members: policy });
       } catch (e) {
-        console.error("warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + (e as Error).message);
+        context.report?.("diagnostic", "warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + (e as Error).message);
       }
     }
     const firstTurn = turn;
     turn = null;
+    let readiness: "settled" | "waiting" = "settled";
     if (firstTurn) {
       try {
         await firstTurn.start();
       } catch (e) {
         // The block is up and recorded: it waits at Codex's prompt, where its brief can still be sent.
-        console.error("warning: " + name + ": Codex did not start its first turn (" + (e as Error).message + "); send it the brief with rex-effort send " + name);
+        readiness = "waiting";
+        context.report?.("diagnostic", "warning: " + name + ": Codex did not start its first turn (" + (e as Error).message + "); send it the brief with rex-effort send " + name);
       }
     }
-    return { label: fold + "/" + name + " " + bid, bid, saved };
+    return { label: fold + "/" + name + " " + bid, bid, saved, readiness };
   } catch (e) {
     turn?.drop();
     if (thread) await interruptThread(thread.session_id);
@@ -952,13 +982,35 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     );
     return;
   }
-  const isRecorder = cmd === "recorder-add";
+  const context: BurstCreateContext = {
+    requestId: a.request_id ?? randomUUID(),
+    cwd: process.cwd(),
+    callerBlock: process.env.REX_BLOCK,
+    actor: process.env.REX_EFFORT_BY,
+    readStdin: () => readFileSync(0, "utf8"),
+    report: (kind, text) => kind === "progress" ? console.log(text) : console.error(text),
+    onResult: (result) => {
+      if (result.phase === "started") console.log(result.label);
+      else console.log(result.phase === "starting"
+        ? "starting " + result.name + ": " + result.afterName + " is already accepted"
+        : "queued " + result.name + " after " + result.afterName + ": it starts in its checkout once rex-effort accept " + result.afterName);
+    },
+  };
+  return createBurstResolved(cfg, c, a, context, cmd === "recorder-add");
+}
+
+/** Execute a burst on behalf of a caller that has already chosen its effort and request identity. */
+export function createBurst(cfg: Bag, a: BurstCreateOptions, context: BurstCreateContext): Promise<BurstCreateResult> {
+  return withProjectResolution(async () => (await createBurstResolved(cfg, loadBurst(cfg), a, context, false)).result);
+}
+
+async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, context: BurstCreateContext, isRecorder: boolean) {
   // --replace: read the block it replaces; it stops just before its successor starts where it worked, from its profile.
-  if (cmd === "burst") {
+  if (!isRecorder) {
     const clash = burstFlagClash(a);
     if (clash) throw Error(clash);
   }
-  const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
+  const replacing = !isRecorder && a.replace ? await replaced(cfg, c, a, context) : null;
   const { p, modelOverride, levelOverride, skillsExtra, skillsWithout } = resolveBurstRun(c, a, replacing, isRecorder ? "recorder" : undefined);
   let task = a.prompt || "",
     blockName = a.name,
@@ -971,15 +1023,15 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   } else {
     const fallback = cfg.agent_cmd || "claude",
       warning = modelOf(c, p, fallback)[1];
-    if (warning) console.error("warning: " + warning);
+    if (warning) context.report?.("diagnostic", "warning: " + warning);
     for (const k of ignored(c, p, fallback))
-      console.error("warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
+      context.report?.("diagnostic", "warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
     if (a.brief === "-") {
-      text = readFileSync(0, "utf8");
+      text = context.readStdin?.() ?? "";
       if (!text.trim() && !task) throw Error("--brief -: nothing on stdin");
     }
     // A replacement's brief comes first; a --brief FILE is added after it, as a prompt is.
-    else if (replacing && a.brief) text = readFileSync(expand(a.brief), "utf8");
+    else if (replacing && a.brief) text = readFileSync(resolve(context.cwd, expand(a.brief)), "utf8");
     const id = !a.brief && !replacing && (task || blockName);
     if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
       text = await ticketText(cfg, id);
@@ -992,15 +1044,19 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (a.after && !isRecorder) {
     const { queueBurst, autoQueue } = await import("./queue.ts");
     // A brief read from stdin is kept beside the effort's briefs until the burst starts.
-    const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName : null, undefined, a.brief === "-" ? text : undefined);
-    record(cfg, "queue", { name: entry.name, after: entry.after, text: "after " + entry.after_name });
-    const started = autoQueue(cfg);
-    console.log(
-      started.includes(entry.name)
-        ? "starting " + entry.name + ": " + entry.after_name + " is already accepted"
-        : "queued " + entry.name + " after " + entry.after_name + ": it starts in its checkout once rex-effort accept " + entry.after_name,
-    );
-    return;
+    const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName ?? null : null,
+      undefined, a.brief === "-" ? text : undefined, undefined, context);
+    record(cfg, "queue", {
+      by: context.callerBlock || context.actor || null, request_id: context.requestId,
+      name: entry.name, after: entry.after, text: "after " + entry.after_name,
+    });
+    const result: BurstCreateResult = {
+      phase: autoQueue(cfg).includes(entry.name) ? "starting" : "queued",
+      requestId: context.requestId, effort: cfg.name, name: entry.name,
+      queueId: entry.request_id ?? context.requestId, after: entry.after, afterName: entry.after_name,
+    };
+    context.onResult?.(result);
+    return { result };
   }
   if (forks && (a.base ?? "HEAD") !== "HEAD") throw Error("--base does not go with --fork: a fork starts from its parent checkout's last commit");
   if (!forks && (a.from_last_commit || a.ask_writer)) throw Error("--from-last-commit and --ask-writer go with --fork");
@@ -1015,13 +1071,13 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (refused) throw Error(refused);
     forked = await forks.makeFork(cfg, {
       name: blockName,
-      from: a.fork === true ? undefined : a.fork,
+      from: typeof a.fork === "string" ? a.fork : undefined,
       branch: a.branch,
       fromLastCommit: a.from_last_commit,
       askWriter: a.ask_writer,
     });
     if (!a.until) p.until = "report";
-    for (const line of forks.forkLines(forked)) console.log(line);
+    for (const line of forks.forkLines(forked)) context.report?.("progress", line);
   }
   if (replacing) text = [replacing.brief, text].filter(Boolean).join("\n\n");
   let started;
@@ -1046,7 +1102,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       task,
       ticketText: text,
       ...(replacing && { dir: replacing.checkout, brief: undefined, replaces: replacing.replaces }),
-    });
+    }, context);
   } catch (e) {
     if (forked) forks!.undoFork(cfg, forked);
     if (replacing?.stopped())
@@ -1054,15 +1110,20 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.replaces.id} brings it back.`;
     throw e;
   }
-  const { label, bid, saved } = started;
+  const { label, bid, saved, readiness } = started;
   if (replacing?.notifyMove) await replacing.notifyMove(bid);
   if (forked)
     updateState(cfg, (s) => {
       if (s.forks?.[forked!.name]) s.forks[forked!.name].block = bid;
     });
   const { profile: profileName, kind: h, branch: ref, dir, brief: briefPath, report } = saved;
-  console.log(label);
+  const result: BurstCreateResult = {
+    phase: "started", requestId: context.requestId, effort: cfg.name, name: saved.name,
+    block: bid, label, harness: readiness,
+  };
+  context.onResult?.(result);
   record(cfg, "burst", {
+    by: context.callerBlock || context.actor || null, request_id: context.requestId,
     block: bid,
     name: saved.name,
     profile: profileName,
@@ -1074,16 +1135,16 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     task: saved.task,
     ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   });
-  return { bid, saved };
+  return { result, bid, saved };
 }
 /** The block --replace names, read before anything changes: its brief, report path, branch, holds, what is left, and how to stop it. */
-async function replaced(cfg: Bag, c: Bag, a: Bag) {
+async function replaced(cfg: Bag, c: Bag, a: BurstCreateOptions, context: BurstCreateContext) {
   if (!cfg._path) throw Error("--replace needs an effort");
   const { collect } = await import("./model.ts");
   const { retireBlock } = await import("./upkeep.ts");
   const d = await collect(cfg);
   const st = loadState(cfg);
-  const { old, sp, checkout, from, target, to, profile, run: replacementRun } = replacementTarget(d.blocks, st, a.replace, a.move_to);
+  const { old, sp, checkout, from, target, to, profile, run: replacementRun } = replacementTarget(d.blocks, st, a.replace!, a.move_to, { block: context.callerBlock || "", cwd: context.cwd });
   const read = (path?: string) => {
     try {
       return path ? readFileSync(path, "utf8") : "";
@@ -1119,7 +1180,7 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
           sendText(b.id, text, b.app);
           record(cfg, "send", { block: b.id, name: b.name, text });
         } catch (error) {
-          console.error("Could not notify " + b.name + ": " + (error as Error).message);
+          context.report?.("diagnostic", "Could not notify " + b.name + ": " + (error as Error).message);
         }
       }
     } : undefined,
@@ -1136,7 +1197,7 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
         const screen = retireBlock(cfg, old, d.sid);
         stopped = true; // not when the close failed: another replace of it got there first
         record(cfg, "retire", { block: old.id, name: old.name, screen, replaced: true });
-        console.error("retired " + old.name + " → " + (screen || "no screen saved"));
+        context.report?.("diagnostic", "retired " + old.name + " → " + (screen || "no screen saved"));
       },
     },
   };
