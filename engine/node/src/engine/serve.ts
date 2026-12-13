@@ -7,6 +7,7 @@ import {
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
@@ -1060,6 +1061,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   }, log);
   model = new ServiceModel(link, broadcast, bursts.schedule);
   const delivery = hostDelivery(link);
+  const history = createTerminalHistoryReader();
   const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -1126,8 +1128,9 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
           switch (request.op) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
+            case "terminal.history": return history.query(request.params);
             case "terminal.capture":
-            case "terminal.history":
+
             case "terminal.key":
             case "terminal.place":
             case "terminal.detach":
@@ -1275,7 +1278,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
-    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop()]);
+    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop(), history.close().then(() => true)]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);

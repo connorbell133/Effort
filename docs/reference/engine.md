@@ -104,6 +104,12 @@ The request ID identifies one submission and its input fingerprint. A repeat can
 an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
 receipt keeps its identity across an engine restart.
 
+### Terminal and service operations
+
+Authorized local clients can ask the engine for a block's live capture, saved scrollback, or conversation history. Use the exact Rex block ID and configured effort. Capture is bounded to 64 Ki characters. Archived capture and conversation history can work while Rex is down. History cursors are scoped to a reader instance so a restarted reader returns a fresh page. Client code renders the terminal or history view.
+
+Key presses, placement, reopen, service startup and lease requests carry a durable request ID. Repeating an ID with identical input reads its outcome. If the host was interrupted before recording an outcome, the receipt remains uncertain. Inspect the same effort and resource before intervening. The private protocol does not grant browser callers access to new methods.
+
 #### Local command traces
 
 Set `REX_EFFORT_TRACE_FILE` to an absolute path for newline-delimited trace output. Tracing is off by default.

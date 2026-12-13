@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -27,7 +27,7 @@ appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 if (args[0] === "session") reply({ sessions: [{ session_id: sid, label: "Fixture" }] });
 else if (args[0] === "do") reply({ sid, view: { windows: [] }, blocks: [block("block:agent", "detached"), block("block:second", "placed")] });
 else if (args[0] === "capture") console.log("first\\nsecond\\nthird");
-else if (args[0] === "window") reply({ block_ids: [args[1] === "service" ? "block:service" : "block:anchor"] });
+else if (args[0] === "window") reply({ block_ids: [args[1] === "new" && args[2] === "service" ? "block:service" : "block:anchor"] });
 else if (["block", "api", "send-key"].includes(args[0])) reply({});
 else throw new Error("Unexpected fixture command " + JSON.stringify(args));
 `, { mode: 0o700 });
@@ -37,10 +37,14 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   mkdirSync(join(state, "Other"), { recursive: true });
   const archiveScreen = join(dir, "archived.txt");
   writeFileSync(archiveScreen, "old line\nsaved line\n");
+  const transcript = join(dir, "fixture.jsonl");
+  const line = (uuid: string, text: string) => JSON.stringify({ uuid, type: "user", message: { content: text } }) + "\n";
+  writeFileSync(transcript, line("first", "First prompt"));
   const archiveState = { "block:archived": { screen: archiveScreen } };
   writeFileSync(join(config, "efforts", "Fixture.json"), JSON.stringify({ session: "Fixture", port_range: [37000, 37100] }));
   writeFileSync(join(state, "Fixture", "state.json"), JSON.stringify({
     archived: archiveState,
+    transcripts: { "block:second": { session_id: "fixture-session", kind: "claude", transcript_path: transcript } },
     spawned: { "block:agent": { name: "agent" }, "block:second": { name: "second" } },
   }));
   writeFileSync(join(state, "Other", "state.json"), JSON.stringify({
@@ -48,12 +52,27 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   }));
   const { runWorkflowOperation } = await import("./terminalOperations.ts");
   const { operationFingerprint, operationJournal } = await import("./operationJournal.ts");
+  const { createTerminalHistoryReader } = await import("./terminalHistoryWorker.ts");
+  const history = createTerminalHistoryReader();
+  t.after(() => history.close());
   const run = runWorkflowOperation;
   const scope = { effort: "Fixture" };
   const selected = { ...scope, block: "block:agent" };
   assert.deepEqual(await run("terminal.capture", { ...selected, lines: 2 }), { block: "block:agent", text: "second\nthird" });
   assert.deepEqual(await run("terminal.capture", { ...scope, block: "block:archived", lines: 1 }), { block: "block:archived", text: "saved line" });
-  assert.deepEqual((await run("terminal.history", { ...selected, query: { limit: 1 } }) as { messages: unknown[] }).messages, []);
+  assert.deepEqual((await history.query({ ...selected, query: { limit: 1 } })).messages, []);
+  const versionedHistory = { ...scope, block: "block:second" };
+  const firstPage = await history.query(versionedHistory);
+  assert.deepEqual(firstPage.messages.map(row => row.text), ["First prompt"]);
+  appendFileSync(transcript, line("second", "New prompt"));
+  const delta = await history.query({ ...versionedHistory, query: { log: firstPage.log, rev: firstPage.rev } });
+  assert.equal(delta.log, firstPage.log);
+  assert.deepEqual(delta.messages.map(row => row.text), ["New prompt"]);
+  const replacement = createTerminalHistoryReader();
+  t.after(() => replacement.close());
+  const refreshed = await replacement.query({ ...versionedHistory, query: { log: delta.log, rev: delta.rev } });
+  assert.notEqual(refreshed.log, delta.log);
+  assert.deepEqual(refreshed.messages.map(row => row.text), ["First prompt", "New prompt"]);
   await assert.rejects(run("terminal.capture", { ...scope, block: "block:absent", lines: 2 }), /absent from this effort/);
 
   const keys = { ...selected, keys: ["enter"], requestId: "single-key" };
@@ -88,6 +107,6 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.equal(readFileSync(log, "utf8"), beforeLookup);
   const calls = beforeLookup.trim().split("\n").map(row => JSON.parse(row) as string[]);
   assert.equal(calls.filter(args => args[0] === "send-key").length, 1);
-  assert.equal(calls.filter(args => args[0] === "window" && args[1] === "service").length, 1);
+  assert.equal(calls.filter(args => args[0] === "window" && args[1] === "new" && args[2] === "service").length, 1);
   assert.ok(calls.some(args => args.includes("session.move_block")));
 });

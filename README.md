@@ -214,6 +214,8 @@ Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`.
 
 If Rex could have created a block but its reply was lost, Effort keeps the launch checkout. **Check request** shows the recorded checkout when the host has one. Inspect it and the Board before starting another burst.
 
+Effort Core provides scoped terminal reads and service operations over its local client protocol. The [engine reference](docs/reference/engine.md#terminal-and-service-operations) describes capture and recovery behavior.
+
 ## Use it from your phone
 
 Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):

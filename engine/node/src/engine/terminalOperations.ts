@@ -1,17 +1,16 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { EngineError } from "../shared/engineProtocol.ts";
 import type { TerminalOperations } from "../shared/terminalProtocol.ts";
-import { chatSlice } from "../adapters/transcriptHistory.ts";
 import { keyArgs } from "./blockControl.ts";
 import { leasePort, startService } from "./checkoutRuntime.ts";
-import { loadConfig, loadState, rawBlocks, record, rex, sessionId, stateDir, successor, type Bag } from "./core.ts";
+import { loadConfig, loadState, rawBlocks, record, rex, sessionId, successor, type Bag } from "./core.ts";
 import { changePlacement } from "./terminalPlacement.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { agentBlock, reopen } from "./reopen.ts";
 
-type Operation = keyof TerminalOperations;
+type Operation = Exclude<keyof TerminalOperations, "terminal.history">;
 type Params<O extends Operation> = TerminalOperations[O][0];
-type Mutation = Exclude<Operation, "terminal.history" | "terminal.capture">;
+type Mutation = Exclude<Operation, "terminal.capture">;
 type Input = { [O in Operation]: { operation: O; params: Params<O> } }[Operation];
 type Pending = { status: "pending" };
 type Completed = TerminalOperations[Mutation][1];
@@ -91,10 +90,6 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
     const { current } = liveBlock(cfg, input.params.block);
     return { block: current.id, text: screenTail(rex("capture", "-b", current.id, "--trim", "--unwrap"), input.params.lines) };
   }
-  if (input.operation === "terminal.history") {
-    return chatSlice(stateDir, input.params.block, input.params.query ?? {}, undefined, cfg.state);
-  }
-
   // Confirm a target only before a fresh dispatch. Receipt lookup must survive later loss of the target.
   return mutate(input, async () => {
     switch (input.operation) {
