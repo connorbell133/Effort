@@ -92,31 +92,39 @@ export async function sendFromCli(
   signal?.throwIfAborted();
   const live = await snapshot();
   const block = findBlock(live, successor(loadState(cfg), input.target));
+  const actor = await sender(cfg, live, shell, input.caller, origin);
+  const deadline = Date.now() + input.timeout * 1000;
+  const isTyping = async (id: string) =>
+    typingIn(await shell("block", "capture", "-b", id, "--format=vt", "--trim"), cfg.typing_marker);
   try {
-    await sendGuard(block, cfg.typing_marker, input, async id =>
-      typingIn(await shell("block", "capture", "-b", id, "--format=vt", "--trim"), cfg.typing_marker),
-    undefined, signal);
+    for (;;) {
+      await sendGuard(block, cfg.typing_marker, { ...input, timeout: (deadline - Date.now()) / 1000 }, isTyping, undefined, signal);
+      const work = await lockDeliveryWork(cfg, block.id, signal);
+      try {
+        signal?.throwIfAborted();
+        const latest = (await snapshot()).find(row => row.id === block.id);
+        if (!latest || successor(loadState(cfg), block.id) !== block.id)
+          throw Error("The block changed before delivery. Check the Board before sending again.");
+        if (!input.force && await isTyping(block.id)) {
+          // Release the shared work lock before waiting on another person's draft.
+          if (input.queue) continue;
+          await sendGuard(latest, cfg.typing_marker, input, () => true);
+        }
+        await work.mark();
+        signal?.throwIfAborted();
+        await terminalDelivery(shell, ["-b", block.id, "--", input.text], ["-b", block.id, "enter"],
+          String(latest.app).toLowerCase() === "codex" ? 300 : 0);
+        try { recordDelivery(cfg, latest, input.text, actor, by ?? input.caller?.actor); }
+        catch (error) { console.warn("Message delivered. Could not record the recipient's chat card:", String(error)); }
+        return { status: "delivered", message: "sent to " + latest.name };
+      } finally {
+        work.release();
+      }
+    }
   } catch (error) {
     if (error instanceof Error && (error as Error & { exitCode?: number }).exitCode === 124)
       return { status: "timeout", message: error.message };
-    throw error;
-  }
-  const actor = await sender(cfg, live, shell, input.caller, origin);
-  const work = await lockDeliveryWork(cfg, block.id, signal);
-  try {
-    signal?.throwIfAborted();
-    if (successor(loadState(cfg), block.id) !== block.id) throw Error("The block changed before delivery. Check the Board before sending again.");
-    await work.mark();
-    signal?.throwIfAborted();
-    await terminalDelivery(shell, ["-b", block.id, "--", input.text], ["-b", block.id, "enter"],
-      String(block.app).toLowerCase() === "codex" ? 300 : 0);
-    try { recordDelivery(cfg, block, input.text, actor, by ?? input.caller?.actor); }
-    catch (error) { console.warn("Message delivered. Could not record the recipient's chat card:", String(error)); }
-    return { status: "delivered", message: "sent to " + block.name };
-  } catch (error) {
     if (error instanceof UnknownDelivery) return { status: "unknown", message: error.message };
     throw error;
-  } finally {
-    work.release();
   }
 }
