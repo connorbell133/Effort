@@ -1,7 +1,7 @@
 import { resolve, join } from "node:path";
 import type { EngineParams } from "../shared/engineProtocol.ts";
 import { profiles, settings } from "./burst.ts";
-import { defaults, effortHome, loadConfig, rawBlocks, sessionId } from "./core.ts";
+import { defaults, effortHome, loadConfig, rawBlocks, sessions } from "./core.ts";
 import { projectConfig } from "./projectConfig.ts";
 import { readNotes } from "./localCommands.ts";
 
@@ -27,6 +27,7 @@ export function resolveCaller({ effort, block, session }: EngineParams<"caller.r
   if (!selected) throw Error("not in a Rex session; name one with -e");
   const cfg = loadConfig(selected, { allowPath: false });
   if (!cfg._path || resolve(cfg._path) !== resolve(join(effortHome, "efforts", cfg.name + ".json"))) return null;
-  const inEffort = block && rawBlocks(sessionId(cfg.session), cfg).some(row => row.id === block);
+  const live = block && sessions().find(item => item.label === cfg.session || item.session_id === cfg.session);
+  const inEffort = live && rawBlocks(live.session_id, cfg).some(row => row.id === block);
   return { effort: cfg.name as string, ...(inEffort ? { block } : {}) };
 }
