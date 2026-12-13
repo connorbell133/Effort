@@ -16,6 +16,8 @@ const names = [
   "hosts", "hostSet", "addProject", "folders",
 ] as const satisfies readonly BridgeMethod[];
 
+export const isBridgeMethod = (name: string) => names.some(method => method === name);
+
 /** Only these request channels cross the bridge. Subscriptions use their transport’s event stream. */
 export function bridgeMethods(invoke: (name: BridgeMethod, ...args: unknown[]) => Promise<unknown>): Methods {
   return Object.fromEntries(names.map((name) => [name, (...args: unknown[]) => invoke(name, ...args)])) as Pick<Methods, (typeof names)[number]>;

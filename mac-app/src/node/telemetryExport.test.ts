@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { readTelemetryConsent } from "./telemetryConsent.ts";
-import { TelemetryDelivery } from "./telemetryExport.ts";
+import { TelemetryDelivery, telemetryAuthorization } from "./telemetryExport.ts";
 
 const token = "phc_synthetic_project_token";
 
@@ -54,6 +54,49 @@ test("consent needs explicit true in an owner-controlled regular file", t => {
   assert.deepEqual(readTelemetryConsent(f.path), denied);
   writeFileSync(f.path, "{bad");
   assert.deepEqual(readTelemetryConsent(f.path), denied);
+});
+
+test("owner-granted loopback PostHog sends the same supported signals through the production destination policy", async t => {
+  const f = consentFixture(t);
+  const requests: { path: string | undefined; authorization: string | undefined }[] = [];
+  const origin = await fixtureServer(t, (req, res) => {
+    requests.push({ path: req.url, authorization: req.headers.authorization });
+    res.end(req.url === "/i/v0/e/" ? '{"status":1}' : "{}");
+  });
+  const overrides = { REX_EFFORT_HOME: f.dir, REX_EFFORT_POSTHOG_PROJECT_TOKEN: token };
+  const original = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
+  Object.assign(process.env, overrides);
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const exporter = new TelemetryDelivery();
+  f.set({ usage: true, region: "local", origin });
+  assert.deepEqual(telemetryAuthorization("usage"), { origin, token });
+  exporter.usage("burst", "success");
+  exporter.diagnostic("renderer_gone");
+  await exporter.flush(500);
+  assert.deepEqual(requests, [{ path: "/i/v0/e/", authorization: undefined }]);
+
+  f.set({ diagnostics: true, region: "local", origin });
+  exporter.usage("burst", "success");
+  exporter.diagnostic("renderer_gone");
+  await exporter.flush(500);
+  assert.deepEqual(requests.at(-1), { path: "/i/v1/logs", authorization: "Bearer " + token });
+  assert.equal(requests.length, 2);
+
+  for (const invalid of ["https://example.invalid", "http://user@127.0.0.1:8000", origin + "/path", origin + "?key=value"]) {
+    f.set({ usage: true, diagnostics: true, region: "local", origin: invalid });
+    assert.equal(telemetryAuthorization("usage"), "no_consent");
+    assert.equal(telemetryAuthorization("diagnostics"), "no_consent");
+  }
+  f.set({ usage: true, origin });
+  assert.equal(telemetryAuthorization("usage"), "no_consent");
+  f.set({ usage: true, region: "local", origin: "http://[::1]:8000" });
+  assert.deepEqual(telemetryAuthorization("usage"), { origin: "http://[::1]:8000", token });
 });
 
 test("only opted-in signal payloads use documented ingest routes and can be queried in the fake project", async t => {

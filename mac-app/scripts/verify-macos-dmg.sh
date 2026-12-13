@@ -47,6 +47,7 @@ if [[ ${1:-} != --local ]]; then
 fi
 for resource in starter/prompts/backend.md rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
   mac-app/src/node/engineClient.ts mac-app/src/engine/commandMetrics.ts \
+  mac-app/src/node/{telemetryIdentity,telemetryTraces}.ts \
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }
 done
@@ -61,6 +62,7 @@ done
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )
+node scripts/verify-packaged-traces.mjs "$exe" "$res" "$temp"
 ruby -ryaml - "$res/app-update.yml" <<'RUBY'
 provider = YAML.safe_load(File.read(ARGV.fetch(0)))
 abort "Incorrect public update provider" unless provider.values_at("provider", "owner", "repo", "private") == ["github", "connorbell133", "Effort", false]

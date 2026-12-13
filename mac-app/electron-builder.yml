@@ -34,7 +34,9 @@ extraResources:
       - mac-app/src/node/linearCredential.ts
       - mac-app/src/node/telemetry.ts
       - mac-app/src/node/telemetryConsent.ts
+      - mac-app/src/node/telemetryTraces.ts
       - mac-app/src/node/telemetryExport.ts
+      - mac-app/src/node/telemetryIdentity.ts
       - '!**/*.test.ts'
 publish:
   provider: github

@@ -5,11 +5,11 @@ import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import { EngineError } from "../shared/engineProtocol.ts";
 import { flushRemoteTelemetry } from "./telemetryExport.ts";
+import { OperationTraceDelivery, operationTraceGrant, type OperationBoundary } from "./telemetryTraces.ts";
 
 const flushBudgetMs = 250;
 const traceparentFormat = /^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$/;
 const kinds = { cli: "INTERNAL", ipc: "SERVER", client: "CLIENT", host: "SERVER" } as const;
-type Boundary = keyof typeof kinds;
 type Carrier = { traceparent?: string };
 
 function loadPackages() {
@@ -22,6 +22,7 @@ function loadPackages() {
     load = createRequire(new URL("../../../app/package.json", import.meta.url));
   }
   return {
+    load,
     api: load("@opentelemetry/api") as typeof Api,
     hooks: load("@opentelemetry/context-async-hooks") as typeof import("@opentelemetry/context-async-hooks"),
     core: load("@opentelemetry/core") as typeof import("@opentelemetry/core"),
@@ -29,10 +30,10 @@ function loadPackages() {
   };
 }
 
-function startTelemetry(destination: string | SpanExporter) {
-  const { api, hooks, core, sdk } = loadPackages();
+function startTelemetry(destination: string | SpanExporter | null) {
+  const { api, hooks, core, sdk, load } = loadPackages();
   const failure = { code: core.ExportResultCode.FAILED };
-  const output: SpanExporter = typeof destination !== "string" ? destination : {
+  const output = typeof destination !== "string" ? destination : {
     export(spans, done) {
       // Keep the local sink small and explicit, independent of attributes registered by other instrumentation.
       const lines = spans.map(span => JSON.stringify({
@@ -55,8 +56,9 @@ function startTelemetry(destination: string | SpanExporter) {
       });
     },
     async shutdown() {},
-  };
-  const processor = new sdk.BatchSpanProcessor({
+  } satisfies SpanExporter;
+  const traces = new OperationTraceDelivery(load);
+  const local = output ? new sdk.BatchSpanProcessor({
     exporter: {
       export(spans, done) {
         try { output.export(spans, done); }
@@ -67,41 +69,44 @@ function startTelemetry(destination: string | SpanExporter) {
     maxQueueSize: 256,
     maxExportBatchSize: 32,
     exportTimeoutMillis: flushBudgetMs,
-  });
-  const provider = new sdk.TracerProvider({ spanProcessors: [processor] });
+  }) : undefined;
+  const provider = new sdk.TracerProvider({ spanProcessors: local ? [local, traces.processor] : [traces.processor] });
   const propagator = new core.W3CTraceContextPropagator();
   api.trace.setGlobalTracerProvider(provider);
   api.context.setGlobalContextManager(new hooks.AsyncLocalStorageContextManager().enable());
   api.propagation.setGlobalPropagator(propagator);
-  return { api, propagator, provider, tracer: provider.getTracer("effort") };
+  return { api, propagator, provider, local, traces, tracer: provider.getTracer("effort") };
 }
 
 let runtime: ReturnType<typeof startTelemetry> | null | undefined;
 
 /** Initialize at most once per process. Tests can install their own exporter before the first operation. */
-export function initializeTelemetry(exporter?: SpanExporter) {
+export function initializeTelemetry(exporter?: SpanExporter, remote = false) {
   if (runtime !== undefined) return;
   const file = process.env.REX_EFFORT_TRACE_FILE;
-  runtime = null;
   const destination = exporter ?? (file && isAbsolute(file) ? file : null);
-  if (!destination) return;
+  if (!destination && !remote) return;
+  runtime = null;
   try { runtime = startTelemetry(destination); }
   catch { /* A missing or unusable optional SDK must not stop the command. */ }
 }
 
 /** operation is a registered name, never a request ID, argument or result. */
 export async function traceOperation<T>(
-  boundary: Boundary, operation: string, run: (carrier: Carrier) => T | Promise<T>, incoming?: unknown,
+  boundary: OperationBoundary, operation: string, run: (carrier: Carrier) => T | Promise<T>, incoming?: unknown,
 ): Promise<T> {
-  initializeTelemetry();
+  const grant = operationTraceGrant(boundary, operation);
+  initializeTelemetry(undefined, !!grant);
   if (!runtime) return run({});
-  const { api, propagator, tracer } = runtime;
+  const { api, propagator, tracer, traces } = runtime;
   const carrier: Carrier = {};
   const parent = boundary !== "host" ? api.context.active() :
     typeof incoming === "string" && incoming.length === 55 && traceparentFormat.test(incoming)
       ? propagator.extract(api.ROOT_CONTEXT, { traceparent: incoming }, api.defaultTextMapGetter)
       : api.ROOT_CONTEXT;
-  return tracer.startActiveSpan(`effort.${boundary}.${operation}`, { kind: api.SpanKind[kinds[boundary]] }, parent, async span => {
+  const name = `effort.${boundary}.${operation}`, kind = api.SpanKind[kinds[boundary]];
+  return tracer.startActiveSpan(name, { kind }, parent, async span => {
+    if (grant) traces.track(span, grant, name, kind);
     try {
       if (boundary === "client") {
         const headers: Carrier = {};
@@ -126,7 +131,9 @@ export async function traceOperation<T>(
 
 /** Shutdown callers wait at most one budget, even with several queued batches or a stalled exporter. */
 export function flushTelemetry(): Promise<void> | undefined {
-  const local = runtime?.provider.forceFlush({ timeoutMillis: flushBudgetMs }).catch(() => {});
-  const remote = flushRemoteTelemetry(flushBudgetMs);
-  return local && remote ? Promise.all([local, remote]).then(() => {}) : local ?? remote;
+  const local = runtime?.local ? runtime.provider.forceFlush({ timeoutMillis: flushBudgetMs }).catch(() => {}) : undefined;
+  const pending = [local, flushRemoteTelemetry(flushBudgetMs), runtime?.traces.flush(flushBudgetMs)];
+  if (pending.some(Boolean)) return Promise.all(pending).then(() => {});
 }
+
+export const operationTraceStats = () => runtime?.traces.stats();

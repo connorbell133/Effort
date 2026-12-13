@@ -47,7 +47,9 @@ export interface LaunchEvidence {
   id: string;
   launchedAt: string | null;
   finish: FinishContract | null;
+  initialRound?: number;
   currentRound: number;
+  currentRoundStartedAt?: string;
   rounds: RoundEvidence[];
   incomplete?: boolean;
 }
@@ -81,7 +83,7 @@ function attributed(evidence: RoundEvidence): WorkPrEvidence[] {
   return evidence.ambiguous || new Set(exact.map(pr => pr.id)).size > 1 ? [] : exact;
 }
 
-export function workRoundOutcomes(launches: readonly LaunchEvidence[], now: number) {
+export function workRoundOutcomes(launches: readonly LaunchEvidence[], now: number, { includeUnobservedCurrent = true } = {}) {
   const contributors = new Map<string, Set<string>>();
   for (const launch of launches) for (const round of launch.rounds) for (const pr of attributed(round)) {
     const ids = contributors.get(pr.id) ?? new Set<string>();
@@ -94,7 +96,7 @@ export function workRoundOutcomes(launches: readonly LaunchEvidence[], now: numb
     const intent = launch.finish?.intent ?? "unknown";
     const cutoff = millis(launch.launchedAt) + CONVERSION_WINDOW_MS;
     const cohort = [...launch.rounds];
-    if (!cohort.some(round => round.round === launch.currentRound)) cohort.push({ round: launch.currentRound });
+    if (includeUnobservedCurrent && !cohort.some(round => round.round === launch.currentRound)) cohort.push({ round: launch.currentRound });
     for (const round of cohort) {
       const linked = attributed(round);
       const pullRequests = linked.map((pr): RoundOutcome["pullRequests"][number] => ({
