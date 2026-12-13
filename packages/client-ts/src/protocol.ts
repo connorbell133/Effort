@@ -338,8 +338,11 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   poll: [{ effort?: string }, { ok: true }];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
 };
-export type EngineParams<K extends EngineOperation> = K extends keyof Contracts ? Contracts[K][0] : WireObject;
-export type EngineResult<K extends EngineOperation> = K extends keyof Contracts ? Contracts[K][1] : unknown;
+type OperationContracts = {
+  [K in EngineOperation]: K extends keyof Contracts ? Contracts[K] : [WireObject, unknown];
+};
+export type EngineParams<K extends EngineOperation> = OperationContracts[K][0];
+export type EngineResult<K extends EngineOperation> = OperationContracts[K][1];
 
 export const rejections = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
 export type EngineErrorCode = typeof rejections[number] | "unavailable_before_dispatch" | "cancelled_before_dispatch"
