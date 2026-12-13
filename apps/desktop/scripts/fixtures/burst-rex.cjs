@@ -32,6 +32,14 @@ function change(event, id, update) {
 }
 
 if (op === "do" && args[0] === "--all") {
+  const offline = join(dir, "rex-link-offline");
+  if (fs.existsSync(offline)) process.exit(1);
+  if (fs.existsSync(join(dir, "rex-link-control"))) {
+    fs.watch(dir, (event, file) => {
+      if (file === "rex-link-offline" && fs.existsSync(offline)) process.exit(1);
+    });
+    if (fs.existsSync(offline)) process.exit(1);
+  }
   // The real serve still creates and writes to its FIFO, reads replies, and processes layout events.
   let sent = 0;
   const flushEvents = () => {
