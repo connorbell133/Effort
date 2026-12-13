@@ -54,6 +54,7 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { EffortViewToggle } from "../EffortViewToggle";
 import { HeaderActions } from "./DashboardActions";
+import { EffortBurstRecovery } from "./BurstRecovery";
 import { useProfiles } from "~/hooks/useProfiles";
 import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
@@ -660,6 +661,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
         </WorkspacePageHeader>
         {home ? (
           <SettingsPageContainer width="expanded">
+            <EffortBurstRecovery effort={effort} />
             <SettingsSection title={label} description="Effort dashboard · Current work toward this outcome." variant="plain">
               {summary?.projectKey && <SettingsRow title={summary.projectName ?? "Project"} description="Shared context folders and burst profiles" control={<Button size="xs" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />}
               {orchestrator?.task && <p className="whitespace-pre-wrap px-3 py-3 text-sm sm:px-4">{orchestrator.task}</p>}
@@ -679,6 +681,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
           </SettingsPageContainer>
         ) : (
           <SettingsPageContainer width="expanded">
+            <EffortBurstRecovery effort={effort} />
             {error ? (
               <LoadError className="mx-3 sm:mx-4" title={`Could not load ${label}`} error={error} retry={retry} />
             ) : (
