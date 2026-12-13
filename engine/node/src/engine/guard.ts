@@ -209,10 +209,9 @@ export function checkGitCommand(argv: string[], block: string | undefined): void
   process.exitCode = REFUSED;
 }
 
-if (import.meta.main && process.argv[2] === "git-command") {
-  checkGitCommand(process.argv.slice(3), process.env.REX_BLOCK);
-} else if (import.meta.main) {
-  const [hook = "", dir = "", ...args] = process.argv.slice(2);
+export function guardMain(argv: string[]) {
+  if (argv[0] === "git-command") return checkGitCommand(argv.slice(1), process.env.REX_BLOCK);
+  const [hook = "", dir = "", ...args] = argv;
   try {
     const reg = readRegistry(dir);
     const ctx = reg && load(reg, process.env.REX_BLOCK);
@@ -228,3 +227,5 @@ if (import.meta.main && process.argv[2] === "git-command") {
     process.stderr.write("rex-effort guard (" + hook + "): could not check, Git goes ahead: " + (e as Error).message + "\n");
   }
 }
+
+if (import.meta.main) guardMain(process.argv.slice(2));
