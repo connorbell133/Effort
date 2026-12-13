@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import {
   ENGINE_PROTOCOL_VERSION, EngineError, validateEngineRequest, type EngineOperation, type EngineParams, type EngineResult,
 } from "../shared/engineProtocol.ts";
-import { loadBurst } from "./burst.ts";
+import { loadBurst, starter } from "./burst.ts";
 import { holdLines, holdMessage } from "./checkoutRuntime.ts";
 import { checkoutLines } from "./checkouts.ts";
 import type { Bag } from "./core.ts";
@@ -39,7 +39,14 @@ export async function touchCheckout(a: Bag, input: string, effort: string): Prom
   } catch {
     // A check that could have reserved an edit must not be replayed or permit the edit without confirmation.
     if (!touch.check) return "";
-    return editDenial(loadBurst({}).texts.edit_unconfirmed);
+    let message = starter.texts.edit_unconfirmed;
+    try {
+      const configured = loadBurst({}).texts.edit_unconfirmed;
+      if (typeof configured === "string" && configured.trim()) message = configured;
+    } catch {
+      /* An invalid configuration still needs a denial. */
+    }
+    return editDenial(message);
   }
   if (!answer || answer.result.status === "use-local") return runTouch(touch) ?? "";
   for (const warning of answer.result.warnings) console.error(warning);

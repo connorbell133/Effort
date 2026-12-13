@@ -427,6 +427,7 @@ export function runTouch(
     return allowed;
   });
   const hits = files.map(file => editCheck(file, block, session, accept));
+  if (host) commandTimeout(); // Git's lookup can return no guard after swallowing a timed-out read.
   if (unsupported) return null;
   const reserved: EditHit[] = [];
   for (const hit of hits) {
@@ -440,5 +441,6 @@ export function runTouch(
     tell(hit.reg, hit.ctx, verdict, { blocks: verdict.blocks, path: hit.rel, by: by ?? null }, host?.warn);
     return editDenial(verdict.refuse);
   }
+  if (host && check) commandTimeout();
   return "";
 }

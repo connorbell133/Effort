@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commandTimeout } from "./commandDeadline.ts";
 
 type Bag = Record<string, any>;
 export type CheckoutRole = "writer" | "helper";
@@ -327,7 +328,7 @@ export function nodePath(exec = process.execPath): string {
 }
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...commandTimeout() }).trim();
 const tryGit = (cwd: string, ...args: string[]): string | null => {
   try {
     return git(cwd, ...args);

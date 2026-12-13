@@ -197,10 +197,13 @@ test("a lost dispatched hook check denies the edit without replaying or failing 
     assert.equal(stderr, "");
     return stdout;
   }
-  assert.deepEqual(JSON.parse(await hook(true)).hookSpecificOutput, {
+  const denial = {
     hookEventName: "PreToolUse", permissionDecision: "deny",
     permissionDecisionReason: "Effort could not confirm this checkout's edit guard. Wait for the host to reconnect, then retry the edit.",
-  });
+  };
+  assert.deepEqual(JSON.parse(await hook(true)).hookSpecificOutput, denial);
+  writeFileSync(join(dir, "burst.json"), "{invalid");
+  assert.deepEqual(JSON.parse(await hook(true)).hookSpecificOutput, denial);
   assert.equal(await hook(false), "");
-  assert.equal(dispatched, 2);
+  assert.equal(dispatched, 3);
 });
