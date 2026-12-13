@@ -4,13 +4,15 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { arch, cpus, platform, release, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { address } from "../src/engine/supervisor.ts";
+import { serveLink } from "../src/main/serve.ts";
+import { burstResultLine } from "../src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../src/main/args.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -22,7 +24,8 @@ const profile = "fixture";
 const task = "- preserve this literal task";
 const denied = /Checkout policy .* refuses this burst: .* is protected/;
 const failed = /Failed exited right after starting/;
-const cliOnly = process.argv.includes("--cli-only");
+const recovery = process.argv.includes("--recovery");
+const cliOnly = recovery || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
@@ -50,7 +53,7 @@ async function withFixture(run) {
   const trees = join(dir, "trees");
   const gitConfig = join(dir, "gitconfig");
   const id = () => "block:" + randomUUID();
-  const ids = { Cold: id(), Warm: id(), Failed: id(), Lead: id(), Predecessor: id() };
+  const ids = { Cold: id(), Warm: id(), Failed: id(), Lost: id(), Lead: id(), Predecessor: id() };
   const env = {
     PATH: bin + delimiter + process.env.PATH,
     HOME: dir, TMPDIR: dir, XDG_CACHE_HOME: join(dir, "cache"), XDG_CONFIG_HOME: join(dir, "config-xdg"),
@@ -183,7 +186,7 @@ function bridgeProcesses(dir) {
   const bursts = cli.filter(({ args }) => args.includes(', "burst",'));
   const preflightCli = bursts.filter(({ args }) => args.includes(', "--check"]')).length;
   const mutationCli = bursts.length - preflightCli;
-  assert.equal(mutationCli, 5); // four form submits and one deliberately forced refusal
+  assert.equal(mutationCli, 0, "a connected supporting engine launches without an intermediary CLI");
   assert.equal(preflightCli, 0, "a connected engine serves preflight without an intermediary CLI");
   return { mutationCli, preflightCli, otherCli: cli.length - bursts.length };
 }
@@ -317,19 +320,21 @@ async function browserTests(browser) {
       };
       const waitForCall = method => page.waitForResponse(r =>
         r.url() === url + "/bridge/" + method && r.request().method() === "POST");
-      const submit = async ({ name, button = "Start burst", toast, description, row, status = 200 }) => {
+      const submit = async ({ name, button = "Start burst", toast, description, row, phase }) => {
         await observeSubmit(page, toast, description, row, name);
         const [response] = await Promise.all([
           waitForCall("burst"),
           dialog.getByRole("button", { name: button, exact: true }).click(),
         ]);
-        assert.equal(response.status(), status, await response.text());
+        assert.equal(response.status(), 200, await response.text());
         const body = await response.json();
+        assert.equal(body.phase, phase, JSON.stringify(body));
+        assert.equal(body.requestId, response.request().postDataJSON()[1].requestId);
         await response.finished();
         const responseMs = response.request().timing().responseEnd;
         assert.ok(responseMs >= 0, "Chromium did not report the response timing");
-        if (typeof description === "string") assert.equal(body, description);
-        else assert.match(body.error, description);
+        if (typeof description === "string") assert.equal(burstResultLine(body), description);
+        else assert.match(body.message, description);
         await page.locator('[data-slot="toast-description"]').filter({ hasText: description }).waitFor();
         await page.waitForFunction(wantsRow => window.burstTiming.toastMs !== undefined
           && (!wantsRow || window.burstTiming.rowMs !== undefined), Boolean(row));
@@ -338,14 +343,14 @@ async function browserTests(browser) {
       const measurements = {};
       for (const [key, name] of [["cold", "Cold"], ["warm", "Warm"]]) {
         await open(name);
-        measurements[key] = await submit({ name, toast: "Burst started", description: label(name, f.ids[name]),
+        measurements[key] = await submit({ name, toast: "Burst started", description: label(name, f.ids[name]), phase: "started",
           row: '[data-slot="settings-row"] a' });
         await dialog.waitFor({ state: "hidden" });
       }
 
       await open("Queued");
       await dialog.getByLabel("Run", { exact: true }).selectOption(f.ids.Predecessor);
-      measurements.queued = await submit({ name: "Queued", button: "Approve and queue", toast: "Burst submitted", description: queued,
+      measurements.queued = await submit({ name: "Queued", button: "Approve and queue", toast: "Burst submitted", description: queued, phase: "queued",
         row: '[data-checkout-plan="queued"] span.font-medium' });
       await dialog.waitFor({ state: "hidden" });
 
@@ -358,15 +363,19 @@ async function browserTests(browser) {
       const deniedAt = performance.now();
       const direct = await post(url, "burst", effort, request("Denied", { dir: f.repo }));
       measurements.denied = { responseMs: performance.now() - deniedAt };
-      assert.equal(direct.status, 500);
-      assert.match(direct.body.error, denied);
+      assert.equal(direct.status, 200);
+      assert.equal(direct.body.phase, "failed");
+      assert.match(direct.body.message, denied);
 
       await open("Failed");
-      measurements.failed = await submit({ name: "Failed", toast: "Could not start the burst", description: failed, status: 500 });
+      measurements.failed = await submit({ name: "Failed", toast: "Could not start the burst", description: failed, phase: "failed" });
       assert.ok(await dialog.isVisible());
       assert.equal(await dialog.getByLabel("Task", { exact: true }).inputValue(), task);
       assert.deepEqual(errors, []);
-      assert.deepEqual(submitted, [request("Cold"), request("Warm"), request("Queued", { after: f.ids.Predecessor }), request("Failed")]);
+      const ids = submitted.map(req => req.requestId);
+      assert.equal(new Set(ids).size, 4);
+      assert.ok(ids.every(id => /^[a-f0-9]{32}$/.test(id)));
+      assert.deepEqual(submitted.map(({ requestId, ...req }) => req), [request("Cold"), request("Warm"), request("Queued", { after: f.ids.Predecessor }), request("Failed")]);
       verifyState(f, ["Cold", "Warm"]);
       if (!trace) return measurements;
     } finally {
@@ -377,17 +386,119 @@ async function browserTests(browser) {
   });
 }
 
-const cli = await cliTests();
-const browser = cliOnly ? null : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
-const timings = [];
-try {
-  if (browser) for (let i = 0; i < samples; i++) timings.push(await browserTests(browser));
-  console.log(JSON.stringify({
-    host: { os: platform(), kernel: release(), arch: arch(), cpu: cpus()[0]?.model, logicalCpus: cpus().length },
-    build: { commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
-      node: process.version, git: execFileSync("git", ["--version"], { encoding: "utf8" }).trim(), chromium: browser?.version() },
-    cli, ...(trace ? { bridgeProcesses: timings } : { timings }),
-  }, null, 2));
-} finally {
-  await browser?.close();
+async function recoveryTests() {
+  return withFixture(async f => {
+    const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
+    const eventual = async (read, desc) => {
+      for (let i = 0; i < 240; i++) {
+        const value = await read();
+        if (value) return value;
+        await delay(40);
+      }
+      throw Error("Timed out: " + desc);
+    };
+    const clients = [];
+    const connect = async () => {
+      const link = serveLink({
+        start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {}, retryMs: 50,
+      });
+      clients.push(link);
+      link.start();
+      await eventual(link.up, "the engine link");
+      return link;
+    };
+    const submit = (link, name, where = {}) => link.requestEngine("burst.create",
+      { effort, requestId: "recovery-" + name, ...request(name, where) });
+    const lookup = (link, name) => link.requestEngine("operation.lookup", { effort, requestId: "recovery-" + name });
+    const journal = name => join(f.env.REX_EFFORT_STATE, "burst-receipts", "recovery-" + name + ".json");
+    try {
+      const daemon = f.start([entry, "serve", "--daemon"]);
+      await eventual(() => existsSync(socket), "the daemon socket");
+      const leaving = await connect();
+      const first = submit(leaving, "Cold").catch(() => null);
+      await eventual(() => f.blocks()[f.ids.Cold], "Rex creates Cold");
+      leaving.stop();
+      assert.equal(await first, null, "the first client missed confirmation");
+      const observing = await connect();
+      const finished = await eventual(async () => {
+        const lookedUp = await lookup(observing, "Cold");
+        return lookedUp?.result.phase === "started" && lookedUp;
+      }, "the other client observes a completed launch");
+      assert.equal(finished.result.block, f.ids.Cold);
+
+      const interrupted = submit(observing, "Warm").catch(() => null);
+      await eventual(() => existsSync(journal("Warm")) && readJson(journal("Warm")).resources?.block === f.ids.Warm,
+        "the request records Warm's exact Rex ID");
+      daemon.child.kill("SIGKILL");
+      await daemon.done;
+      observing.stop();
+      assert.equal(await interrupted, null);
+      f.start([entry, "serve", "--daemon"]);
+      const restarted = await connect();
+      const uncertain = await lookup(restarted, "Warm");
+      assert.equal(uncertain.result.phase, "uncertain");
+      assert.equal(uncertain.evidence.rexBlock, "present");
+      assert.equal(uncertain.resources.block, f.ids.Warm);
+      assert.equal((await submit(restarted, "Warm")).phase, "uncertain");
+
+      const lost = await submit(restarted, "Lost");
+      assert.equal(lost.phase, "uncertain");
+      assert.equal((await submit(restarted, "Lost")).phase, "uncertain");
+      assert.ok(f.blocks()[f.ids.Lost], "Rex made Lost before the command reported a failure");
+      // Rex serializes an empty metadata-only snapshot as an empty Lua table.
+      assert.equal((await lookup(restarted, "Warm")).evidence.rexBlock, "present");
+
+      const checkout = await submit(restarted, "BadCheckout", { repo: join(f.dir, "missing-checkout") });
+      assert.equal(checkout.phase, "failed");
+      const harness = await submit(restarted, "Failed");
+      assert.equal(harness.phase, "failed");
+      assert.match(harness.message, failed);
+      assert.equal(f.blocks()[f.ids.Failed], undefined);
+      for (const name of ["Cold", "Warm", "Lost", "Lead", "Predecessor"]) assert.ok(f.blocks()[f.ids[name]]);
+      const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+      for (const name of ["Cold", "Warm", "Lost", "Failed"])
+        assert.equal(events.filter(event => event.event === "block_created" && event.block === f.ids[name]).length, 1);
+
+      const unused = createServer();
+      unused.listen(0, "127.0.0.1");
+      await once(unused, "listening");
+      const offlinePort = unused.address().port;
+      await new Promise(resolve => unused.close(resolve));
+      json(join(f.env.REX_EFFORT_HOME, "burst.json"), { hosts: { offline: "http://127.0.0.1:" + offlinePort } });
+      const bridge = f.start([worker], true);
+      const [port] = await once(bridge.child, "message", { signal: AbortSignal.timeout(10_000) });
+      const outage = await post("http://127.0.0.1:" + port, "burst", effort + "@offline", request("Offline"));
+      assert.notEqual(outage.status, 200);
+      assert.equal((await lookup(restarted, "Cold")).result.phase, "started");
+      const remaining = f.blocks();
+      delete remaining[f.ids.Warm];
+      json(join(f.dir, "blocks.json"), remaining);
+      const missing = await lookup(restarted, "Warm");
+      assert.equal(missing.result.phase, "uncertain");
+      assert.equal(missing.evidence.rexBlock, "absent");
+      return { clientExit: "started", engineRestart: "uncertain", rexDisconnect: "uncertain", remoteOutage: outage.status,
+        checkoutFailure: "failed", harnessFailure: "failed", duplicateBlocks: 0 };
+    } finally {
+      for (const client of clients) client.stop();
+    }
+  });
+}
+
+if (recovery) {
+  console.log(JSON.stringify(await recoveryTests(), null, 2));
+} else {
+  const cli = await cliTests();
+  const browser = cliOnly ? null : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
+  const timings = [];
+  try {
+    if (browser) for (let i = 0; i < samples; i++) timings.push(await browserTests(browser));
+    console.log(JSON.stringify({
+      host: { os: platform(), kernel: release(), arch: arch(), cpu: cpus()[0]?.model, logicalCpus: cpus().length },
+      build: { commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
+        node: process.version, git: execFileSync("git", ["--version"], { encoding: "utf8" }).trim(), chromium: browser?.version() },
+      cli, ...(trace ? { bridgeProcesses: timings } : { timings }),
+    }, null, 2));
+  } finally {
+    await browser?.close();
+  }
 }

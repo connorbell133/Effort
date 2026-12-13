@@ -10,7 +10,7 @@ const names = [
   "diff", "capture", "models", "key", "answerPrompt", "switchTargets", "switchHarness", "switchCheck", "burstCheck", "profileModels",
   "newTargets", "favorites", "favorite", "live", "session", "approve",
   "run", "settings", "profiles", "projectConfig", "projectConfigUpdate", "configPatch", "configSet", "configUnset",
-  "prompt", "promptSet", "which", "burst", "sweep", "retire",
+  "prompt", "promptSet", "which", "burst", "operationLookup", "sweep", "retire",
   "doctor", "checkoutActions", "checkoutAction", "closeBlock", "reopen", "archived", "closeEffort", "init", "handoff",
   "notes", "addNote", "newEffort", "inspectProject", "projectProvider", "leadBinding", "openProjectLead", "poll", "dictate", "dictation", "dictationModels",
   "hosts", "hostSet", "addProject", "folders",

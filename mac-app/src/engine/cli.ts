@@ -1,3 +1,4 @@
+import { burstResultLine } from "../shared/burstResult.ts";
 import { projectConfig, projectConfigUpdate, withProjectResolution } from "./projectConfig.ts";
 import { readFileSync } from "node:fs";
 import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
@@ -129,6 +130,14 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if (cmd === "burst" && a.check) {
     const { burstCheck } = await import("./burstCheck.ts");
     return console.log(JSON.stringify(await burstCheck(cfg, a)));
+  }
+  if (cmd === "burst") {
+    const { tryHostBurst } = await import("./burstClient.ts");
+    const result = await tryHostBurst(a, cfg);
+    if (result) {
+      if ("message" in result) throw Error(result.message + " Request " + result.requestId + ".");
+      return console.log(burstResultLine(result));
+    }
   }
   if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);

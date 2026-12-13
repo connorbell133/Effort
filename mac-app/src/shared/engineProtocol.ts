@@ -1,9 +1,12 @@
-import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, Patch, SkillCheck } from "./effort.ts";
+import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+
+export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
+export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
-type BurstCheckParams = Effort & Omit<BurstRequest, "task">;
+type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
 type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
 type Operations = {
@@ -13,6 +16,7 @@ type Operations = {
   handoff: [Effort, Handoff];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
+  "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -95,6 +99,7 @@ const validators: Validators = {
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
   "burst.check": burstFields,
+  "operation.lookup": { effort: validEffort, requestId: validOperationId },
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },

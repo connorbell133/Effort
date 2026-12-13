@@ -59,7 +59,7 @@ One traced standalone CLI run per outcome with the bridge's arguments. Output co
 
 The immediate path created and labeled one block per submission, saved the brief and exact base commit, and logged the burst. The queued case persisted one waiting entry and logged it without creating a block or worktree. The denied form showed the protected-checkout explanation and submitted no mutation. A deliberate HTTP submission of the same request returned 500, and the launch created no brief, block or worktree. The simulated harness failure returned 500 and left its error and task in the dialog. The CLI closed the block and removed the unmodified worktree and branch. Its brief remained on disk and no burst action was logged.
 
-On the EFT-114 revision, the traced browser batch launched five mutation CLI processes for five HTTP mutations across two immediate launches, one queued launch, one forced denial and one failure. The same batch ran 12 preflight CLI processes across the form interactions and 4 other CLI entry-point invocations. The number of preflight requests depends on the edits and reloads during a run. EFT-118 updates the same fixture to assert zero preflight CLI processes on a supported host.
+On the EFT-114 revision, the traced browser batch launched five mutation CLI processes for five HTTP mutations across two immediate launches, one queued launch, one forced denial and one failure. The same batch ran 12 preflight CLI processes across the form interactions and 4 other CLI entry-point invocations. The number of preflight requests depends on the edits and reloads during a run. EFT-118 updates the same fixture to assert zero preflight CLI processes on a supported host. EFT-121 also asserts zero intermediary launch CLI processes on a supporting host.
 
 ### Timing
 
@@ -88,3 +88,9 @@ The production build and TypeScript typecheck passed. The TypeScript suite repor
 ## Hypothesis to test
 
 Removing the intermediary CLI may have a smaller effect on immediate toast latency than on queue submission latency. The immediate fixture waits through three one-second settlement passes, and the queue fixture returns after persistence and an eligibility check. Time the settlement and dispatch stages separately in the follow-up comparison.
+
+## Recovery verification
+
+Run `node mac-app/scripts/burst-launch.test.mjs --recovery` from the repository root. The fixture uses a private service socket, a temporary Git checkout, a scripted Rex peer and a stub harness. It disconnects the initiating client, kills and restarts the engine after Rex creates the exact recorded block, drops a Rex create reply, and tries an unavailable remote host. It also injects checkout and harness failures.
+
+The Linux fixture observed one successful launch after the initiating client exited. The engine restart and the lost Rex reply returned `uncertain`. After restart, an exact Rex block observation was available without claiming harness readiness. Both injected failures returned `failed`, and retries of the two ambiguous requests created zero duplicate blocks. The remote host returned HTTP 500 while local receipt lookup remained available. These results exercise the browser bridge and service protocol with scripted peers.

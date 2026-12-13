@@ -1,9 +1,10 @@
 // The dashboard's session actions: the header buttons (burst, doctor, sweep, retire) and the burst form. Each runs
 // through the bridge's EffortActions; a method the bridge does not have yet leaves its button disabled.
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
+import { burstResultLine } from "../../../../shared/burstResult";
+import type { BurstCreateReceipt, EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
@@ -81,6 +82,8 @@ export function BurstDialog({
   const [after, setAfter] = useState("");
   const [blockName, setBlockName] = useState("");
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const [unconfirmed, setUnconfirmed] = useState<{ id: string; message: string } | null>(null);
   // Run-only: skills left out (names) and added (paths). The profile is never edited from here.
   const [omitted, setOmitted] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
@@ -96,7 +99,7 @@ export function BurstDialog({
     : ["new", "directory"].includes(checkout) ? !!path.trim()
     : checkout === "automatic" || known.some((c) => "path:" + c.path === checkout);
   const where = { profile: name, ...target, ...(blockName.trim() ? { name: blockName.trim() } : {}), ...(added.length ? { skills: added } : {}) };
-  // The CLI's own check, again when the window regains focus (after linking a skill in a terminal, say).
+  // Refresh the host check when the window regains focus, including after a skill was linked in a terminal.
   const checked = useLiveState(open && validTarget && api.burstCheck ? JSON.stringify([home.name, where]) : null, () => api.burstCheck!(home.name, where), { onFocus: true });
   const plan = skillPlan(checked.value, omitted);
 
@@ -122,23 +125,58 @@ export function BurstDialog({
       setPath("");
       setAfter("");
       setBlockName("");
+      setUnconfirmed(null);
     }
     onOpenChange(o);
   };
-  const submit = async () => {
-    if (!api.burst || !task.trim() || !ready) return;
+  const presentReceipt = (result: string | BurstCreateReceipt) => {
+    if (typeof result === "string") {
+      toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: result });
+    } else if ("message" in result) {
+      if (result.phase === "failed") {
+        setUnconfirmed(null);
+        toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
+      } else setUnconfirmed({ id: result.requestId, message: result.message });
+      return;
+    } else {
+      const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
+      toastManager.add({ type: "success", title: waiting ? "Burst starting" : result.phase === "queued" ? "Burst submitted" : "Burst started", description: burstResultLine(result) });
+    }
+    close(false);
+  };
+  const checkRequest = async () => {
+    if (!unconfirmed || !api.operationLookup || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     try {
-      const started = await api.burst(home.name, {
-        ...where,
+      const receipt = await api.operationLookup(home.name, unconfirmed.id);
+      if (receipt?.result.phase === "uncertain" && receipt.evidence?.rexBlock === "present") {
+        setUnconfirmed({ id: unconfirmed.id, message: "Rex still shows the block from this request. Its launch did not finish confirming." });
+      } else if (receipt) presentReceipt(receipt.result);
+      else setUnconfirmed({ ...unconfirmed, message: "The host has no saved result for this request yet." });
+    } catch (error) {
+      setUnconfirmed({ ...unconfirmed, message: String(error) });
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  const submit = async () => {
+    if (!api.burst || !task.trim() || !ready || submitting.current || unconfirmed) return;
+    submitting.current = true;
+    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    setBusy(true);
+    try {
+      const result = await api.burst(home.name, {
+        ...where, requestId,
         task: task.trim(),
         ...(plan.without.length ? { without: plan.without } : {}),
       });
-      toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: started });
-      close(false);
+      presentReceipt(result);
     } catch (e) {
-      toastManager.add({ type: "error", title: "Could not start the burst", description: String(e) });
+      setUnconfirmed({ id: requestId, message: String(e) });
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -249,10 +287,14 @@ export function BurstDialog({
                 onAdd={(path) => setAdded((a) => [...a, path])}
               />
             ) : null}
+            {unconfirmed && <p role="alert" className="text-xs text-destructive-foreground">
+              {unconfirmed.message} Check the Board or Rex for the burst. Request {unconfirmed.id}.
+            </p>}
           </DialogPanel>
           <DialogFooter>
             <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
-            <Button type="submit" disabled={!task.trim() || busy || !api.burst || !ready}>
+            {unconfirmed && api.operationLookup && <Button type="button" variant="outline" disabled={busy} onClick={() => void checkRequest()}>Check request</Button>}
+            <Button type="submit" disabled={!task.trim() || busy || !!unconfirmed || !api.burst || !ready}>
               <ZapIcon />
               {runLabel(after ? "Approve and queue" : layout?.policy === "ask" ? "Approve and start" : "Start burst", plan)}
             </Button>

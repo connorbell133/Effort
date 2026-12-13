@@ -1,12 +1,31 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
-import { EngineError, engineRejection } from "../shared/engineProtocol.ts";
+import { BURST_WORKER_TIMEOUT_MS, EngineError, engineRejection } from "../shared/engineProtocol.ts";
 import { burstFingerprint, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 
 type Reply = { result: BurstCreateReceipt } | { error: string; code?: string };
 type Work = { params: BurstSubmission; deadline: number };
-const running = new Map<string, { fingerprint: string; result: Promise<BurstCreateReceipt> }>();
+const running = new Map<string, {
+  fingerprint: string;
+  result: Promise<BurstCreateReceipt>;
+  stopped: Promise<void>;
+  cancel: () => void;
+}>();
+
+/** On a graceful engine stop, let owned worktrees and setup subprocesses clean themselves up. */
+export async function stopBurstWorkers(): Promise<void> {
+  const workers = [...running.values()];
+  if (!workers.length) return;
+  for (const worker of workers) worker.cancel();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.all(workers.map(worker => worker.stopped)),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 10_000); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 
 /** A connection can disappear while its worker is running. The receipt belongs to the host. */
 export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreateReceipt> {
@@ -19,11 +38,12 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
     return existing.result;
   }
   if (running.size >= 2) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
-  const timeoutMs = 120_000;
+  const timeoutMs = BURST_WORKER_TIMEOUT_MS;
   const work: Work = { params, deadline: Date.now() + timeoutMs };
   let worker: Worker;
   try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
   catch (error) { return Promise.reject(error); }
+  const stopped = new Promise<void>(resolve => { worker.once("exit", () => resolve()); });
   const result = new Promise<BurstCreateReceipt>((resolve, reject) => {
     const uncertain = () => resolve({
       phase: "uncertain", effort, requestId,
@@ -44,14 +64,17 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
     });
     worker.unref();
   });
-  running.set(requestId, { fingerprint, result });
+  running.set(requestId, { fingerprint, result, stopped, cancel: () => worker.postMessage("stop") });
   return result;
 }
 
 if (!isMainThread) {
   const { params, deadline }: Work = workerData;
+  const cancel = new AbortController();
+  const stop = () => cancel.abort();
+  parentPort!.once("message", stop);
   try {
-    const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(Math.max(0, deadline - Date.now()))]);
     const result = await withCommandDeadline(deadline, () => submitBurst(params, signal));
     parentPort!.postMessage({ result } satisfies Reply);
   } catch (err) {
@@ -59,5 +82,5 @@ if (!isMainThread) {
       error: err instanceof Error ? err.message : String(err),
       ...(err instanceof EngineError ? { code: err.code } : {}),
     } satisfies Reply);
-  }
+  } finally { parentPort!.off("message", stop); }
 }

@@ -5,7 +5,7 @@ import { patchSummaries, type BridgeEvent, type Change, type EffortSummary, type
 import { appPath } from "./appPath.ts";
 import { cli, effortProcess, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
-import { serveLink } from "./serve.ts";
+import { canUseLegacyPath, serveLink } from "./serve.ts";
 
 let legacyOwner = false;
 const serve = serveLink({
@@ -58,12 +58,37 @@ export async function viaServe<K extends EngineRead>(
     try {
       return await serve.requestEngine(op, params);
     } catch (e) {
-      if (mode === "compatibility" && !(e instanceof EngineError && !e.afterDispatch
-        && ["unsupported_operation", "unsupported_version", "unavailable_before_dispatch"].includes(e.code))) throw e;
+      if (mode === "compatibility" && !canUseLegacyPath(e)) throw e;
       console.error(`rex-effort serve ${op}: ${e}`);
     }
   }
   return fallback();
+}
+
+export async function launchViaServe(
+  params: EngineParams<"burst.create">, fallback: () => Promise<string>,
+): Promise<EngineResult<"burst.create"> | string> {
+  const useLegacy = async () => {
+    try { return await fallback(); }
+    catch (error) {
+      return {
+        phase: "failed" as const, effort: params.effort, requestId: params.requestId,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
+  await serveStarted;
+  if (!serve.up()) return useLegacy();
+  try {
+    return await serve.requestEngine("burst.create", params);
+  } catch (error) {
+    if (canUseLegacyPath(error)) return useLegacy();
+    if (error instanceof EngineError && error.code === "invalid_request") throw error;
+    return {
+      phase: "uncertain", effort: params.effort, requestId: params.requestId,
+      message: "The connection ended before the host confirmed the burst. Check the Board and Rex for this request.",
+    };
+  }
 }
 
 const sessionLabels = new Map<string, string>(); // session id → label, from the last `rex session list`
