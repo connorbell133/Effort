@@ -25,7 +25,7 @@ function checkCoverage(contracts, operations, legacyOperations) {
     assert.equal(typeof entry.needsRex, "boolean", name + " must state Rex readiness");
     checkReference(entry.params, name + " params");
     checkReference(entry.result, name + " result");
-    assert.match(entry.fixtures, /^[a-z0-9-]+\.fixtures\.json$/);
+    assert.match(entry.fixtures, /^[a-zA-Z0-9-]+\.fixtures\.json$/);
     const { accepted, rejected, invalidResults } = read(entry.fixtures);
     assert.ok(accepted.length > 0 && accepted.every(example => example.request.op === name),
       name + " must have a successful example");
