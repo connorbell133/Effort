@@ -38,7 +38,7 @@ try {
   mkdirSync(output);
   cpSync(join(cli, "bin"), join(output, "bin"), { recursive: true });
   cpSync(join(cli, "src"), join(output, "src"), {
-    recursive: true, filter: path => !basename(path).endsWith(".test.ts"),
+    recursive: true, filter: path => basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts"),
   });
   cpSync(commands, join(output, "src", "commands.json"));
   writeFileSync(join(output, "src", "commandMetadata.ts"), 'export { default as commandMetadata } from "./commands.json" with { type: "json" };\n');

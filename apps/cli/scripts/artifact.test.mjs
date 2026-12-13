@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 
-test("assemble the public CLI from declared inputs without engine or desktop source", t => {
+test("assemble the public CLI from declared inputs without engine or desktop source", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-cli-artifact-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cli = fileURLToPath(new URL("../", import.meta.url));
@@ -34,9 +35,5 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
 
-  const socketProof = execFileSync(process.execPath, ["--test", "--test-name-pattern", "the public CLI uses the existing owner",
-    join(cli, "src", "checkout.test.ts")], {
-    cwd: workspace, encoding: "utf8", env: { ...process.env, EFFORT_TEST_CLI_ENTRY: entry },
-  });
-  assert.match(socketProof, /the public CLI uses the existing owner/);
+  await assertServiceThroughOwner(t, entry);
 });
