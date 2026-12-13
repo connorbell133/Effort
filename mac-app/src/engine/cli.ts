@@ -3,6 +3,7 @@ import { projectConfig, projectConfigUpdate, withProjectResolution } from "./pro
 import { readFileSync } from "node:fs";
 import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
 import { help, parse, schema } from "./args.ts";
+import { commandFailure, recordCommandOutcome, shouldCountCommand, type CommandOutcome } from "./commandMetrics.ts";
 import {
   api,
   defaults,
@@ -31,10 +32,18 @@ export async function main(argv: string[]) {
   const [cmd, ...raw] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") return console.log(help());
   if (!Object.hasOwn(schema, cmd)) throw Error("unknown command: " + cmd);
+  const started = shouldCountCommand(cmd, raw) ? Date.now() : null;
+  let outcome: CommandOutcome["outcome"] = "succeeded";
   try {
     if (["serve", "tui", "supervise", "live"].includes(cmd)) return await execute(cmd, raw, effort);
-    return await traceOperation("cli", cmd, () => withProjectResolution(() => execute(cmd, raw, effort)));
+    const output = await traceOperation("cli", cmd, () => withProjectResolution(() => execute(cmd, raw, effort)));
+    if (process.exitCode) outcome = commandFailure({ exitCode: Number(process.exitCode) });
+    return output;
+  } catch (error) {
+    outcome = commandFailure(error);
+    throw error;
   } finally {
+    if (started !== null) recordCommandOutcome(cmd, started, outcome);
     await flushTelemetry();
   }
 }
@@ -130,7 +139,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
     const { tryHostBurst } = await import("./burstClient.ts");
     const result = await tryHostBurst(a, cfg);
     if (result) {
-      if ("message" in result) throw Error(result.message + " Request " + result.requestId + ".");
+      if ("message" in result) throw Object.assign(Error(result.message + " Request " + result.requestId + "."), {
+        commandOutcome: result.phase === "failed" ? "failed" : "uncertain",
+      });
       return console.log(burstResultLine(result));
     }
   }
