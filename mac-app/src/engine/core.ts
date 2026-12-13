@@ -1,3 +1,4 @@
+import { commandTimeout } from "./commandDeadline.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
@@ -66,7 +67,7 @@ export const defaults: Bag = {
 };
 
 export function run(cmd: string, ...args: string[]): string {
-  const p = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 << 20 });
+  const p = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 << 20, ...commandTimeout() });
   if (p.error) throw p.error;
   if (p.status !== 0) throw new Error(`${cmd}: ${(p.stderr || p.signal || `exit ${p.status}`).trim().slice(0, 500)}`);
   return p.stdout;

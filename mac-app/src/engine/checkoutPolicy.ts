@@ -1,5 +1,6 @@
 // Checkout policy: where a burst (and a new effort's orchestrator) may work. Set in burst.json `checkout_policy`
 // (global, per effort, per project); every word said to an agent about it is in burst.json `texts`.
+import { commandTimeout } from "./commandDeadline.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
@@ -8,7 +9,7 @@ import { fill } from "./burst.ts";
 import { bootstrapNewWorktree, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 
-const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", ...commandTimeout() });
 
 export const MODES = ["automatic", "ask", "manual"] as const;
 export type Mode = (typeof MODES)[number];
@@ -81,7 +82,7 @@ export function remoteDefault(main: string, fetch: boolean): { ref: string; warn
   const git = (...args: string[]) =>
     spawnSync("git", ["-C", main, ...args], {
       encoding: "utf8",
-      timeout: 60_000,
+      ...commandTimeout(60_000),
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
   if (!git("remote").stdout?.split("\n").includes("origin")) return { ref: "HEAD", warning: "" };
@@ -205,9 +206,9 @@ export function planCheckout(o: {
   if (useDir) {
     const top = isDir(src) ? topLevel(real(src)) : null;
     checkout = top || (isDir(src) ? real(src) : src);
-    const rev = top && !jjOnly(top) ? spawnSync("git", ["-C", top, "rev-parse", "-q", "--verify", "HEAD"], { encoding: "utf8" }) : null;
+    const rev = top && !jjOnly(top) ? git(top, "rev-parse", "-q", "--verify", "HEAD") : null;
     commit = rev?.status === 0 ? rev.stdout.trim() : null;
-    branch = top && !jjOnly(top) ? spawnSync("git", ["-C", top, "branch", "--show-current"], { encoding: "utf8" }).stdout?.trim() || null : null;
+    branch = top && !jjOnly(top) ? git(top, "branch", "--show-current").stdout?.trim() || null : null;
   } else {
     const main = repoOf(src)[0] || src;
     checkout = join(o.worktrees, basename(main) + "-" + slug);
@@ -223,7 +224,7 @@ export function planCheckout(o: {
       base = d.ref;
     }
     const at = a.from_orchestrator && !a.repo ? src : main;
-    const rev = spawnSync("git", ["-C", at, "rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}"], { encoding: "utf8" });
+    const rev = git(at, "rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}");
     commit = rev.status === 0 ? rev.stdout.trim() : null;
     // A writer with no checkout named reuses a pinned checkout of the same repository before a new one is made, on a
     // new branch from the base: only when no block in any session works there, it is clean, and its HEAD is in the base.
