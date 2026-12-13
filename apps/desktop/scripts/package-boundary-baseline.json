@@ -30,6 +30,7 @@
   "apps/desktop/scripts/sent-recipient.test.mjs | outside package | ../../../engine/node/src/shared/fixtureBridge.ts": 1,
   "apps/desktop/scripts/sidebar-picker.test.mjs | outside package | ../../../engine/node/src/shared/fixtureBridge.ts": 1,
   "apps/desktop/scripts/terminal-keyboard.test.mjs | computed import | <computed>": 2,
+  "apps/desktop/scripts/verify-packaged-headless.mjs | state path | serve.sock": 1,
   "apps/desktop/src/engine-integration/blockStatus.test.ts | outside package | ../../../../engine/node/src/shared/blockStatus.ts": 1,
   "apps/desktop/src/engine-integration/blockStatus.test.ts | outside package | ../../../../engine/node/src/shared/checkoutMap.ts": 1,
   "apps/desktop/src/engine-integration/blockStatus.test.ts | outside package | ../../../../engine/node/src/shared/effort.ts": 1,
