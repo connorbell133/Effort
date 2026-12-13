@@ -8,7 +8,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, withGitWorktreeAdd, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -808,8 +808,11 @@ async function startBlock(
       "--end-of-options",
       (layout.base || "HEAD") + "^{commit}",
     ).trim();
-    context.onResource?.({ session: sid, checkout: path });
-    run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    const worktreeRepo = main, startCommit = baseCommit;
+    await withGitWorktreeAdd(worktreeRepo, () => {
+      context.onResource?.({ session: sid, checkout: path });
+      run("git", "-C", worktreeRepo, "worktree", "add", "-q", "-b", newBranch!, path, startCommit);
+    }, context.signal);
     path = realpathSync(path);
     if (role === "helper") role = "writer"; // a new worktree has no one else to help
     key = path;

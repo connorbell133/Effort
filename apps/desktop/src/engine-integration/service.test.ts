@@ -862,6 +862,17 @@ test("a writer can checkpoint while the hosted fork pool is full", { timeout: 20
   writeFileSync(join(path, "shared.txt"), "writer draft\n");
   writeFileSync(join(dir, "checkout-root"), path);
   writeFileSync(join(dir, "writer-working"), "");
+  // Stretch the metadata window and fail on overlap so the concurrency assertion does not depend on Git timing.
+  writeFileSync(join(dir, "git"), `#!/bin/sh
+if [ "$3" != worktree ] || [ "$4" != add ]; then
+  exec /usr/bin/git "$@"
+fi
+busy="$REX_EFFORT_HOME/worktree-add-active"
+mkdir "$busy" || exit 1
+trap 'rmdir "$busy"' EXIT
+sleep 1
+/usr/bin/git "$@"
+`, { mode: 0o700 });
   fakeRex(dir);
   const daemon = runner(env, "--daemon");
   const socket = join(dir, "serve.sock");
