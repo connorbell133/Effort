@@ -44,7 +44,11 @@ if (op === "do" && args[0] === "--all") {
   const input = createInterface({ input: fs.createReadStream(fifo) });
   input.on("line", line => {
     const { id, op, args, method } = JSON.parse(line);
-    if (op === "snap") reply({ id, result: snapshot(args.only) });
+    if (op === "snap") {
+      const result = snapshot(args.only);
+      if (!result.blocks.length) result.blocks = {};
+      reply({ id, result });
+    }
     else if (op === "call" && method === "session.list") reply({ id, result: sessions });
     else reply({ id, error: "Unexpected fixture link request: " + line });
   });

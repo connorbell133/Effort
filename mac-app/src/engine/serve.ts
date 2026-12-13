@@ -919,7 +919,12 @@ export async function serveCommand(args: string[]) {
     try {
       if (!link.up) throw Error("Rex link down");
       const snapshot = await link.request("snap", { args: { sid: session, only: block, metadata_only: true } });
-      const present = snapshot.blocks?.some((entry: Bag) => entry.block?.block_id === block);
+      const rows = snapshot.blocks;
+      // Rex encodes an empty Lua table as an object.
+      const blocks = Array.isArray(rows) ? rows
+        : rows && typeof rows === "object" && !Object.keys(rows).length ? [] : null;
+      if (!blocks) throw Error("Invalid Rex block list");
+      const present = blocks.some((entry: Bag) => entry.block?.block_id === block);
       return { ...receipt, evidence: { rexBlock: present ? "present" : "absent" } };
     } catch {
       return { ...receipt, evidence: { rexBlock: "unavailable" } };

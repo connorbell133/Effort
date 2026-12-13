@@ -445,6 +445,8 @@ async function recoveryTests() {
       assert.equal(lost.phase, "uncertain");
       assert.equal((await submit(restarted, "Lost")).phase, "uncertain");
       assert.ok(f.blocks()[f.ids.Lost], "Rex made Lost before the command reported a failure");
+      // Rex serializes an empty metadata-only snapshot as an empty Lua table.
+      assert.equal((await lookup(restarted, "Warm")).evidence.rexBlock, "present");
 
       const checkout = await submit(restarted, "BadCheckout", { repo: join(f.dir, "missing-checkout") });
       assert.equal(checkout.phase, "failed");
@@ -468,6 +470,12 @@ async function recoveryTests() {
       const outage = await post("http://127.0.0.1:" + port, "burst", effort + "@offline", request("Offline"));
       assert.notEqual(outage.status, 200);
       assert.equal((await lookup(restarted, "Cold")).result.phase, "started");
+      const remaining = f.blocks();
+      delete remaining[f.ids.Warm];
+      json(join(f.dir, "blocks.json"), remaining);
+      const missing = await lookup(restarted, "Warm");
+      assert.equal(missing.result.phase, "uncertain");
+      assert.equal(missing.evidence.rexBlock, "absent");
       return { clientExit: "started", engineRestart: "uncertain", rexDisconnect: "uncertain", remoteOutage: outage.status,
         checkoutFailure: "failed", harnessFailure: "failed", duplicateBlocks: 0 };
     } finally {
