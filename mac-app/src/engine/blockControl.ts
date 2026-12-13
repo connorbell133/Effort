@@ -45,7 +45,7 @@ export function reached(b: Bag, until: Until, seen: { working: boolean; sentAt?:
 
 export async function waitFor(
   cfg: Bag, spec: string, until: Until, timeoutS: number, intervalMs = 2000,
-  signal?: AbortSignal, snapshot?: () => Promise<Bag[]>,
+  signal?: AbortSignal, snapshot?: () => Promise<Bag[]>, screen: "observe" | "recorded" = "observe",
 ) {
   const { roles, signals } = await import("./model.ts");
   const sid = snapshot ? undefined : sessionId(cfg.session);
@@ -66,7 +66,7 @@ export async function waitFor(
     const log = actions(cfg, null);
     // A burst run as a plain command has no agent status, but its done and ask signals still count.
     if (st.spawned[b.id] && b.role === "shell") b.role = "agent";
-    signals(cfg, [b], st, false, log);
+    signals(cfg, [b], st, false, log, screen);
     // A send, a key press or the burst itself starts work a moment later.
     const sentAt = log.findLast((a) => ["send", "key", "burst"].includes(a.action) && a.block === b.id)?.at;
     working ||= b.state === "working";
