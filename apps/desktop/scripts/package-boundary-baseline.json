@@ -431,6 +431,6 @@
   "apps/web/src/routes/_chat.settings.voice.tsx | outside package | ../../../../engine/node/src/shared/dictation": 1,
   "engine/node/src/engine/workflowWorker.ts | computed import | <computed>": 1,
   "engine/protocol/node-conformance.test.mjs | outside package | ../node/src/shared/engineProtocol.ts": 1,
-  "packages/gateway/test/installed.test.mjs | computed import | <computed>": 2,
+  "packages/gateway/test/installed.test.mjs | computed import | <computed>": 3,
   "packages/gateway/test/installed.test.mjs | state path | state.json": 1
 }

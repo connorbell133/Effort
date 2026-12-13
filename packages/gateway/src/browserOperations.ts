@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   canUseLegacyPath, EngineError, type BurstParams, type Client, type EngineParams,
-  type ProvisioningReceipt, type TranscriptQuery,
+  type Patch, type ProvisioningReceipt, type TranscriptQuery,
 } from "@effort/client-ts";
 import { browserCall, isBrowserMethod, type BrowserMethod } from "./browserRoutes.ts";
 
@@ -43,10 +43,20 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     const ids = rows.flatMap(row => typeof row?.id === "string" ? [row.id] : []);
     index.set(effort, new Set(ids));
   };
+  function observePatch(patch: Patch) {
+    if (!("effort" in patch)) return;
+    const { effort } = patch;
+    if ("home" in patch) remember(effort, patch.home.blocks, active);
+    else if ("block" in patch) {
+      const known = active.get(effort) ?? new Set<string>();
+      known.add(patch.block);
+      active.set(effort, known);
+    } else if ("fields" in patch) remember(effort, patch.fields.blocks, active);
+  }
+
   const ownerOf = (block: string) => {
     const efforts = new Set([...active, ...history].filter(([, blocks]) => blocks.has(block)).map(([effort]) => effort));
-    if (efforts.size !== 1) throw Error("Open the block in its effort's Board or archive before reading its history.");
-    return efforts.values().next().value!;
+    return efforts.size === 1 ? efforts.values().next().value : undefined;
   };
 
   const read = (operation: "handoff" | "profiles" | "notes") => (effort: string) =>
@@ -97,6 +107,15 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     promptSet: (effort: string, name: string, text: string | null) =>
       update(client.requestEngine("prompt.write", { effort, name, text })),
     capture: async (block: string) => {
+      const effort = ownerOf(block);
+      if (effort && client.ready("terminal.capture")) {
+        try {
+          const screen = await client.requestEngine("terminal.capture", { effort, block, lines: 400 });
+          return screen.text;
+        } catch (error) {
+          if (!canUseLegacyPath(error)) throw error;
+        }
+      }
       if (client.ready("archived.screen")) {
         try {
           const saved = await client.requestEngine("archived.screen", { block });
@@ -108,8 +127,11 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
       const live = await client.requestEngine("screen", { block });
       return live.split("\n").slice(-400).join("\n");
     },
-    transcriptSlice: (block: string, query?: TranscriptQuery) =>
-      client.requestEngine("terminal.history", { effort: ownerOf(block), block, query }),
+    transcriptSlice: (block: string, query?: TranscriptQuery) => {
+      const effort = ownerOf(block);
+      if (!effort) throw Error("Open the block in its effort's Board or archive before reading its history.");
+      return client.requestEngine("terminal.history", { effort, block, query });
+    },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
     operationLookup: (effort: string, requestId: string) => client.requestEngine("operation.lookup", { effort, requestId }),
     burstCheck: (effort: string, options?: BurstOptions) => client.requestEngine("burst.check", burstOptions(effort, options)),
@@ -161,5 +183,5 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     const { args } = browserCall(method, raw, []);
     return (handler as (...values: unknown[]) => Promise<unknown>)(...args);
   }]));
-  return strict as typeof handlers;
+  return { handlers: strict as typeof handlers, observePatch };
 }

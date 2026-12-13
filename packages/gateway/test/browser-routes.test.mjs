@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserCall, canForwardBrowserCall, isBrowserMethod, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
+import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
 
 const hosts = ["studio", "laptop"];
 
@@ -53,4 +53,14 @@ test("permit expected selectors and reject additional arguments and object field
   assert.throws(() => browserCall("transcriptSlice", ["block:known", { limit: 25, path: "/tmp/file" }], hosts), /Invalid parameters/);
   const patch = JSON.parse('{"__proto__":{"arbitrary":true}}');
   assert.throws(() => browserCall("configPatch", ["Board", "since_days", patch], hosts), /Invalid parameters/);
+});
+
+test("peer history qualifies only its binding and leaves author text untouched", () => {
+  const transcript = { binding: { block: "block:agent", session: "session:fixture", kind: "codex" },
+    messages: [{ text: "block:looks-like-an-id" }] };
+  assert.deepEqual(browserResult("transcriptSlice", transcript, "studio"), {
+    ...transcript,
+    binding: { ...transcript.binding, block: "block:agent@studio" },
+  });
+  assert.equal(browserResult("capture", "block:looks-like-an-id", "studio"), "block:looks-like-an-id");
 });

@@ -2,12 +2,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createClient } from "@effort/client-ts";
+import { createClient, EngineError, type Patch } from "@effort/client-ts";
 import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
 import { browserSdkHandlers } from "./browserOperations.ts";
-import { browserCall, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
-import { resultFromHost } from "./hostIds.ts";
+import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
 import { serveBridge } from "./http.ts";
@@ -47,7 +46,7 @@ function knownBrowserMethod(name: string): BrowserMethod {
   return name;
 }
 
-function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof browserSdkHandlers>>>, ready: () => boolean, forwarded: boolean): Handlers {
+function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof browserSdkHandlers>["handlers"]>>, ready: () => boolean, forwarded: boolean): Handlers {
   const all = forwarded ? router.own : router.handlers;
   const methods = publicHandlers(all) as Handlers;
   return Object.fromEntries(Object.entries(methods).flatMap(([name, handler]) => {
@@ -67,8 +66,10 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
       try {
         return await handler(...raw);
       } catch (error) {
-        if (!(error instanceof PeerReplyUncertain) || !isBrowserWrite(name)) throw error;
-        const message = "The remote host did not confirm this operation. Check the Board before retrying.";
+        const unconfirmed = error instanceof PeerReplyUncertain || error instanceof EngineError
+          && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code);
+        if (!unconfirmed || !isBrowserWrite(name)) throw error;
+        const message = "The host did not confirm this operation. Check the Board before retrying.";
         if (burst) return { phase: "uncertain", effort: raw[0], requestId: burst.requestId, message };
         throw Error(message, { cause: error });
       }
@@ -108,16 +109,22 @@ export async function main(args: string[], version: string) {
     subscribers.add(listener);
     return () => { subscribers.delete(listener); };
   };
+  let observePatch: (patch: Patch) => void = () => {};
   const client = createClient({
     connect: socketTransport(socket),
-    onPatch: patch => emit({ patch } as unknown as RoutedEvent),
+    onPatch(patch) {
+      observePatch(patch);
+      emit({ patch } as unknown as RoutedEvent);
+    },
     onState: () => emit({ host: "local", setup: true, portfolio: true }),
     onEvent: event => {
       if (event.block) emit({ block: event.block });
       else emit({ host: "local" });
     },
   });
-  const router = routeHosts(browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true })), {
+  const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }));
+  observePatch = workflows.observePatch;
+  const router = routeHosts(workflows.handlers, {
     subscribe, version,
     hosts: () => config().hosts,
     saveHosts: async () => unavailable(),
@@ -129,8 +136,7 @@ export async function main(args: string[], version: string) {
     connect: (host, peer) => new HostConnection(host, {
       ...peer, version, preserveUncertainty: true,
       forwardArgs: (method, args, name) => browserCall(knownBrowserMethod(method), args, [name]).args,
-      forwardResult: (method, result, name) =>
-        method === "capture" || method === "notes" || method === "addNote" ? result : resultFromHost(method, result, name),
+      forwardResult: browserResult,
     }),
   });
   client.start();

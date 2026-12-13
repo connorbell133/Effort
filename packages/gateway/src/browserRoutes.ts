@@ -1,4 +1,4 @@
-import { hostOf, validHostName } from "./hostIds.ts";
+import { hostOf, qualify, resultFromHost, validHostName } from "./hostIds.ts";
 
 type HostArgument = "effort" | "block";
 type Route = {
@@ -209,4 +209,17 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
   }
 
   return { host, args };
+}
+
+/** Forward browser results without rewriting terminal, transcript, or note text. */
+export function browserResult(method: string, value: unknown, host: string): unknown {
+  if (method === "capture" || method === "notes" || method === "addNote" || method === "prompt") return value;
+  if (method === "transcriptSlice" && value && typeof value === "object") {
+    const slice = value as { binding?: { block?: unknown } };
+    const binding = slice.binding;
+    return typeof binding?.block === "string"
+      ? { ...slice, binding: { ...binding, block: qualify(binding.block, host) } }
+      : value;
+  }
+  return resultFromHost(method, value, host);
 }

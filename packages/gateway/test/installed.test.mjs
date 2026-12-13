@@ -148,6 +148,26 @@ test("installed gateways preserve browser permissions and remote recovery across
     assert.equal(existsSync(join(gateway, "node_modules/electron")), false);
     assert.equal(existsSync(join(gateway, "node_modules/@effort/engine-node")), false);
 
+    const operationsUrl = pathToFileURL(join(gateway, "node_modules/@effort/gateway/dist/browserOperations.js")).href;
+    const { browserSdkHandlers } = await import(operationsUrl);
+    const calls = [];
+    const published = browserSdkHandlers({
+      ready: () => true,
+      requestEngine: async (operation, params) => {
+        calls.push({ operation, params });
+        return { text: "scoped output" };
+      },
+    }, () => {});
+    const newBlock = "block:from-patch";
+    await assert.rejects(published.handlers.transcriptSlice(newBlock), /open the block in its effort/i);
+    published.observePatch({ effort, block: newBlock, fields: { name: "Observed block" } });
+    await published.handlers.transcriptSlice(newBlock, { limit: 20 });
+    assert.equal(await published.handlers.capture(newBlock), "scoped output");
+    assert.deepEqual(calls, [
+      { operation: "terminal.history", params: { effort, block: newBlock, query: { limit: 20 } } },
+      { operation: "terminal.capture", params: { effort, block: newBlock, lines: 400 } },
+    ]);
+
     writeFileSync(env.GIT_CONFIG_GLOBAL, "[user]\nname=Fixture\nemail=fixture@example.invalid\n");
     isolatedExec("git", ["init", "-q", "-b", "main"], repo);
     isolatedExec("git", ["commit", "--allow-empty", "-qm", "fixture"], repo);
