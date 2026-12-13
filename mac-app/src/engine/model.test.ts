@@ -14,9 +14,9 @@ delete process.env.LINEAR_API_KEY;
 // would be the real one (~/.local/state/rex-effort/.pr-cache).
 const { linearCredential } = await import("../node/linearCredential.ts");
 credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
-const { defaults, loadState, updateState, stateDir } = await import("./core.ts");
+const { acquireLock, actions, defaults, loadState, record, updateState, stateDir, workLockPath, workRound } = await import("./core.ts");
 assert.equal(stateDir, join(scratch, "state"));
-const { collect, doctor, folder, held, home, mergeReady, role, roles, patchBlocks, signals, triage, unmet, handoff, handoffText, inbox, summary } =
+const { collect, doctor, folder, held, home, mergeReady, role, roles, observeHostScreenSignals, patchBlocks, persistHostScreenSignals, signals, triage, unmet, handoff, handoffText, inbox, summary } =
   await import("./model.ts");
 const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
 const { effortKpis } = await import("../renderer/src/components/dashboard/dashboard.logic.ts");
@@ -323,6 +323,44 @@ test("a screen completion keeps its generation across read-only refreshes and re
   const next = report("Revised", true);
   assert.notEqual(next.generation, first.generation);
   assert.notEqual(report("Ready").generation, first.generation);
+});
+
+test("overlapping stale screen observations append one logical done and ask", () => {
+  const fixture = { ...cfg, state: join(scratch, "stale-marker/state.json") };
+  const snapshot = (): Bag => ({ ...blocks()[0], screen_done: "Complete", screen_ask: "Can I continue?" });
+  const first = snapshot(), second = snapshot();
+  const state = loadState(fixture);
+  signals(fixture, [first], state, true, []);
+  signals(fixture, [second], state, true, []);
+  assert.deepEqual(actions(fixture, null).map(row => row.action), ["done", "ask"]);
+  assert.equal(first.signal.at, second.signal.at);
+  assert.equal(workRound(loadState(fixture), first.id).number, 1);
+});
+
+test("an intervening reject suppresses a marker until a fresh screen clears it", async () => {
+  const fixture = { ...cfg, state: join(scratch, "superseded-marker/state.json") };
+  const agent: Bag = { ...blocks()[0], screen_done: "Complete" };
+  const reject = { block: agent.id, by: "reviewer", text: "Fix the report", at: "2026-01-01T00:00:00.000Z" };
+  const signal = new AbortController().signal;
+  const suppressed = new Map();
+  const capture = (row: Bag = agent) => observeHostScreenSignals(fixture, [row]);
+  const persist = (captured: ReturnType<typeof capture>) => persistHostScreenSignals(fixture, captured, [agent], suppressed, signal);
+  const completions = () => actions(fixture, null).filter(row => row.action === "done").map(row => row.text);
+
+  record(fixture, "reject", reject);
+  const release = (await acquireLock(workLockPath(fixture, agent.id)))!;
+  const pending = persist(capture());
+  try {
+    record(fixture, "reject", reject); // an identical append with the same timestamp is still new work
+  } finally {
+    release();
+  }
+  await pending;
+  await persist(capture());
+  assert.deepEqual(completions(), []);
+  await persist(capture({ ...agent, screen_done: "" }));
+  await persist(capture());
+  assert.deepEqual(completions(), ["Complete"]);
 });
 
 test("notification generations follow question signals and PR revisions, with conservative legacy fallback", () => {

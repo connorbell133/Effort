@@ -81,21 +81,12 @@ export const rex = (...args: string[]) => run("rex", ...args);
 export const api = (sid: string, method: string, args: Bag = {}): Bag =>
   JSON.parse(rex("api", "call", "-s", sid, method, JSON.stringify(args)) || "{}");
 export const sessions = (): Bag[] => JSON.parse(rex("session", "list", "--json")).sessions;
+export function snapshotArgs(query: Bag): string[] {
+  return ["do", ...(query.sid ? ["-s", query.sid] : []), join(root, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify(query)];
+}
 export function locate(name = ""): Bag {
   const block = name.startsWith("block:") ? name : process.env.REX_BLOCK || "";
-  return JSON.parse(
-    rex(
-      "do",
-      join(root, "rex_effort/snap.lua"),
-      "--json",
-      "--args",
-      JSON.stringify({
-        name,
-        block,
-        session: process.env.REX_SESSION || "",
-      }),
-    ),
-  );
+  return JSON.parse(rex(...snapshotArgs({ name, block, session: process.env.REX_SESSION || "" })));
 }
 export function sessionId(name = ""): string {
   if (name.startsWith("session:")) return name;
@@ -316,6 +307,38 @@ function clipped(value: any, n: number): any {
   return value;
 }
 export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded = false): string {
+  return recordAction(cfg, action, fields, workRecorded);
+}
+
+export type DeliveryWatermark = { latest: string; copies: number } | null;
+
+/** The last answer and its multiplicity distinguish distinct appends even within the same millisecond. */
+export function deliveryWatermark(log: Bag[], block: string): DeliveryWatermark {
+  const answers = log.filter(a => a.block === block && (a.action === "send" || a.action === "reject"));
+  if (!answers.length) return null;
+  const latest = JSON.stringify(answers.at(-1));
+  return { latest, copies: answers.filter(answer => JSON.stringify(answer) === latest).length };
+}
+
+/** The host must yield while a delivery owns this block's work lock. */
+export async function recordScreenSignal(
+  cfg: Bag, action: "done" | "ask", fields: Bag, observed: DeliveryWatermark, signal: AbortSignal,
+): Promise<boolean> {
+  const release = (await acquireLock(workLockPath(cfg, fields.by), false, signal))!;
+  try {
+    signal.throwIfAborted();
+    // Hosted CLI delivery and verdict rejection append under this lock. A marker captured before that append answers older work.
+    const current = deliveryWatermark(actions(cfg, null), fields.by);
+    if (current && (!observed || current.latest !== observed.latest || current.copies > observed.copies)) return false;
+    if (successor(loadState(cfg), fields.by) !== fields.by) return false;
+    recordAction(cfg, action, fields, false, true);
+    return true;
+  } finally {
+    release();
+  }
+}
+
+function recordAction(cfg: Bag, action: string, fields: Bag, workRecorded: boolean, workLocked = false): string {
   const item = {
     action,
     effort: cfg.name,
@@ -347,14 +370,21 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
     });
     return line;
   };
-  const worked = action === "send" ? fields.block : action === "done" ? item.by : null;
+  const worked = action === "send" ? fields.block : action === "done" || action === "ask" ? item.by : null;
   if (!worked || !cfg.state || workRecorded) return append();
-  return withLock(workLockPath(cfg, worked), () => {
+  const recordWork = () => {
+    if (fields.via === "screen") {
+      const recorded = actions(cfg, null).filter(a => a.by === worked && a.action === action && typeof a.text === "string");
+      const previous = recorded.findLast(a => !a.via) ?? recorded.at(-1);
+      if (previous && (!previous.via || previous.text === item.text)) return JSON.stringify(previous);
+    }
     item.at = new Date().toISOString();
+    if (action === "ask") return append();
     const done = action === "done" ? String(item.text ?? "") : undefined;
     const fresh = updateState(cfg, (st) => advanceWork(st, worked, item.at, done));
     return fresh ? append() : JSON.stringify(item);
-  });
+  };
+  return workLocked ? recordWork() : withLock(workLockPath(cfg, worked), recordWork);
 }
 
 interface WorkRound {
@@ -388,6 +418,9 @@ function advanceWork(st: Bag, block: string, at: string, done?: string): boolean
 /** The caller holds the work lock from invalidation through dispatch. */
 export function staleAcceptance(cfg: Bag, block: string, at = new Date().toISOString()) {
   updateState(cfg, (st) => advanceWork(st, block, at));
+}
+export function staleAcceptanceWhenUnlocked(cfg: Bag, block: string, signal?: AbortSignal) {
+  return updateStateWhenUnlocked(cfg, st => advanceWork(st, block, new Date().toISOString()), signal);
 }
 
 /** Invalidate before delivering a message that could start work. Engine nudges use sendText directly. */
@@ -589,7 +622,7 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
     });
 }
 export function rawBlocks(sid: string, cfg: Bag = defaults): Bag[] {
-  const snap = rex("do", "-s", sid, join(root, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify({ sid }));
+  const snap = rex(...snapshotArgs({ sid }));
   return projectBlocks(JSON.parse(snap), cfg);
 }
 

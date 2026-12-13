@@ -11,17 +11,20 @@ import {
   actions,
   configFiles,
   defaults,
+  deliveryWatermark,
   engineOf,
   loadConfig,
   loadState,
   rawBlocks,
   record,
   recordRollouts,
+  recordScreenSignal,
   sessions,
   sessionId,
   stateDir,
   updateState,
   type Bag,
+  type DeliveryWatermark,
 } from "./core.ts";
 import { branch, changedSince, fetchPrs, repoOf, ticketIds, topLevel, worktrees } from "./gitinfo.ts";
 import { linearProjectWork, linearStates, progress } from "./tickets.ts";
@@ -89,38 +92,95 @@ function annotateState(bl: Bag[], st: Bag) {
 export function seen(value: unknown, sig?: Bag | null): boolean {
   return !!(sig && value && (value === sig.at || (sig.via && value === sig.text)));
 }
-export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actions(cfg, null)) {
+type SignalKind = "done" | "ask";
+type ScreenSignals = "observe" | "recorded";
+const signalKinds = ["done", "ask"] as const;
+// Bursts running plain commands have no Rex harness status, but they can still report work.
+const reportsSignals = (block: Bag, spawned?: Bag) =>
+  block.role === "agent" || (block.role === "shell" && !!spawned?.[block.id]);
+const signalsOf = (log: Bag[], block: Bag) =>
+  log.filter(a => a.by === block.id && signalKinds.some(kind => a.action === kind) && typeof a.text === "string");
+
+function screenSignal(block: Bag, kind: SignalKind, mine: Bag[]): Bag | undefined {
+  const text = block["screen_" + kind];
+  const previous = mine.findLast(a => a.action === kind);
+  if (!text || mine.some(a => a.action === kind && !a.via) || previous?.text === text) return;
+  const fields: Bag = { by: block.id, block: block.id, name: block.name, text, via: "screen" };
+  // A read-only snapshot and the writer must identify the same marker without using observation time.
+  if (kind === "done")
+    fields.generation = createHash("sha256").update(JSON.stringify([previous?.at ?? null, text])).digest("hex");
+  return fields;
+}
+
+function sawScreenSignal(cfg: Bag, block: Bag, kind: SignalKind) {
+  console.error(`rex-effort: ${block.name} printed ${cfg[kind + "_marker"]} instead of running rex-effort ${kind}: recorded from its screen`);
+}
+
+type HostScreenObservation = { block: Bag; candidates: Partial<Record<SignalKind, { fields: Bag; watermark: DeliveryWatermark }>> };
+export type SuppressedScreenSignals = Map<string, Partial<Record<SignalKind, string>>>;
+
+/** Capture the audit position alongside fresh Rex blocks before waiting on any work locks. */
+export function observeHostScreenSignals(cfg: Bag, blocks: Bag[]): HostScreenObservation[] {
+  let log: Bag[] | undefined;
+  return blocks.map(block => {
+    const candidates: HostScreenObservation["candidates"] = {};
+    if (block.screen_done || block.screen_ask) {
+      log ??= actions(cfg, null);
+      const mine = signalsOf(log, block);
+      const watermark = deliveryWatermark(log, block.id);
+      for (const kind of signalKinds) {
+        const fields = screenSignal(block, kind, mine);
+        if (fields) candidates[kind] = { fields, watermark };
+      }
+    }
+    return { block, candidates };
+  });
+}
+
+/** Retain superseded text only while its exact marker remains on a live agent's screen. */
+export async function persistHostScreenSignals(
+  cfg: Bag, observations: HostScreenObservation[], live: Bag[], suppressed: SuppressedScreenSignals, signal: AbortSignal,
+) {
+  const spawned = live.some(block => block.role === "shell") ? loadState(cfg).spawned : undefined;
+  const eligible = new Set(live.filter(block => reportsSignals(block, spawned)).map(block => block.id));
+  for (const id of suppressed.keys()) if (!eligible.has(id)) suppressed.delete(id);
+  for (const { block, candidates } of observations) {
+    if (!eligible.has(block.id)) continue;
+    const stale = suppressed.get(block.id) ?? {};
+    for (const kind of signalKinds) {
+      const text = block["screen_" + kind];
+      if (stale[kind] && stale[kind] === text) continue;
+      delete stale[kind];
+      const candidate = candidates[kind];
+      if (!candidate) continue;
+      const { fields, watermark } = candidate;
+      if (await recordScreenSignal(cfg, kind, fields, watermark, signal)) sawScreenSignal(cfg, block, kind);
+      else stale[kind] = text;
+    }
+    if (stale.done || stale.ask) suppressed.set(block.id, stale);
+    else suppressed.delete(block.id);
+  }
+}
+
+export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actions(cfg, null), screen: ScreenSignals = "observe") {
   const marks: Bag = {};
-  for (const b of bl.filter((b) => b.role === "agent")) {
+  for (const b of bl.filter(block => reportsSignals(block, st.spawned))) {
     // Status-only and action-only refreshes reuse blocks. Restore Rex's question
     // before applying a standing signal or a nudge-generated question again.
     b.status_question ??= b.question || "";
     b.status_sure ??= !!b.sure;
     b.question = b.status_question;
     b.sure = b.status_sure;
-    const mine = log.filter((a) => a.by === b.id && ["done", "ask"].includes(a.action) && typeof a.text === "string");
-    for (const kind of ["done", "ask"]) {
-      const text = b["screen_" + kind];
-      const previous = mine.findLast((a) => a.action === kind);
-      if (
-        !text ||
-        mine.some((a) => a.action === kind && !a.via) ||
-        previous?.text === text
-      )
-        continue;
-      const fields: Bag = { by: b.id, block: b.id, name: b.name, text, via: "screen" };
-      // A read-only snapshot and the writer must identify the same marker without using observation time.
-      if (kind === "done")
-        fields.generation = createHash("sha256").update(JSON.stringify([previous?.at ?? null, text])).digest("hex");
-      if (write)
-        console.error(
-          `rex-effort: ${b.name} printed ${cfg[kind + "_marker"]} instead of running rex-effort ${kind}: recorded from its screen`,
-        );
-      mine.push(
-        write
-          ? JSON.parse(record(cfg, kind, fields))
-          : { action: kind, effort: cfg.name, at: new Date().toISOString(), ...fields },
-      );
+    const mine = signalsOf(log, b);
+    if (screen === "observe") {
+      for (const kind of signalKinds) {
+        const fields = screenSignal(b, kind, mine);
+        if (!fields) continue;
+        if (write) {
+          mine.push(JSON.parse(record(cfg, kind, fields)));
+          sawScreenSignal(cfg, b, kind);
+        } else mine.push({ action: kind, effort: cfg.name, at: new Date().toISOString(), ...fields });
+      }
     }
     let sig: Bag | null = mine.at(-1) ?? null;
     const w = st.waited[b.id] || {};
@@ -308,6 +368,7 @@ export interface CollectOptions {
   blocks?: Bag[];
   prs?: (...args: Parameters<typeof fetchPrs>) => Bag[] | Promise<Bag[]>;
   writeSignals?: boolean;
+  screenSignals?: ScreenSignals;
   engine?: string | null;
   forcePoll?: boolean;
   retryWork?: boolean;
@@ -429,7 +490,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
       agentBlocks.includes(b) && b.top && !b.spawn?.handed_to
         ? agentBlocks.filter((o) => o !== b && o.top === b.top && !o.spawn?.handed_to).map((o) => o.name)
         : [];
-  signals(cfg, agentBlocks, st, opts.writeSignals);
+  signals(cfg, agentBlocks, st, opts.writeSignals, undefined, opts.screenSignals);
   const project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
   const linearWork = await linearProjectWork(project, opts.retryWork);
@@ -471,7 +532,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     engine: opts.engine === undefined ? engineOf(cfg) : opts.engine,
   };
 }
-export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), write = false): Bag {
+export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), write = false, screenSignals?: ScreenSignals): Bag {
   const old = new Map<string, Bag>(d.blocks.map((b: Bag) => [b.id, b]));
   const byid = new Map(bl.map((b) => [b.id, b]));
   for (const b of bl) {
@@ -488,7 +549,7 @@ export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), wr
   d.blocks = bl;
   d.agent_blocks = agents(bl);
   d.recorders = bl.filter((b) => b.role === "recorder");
-  signals(cfg, d.agent_blocks, st, write);
+  signals(cfg, d.agent_blocks, st, write, undefined, screenSignals);
   [d.asks, d.done] = triage(cfg, d.agent_blocks, st, d.conf);
   d.retire = retireCandidates(d.agent_blocks, d.prs);
   d.at = new Date().toISOString();
