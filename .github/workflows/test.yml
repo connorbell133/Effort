@@ -54,6 +54,19 @@ jobs:
       - run: pnpm --dir engine/node test
       - run: pnpm --dir engine/node build
       - run: pnpm --dir engine/node smoke
+      - name: Build and exercise only the engine and its declared integrations
+        run: |
+          isolated="$(mktemp -d)"
+          trap 'rm -rf "$isolated"' EXIT
+          mkdir -p "$isolated/engine/node" "$isolated/bin"
+          cp -a engine/node/{bin,src,starter,rex_effort,scripts,package.json,pnpm-lock.yaml,tsconfig.json} "$isolated/engine/node/"
+          cp -a LICENSE rex skills .claude-plugin hooks "$isolated/"
+          cp -a bin/rex-effort-guard "$isolated/bin/"
+          test ! -e "$isolated/apps"
+          pnpm --dir "$isolated/engine/node" install --frozen-lockfile --offline
+          pnpm --dir "$isolated/engine/node" typecheck
+          pnpm --dir "$isolated/engine/node" build --engine-only
+          pnpm --dir "$isolated/engine/node" smoke
   release-scripts:
     runs-on: ubuntu-latest
     steps:
