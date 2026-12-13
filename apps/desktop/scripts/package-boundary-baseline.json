@@ -437,7 +437,6 @@
   "packages/gateway/src/peers.ts | outside package | ../../../engine/node/src/shared/hostIds.ts": 1,
   "packages/gateway/src/router.ts | outside package | ../../../engine/node/src/shared/effort.ts": 1,
   "packages/gateway/src/router.ts | outside package | ../../../engine/node/src/shared/hostIds.ts": 1,
-  "packages/gateway/src/standalone.ts | outside package | ../../../engine/node/src/shared/effort.ts": 1,
   "packages/gateway/test/installed.test.mjs | computed import | <computed>": 2,
   "packages/gateway/test/installed.test.mjs | state path | state.json": 1
 }

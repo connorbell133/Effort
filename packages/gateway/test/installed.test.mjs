@@ -283,7 +283,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     assert.equal(localQueue.queue.some(row => row.name === "Queued"), true);
 
     const remoteEffort = effort + "@studio";
-    await page.goto(url + "/studio/" + effort + "/");
+    await page.goto(url + "/studio/" + encodeURIComponent(remoteEffort) + "/");
     await page.getByRole("main").getByRole("link", { name: "Predecessor", exact: true }).waitFor();
     const before = await (await fetch(peerUrl + "/bridge/board", {
       ...data([effort]), headers: { ...data([]).headers, authorization: "Bearer " + peerPassword },
