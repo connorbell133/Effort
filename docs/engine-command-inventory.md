@@ -80,4 +80,6 @@ Hosted workflow workers use an allowlist for their environment. It preserves nor
 
 Hosted sweep uses the machine's on-disk Git and GitHub configuration. Run sweep from the CLI if fetch or GitHub access depends on explicit environment settings such as `SSH_AUTH_SOCK` or `GH_TOKEN`. The CLI keeps those settings in the invoking process.
 
+Hosted forks have a separate bounded worker pool so a writer can checkpoint while forks wait on that checkpoint.
+
 The migration keeps local lifecycle and repair commands useful with the daemon stopped. Several app handlers still run setup, settings, project provisioning, and local terminal operations directly. Their entries above identify the owning engine code or the local presentation exception.

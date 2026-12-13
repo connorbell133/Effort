@@ -1063,13 +1063,16 @@ export async function serveCommand(args: string[]) {
             case "checkout.action":
             case "checkout.run":
             case "switch.check":
-            case "switch.harness":
+            case "switch.harness": {
+              const command = request.op === "checkout.run" ? request.params.request.command
+                : request.op === "checkout.action" ? request.params.action : undefined;
               return runWorkflowInWorker(new URL("./advancedOperations.ts", import.meta.url), request.op, request.params, {
-                timeoutMs: advancedWorkflowTimeout(request.op,
-                  request.op === "checkout.run" ? request.params.request.command
-                    : request.op === "checkout.action" ? request.params.action : undefined).workerMs,
+                // A fork can wait for a checkpoint even when --ask-writer was not supplied.
+                pool: command === "fork" ? "fork" : undefined,
+                timeoutMs: advancedWorkflowTimeout(request.op, command).workerMs,
                 signal: disconnected.signal,
               });
+            }
             default:
               if (checkoutOperation(request))
                 return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params);
