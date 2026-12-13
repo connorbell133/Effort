@@ -52,6 +52,8 @@ picked is Claude Code on its default model. The new effort's dashboard opens.
 The app runs every command without `$REX_BLOCK`, so a burst it starts records the parent it passes (`--parent`), none
 by default.
 
+Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. A launch uses the compatibility CLI only if capability discovery fails before dispatch.
+
 ## HTTP bridge, phone and attachments
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
