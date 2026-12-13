@@ -79,6 +79,63 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
   ]);
 });
 
+test("desktop terminal writes stay scoped and interrupted sends stay uncertain", async t => {
+  const dir = mkdtempSync("/tmp/effort-terminal-route-");
+  const requests: { op: string; params: Record<string, unknown> }[] = [];
+  const operations = ["terminal.key", "terminal.answer", "terminal.reopen", "block.send"];
+  const server = createServer(socket => {
+    const send = (entry: object) => socket.write(JSON.stringify(entry) + "\n");
+    send({ link: "up", engine: "typescript", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { op, id, params } = JSON.parse(line);
+      if (op === "ping") {
+        send({ id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
+        return;
+      }
+      requests.push({ op, params });
+      if (op === "block.send") { socket.destroy(); return; }
+      const value = op === "terminal.key" ? { block: params.block, name: "Worker", keys: params.keys }
+        : op === "terminal.answer" ? { applied: false }
+        : { effort: "Fixture", block: "block:replacement", session: "session:fixture", agent: "codex", reopened: true };
+      send({ version: 1, id, result: { status: "done", value } });
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const script = `
+    import assert from "node:assert/strict";
+    import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
+    import { start, stop } from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    start();
+    try {
+      await handlers.key("Fixture", "block:worker", "enter");
+      await assert.rejects(() => handlers.answerPrompt("Fixture", "block:worker", "codex-hooks", "Review hooks"), /no longer on/);
+      assert.equal((await handlers.reopen("Fixture", "block:worker")).block, "block:replacement");
+      await assert.rejects(() => handlers.approve("Fixture", "block:worker", 7, "accept"), /connected Effort engine/);
+      await assert.rejects(() => handlers.upkeepApply("Fixture", "sweep", [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }]),
+        /connected Effort engine/);
+      await assert.rejects(() => handlers.send("Fixture", "block:worker", "one message"), { name: "UnknownDelivery" });
+    } finally { stop(); }
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 12_000 });
+  assert.deepEqual(requests.map(({ op, params }) => [op, params.effort, params.block]), [
+    ["terminal.key", "Fixture", "block:worker"],
+    ["terminal.answer", "Fixture", "block:worker"],
+    ["terminal.reopen", "Fixture", "block:worker"],
+    ["block.send", "Fixture", "block:worker"],
+  ]);
+  assert.deepEqual(requests[0]!.params.keys, ["enter"]);
+  assert.equal(requests[1]!.params.label, "Review hooks");
+  const ids = requests.slice(0, 3).map(({ params }) => params.requestId);
+  for (const id of ids) assert.match(String(id), /^[a-f0-9-]{36}$/);
+  assert.equal(new Set(ids).size, 3);
+});
+
 test("the app path and version are read without Electron", async () => {
   const { appPath, appVersion, effortRoot, setAppPath } = await import("./appPath.ts");
   assert.match(appPath(), /apps\/desktop$/);

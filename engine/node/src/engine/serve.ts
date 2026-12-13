@@ -1132,6 +1132,8 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "terminal.capture":
 
             case "terminal.key":
+            case "terminal.answer":
+            case "terminal.approve":
             case "terminal.place":
             case "terminal.detach":
             case "terminal.reopen":

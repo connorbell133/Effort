@@ -50,6 +50,8 @@
             "terminal.capture",
             "terminal.history",
             "terminal.key",
+            "terminal.answer",
+            "terminal.approve",
             "terminal.place",
             "terminal.detach",
             "terminal.reopen",

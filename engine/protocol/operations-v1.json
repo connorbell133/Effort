@@ -502,5 +502,23 @@
     "params": "terminal-v1.schema.json#/$defs/service-startParams",
     "result": "terminal-v1.schema.json#/$defs/service-startResult",
     "fixtures": "service-start-v1.fixtures.json"
+  },
+  "terminal.answer": {
+    "version": 1,
+    "advertise": "terminal.answer",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-answerParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-answerResult",
+    "fixtures": "terminal-answer-v1.fixtures.json"
+  },
+  "terminal.approve": {
+    "version": 1,
+    "advertise": "terminal.approve",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-approveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-approveResult",
+    "fixtures": "terminal-approve-v1.fixtures.json"
   }
 }

@@ -1,9 +1,13 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { EngineError } from "../shared/engineProtocol.ts";
 import type { TerminalOperations } from "../shared/terminalProtocol.ts";
+import { homedir } from "node:os";
+import { recordedLog } from "../adapters/transcriptHistory.ts";
+import { harnessFor } from "../adapters/harness/index.ts";
+import { lockDeliveryWork } from "./signalDelivery.ts";
 import { keyArgs } from "./blockControl.ts";
 import { leasePort, startService } from "./checkoutRuntime.ts";
-import { loadConfig, loadState, rawBlocks, record, rex, sessionId, successor, type Bag } from "./core.ts";
+import { loadConfig, loadState, rawBlocks, record, rex, sessionId, stateDir, successor, terminalPrompt, type Bag } from "./core.ts";
 import { changePlacement } from "./terminalPlacement.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { agentBlock, reopen } from "./reopen.ts";
@@ -101,6 +105,36 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
           rex("send-key", "-b", current.id, ...keys);
           record(cfg, "key", { block: current.id, name: current.name, keys });
           return done({ block: current.id, name: current.name, keys });
+        };
+      }
+      case "terminal.answer": {
+        const { current } = liveBlock(cfg, input.params.block, false);
+        return async () => {
+          const lock = await lockDeliveryWork(cfg, current.id, signal);
+          try {
+            const screen = rex("capture", "-b", current.id, "--trim", "--unwrap").slice(-64 * 1024);
+            const option = terminalPrompt(screen, input.params.kind)?.choices.find(choice => choice.label === input.params.label);
+            if (!option) return done({ applied: false });
+            for (const key of option.keys) rex("send-key", "-b", current.id, key);
+            return done({ applied: true });
+          } finally {
+            lock.release();
+          }
+        };
+      }
+      case "terminal.approve": {
+        const { current } = liveBlock(cfg, input.params.block, false);
+        return async () => {
+          const lock = await lockDeliveryWork(cfg, current.id, signal);
+          try {
+            const logged = await recordedLog(stateDir, current.id, cfg.state);
+            const server = logged?.session && harnessFor(logged.kind)?.server;
+            const applied = !!(server && logged?.session
+              && await server.approve(homedir(), logged.session, input.params.approvalId, input.params.decision));
+            return done({ applied });
+          } finally {
+            lock.release();
+          }
         };
       }
       case "port.lease": {

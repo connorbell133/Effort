@@ -111,6 +111,8 @@ dictation still works in every box.
 
 ## Chat
 
+Desktop message delivery, terminal keys, prompt choices, approvals, reopen, reviews, and confirmed cleanup run through the local engine. The engine checks the exact block and current prompt or harness question before acting. A lost delivery acknowledgement remains uncertain. Check the block before sending again. Older engines can use the pre-dispatch CLI compatibility path for supported checkout and harness changes. Operations requiring exact confirmation or delivery binding ask for a compatible engine when the current host lacks them.
+
 A file an agent names in its chat (an absolute, `~/` or cwd-relative path, in text, `inline code` or a markdown link)
 is a link when it is there: the bridge's `findFiles` checks a chat's paths in one batch. A click opens it in the right
 panel's File tab (a sheet on a phone; `?file=PATH` in the block's URL): markdown rendered, with a rendered / source

@@ -84,6 +84,12 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   await assert.rejects(run("terminal.key", { ...keys, keys: ["esc"] }), /different input/);
   assert.deepEqual(await run("terminal.place", { ...scope, requestId: "placement" }), { status: "done", value: { moved: ["agent"] } });
 
+  const stalePrompt = { ...selected, requestId: "stale-prompt", kind: "codex-hooks", label: "Review hooks" } as const;
+  assert.deepEqual(await run("terminal.answer", stalePrompt), { status: "done", value: { applied: false } });
+  assert.deepEqual(await run("terminal.answer", stalePrompt), { status: "done", value: { applied: false } });
+  const otherEffortApproval = { ...selected, requestId: "unrelated-approval", approvalId: 43, decision: "accept" };
+  assert.deepEqual(await run("terminal.approve", otherEffortApproval), { status: "done", value: { applied: false } });
+
   const first = { ...selected, requestId: "port-one" };
   const second = { ...scope, block: "block:second", requestId: "port-two" };
   const ports = await Promise.all([run("port.lease", first), run("port.lease", second)]) as Array<{ status: string; value: { port: number } }>;
