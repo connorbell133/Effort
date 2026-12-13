@@ -85,10 +85,14 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then bash scripts/macos-release.sh check-tag; fi
+      - run: pnpm --dir engine/node install --frozen-lockfile
+        working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
       - run: uv run python -m unittest discover tests
+        working-directory: .
+      - run: pnpm --dir engine/node build
         working-directory: .
       - run: pnpm build
       - name: Recheck release tag before signing

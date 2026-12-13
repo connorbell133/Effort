@@ -13,6 +13,7 @@ You need read access to the private Effort repository. Use macOS, Node.js 24, pn
 From the repository root:
 
 ```sh
+pnpm --dir engine/node install --frozen-lockfile
 pnpm --dir mac-app install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
 pnpm --dir mac-app dev
@@ -90,10 +91,10 @@ In the PR, say exactly what you ran and what remains unverified. For example, te
 | Area | Location |
 | --- | --- |
 | CLI entry point | `bin/rex-effort` |
-| Engine, model, config, launches, supervision | `mac-app/src/engine/` |
+| Engine, model, config, launches, supervision | `engine/node/src/engine/` |
 | Bridge handlers, HTTP bridge, host connections, harness readers | `mac-app/src/main/` (`handlers.ts`, `bridgeServer.ts`, `hosts.ts` and `headless.ts` load no Electron; `bridge.ts` and `index.ts` are the desktop app) |
 | React interface | `mac-app/src/renderer/` |
-| Shared app and CLI contract | `mac-app/src/shared/effort.ts` |
+| Shared app and CLI contract | `engine/node/src/shared/effort.ts` |
 | Rex scripting and terminal integration | `rex/`, `rex_effort/*.lua` |
 | Built-in profiles, prompts, and finish modes | `starter/` |
 | Agent and orchestrator instructions | `skills/` |
