@@ -4,6 +4,7 @@
 // the timeline, the composer floating over its foot, and the right panel beside the column.
 import { RexIcon } from "./RexIcon";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { usePostHog } from "@posthog/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { composeMessage } from "../../../shared/attachments";
@@ -78,6 +79,7 @@ export interface ChatViewProps {
 export default function ChatView(props: ChatViewProps) {
   const { host, effort } = props;
   const navigate = useNavigate();
+  const posthog = usePostHog();
   const { value: home, error: homeError } = useEffortHomeState(effort);
   const recovery = useLeadRecovery();
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
@@ -478,6 +480,12 @@ export default function ChatView(props: ChatViewProps) {
                             onBareCommand={models ? () => setPickerFor(block.id) : undefined}
                             onSend={async (text, paths) => {
                               const message = composeMessage(text, paths);
+                              posthog?.capture("message_sent", {
+                                harness: live?.harness ?? null,
+                                is_terminal_lead: Boolean(terminalLead),
+                                attachment_count: paths.length,
+                                is_slash_command: text.trimStart().startsWith("/"),
+                              });
                               if (terminalLead) {
                                 await api.send(effort, block.id, message, terminalLead);
                                 markSent(block.id);

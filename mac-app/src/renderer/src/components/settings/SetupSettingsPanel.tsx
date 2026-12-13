@@ -1,5 +1,6 @@
 import { SetupStatusRow } from "./SetupStatusRow";
 import { useEffect, useState } from "react";
+import { usePostHog } from "@posthog/react";
 import { api } from "../../lib/api";
 import { useSetup } from "../../hooks/useSetup";
 import { isSetupReminderDismissed, setSetupReminderDismissed } from "../../lib/setupReminders.store";
@@ -10,6 +11,7 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 
 export function SetupSettingsPanel() {
   const {value, error, retry, onOpen, stale, loading} = useSetup();
+  const posthog = usePostHog();
   const [draft,setDraft] = useState("");
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
@@ -19,6 +21,7 @@ export function SetupSettingsPanel() {
     setDraft(""); setBusy(true); setMessage("");
     try {
       if (remove) await api.removeLinearKey(); else await api.saveLinearKey(candidate);
+      posthog?.capture(remove ? "linear_key_removed" : "linear_key_saved");
       setMessage(remove ? "Saved key removed. An inherited environment key may still be used." : "Key saved in macOS Keychain.");
     } catch (e) {setMessage(e instanceof Error ? e.message : "Credential change could not be verified. Check again.");}
     finally {setBusy(false);retry();}

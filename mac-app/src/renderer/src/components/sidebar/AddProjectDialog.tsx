@@ -2,6 +2,7 @@
 // host's own folders.
 import { useEffect, useState } from "react";
 import { ChevronRightIcon, CornerLeftUpIcon, FolderGit2Icon, FolderIcon, HomeIcon } from "lucide-react";
+import { usePostHog } from "@posthog/react";
 import type { FolderList } from "../../../../shared/effort";
 import { useHosts } from "../../hooks/useHosts";
 import { api } from "../../lib/api";
@@ -20,6 +21,7 @@ export function AddProjectDialog({ open, onOpenChange, onChoose }: {
   onChoose: (host: string, path: string) => void;
 }) {
   const connections = useHosts();
+  const posthog = usePostHog();
   const [host, setHost] = useState("local");
   const [path, setPath] = useState<string | null>(null); // null: the host's home folder
   const [list, setList] = useState<FolderList | null>(null);
@@ -87,7 +89,11 @@ export function AddProjectDialog({ open, onOpenChange, onChoose }: {
             {error ? <Alert variant="error"><AlertDescription className="whitespace-pre-wrap break-words">
               {error}{path !== null ? <> <button type="button" className="underline" onClick={() => go(null)}>Back to the home folder</button></> : null}
             </AlertDescription></Alert> : null}
-            <Button type="button" variant="outline" className="w-full" disabled={!shown} onClick={() => { onOpenChange(false); onChoose(host, shown!.path); }}>
+            <Button type="button" variant="outline" className="w-full" disabled={!shown} onClick={() => {
+              posthog?.capture("project_added", { host_type: host === "local" ? "local" : "remote", is_checkout: shown!.repo });
+              onOpenChange(false);
+              onChoose(host, shown!.path);
+            }}>
               <span className="truncate">{shown ? `Add ${name}` : "Add project"}</span>
             </Button>
             {shown && !shown.repo ? <p className="text-xs text-muted-foreground">{name} has no git or jj checkout in it. A project is normally a folder marked checkout.</p> : null}

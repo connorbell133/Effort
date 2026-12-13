@@ -4,6 +4,7 @@
 // (missing, two writers, orphan) is marked; finished lanes fade and fold. A dot opens its agent's chat; a lane's name
 // opens what the host can do with that checkout.
 import { useNavigate } from "@tanstack/react-router";
+import { usePostHog } from "@posthog/react";
 import { ChevronRightIcon, CopyIcon, FileDiffIcon, MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
 
@@ -156,6 +157,7 @@ type Pending = { lane: Lane; effort: string; action: CheckoutAction; expected?: 
 
 /** Confirms a lane action (and asks a fork's name), then runs it through the bridge: the CLI's refusal is the error. */
 function ActionDialog({ pending, close }: { pending: Pending; close: () => void }) {
+  const posthog = usePostHog();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const a = pending?.action;
@@ -165,10 +167,13 @@ function ActionDialog({ pending, close }: { pending: Pending; close: () => void 
     try {
       const out = await api.checkoutAction(pending.effort, pending.action.id, pending.lane.checkout.path,
         a?.needsName ? name.trim() : undefined, pending.expected);
+      posthog?.capture("checkout_action_run", { action: pending.action.id, is_destructive: Boolean(a?.destructive) });
       toastManager.add({ type: "success", title: `${pending.action.label.replace("…", "")}: ${pending.lane.name}`, description: out || undefined });
       setName("");
       close();
     } catch (e) {
+      posthog?.capture("checkout_action_failed", { action: pending.action.id });
+      posthog?.logger.error("checkout action failed", { action: pending.action.id });
       toastManager.add({ type: "error", title: `Could not ${pending.action.id} ${pending.lane.name}`, description: String(e) });
     } finally {
       setBusy(false);
