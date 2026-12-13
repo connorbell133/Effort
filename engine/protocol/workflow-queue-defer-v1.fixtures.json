@@ -1,0 +1,42 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.defer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "after": "block:parent",
+          "preserve": true
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "Deferred"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.defer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "after": "block:parent",
+          "preserve": true,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

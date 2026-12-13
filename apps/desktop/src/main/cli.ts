@@ -10,8 +10,9 @@ import { appPath, effortRoot } from "./appPath.ts";
 const effortEntry = (appPath: string) => join(effortRoot(appPath), "bin/rex-effort");
 const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 
-export function effortProcess(appPath: string, args: string[]) {
-  return spawn(process.execPath, [effortEntry(appPath), ...args], { env: nodeEnv(), stdio: ["pipe", "pipe", "inherit"] });
+export function engineRelay() {
+  const executable = join(effortRoot(appPath()), "engine", "node", "bin", "rex-effort-engine");
+  return spawn(process.execPath, [executable, "serve", "--connect"], { env: nodeEnv(), stdio: ["pipe", "pipe", "inherit"] });
 }
 
 const run = promisify(execFile);

@@ -1,0 +1,71 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "switch.harness",
+        "params": {"effort":"Fixture","target":"block:worker","exact":true,"agent":"codex"}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "block": "block:next",
+          "previousBlock": "block:worker",
+          "session": "session:fixture",
+          "checkout": "/work/demo",
+          "warnings": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "switch.harness",
+        "params": {
+          "effort": "Fixture",
+          "target": "block:worker",
+          "exact": true,
+          "agent": "codex",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "switch.harness",
+        "params": {
+          "effort": "Fixture",
+          "target": "block:worker",
+          "exact": true,
+          "agent": "codex",
+          "without": [""]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "switch.harness",
+        "params": {
+          "effort": "Fixture",
+          "target": "block:worker",
+          "exact": true,
+          "agent": "codex",
+          "caller": {"cwd":"."}
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"block":"block:worker"}]
+}

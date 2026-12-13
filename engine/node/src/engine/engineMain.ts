@@ -1,0 +1,30 @@
+import { parse } from "./args.ts";
+
+const help = "Usage: rex-effort-engine serve [--daemon|--connect|--connect-only|--install|--uninstall]\n"
+  + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]";
+
+export async function engineMain([command, ...args]: string[]) {
+  switch (command) {
+    case undefined:
+    case "-h":
+    case "--help":
+      console.log(help);
+      return;
+    case "serve": {
+      if (args.length === 1 && (args[0] === "-h" || args[0] === "--help")) return console.log(help);
+      if (args.length > 1 || args.some(arg => !["--daemon", "--connect", "--connect-only", "--install", "--uninstall"].includes(arg)))
+        throw Error("Unknown engine service arguments. Run rex-effort-engine --help.");
+      return (await import("./serve.ts")).serveCommand(args);
+    }
+    case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);
+    case "transcript":
+      parse(command, args);
+      return (await import("./hookCommands.ts")).transcriptHook();
+    case "touched": {
+      const options = parse(command, args);
+      return (await import("./hookCommands.ts")).touchHook(options);
+    }
+    case "guard": return (await import("./guard.ts")).guardMain(args);
+    default: throw Error("Unknown engine command: " + command);
+  }
+}

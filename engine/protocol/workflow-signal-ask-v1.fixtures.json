@@ -1,0 +1,42 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "signal.ask",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture question"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "text": "Recorded"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "signal.ask",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture question",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

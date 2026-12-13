@@ -1,0 +1,58 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "verdict.accept",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Accepted",
+          "expectedRound": 2,
+          "expectedDone": "round-2"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "Accepted"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "verdict.accept",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Accepted",
+          "expectedRound": 2,
+          "expectedDone": "round-2",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "verdict.accept",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture",
+          "expectedRound": -1
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}
