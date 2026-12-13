@@ -1,7 +1,8 @@
 import { parse } from "./args.ts";
 
 const help = "Usage: rex-effort-engine serve [--daemon|--connect|--connect-only|--install|--uninstall]\n"
-  + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]";
+  + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]\n"
+  + "       rex-effort-engine doctor EFFORT";
 
 export async function engineMain([command, ...args]: string[]) {
   switch (command) {
@@ -15,6 +16,12 @@ export async function engineMain([command, ...args]: string[]) {
       if (args.length > 1 || args.some(arg => !["--daemon", "--connect", "--connect-only", "--install", "--uninstall"].includes(arg)))
         throw Error("Unknown engine service arguments. Run rex-effort-engine --help.");
       return (await import("./serve.ts")).serveCommand(args);
+    }
+    case "doctor": {
+      if (args.length !== 1) throw Error("Usage: rex-effort-engine doctor EFFORT");
+      const { installedDiagnosis } = await import("./repairCommands.ts");
+      console.log(JSON.stringify(await installedDiagnosis(args[0]!)));
+      return;
     }
     case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);
     case "transcript":
