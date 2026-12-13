@@ -15,7 +15,7 @@ type Options = { signal?: AbortSignal; onWait?: (text: string) => void };
 const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Options) => Result<K> | Promise<Result<K>> } = {
   "pr.open": (cfg, params) => openBurstPr(cfg, params, loadBurst(cfg)),
   "pr.checks": (cfg, params, options) => checkBurstPr(cfg, params, loadBurst(cfg), options),
-  "proof.post": (cfg, params) => postBurstProof(cfg, params, loadBurst(cfg)),
+  "proof.post": (cfg, params, options) => postBurstProof(cfg, params, loadBurst(cfg), options.signal),
   "recorder.request": async (cfg, params) => {
     const board = await collect(cfg, { forcePoll: true });
     return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), { recorder: params.recorder, direct: true, by: params.block ?? null });
