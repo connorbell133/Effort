@@ -22,6 +22,8 @@ Set `REX_EFFORT_GATEWAY_ENTRY` to the installed `bin/rex-effort-gateway.mjs` to 
 
 Peer discovery reports the Effort host release baked into the build. The gateway package has its own npm version, also shown in discovery as `artifactVersion`.
 
-The independent gateway advertises the engine-backed operations it implements. Desktop-native operations such as dictation, local attachment access, and desktop setup retain the desktop bridge. Unknown routes return HTTP 404 and do not dispatch an engine operation.
+The independent gateway advertises named browser operations for Board and effort views, typed bursts and receipt lookup, message sending, scoped history, settings, notes, and local project provisioning. Availability also depends on the connected engine and the target host. Gateway peers refuse an operation missing from the peer's published methods. For a burst without an acknowledgement, use the returned original request ID to inspect its receipt on the same host before deciding whether to try again.
+
+The desktop bridge provides native controls, terminal approvals and keys, review actions, host administration, attachments, and dictation. Unknown gateway routes return HTTP 404. The gateway reads its configured host connections, routing credentials, and browser sign-in password. Engine-owned data goes through SDK operations.
 
 To verify with genuinely separate installation directories, build `engine/node` and `apps/web`, install the SDK build dependencies, then run `CHROMIUM_PATH=/path/to/chromium node --test packages/gateway/test/installed.test.mjs`. The fixture exercises the real engine binary, scripted Rex replies, and the built browser renderer.

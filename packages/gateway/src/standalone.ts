@@ -2,16 +2,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { canUseLegacyPath, createClient, EngineError, type Client } from "@effort/client-ts";
+import { createClient, EngineError, type Patch } from "@effort/client-ts";
 import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
-import type { BridgeEvent, BurstRequest } from "../../../engine/node/src/shared/effort.ts";
+import { browserSdkHandlers } from "./browserOperations.ts";
+import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
 import { serveBridge } from "./http.ts";
-import { checkPassword, HostConnection, hostPasswords } from "./peers.ts";
+import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
 import { effortHome, stateDir } from "./paths.ts";
-import { routeHosts } from "./router.ts";
+import { routeHosts, type RoutedEvent } from "./router.ts";
 
 interface Settings { hosts?: unknown; bridgeNames?: unknown }
 function config(): Settings {
@@ -39,81 +40,42 @@ function password(action: string) {
 }
 
 const unavailable = () => { throw Error("This operation requires the desktop host"); };
-const notReady = () => { throw Error("The engine is not connected"); };
 
-function namedHandlers(client: Client) {
-  const requestId = (id: string) => {
-    if (typeof id !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(id)) throw Error("Invalid operation request ID.");
-    return id;
-  };
-  function burstOptions(effort: string, options: Partial<BurstRequest> = {}) {
-    const { profile, repo, dir, base, name, parent, after, skills, without } = options;
-    if (after && (repo || dir || base)) throw Error("A burst after another block uses that block's checkout.");
-    return { effort, profile, repo, dir, base, name, parent, after, skills, without };
-  }
-  const read = (operation: "archived" | "handoff" | "profiles" | "notes") => (effort: string) =>
-    client.requestEngine(operation, { effort });
-  return {
-    portfolio: () => client.requestEngine("portfolio", {}),
-    board: (effort: string) => client.requestEngine("board", { effort }),
-    archived: read("archived"),
-    handoff: read("handoff"),
-    profiles: read("profiles"),
-    notes: read("notes"),
-    settings: (effort: string, global?: boolean) => global
-      ? client.requestEngine("settings.global", {}) : client.requestEngine("settings", { effort }),
-    capture: async (block: string) => {
-      if (client.ready("archived.screen")) {
-        try {
-          const saved = await client.requestEngine("archived.screen", { block });
-          if (saved !== null) return saved;
-        } catch (error) {
-          if (!canUseLegacyPath(error)) throw error;
-        }
-      }
-      const live = await client.requestEngine("screen", { block });
-      return live.split("\n").slice(-400).join("\n");
-    },
-    poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
-    operationLookup: (effort: string, id: string) => client.requestEngine("operation.lookup", { effort, requestId: requestId(id) }),
-    burstCheck: (effort: string, options?: Partial<BurstRequest>) => client.requestEngine("burst.check", burstOptions(effort, options)),
-    burst: async (effort: string, options: BurstRequest) => {
-      const id = requestId(options.requestId ?? randomUUID());
-      const params = { ...burstOptions(effort, options), task: options.task, requestId: id };
-      try {
-        return await client.requestEngine("burst.create", params);
-      } catch (error) {
-        if (error instanceof EngineError && error.code === "invalid_request") throw error;
-        if (canUseLegacyPath(error)) return {
-          phase: "failed" as const, effort, requestId: id,
-          message: error instanceof Error ? error.message : "The engine does not accept this operation.",
-        };
-        return {
-          phase: "uncertain" as const, effort, requestId: id,
-          message: "The connection ended before the host confirmed the burst. Check the Board and Rex for this request.",
-        };
-      }
-    },
-    send: async (effort: string, block: string, text: string, binding?: unknown) => {
-      const result = await client.requestEngine("block.send", { effort, block, text, binding }, undefined, { timeoutMs: 120_000 }) as {
-        status: string;
-        message?: string;
-      };
-      if (result.status !== "delivered") throw Error(result.message ?? "The engine did not confirm delivery.");
-    },
-  };
+function knownBrowserMethod(name: string): BrowserMethod {
+  if (!isBrowserMethod(name)) throw Error("Unsupported browser operation.");
+  return name;
 }
 
-function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof namedHandlers>>>, ready: () => boolean, forwarded: boolean): Handlers {
+function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof browserSdkHandlers>["handlers"]>>, ready: () => boolean, forwarded: boolean): Handlers {
   const all = forwarded ? router.own : router.handlers;
   const methods = publicHandlers(all) as Handlers;
-  // The executable advertises only its implemented capabilities. The desktop's own bridge keeps these native actions.
-  for (const action of ["hostSet", "addProject", "dictate", "file"]) delete methods[action];
-  return {
-    ...methods,
-    portfolio: async () => ready() ? all.portfolio() : forwarded ? PENDING : router.offlineReads.portfolio(),
-    board: async (effort: string) => ready() ? all.board(effort) : forwarded ? PENDING : router.offlineReads.board(effort),
-  };
+  return Object.fromEntries(Object.entries(methods).flatMap(([name, handler]) => {
+    if (!isBrowserMethod(name) || forwarded && !canForwardBrowserCall(name)) return [];
+    const run = async (...raw: unknown[]) => {
+      browserCall(name, raw, forwarded ? [] : router.hostNames());
+      if (forwarded && isGlobalBrowserEdit(name, raw)) throw Error("Change global settings on the host you are using.");
+      if (!ready()) {
+        if (name === "portfolio") return forwarded ? PENDING : router.offlineReads.portfolio();
+        if (name === "board") return forwarded ? PENDING : router.offlineReads.board(raw[0] as string);
+      }
+      const burst = name === "burst" ? { ...(raw[1] as { requestId?: string }) } : undefined;
+      if (burst) {
+        burst.requestId ??= randomUUID();
+        raw[1] = burst;
+      }
+      try {
+        return await handler(...raw);
+      } catch (error) {
+        const unconfirmed = error instanceof PeerReplyUncertain || error instanceof EngineError
+          && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code);
+        if (!unconfirmed || !isBrowserWrite(name)) throw error;
+        const message = "The host did not confirm this operation. Check the Board before retrying.";
+        if (burst) return { phase: "uncertain", effort: raw[0], requestId: burst.requestId, message };
+        throw Error(message, { cause: error });
+      }
+    };
+    return [[name, run] as const];
+  }));
 }
 
 export async function main(args: string[], version: string) {
@@ -141,22 +103,28 @@ export async function main(args: string[], version: string) {
     }
     return names;
   };
-  const subscribers = new Set<(event: BridgeEvent) => void>();
-  const emit = (event: BridgeEvent) => subscribers.forEach(listener => listener(event));
-  const subscribe = (listener: (event: BridgeEvent) => void) => {
+  const subscribers = new Set<(event: RoutedEvent) => void>();
+  const emit = (event: RoutedEvent) => subscribers.forEach(listener => listener(event));
+  const subscribe = (listener: (event: RoutedEvent) => void) => {
     subscribers.add(listener);
     return () => { subscribers.delete(listener); };
   };
+  let observePatch: (patch: Patch) => void = () => {};
   const client = createClient({
     connect: socketTransport(socket),
-    onPatch: patch => emit({ patch } as unknown as BridgeEvent),
+    onPatch(patch) {
+      observePatch(patch);
+      emit({ patch } as unknown as RoutedEvent);
+    },
     onState: () => emit({ host: "local", setup: true, portfolio: true }),
     onEvent: event => {
       if (event.block) emit({ block: event.block });
       else emit({ host: "local" });
     },
   });
-  const router = routeHosts(namedHandlers(client), {
+  const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }));
+  observePatch = workflows.observePatch;
+  const router = routeHosts(workflows.handlers, {
     subscribe, version,
     hosts: () => config().hosts,
     saveHosts: async () => unavailable(),
@@ -164,7 +132,12 @@ export async function main(args: string[], version: string) {
     addProject: async () => unavailable(),
     dictate: async () => unavailable(),
     checkPassword: (name, url, cleartext) => checkPassword(name, url, cleartext, fetch),
-    connect: (host, peer) => new HostConnection(host, { ...peer, version, stateDir: stateDir() }),
+    selectHost: (method, args, hosts) => isBrowserMethod(method) ? browserCall(method, args, hosts).host : "local",
+    connect: (host, peer) => new HostConnection(host, {
+      ...peer, version, preserveUncertainty: true,
+      forwardArgs: (method, args, name) => browserCall(knownBrowserMethod(method), args, [name]).args,
+      forwardResult: browserResult,
+    }),
   });
   client.start();
   const server = serveBridge(httpSurface(router, client.up, false), router.subscribe, undefined, assets && resolve(assets), {

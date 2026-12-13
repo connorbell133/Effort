@@ -259,7 +259,7 @@ rex-effort serve --http
 
 Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway serves the HTTP API and event stream. Stop the gateway independently of the engine.
 
-This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
+This gateway supports the Board, burst submission and recovery, sending messages, scoped history and saved terminal output, and the settings and provisioning operations its engine advertises. A named remote host must offer each operation. If its reply is lost after a burst is submitted, use the request's receipt lookup before retrying. Use the desktop-hosted bridge for review actions, terminal approvals and keys, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
 
 ## Remote hosts
 

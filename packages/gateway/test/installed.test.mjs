@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -36,10 +37,80 @@ async function stop(service) {
   try { return await service.exit; } finally { clearTimeout(kill); }
 }
 
-test("installed gateway serves a browser Board, rejects private operations, and leaves the engine running", { timeout: 140_000 }, async () => {
+async function faultProxy(target) {
+  let available = true;
+  let dropId;
+  let older = false;
+  let deliveries = 0;
+  let burstPosts = 0;
+  const streams = new Set();
+  const controlled = createServer(async (request, response) => {
+    if (!available) {
+      response.writeHead(503);
+      response.end();
+      return;
+    }
+    const controller = new AbortController();
+    response.once("close", () => controller.abort());
+    try {
+      const data = [];
+      for await (const bytes of request) data.push(bytes);
+      const body = data.length ? Buffer.concat(data) : undefined;
+      const headers = Object.fromEntries(["authorization", "x-effort-via", "content-type"].flatMap(name =>
+        request.headers[name] === undefined ? [] : [[name, request.headers[name]]]));
+      headers["accept-encoding"] = "identity";
+      const upstream = await fetch(new URL(request.url, target), {
+        method: request.method, headers, body, signal: controller.signal,
+      });
+      if (request.url === "/bridge/burst") burstPosts++;
+      if (request.url === "/bridge/info" && older) {
+        const info = await upstream.json();
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ ...info, version: "0.0.0", methods: info.methods.filter(method => method !== "burst") }));
+        return;
+      }
+      if (request.url === "/bridge/burst" && JSON.parse(body)[1]?.requestId === dropId) {
+        assert.equal(upstream.status, 200, await upstream.clone().text());
+        const result = await upstream.json();
+        assert.equal(result.phase, "queued");
+        deliveries++;
+        response.destroy();
+        return;
+      }
+      response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
+      if (request.url === "/bridge/events") streams.add(response);
+      for await (const bytes of upstream.body ?? []) response.write(bytes);
+      response.end();
+    } catch {
+      if (!response.destroyed) response.destroy();
+    } finally {
+      streams.delete(response);
+    }
+  });
+  controlled.listen(0, "127.0.0.1");
+  await once(controlled, "listening");
+  return {
+    url: "http://127.0.0.1:" + controlled.address().port,
+    cutReply(requestId) { dropId = requestId; },
+    deliveries: () => deliveries,
+    burstPosts: () => burstPosts,
+    inject(patch) { streams.forEach(stream => stream.write("data: " + JSON.stringify({ patch }) + "\n\n")); },
+    pause() { available = false; streams.forEach(stream => stream.destroy()); },
+    resume({ legacy = false } = {}) { older = legacy; available = true; },
+    async stop() {
+      const closed = once(controlled, "close");
+      controlled.close();
+      controlled.closeAllConnections();
+      await closed;
+    },
+  };
+}
+
+test("installed gateways preserve browser permissions and remote recovery across independent engine hosts", { timeout: 140_000 }, async () => {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-installed-gateway-")));
   const engine = join(temp, "host"), gateway = join(temp, "gateway"), web = join(temp, "web");
   const tarballs = join(temp, "tarballs"), bin = join(temp, "bin"), repo = join(temp, "repo");
+  const peerInstall = join(temp, "peer-gateway");
   const home = join(temp, "home"), state = join(temp, "state"), worktrees = join(temp, "worktrees");
   const socket = join(state, "serve.sock");
   const effort = "Baseline", lead = "block:lead", predecessor = "block:predecessor", sid = "session:fixture";
@@ -55,9 +126,9 @@ test("installed gateway serves a browser Board, rejects private operations, and 
   const isolatedExec = (command, args, cwd, environment = env) =>
     execFileSync(command, args, { cwd, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-  let daemon, server, peer, browser, client;
+  let daemon, remoteDaemon, server, peer, controlled, browser, client;
   try {
-    for (const directory of [gateway, tarballs, bin, repo, join(home, "efforts"), state, worktrees]) mkdirSync(directory, { recursive: true });
+    for (const directory of [gateway, peerInstall, tarballs, bin, repo, join(home, "efforts"), state, worktrees]) mkdirSync(directory, { recursive: true });
     cpSync(join(root, "engine/node/dist"), engine, { recursive: true });
     cpSync(join(root, "apps/web/dist"), web, { recursive: true });
     assert.ok(existsSync(join(engine, "engine-artifact.json")));
@@ -70,10 +141,32 @@ test("installed gateway serves a browser Board, rejects private operations, and 
       return join(tarballs, info.name.replace(/^@/, "").replace("/", "-") + "-" + info.version + ".tgz");
     };
     const sdkTar = pack("packages/client-ts"), gatewayTar = pack("packages/gateway");
-    writeFileSync(join(gateway, "package.json"), '{"name":"isolated-gateway","private":true}\n');
-    isolatedExec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", sdkTar, gatewayTar], gateway);
+    for (const install of [gateway, peerInstall]) {
+      writeFileSync(join(install, "package.json"), '{"name":"isolated-gateway","private":true}\n');
+      isolatedExec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", sdkTar, gatewayTar], install);
+    }
     assert.equal(existsSync(join(gateway, "node_modules/electron")), false);
     assert.equal(existsSync(join(gateway, "node_modules/@effort/engine-node")), false);
+
+    const operationsUrl = pathToFileURL(join(gateway, "node_modules/@effort/gateway/dist/browserOperations.js")).href;
+    const { browserSdkHandlers } = await import(operationsUrl);
+    const calls = [];
+    const published = browserSdkHandlers({
+      ready: () => true,
+      requestEngine: async (operation, params) => {
+        calls.push({ operation, params });
+        return { text: "scoped output" };
+      },
+    }, () => {});
+    const newBlock = "block:from-patch";
+    await assert.rejects(published.handlers.transcriptSlice(newBlock), /open the block in its effort/i);
+    published.observePatch({ effort, block: newBlock, fields: { name: "Observed block" } });
+    await published.handlers.transcriptSlice(newBlock, { limit: 20 });
+    assert.equal(await published.handlers.capture(newBlock), "scoped output");
+    assert.deepEqual(calls, [
+      { operation: "terminal.history", params: { effort, block: newBlock, query: { limit: 20 } } },
+      { operation: "terminal.capture", params: { effort, block: newBlock, lines: 400 } },
+    ]);
 
     writeFileSync(env.GIT_CONFIG_GLOBAL, "[user]\nname=Fixture\nemail=fixture@example.invalid\n");
     isolatedExec("git", ["init", "-q", "-b", "main"], repo);
@@ -112,12 +205,29 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     assert.match(password, /^[A-Za-z0-9_-]{20,}$/);
     const portOf = service => until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(service.stderr())?.[1], "gateway port");
-    const peerHome = join(temp, "peer-home");
+    const peerRoot = join(temp, "remote"), peerHome = join(peerRoot, "home"), peerState = join(peerRoot, "state");
+    const peerSocket = join(peerState, "serve.sock");
+    mkdirSync(peerRoot);
+    cpSync(home, peerHome, { recursive: true });
+    cpSync(state, peerState, { recursive: true, filter: path => !path.endsWith(".sock") && !path.endsWith(".lock") });
+    const peerConfig = join(peerHome, "efforts", effort + ".json");
+    const peerStateFile = join(peerState, effort, "state.json");
+    writeFileSync(peerConfig, JSON.stringify({ ...JSON.parse(readFileSync(peerConfig, "utf8")), state: peerStateFile }));
+    const peerArchived = join(peerState, effort, "retired.scrollback");
+    const peerRecord = JSON.parse(readFileSync(peerStateFile, "utf8"));
+    peerRecord.archived[archived].screen = peerArchived;
+    writeFileSync(peerStateFile, JSON.stringify(peerRecord));
+    for (const file of ["rex.json", "blocks.json", "events.jsonl"]) cpSync(join(temp, file), join(peerRoot, file));
     const peerPassword = "independent-fixture-peer";
-    peer = child(gateway, { ...env, REX_EFFORT_HOME: peerHome, REX_EFFORT_BRIDGE_PASSWORD: peerPassword }, launcher,
-      "--socket", socket, "--port", "0");
+    const peerEnv = { ...env, HOME: peerHome, REX_EFFORT_HOME: peerHome, REX_EFFORT_STATE: peerState,
+      EFFORT_BURST_FIXTURE: peerRoot, REX_EFFORT_BRIDGE_PASSWORD: peerPassword };
+    remoteDaemon = child(repo, peerEnv, join(engine, "bin/rex-effort-engine"), "serve", "--daemon");
+    await until(() => existsSync(peerSocket), "peer engine owns a different socket");
+    peer = child(peerInstall, peerEnv, join(peerInstall, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs"),
+      "--socket", peerSocket, "--port", "0");
     const peerUrl = "http://127.0.0.1:" + await portOf(peer);
-    writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: peerUrl } }));
+    controlled = await faultProxy(peerUrl);
+    writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: controlled.url } }));
     writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: peerPassword }), { mode: 0o600 });
     server = child(gateway, selected, engineCli, "serve", "--http");
     const port = await portOf(server);
@@ -126,10 +236,14 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     const data = args => ({ method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(args) });
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
-    assert.ok(info.methods.includes("operationLookup"));
+    assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture",
+      "configPatch", "configSet", "configUnset", "handoff", "hosts", "init", "inspectProject", "newEffort",
+      "notes", "openProjectLead", "operationLookup", "poll", "portfolio", "profiles", "projectConfig",
+      "projectConfigUpdate", "prompt", "promptSet", "send", "settings", "transcriptSlice"].sort());
     assert.equal(info.version, JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version);
     assert.equal(info.artifactVersion, JSON.parse(readFileSync(join(root, "packages/gateway/package.json"), "utf8")).version);
-    for (const name of ["requestEngine", "linear-credential-changed", "saveLinearKey", "dictate", "file"]) {
+    for (const name of ["requestEngine", "linear-credential-changed", "saveLinearKey", "dictate", "file",
+      "approve", "live", "key", "answerPrompt", "terminal.approve", "service.start", "hostSet"]) {
       assert.equal(info.methods.includes(name), false);
       assert.equal((await fetch(url + "/bridge/" + name, data([]))).status, 404);
     }
@@ -179,9 +293,75 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.equal(receipt.status, 200);
     const result = await receipt.json();
     assert.equal(result.phase, "queued", JSON.stringify(result));
-    await page.waitForFunction(name => [name, name + "@studio"].every(id =>
-      window.gatewayProof.patches.some(patch => patch.effort === id)), effort);
+    await page.waitForFunction(name => window.gatewayProof.patches.some(patch => patch.effort === name), effort);
     await page.locator('[data-checkout-plan="queued"]').getByText("Queued", { exact: true }).first().waitFor();
+    assert.equal((await fetch(url + "/bridge/burst", data([effort, {
+      profile: "fixture", task: "Unexpected field", after: predecessor, callerBlock: lead,
+    }]))).status, 500);
+    assert.equal((await fetch(url + "/bridge/send", data([effort + "@studio", predecessor + "@laptop", "wrong host"]))).status, 500);
+    const localQueue = await (await fetch(url + "/bridge/board", data([effort]))).json();
+    assert.equal(localQueue.queue.some(row => row.name === "Queued"), true);
+
+    const remoteEffort = effort + "@studio";
+    await page.goto(url + "/studio/" + encodeURIComponent(remoteEffort) + "/");
+    await page.getByRole("main").getByRole("link", { name: "Predecessor", exact: true }).waitFor();
+    const before = await (await fetch(peerUrl + "/bridge/board", {
+      ...data([effort]), headers: { ...data([]).headers, authorization: "Bearer " + peerPassword },
+    })).json();
+    const remoteId = "isolated-gateway-uncertain";
+    controlled.cutReply(remoteId);
+    const unknown = await page.evaluate(async ({ effort, predecessor, requestId }) => {
+      const response = await fetch("/bridge/burst", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify([effort, { profile: "fixture", name: "RemoteQueued", task: "Prove remote acknowledgement recovery",
+          after: predecessor, requestId }]) });
+      return response.json();
+    }, { effort: remoteEffort, predecessor: predecessor + "@studio", requestId: remoteId });
+    assert.equal(unknown.phase, "uncertain", JSON.stringify(unknown));
+    assert.equal(unknown.effort, remoteEffort);
+    assert.equal(unknown.requestId, remoteId);
+    assert.equal(controlled.deliveries(), 1);
+    const recovered = await (await fetch(url + "/bridge/operationLookup", data([remoteEffort, remoteId]))).json();
+    assert.equal(recovered.result.phase, "queued");
+    assert.equal(recovered.result.requestId, remoteId);
+    const remoteRow = page.locator('[data-checkout-plan="queued"]').getByText("RemoteQueued", { exact: true }).first();
+    await remoteRow.waitFor();
+    controlled.inject({ effort, home: before, revision: before.revision });
+    await page.waitForTimeout(300);
+    assert.equal(await remoteRow.isVisible(), true);
+    controlled.pause();
+    await until(async () => {
+      const hosts = await (await fetch(url + "/bridge/hosts", data([]))).json();
+      return hosts.some(host => host.name === "studio" && host.state === "down");
+    }, "peer unavailable after SSE disconnect");
+    assert.equal((await fetch(url + "/bridge/board", data([remoteEffort]))).status, 500);
+    assert.equal(await remoteRow.isVisible(), true);
+    const healthy = await (await fetch(url + "/bridge/board", data([effort]))).json();
+    assert.equal(healthy.queue.some(row => row.name === "Queued"), true);
+    assert.equal(healthy.queue.some(row => row.name === "RemoteQueued"), false);
+    controlled.resume({ legacy: true });
+    await until(async () => {
+      const hosts = await (await fetch(url + "/bridge/hosts", data([]))).json();
+      return hosts.some(host => host.name === "studio" && host.state === "outdated");
+    }, "older gateway reconnected");
+    const beforeLegacy = controlled.burstPosts();
+    const refused = await fetch(url + "/bridge/burst", data([remoteEffort, {
+      profile: "fixture", name: "LegacyDenied", task: "This method is absent from the older peer", after: predecessor + "@studio",
+      requestId: "older-peer-no-dispatch",
+    }]));
+    assert.equal(refused.status, 500);
+    assert.match((await refused.json()).error, /no burst/i);
+    assert.equal(controlled.burstPosts(), beforeLegacy);
+    assert.equal((await fetch(url + "/bridge/board", data([remoteEffort]))).status, 200);
+    controlled.pause();
+    controlled.resume();
+    await until(async () => {
+      const hosts = await (await fetch(url + "/bridge/hosts", data([]))).json();
+      return hosts.some(host => host.name === "studio" && host.state === "up");
+    }, "remote gateway event stream reopened");
+    assert.equal(await remoteRow.isVisible(), true);
+    assert.equal(controlled.deliveries(), 1);
+    assert.equal(controlled.burstPosts(), 1);
+
     await context.close();
     assert.deepEqual(await stop(server), [0, null]);
     server = undefined;
@@ -197,7 +377,18 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     const lookup = await client.requestEngine("operation.lookup", { effort, requestId });
     assert.equal(lookup?.result.phase, "queued");
     assert.equal(lookup?.result.requestId, requestId);
-    console.log("Installed Browser Board, authenticated named routes, and engine lookup after gateway exit verified.");
+    const remoteClient = createClient({ connect: socketTransport(peerSocket) });
+    try {
+      remoteClient.start();
+      await until(() => remoteClient.ready("operation.lookup"), "remote engine stays up");
+      const saved = await remoteClient.requestEngine("operation.lookup", { effort, requestId: remoteId });
+      assert.equal(saved?.result.phase, "queued");
+      assert.equal(saved?.result.requestId, remoteId);
+      assert.equal(await client.requestEngine("operation.lookup", { effort, requestId: remoteId }), null);
+    } finally {
+      remoteClient.stop();
+    }
+    console.log("Verified authenticated browser workflow, stale patch, gateway outage and reconnect, and independent durable receipt after a lost acknowledgement.");
   } catch (error) {
     console.error({ daemon: daemon?.stderr(), gateway: server?.stderr(), peer: peer?.stderr() });
     throw error;
@@ -206,6 +397,8 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     await browser?.close();
     if (server) await stop(server);
     if (peer) await stop(peer);
+    if (controlled) await controlled.stop();
+    if (remoteDaemon) await stop(remoteDaemon);
     if (daemon) await stop(daemon);
     rmSync(temp, { recursive: true, force: true });
   }
