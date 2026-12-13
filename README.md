@@ -187,6 +187,10 @@ The checkout commands also work in native Jujutsu workspaces. A native fork runs
 
 The dashboard Burst dialog previews the Automatic checkout before you approve it. Choose **Run → After…** to queue a burst in the preceding burst’s checkout. The checkout map shows queued work under that checkout.
 
+After the host confirms a burst, the dashboard looks for its queue entry under **Checkouts** or its agent block under **Blocks**. If the matching row is still missing while you’re viewing the dashboard, Effort can record a local incident and read that effort’s Board again once. When the same launch appears, Effort records the recovery.
+
+Effort stores bounded launch timing observations and incident history in the desktop’s local state or in the browser’s storage. The records use times, outcome categories, and randomly generated identifiers. Recent incidents are available under **Settings → Setup → Local incident history**. [Verify visibility incidents](docs/burst-launch-baseline.md#verify-visibility-incidents)
+
 If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text.
 
 | Setting | What it does |
