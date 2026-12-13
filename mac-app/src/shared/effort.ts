@@ -718,6 +718,25 @@ export interface BurstRequest {
   without?: string[]; // run-only: the profile's skills (by name) left out; the profile is not changed
 }
 
+/** The host's confirmed result for one burst submission. A queue identity can outlive its display name. */
+export type BurstCreateResult = {
+  phase: "started";
+  requestId: string;
+  effort: string;
+  name: string;
+  block: string;
+  label: string;
+  harness: "settled" | "waiting";
+} | {
+  phase: "queued" | "starting";
+  requestId: string;
+  effort: string;
+  name: string;
+  queueId: string;
+  after: string;
+  afterName: string;
+};
+
 /** One skill as `burst --check` / `switch --check` judge it for the harness the run would use. */
 export interface SkillStatus {
   name: string; // its folder's name, as the agent sees it

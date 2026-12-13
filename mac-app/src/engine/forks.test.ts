@@ -55,6 +55,19 @@ const commit = (cwd: string, file: string, text: string, msg = "change") => {
   git(cwd, "commit", "-qm", msg);
 };
 
+test("fork placement and attribution use the supplied caller", async (t) => {
+  const { dir, repo, cfg, ctx } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const caller = { cwd: repo, block: "block:caller", actor: "app" };
+  const implicit = await makeFork(cfg, { name: "implicit", caller, bootstrap: null }, await ctx());
+  assert.equal(implicit.parent, repo);
+  assert.equal(implicit.by, caller.block);
+  const explicit = await makeFork(cfg, { name: "explicit", from: "./repo", caller: { ...caller, cwd: dir }, bootstrap: null }, await ctx());
+  assert.equal(explicit.parent, repo);
+  const actions = readFileSync(join(dir, "state/actions.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(actions.at(-1).by, caller.block);
+});
+
 test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget with a recoverable bookmark", {
   skip: spawnSync("jj", ["--no-integrate-operation", "version"]).status !== 0,
 }, async () => {

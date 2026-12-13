@@ -63,16 +63,16 @@ export function resolveBurstRun(c: Bag, a: BurstRunOptions, replacing: Replaceme
 export const otherBlocks = (cfg: Bag, sid: string) => () =>
   sessions().filter((s) => s.session_id !== sid).flatMap((s) => rawBlocks(s.session_id, cfg));
 /** `--in CHECKOUT`: a checkout path, or the name of a block working in one. */
-function checkoutNamed(spec: string, blocks: () => Bag[]): string {
-  const path = expand(spec);
-  if (directory(path)) return resolve(path);
+function checkoutNamed(spec: string, blocks: () => Bag[], cwd: string): string {
+  const path = resolve(cwd, expand(spec));
+  if (directory(path)) return path;
   const b = blocks().find((b) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id.endsWith(spec)));
   if (!b?.cwd) throw Error("--in " + spec + ": no folder or block of that name");
   return topLevel(b.cwd) || b.cwd;
 }
-export function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
+export function burstLocation(p: Bag, a: Bag, blocks: () => Bag[], cwd = process.cwd()) {
   if ([a.dir, a.repo, a.in].filter(Boolean).length > 1) throw Error("give one of --in, --dir or --repo");
-  const path = a.in ? checkoutNamed(a.in, blocks) : expand(a.dir || a.repo || p.dir || "");
+  const path = a.in ? checkoutNamed(a.in, blocks, cwd) : expand(a.dir || a.repo || p.dir || "");
   const useDir = !!(a.in || a.dir || (!a.repo && (p.dir || p.place === "dir")));
   let source: string | null;
   if (a.from_orchestrator && !isAbsolute(path)) {
@@ -88,24 +88,26 @@ export function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
     if (!checkout && !path && !useDir) throw Error(guidance + " The orchestrator is outside a Git checkout.");
     source = resolve(checkout || cwd, path);
   } else {
-    source = path ? resolve(path) : a.check ? null : process.cwd();
+    source = path ? resolve(cwd, path) : a.check ? null : cwd;
   }
   if (source && !useDir && jjOnly(source)) throw Error("Use --dir for an existing non-colocated jj workspace.");
   return { source, useDir };
 }
 
 /** Read the same replacement target for preview and launch. */
-export function replacementTarget(blocks: Bag[], st: Bag, spec: string, moveTo?: string) {
+export function replacementTarget(
+  blocks: Bag[], st: Bag, spec: string, moveTo?: string, caller = { block: process.env.REX_BLOCK || "", cwd: process.cwd() },
+) {
   const old = findBlock(blocks.filter((b: Bag) => st.spawned[b.id] || b.role === "agent"), successor(st, spec));
   // Closing the block this command runs in would end the command before the successor exists.
-  if (old.id === successor(st, process.env.REX_BLOCK || ""))
+  if (old.id === successor(st, caller.block))
     throw Error(old.name + " can't replace itself: this command runs in it. Ask the orchestrator to run burst --replace " + old.name + ".");
   const sp = st.spawned[old.id];
   if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
   const checkout = sp.dir || old.cwd;
   if (!checkout || !directory(checkout)) throw Error(old.name + ": its checkout " + (checkout || "?") + " is gone");
   const from = topLevel(checkout) || realpathSync(checkout);
-  const target = moveTo ? checkoutNamed(moveTo, () => blocks) : checkout;
+  const target = moveTo ? checkoutNamed(moveTo, () => blocks, caller.cwd) : checkout;
   const to = topLevel(target) || realpathSync(target);
   if (moveTo && to === from) throw Error("The block already works in " + from);
   return {

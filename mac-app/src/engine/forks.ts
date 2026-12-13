@@ -186,13 +186,15 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
 }
 const callerId = () => process.env.REX_BLOCK || "";
-function callerCheckout(ctx: Context): string | null {
-  const b = ctx.blocks.find((b) => b.id === callerId());
-  return topLevel(b?.cwd || process.cwd());
+type ForkCaller = { cwd: string; block?: string; actor?: string };
+const currentCaller = (): ForkCaller => ({ cwd: process.cwd(), block: callerId(), actor: process.env.REX_EFFORT_BY });
+function callerCheckout(ctx: Context, caller = currentCaller()): string | null {
+  const b = ctx.blocks.find((b) => b.id === caller.block);
+  return topLevel(b?.cwd || caller.cwd);
 }
 /** A checkout named by its path, a fork's name, or a block working in it. */
-export function checkoutSpec(spec: string, ctx: Pick<Context, "blocks" | "forks">): string {
-  const dir = expand(spec);
+export function checkoutSpec(spec: string, ctx: Pick<Context, "blocks" | "forks">, cwd = process.cwd()): string {
+  const dir = resolve(cwd, expand(spec));
   if (isDir(dir)) {
     const top = topLevel(resolve(dir));
     if (!top) throw Error(spec + " is not a checkout");
@@ -207,13 +209,13 @@ export function checkoutSpec(spec: string, ctx: Pick<Context, "blocks" | "forks"
 const rowOf = (ctx: Context, path: string) => ctx.rows.find((r) => r.path === path) ?? null;
 const blockNamed = (ctx: Context, name: string | null) => (name ? ctx.blocks.find((b) => b.name === name) ?? null : null);
 /** Type one line into each given block but the caller, and log it like `send`. */
-function tell(cfg: Bag, blocks: Bag[], text: string): string[] {
+function tell(cfg: Bag, blocks: Bag[], text: string, caller = currentCaller()): string[] {
   const told: string[] = [];
   for (const b of blocks) {
-    if (!b || b.id === callerId()) continue;
+    if (!b || b.id === caller.block) continue;
     try {
       sendText(b.id, text, b.app);
-      record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text });
+      record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text, by: caller.block || caller.actor || null });
       told.push(b.name);
     } catch {
       /* a block that closed meanwhile */
@@ -238,21 +240,24 @@ export interface ForkOptions {
   fromLastCommit?: boolean;
   askWriter?: boolean;
   pollMs?: number;
+  caller?: ForkCaller;
   /** The checkout bootstrap to run in the fork; default the project's own (projectConfig bootstrapSettings). */
   bootstrap?: Bootstrap | null;
 }
 
-function saveFork(cfg: Bag, ctx: Context, f: Bag, gone?: string) {
+function saveFork(cfg: Bag, ctx: Context, f: Bag, gone: string | undefined, caller: ForkCaller) {
   const put = (all: Bag) => {
     if (gone && all[f.name]) all[f.name + "/" + gone] = all[f.name];
     all[f.name] = f;
   };
   updateState(cfg, (s) => put((s.forks ??= {})));
   put(ctx.forks);
-  record(cfg, "fork", { name: f.name, path: f.path, branch: f.branch, backend: f.backend, parent: f.parent, base: f.base, base_commit: f.base_commit, how: f.how, left_out: f.left_out.length });
+  record(cfg, "fork", { name: f.name, path: f.path, branch: f.branch, backend: f.backend, parent: f.parent, base: f.base, base_commit: f.base_commit, how: f.how, left_out: f.left_out.length, by: caller.block || caller.actor || null });
 }
 
-async function makeJjFork(cfg: Bag, o: ForkOptions, ctx: Context, source: string, slug: string, gone?: string): Promise<Bag> {
+async function makeJjFork(
+  cfg: Bag, o: ForkOptions, ctx: Context, source: string, slug: string, gone: string | undefined, caller: ForkCaller,
+): Promise<Bag> {
   if (o.branch || o.askWriter) throw Error("Jujutsu forks create workspaces. Drop --branch and --ask-writer, or use a Git checkout.");
   const main = repoOf(source)[0]!;
   const path = join(expand(ctx.conf.worktrees || "~/worktrees"), basename(main) + "-" + slug);
@@ -282,9 +287,9 @@ async function makeJjFork(cfg: Bag, o: ForkOptions, ctx: Context, source: string
     parent, base, base_commit, how: "snapshot", left_out,
     ...(recovered ? { integration_base: jjIntegrationBase(recovered) } : {}),
     ...(boot ? { bootstrap: boot } : {}),
-    at: new Date().toISOString(), by: callerId() || null,
+    at: new Date().toISOString(), by: caller.block || null,
   };
-  saveFork(cfg, ctx, f, gone);
+  saveFork(cfg, ctx, f, gone, caller);
   return f;
 }
 
@@ -294,6 +299,7 @@ const jjIntegrationBase = (f: Bag) => f.caught_up?.commit ?? f.integration_base 
 /** Make a fork: a new worktree and branch from a known commit, recorded with its parent, base and base_commit. */
 export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise<Bag> {
   ctx ??= await context(cfg);
+  const caller = o.caller ?? currentCaller();
   const { name } = o,
     slug = slugOf(name);
   if (!slug || name.includes("/")) throw Error("a fork needs a name of letters and digits ('/' is the folder separator)");
@@ -301,8 +307,8 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     gone = old?.removed || old?.abandoned?.at; // merged back and removed, or abandoned: the name is free again
   if (old && !gone) throw Error("there is already a fork named " + name + ": choose another name");
   if (o.from && o.base) throw Error("give --from or --base, not both");
-  const source = o.from ? checkoutSpec(o.from, ctx) : callerCheckout(ctx);
-  if (source && backendOf(source) === "jj") return makeJjFork(cfg, o, ctx, source, slug, gone);
+  const source = o.from ? checkoutSpec(o.from, ctx, caller.cwd) : callerCheckout(ctx, caller);
+  if (source && backendOf(source) === "jj") return makeJjFork(cfg, o, ctx, source, slug, gone, caller);
   let parent: string | null,
     src: string | null = null,
     commit: string,
@@ -310,7 +316,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     how: string,
     leftOut: string[] = [];
   if (o.base) {
-    src = callerCheckout(ctx) || process.cwd();
+    src = callerCheckout(ctx, caller) || caller.cwd;
     requireGit(src);
     commit = git(src, "rev-parse", "--verify", "--end-of-options", o.base + "^{commit}");
     base = o.base.replace(/^refs\/heads\//, "");
@@ -323,7 +329,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     if (!parent) parent = main && branch(main) === base ? main : null;
     how = "base";
   } else {
-    parent = o.from ? checkoutSpec(o.from, ctx) : callerCheckout(ctx);
+    parent = o.from ? checkoutSpec(o.from, ctx, caller.cwd) : callerCheckout(ctx, caller);
     if (!parent) throw Error("not in a checkout: give --from CHECKOUT or --base REF");
     requireGit(parent);
     base = branch(parent) || git(parent, "rev-parse", "HEAD");
@@ -334,7 +340,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     const plan = forkPlan({
       dirty: dirty.length,
       writer,
-      callerIsWriter: !!writer && writer.id === callerId(),
+      callerIsWriter: !!writer && writer.id === caller.block,
       fromLastCommit: o.fromLastCommit,
       askWriter: o.askWriter,
     });
@@ -344,19 +350,19 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     else if (plan === "refuse") {
       const who = !writer
         ? "no block writes there to checkpoint them"
-        : writer.id === callerId()
+        : writer.id === caller.block
           ? "you are its writer"
           : `its writer ${writer.name} is ${writer.state || "idle"}`;
       throw Error(
         `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} and ${who}. Choose: ` +
           `run rex-effort checkpoint "what this state is" in it first, then fork again; ` +
           `--from-last-commit to fork from ${short(head)} and leave ${listPaths(dirty, 5)} out` +
-          (writer && writer.id !== callerId() ? `; or --ask-writer to ask ${writer.name} to checkpoint and wait` : ""),
+          (writer && writer.id !== caller.block ? `; or --ask-writer to ask ${writer.name} to checkpoint and wait` : ""),
       );
     } else if (plan === "ask") {
       const seconds = Number(ctx.conf.fork_checkpoint_seconds ?? 90),
         asked = new Date().toISOString();
-      tell(cfg, [writer!], fill(ctx.conf.texts.fork_checkpoint_request, { fork: name, checkout: parent, seconds }));
+      tell(cfg, [writer!], fill(ctx.conf.texts.fork_checkpoint_request, { fork: name, checkout: parent, seconds }), caller);
       const until = Date.now() + seconds * 1000;
       let landed = "";
       while (!landed && Date.now() < until) {
@@ -401,16 +407,17 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
     left_out: leftOut,
     ...(boot ? { bootstrap: boot } : {}),
     at: new Date().toISOString(),
-    by: callerId() || null,
+    by: caller.block || null,
   };
   // The old record keeps its merge for the parent's merged_forks, under a key no name can have.
-  saveFork(cfg, ctx, f, gone);
+  saveFork(cfg, ctx, f, gone, caller);
   const row = parent ? rowOf(ctx, parent) : null;
   if (row?.helpers.length)
     tell(
       cfg,
       row.helpers.map((n: string) => blockNamed(ctx!, n)).filter(Boolean) as Bag[],
       fill(ctx.conf.texts.fork_helper_note, { fork: name, checkout: parent, commit: short(commit), path: real }),
+      caller,
     );
   return f;
 }
