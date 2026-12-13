@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { api, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, updateState, type Bag } from "./core.ts";
+import { api, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, sendWork, updateState, type Bag } from "./core.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
@@ -548,7 +548,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     }
     if (box.kind === "Reply" && box.block) {
       const b = box.block;
-      sendText(b.id, value, b.app);
+      sendWork(cfg, b.id, value, b.app);
       updateState(cfg, (st) => {
         st.answered[b.id] = b.signal?.at || b.question;
       });

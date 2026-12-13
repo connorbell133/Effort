@@ -10,7 +10,7 @@ import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
-import { loadState, rawBlocks, record, run, sendText, sessionId, updateState, withLock, type Bag } from "./core.ts";
+import { loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
@@ -214,8 +214,8 @@ function tell(cfg: Bag, blocks: Bag[], text: string, caller = currentCaller()): 
   for (const b of blocks) {
     if (!b || b.id === caller.block) continue;
     try {
-      sendText(b.id, text, b.app);
-      record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text, by: caller.block || caller.actor || null });
+      sendWork(cfg, b.id, text, b.app);
+      record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text, by: caller.block || caller.actor || null }, true);
       told.push(b.name);
     } catch {
       /* a block that closed meanwhile */

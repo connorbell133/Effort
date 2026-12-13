@@ -34,6 +34,7 @@ import {
   run,
   scope,
   sendText,
+  sendWork,
   sessionId,
   sessions,
   stateDir,
@@ -517,6 +518,12 @@ export interface BurstCreateOptions extends BurstCheckOptions {
   follows?: { after: string; checkout: string; branch: string; report: string };
 }
 
+interface QueueLaunch {
+  beforeCreate(): void;
+  removed(): void;
+  complete(st: Bag): void;
+}
+
 export interface BurstCreateContext {
   requestId: string;
   signal?: AbortSignal;
@@ -526,6 +533,7 @@ export interface BurstCreateContext {
   readStdin?: () => string;
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
+  queueLaunch?: QueueLaunch;
   onBlockChange?: (
     event: "creating" | "created" | "removed", block?: string, resources?: { session: string; checkout: string },
   ) => void;
@@ -746,6 +754,7 @@ async function startBlock(
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
     context.signal?.throwIfAborted();
+    context.queueLaunch?.beforeCreate();
     context.onBlockChange?.("creating", undefined, { session: sid, checkout: path });
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
@@ -819,6 +828,7 @@ async function startBlock(
       // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
       if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
+      context.queueLaunch?.complete(s);
       for (const id of a.takeover ?? [])
         if (s.spawned[id]) Object.assign(s.spawned[id], { handed_to: name, shared: true, checkout_role: "helper", owns: [] });
       if (!useDir && !owns.length) return null;
@@ -854,6 +864,7 @@ async function startBlock(
     if (bid) {
       rex("block", "close", "-s", sid, bid);
       context.onBlockChange?.("removed", bid, { session: sid, checkout: path });
+      context.queueLaunch?.removed();
     }
     if (pinnedFrom) {
       // Put an untouched pinned checkout back where it was.
@@ -904,7 +915,7 @@ async function ticketText(cfg: Bag, id: string) {
   if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
-export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false) {
+export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false, queueLaunch?: QueueLaunch) {
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
@@ -1006,6 +1017,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   }
   const context: BurstCreateContext = {
     requestId: a.request_id ?? randomUUID(),
+    queueLaunch,
     cwd: process.cwd(),
     callerBlock: process.env.REX_BLOCK,
     actor: process.env.REX_EFFORT_BY,
@@ -1195,8 +1207,8 @@ async function replaced(cfg: Bag, c: Bag, a: BurstCreateOptions, context: BurstC
         if (b.id === old.id || !b.cwd || ![from, to].includes(topLevel(b.cwd) || b.cwd)) continue;
         try {
           await sendGuard(b, cfg.typing_marker, {});
-          sendText(b.id, text, b.app);
-          record(cfg, "send", { block: b.id, name: b.name, text });
+          sendWork(cfg, b.id, text, b.app);
+          record(cfg, "send", { block: b.id, name: b.name, text }, true);
         } catch (error) {
           context.report?.("diagnostic", "Could not notify " + b.name + ": " + (error as Error).message);
         }

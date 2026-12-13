@@ -16,7 +16,7 @@ type SendIO = {
   recordedLog(block: string): Promise<{ kind: string; session?: string | null } | null>;
   rex(...args: string[]): Promise<unknown>;
   changed(effort: string, block: string): void;
-  sent?(effort: string, block: string): void; // delivered: new work ends the block's acceptance
+  beforeSend?(effort: string, block: string): Promise<(() => void) | undefined>;
 };
 
 export function createBlockSender(io: SendIO): Bridge["send"] {
@@ -27,6 +27,8 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
     if (typeof block !== "string" || !/^block:[\w-]{1,64}$/.test(block)) throw Error("send: a block id");
     if (typeof text !== "string") throw Error("send: text");
 
+    let releaseWork: (() => void) | undefined;
+    const prepare = async () => { releaseWork ??= await io.beforeSend?.(effort, block); };
     const done = (sending.get(block) ?? Promise.resolve()).catch(() => {}).then(async () => {
       let kind: Promise<string | null> | string;
       let terminalCodex = false;
@@ -44,6 +46,7 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
         }
 
         if (binding.kind === "codex" && !terminalCodex && !text.startsWith("/")) {
+          await prepare();
           if (!await harnessFor("codex")!.server!.send(homedir(), binding.session, text))
             throw Error("The Codex thread is unavailable. Reconnect before sending.");
           io.changed(effort, block);
@@ -55,12 +58,16 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
         kind = io.foreground(block).then(harnessOf, () => null);
         const known = text.startsWith("/") ? null : await io.recordedLog(block);
         const server = known?.session && harnessFor(known.kind)?.server?.send;
-        if (server && harnessFor(await kind) === harnessFor(known.kind) && await server(homedir(), known.session!, text)) {
-          io.changed(effort, block);
-          return;
+        if (server && harnessFor(await kind) === harnessFor(known.kind)) {
+          await prepare();
+          if (await server(homedir(), known.session!, text)) {
+            io.changed(effort, block);
+            return;
+          }
         }
       }
 
+      await prepare();
       const session = terminalCodex ? ["-s", block] : [];
       const [send, ...args] = sendArgs(block, text);
       await io.rex(send, ...session, ...args);
@@ -68,12 +75,11 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
       if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
       await io.rex("send-key", ...session, "-b", block, "enter");
       io.changed(effort, block);
+    }).finally(() => {
+      releaseWork?.();
+      if (sending.get(block) === done) sending.delete(block);
     });
     sending.set(block, done);
-    try {
-      await done;
-      // Delivered: a failure here must not report the send as failed, or it is sent twice.
-      try { io.sent?.(effort, block); } catch (e) { console.warn("Could not mark the acceptance stale:", String(e)); }
-    } finally { if (sending.get(block) === done) sending.delete(block); }
+    await done;
   };
 }
