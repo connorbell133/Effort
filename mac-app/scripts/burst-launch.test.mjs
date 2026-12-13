@@ -8,6 +8,7 @@ import { createConnection, createServer } from "node:net";
 import { arch, cpus, platform, release, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { address } from "../src/engine/supervisor.ts";
@@ -30,9 +31,10 @@ const failed = /Failed exited right after starting/;
 const recovery = process.argv.includes("--recovery");
 const clientRecovery = process.argv.includes("--client-recovery");
 const confirmation = process.argv.includes("--confirmation");
+const mixedVersion = process.argv.includes("--mixed-version");
 const fileRecoveryFlag = "--file-recovery-from=";
 const fileRecoveryFrom = process.argv.find(arg => arg.startsWith(fileRecoveryFlag))?.slice(fileRecoveryFlag.length);
-const cliOnly = recovery || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
+const cliOnly = recovery || mixedVersion || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
@@ -248,6 +250,72 @@ async function post(url, method, ...args) {
     signal: AbortSignal.timeout(20_000),
   });
   return { status: res.status, body: await res.json() };
+}
+
+async function mixedVersionTests() {
+  const standalone = await withFixture(async f => {
+    const cold = await cliCase(f, "Cold", {}, label("Cold", f.ids.Cold));
+    const waiting = await cliCase(f, "Queued", { after: f.ids.Predecessor }, queued);
+    return { cold: cold.stdout.trim().replace(f.ids.Cold, "<block>"), queued: waiting.stdout.trim() };
+  });
+  return withFixture(async f => {
+    const requests = [];
+    const peers = new Set();
+    const legacyHost = createServer(peer => {
+      peers.add(peer);
+      peer.once("close", () => peers.delete(peer));
+      peer.on("error", () => peer.destroy());
+      peer.write('{"link":"up","engine":"typescript"}\n');
+      createInterface({ input: peer }).on("line", line => {
+        const message = JSON.parse(line);
+        requests.push(message.op);
+        if (message.op === "ping") {
+          peer.write(JSON.stringify({ id: message.id, result: {
+            runtime: "typescript", protocol: { version: 1, operations: ["board"] },
+          } }) + "\n");
+        } else peer.end();
+      });
+    });
+    legacyHost.listen(join(f.env.REX_EFFORT_STATE, "serve.sock"));
+    await once(legacyHost, "listening");
+    const bridge = f.start([worker], true);
+    try {
+      const [port] = await once(bridge.child, "message", { signal: AbortSignal.timeout(10_000) });
+      const url = "http://127.0.0.1:" + port;
+      const cold = await post(url, "burst", effort, request("Cold", { requestId: "legacy-cold" }));
+      const waiting = await post(url, "burst", effort, request("Queued", { after: f.ids.Predecessor, requestId: "legacy-queued" }));
+      assert.deepEqual(cold, { status: 200, body: label("Cold", f.ids.Cold) });
+      assert.equal(cold.body.replace(f.ids.Cold, "<block>"), standalone.cold);
+      assert.deepEqual(waiting, { status: 200, body: standalone.queued });
+      assert.ok(requests.length >= 2 && requests.every(op => op === "ping"), "only identification and negotiation reach the old host");
+
+      const { spawned, queue } = f.state();
+      assert.deepEqual(Object.keys(spawned).sort(), [f.ids.Cold, f.ids.Predecessor].sort());
+      assert.equal(spawned[f.ids.Cold].task, task);
+      assert.equal(spawned[f.ids.Cold].dir, join(f.trees, "repo-cold"));
+      assert.deepEqual(queue.map(row => [row.name, row.after, row.status]), [["Queued", f.ids.Predecessor, "queued"]]);
+      assert.ok(!existsSync(join(f.trees, "repo-queued")));
+      const actions = f.actions();
+      assert.equal(actions.filter(row => row.action === "burst" && row.block === f.ids.Cold).length, 1);
+      assert.equal(actions.filter(row => row.action === "queue" && row.name === "Queued").length, 1);
+      const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+      assert.deepEqual(events.filter(row => row.event === "block_created").map(row => row.block), [f.ids.Cold]);
+      await stop(bridge);
+      const launches = trace ? tracedExecutables(f.dir, "trace-bridge").filter(({ executable, args }) =>
+        executable === process.execPath && args.includes(JSON.stringify(entry)) && args.includes(', "burst",')) : null;
+      if (launches) {
+        assert.equal(launches.length, 2, "one direct CLI invocation per legacy launch request");
+        for (const name of ["Cold", "Queued"])
+          assert.equal(launches.filter(({ args }) => args.includes(`, "--name", ${JSON.stringify(name)},`)).length, 1);
+      }
+      return { protocol: 1, advertisedOperations: ["board"], typedMutations: 0, intermediaryCli: launches?.length ?? null,
+        immediate: "one block", queued: "one entry", stdoutParity: true };
+    } finally {
+      await stop(bridge);
+      for (const peer of peers) peer.destroy();
+      await new Promise(resolve => legacyHost.close(resolve));
+    }
+  });
 }
 
 // Timestamp form submit and the first animation frame with rendered matching DOM on the browser's clock.
@@ -857,6 +925,8 @@ async function fileRecoveryTests(previousRoot) {
 
 if (fileRecoveryFrom !== undefined) {
   console.log(JSON.stringify(await fileRecoveryTests(fileRecoveryFrom), null, 2));
+} else if (mixedVersion) {
+  console.log(JSON.stringify(await mixedVersionTests(), null, 2));
 } else if (recovery) {
   console.log(JSON.stringify(await recoveryTests(), null, 2));
 } else if (clientRecovery || confirmation) {
