@@ -753,7 +753,12 @@ async function verifyDesktopRecovery(page, dialog, f, socket, connectedCounts) {
     await eventual(owner.up, "connected Rex fixture");
     await eventual(async () => (await owner.requestEngine("operation.lookup", { effort, requestId }))?.result.phase === "uncertain",
       "the original request records uncertainty");
+    const linkPidFile = join(f.dir, "rex-link.pid");
+    const pid = await eventual(() => existsSync(linkPidFile) && Number(readFileSync(linkPidFile, "utf8")), "the fixture's Rex link process");
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    // Prevent reconnects before ending this exact fixture process.
     writeFileSync(join(f.dir, "rex-link-offline"), "");
+    process.kill(pid, "SIGTERM");
     await eventual(() => owner.ready("operation.lookup") && !owner.up(), "live engine with Rex disconnected");
     const receipt = await page.evaluate(([name, id]) => window.rexEffort.operationLookup(name, id), [effort, requestId]);
     assert.equal(receipt?.result.requestId, requestId);
