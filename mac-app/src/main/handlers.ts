@@ -579,7 +579,7 @@ export const handlers = {
   },
   closeBlock: async (effort: string, blockId: string): Promise<string[]> => {
     if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw Error("Invalid Rex block ID.");
-    const result = await writeUpkeep({ effort: effortArg(effort), action: "retire", block: blockId });
+    const result = await writeUpkeep({ effort: effortArg(effort), action: "retire", block: blockId, exactBlock: true });
     const trouble = result.resources.find(item => item.status !== "applied");
     if (trouble) throw Error(trouble.reason || "Rex did not close the block.");
     return result.lines;

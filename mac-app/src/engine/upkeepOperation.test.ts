@@ -180,7 +180,12 @@ for (const mode of ["engine", "compatibility"]) {
     assert.ok(stale.resources.some(resource => resource.status === "stale"));
     assert.ok(existsSync(blocks));
     await assert.rejects(run("retire", "Lead"), /is the orchestrator/);
-    assert.match((await cliLines("retire", "Later"))[0], /^retired Later/);
+    const currentState = JSON.parse(readFileSync(state, "utf8"));
+    currentState.predecessors[service.id] = "block:original";
+    writeFileSync(state, JSON.stringify(currentState));
+    await assert.rejects(ask("closeBlock", "Fixture", "block:original"), /was replaced/);
+    assert.ok(JSON.parse(readFileSync(blocks, "utf8")).some((b: { id: string }) => b.id === service.id));
+    assert.match((await cliLines("retire", "block:original"))[0], /^retired Later/);
     assert.equal(JSON.parse(readFileSync(state, "utf8")).archived[service.id].name, "Later");
     assert.ok((await cliLines("archive", "--yes")).includes("kill the Rex session Fixture"));
     assert.ok(!existsSync(blocks));

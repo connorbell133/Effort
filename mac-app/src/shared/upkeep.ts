@@ -4,6 +4,7 @@ export interface UpkeepRequest {
   effort: string;
   action: UpkeepAction;
   block?: string;
+  exactBlock?: boolean;
   skip?: string[];
 }
 

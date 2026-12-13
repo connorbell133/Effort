@@ -28,12 +28,14 @@ async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
   const targets = req.block
     ? [findBlock(d.blocks.filter((b: Bag) => b.role !== "cockpit"), successor(loadState(cfg), req.block))]
     : d.retire;
+  if (req.exactBlock && (!req.block || targets[0]?.id !== req.block))
+    throw Error("This Rex block was replaced. Refresh the Board before closing its replacement.");
   for (const b of targets) await retirePlanned(cfg, sid, b, plan, !!req.block);
 }
 
 function scope(cfg: Bag, request: UpkeepRequest): string {
   // Use the resolved effort. A selection cannot target a different effort or another action.
-  return JSON.stringify([cfg.state, cfg.session, request.action, request.block ?? null]);
+  return JSON.stringify([cfg.state, cfg.session, request.action, request.block ?? null, !!request.exactBlock]);
 }
 
 export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: AbortSignal): Promise<UpkeepPreview> {

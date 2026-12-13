@@ -103,6 +103,7 @@ const burstFields = {
 };
 const upkeepFields = {
   effort: validEffort, action: validUpkeepAction, skip: validUpkeepSkip,
+  exactBlock: (value: unknown) => value === undefined || typeof value === "boolean",
   block: (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 1024 && optionalText(value)),
 };
 const validators: Validators = {
