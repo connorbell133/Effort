@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { address } from "../src/engine/supervisor.ts";
 import { verifyOfflineInstall } from "./verify-offline.mjs";
 
+const externalPeer = process.argv.find(arg => arg.startsWith("--external-peer="))?.slice("--external-peer=".length);
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-engine-smoke-")));
 const supervisors = [];
 let host, client;
@@ -38,15 +40,20 @@ try {
   assert.equal(manifest.executable, "bin/rex-effort-engine");
   for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
   const entry = join(artifact, manifest.executable);
-  const legacy = join(artifact, manifest.compatibilityExecutable);
+  const legacy = manifest.compatibilityExecutable ? join(artifact, manifest.compatibilityExecutable) : undefined;
   const env = { HOME: temp, PATH: bin + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: state,
     EFFORT_BURST_FIXTURE: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
   const run = (args, options = {}) => execFileSync(process.execPath, args, { cwd: temp, env, encoding: "utf8", ...options });
-  assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
-  const trace = join(temp, "trace.jsonl");
-  run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
-  const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
+  if (legacy) {
+    assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
+    const trace = join(temp, "trace.jsonl");
+    run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
+    const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
+  } else {
+    assert.ok(!existsSync(join(artifact, "bin", "rex-effort")), "the engine-only package omits the public CLI");
+    assert.ok(!existsSync(join(artifact, "shell")), "the engine-only package omits the compatibility shell");
+  }
 
   for (const dir of [bin, repo, trees, state, join(home, "efforts")]) mkdirSync(dir, { recursive: true });
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" });
@@ -71,7 +78,7 @@ try {
   const rex = readFileSync(new URL("./fixtures/smoke-rex.cjs", import.meta.url), "utf8");
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
   await verifyOfflineInstall({ entry, legacy, temp, home, state, env });
-  rmSync(legacy);
+  if (legacy) rmSync(legacy);
   for (const name of ["Launch", "Failed"]) {
     const peer = createServer(socket => socket.once("data", data => {
       assert.equal(JSON.parse(data), "status");
@@ -121,7 +128,17 @@ try {
   const submit = name => request("burst.create", {
     effort: "Baseline", requestId: randomUUID(), task: "Standalone fixture", profile: "fixture", repo, name,
   });
-  const launched = await submit("Launch");
+  let launched;
+  if (externalPeer) {
+    const { stdout } = await promisify(execFile)(process.execPath, [resolve(externalPeer), temp, socket, repo, ids.Lead, ids.Launch], { timeout: 65_000 });
+    const proof = JSON.parse(stdout);
+    launched = (await request("operation.lookup", { effort: "Baseline", requestId: proof.requestId })).result;
+    const events = readFileSync(join(temp, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(events.filter(event => event.event === "block_created" && event.block === ids.Launch).length, 1);
+    console.log(stdout.trim());
+  } else {
+    launched = await submit("Launch");
+  }
   assert.equal(launched.phase, "started", JSON.stringify(launched));
   assert.equal(launched.block, ids.Launch);
   assert.equal(git("worktree", "list", "--porcelain").includes(join(trees, "repo-launch")), true);

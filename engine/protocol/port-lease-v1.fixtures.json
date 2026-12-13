@@ -1,0 +1,47 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "port.lease",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "status": "done",
+          "value": {
+            "block": "block:agent",
+            "name": "agent",
+            "port": 32001
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "port.lease",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent",
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

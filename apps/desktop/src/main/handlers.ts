@@ -59,7 +59,7 @@ import type { HostMethod } from "../../../../engine/node/src/shared/hostIds.ts";
 import { PENDING } from "./http.ts";
 import { checkEffort, STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { fileRoots, findTexts, readText } from "./files.ts";
-import { recordedLog, recordedScreen, chatImage, chatSlice } from "../../../../engine/node/src/adapters/transcriptHistory.ts";
+import { archivedScreen, recordedLog, screenTextTail, chatImage, chatSlice } from "../../../../engine/node/src/adapters/transcriptHistory.ts";
 import { readUpload, saveUpload } from "./uploads.ts";
 import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "../../../../engine/node/src/shared/dictation.ts";
 import { ollamaModels } from "./ollamaDictation.ts";
@@ -122,7 +122,6 @@ const dictationSelection = () => {
 let favoriteWrites: Promise<unknown> = Promise.resolve();
 
 /** How much of a block's screen and scrollback the terminal view shows. */
-const SCREEN_LINES = 400;
 
 /** The block's foreground process, as Rex reports it. */
 async function foregroundOf(blockId: string) {
@@ -491,10 +490,8 @@ export const handlers = {
     rex.changed({ effort, block: blockId });
   },
   diff: blockDiff,
-  capture: async (blockId: string) => {
-    const saved = await recordedScreen(STATE_DIR, blockId); // a closed block's saved scrollback
-    return (saved ? await readFile(saved, "utf8") : await screenTail(blockId)).split("\n").slice(-SCREEN_LINES).join("\n");
-  },
+  capture: async (blockId: string) =>
+    await archivedScreen(STATE_DIR, blockId) ?? screenTextTail(await screenTail(blockId)),
   settings: async (effort: string, global?: boolean): Promise<SettingRow[]> => {
     if (global) return globalSettings();
     const name = effortArg(effort);
