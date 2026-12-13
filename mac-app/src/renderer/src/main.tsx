@@ -2,7 +2,9 @@ import { createBrowserHistory, createHashHistory, RouterProvider } from "@tansta
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { startAppearance } from "./appInit";
+import { IncidentBoundary } from "./components/IncidentBoundary";
 import { isElectron } from "./env";
+import { captureRendererFailure } from "./lib/incidents";
 import { startNotifications } from "./lib/notifications";
 import { getRouter } from "./router";
 import "./index.css";
@@ -16,9 +18,12 @@ const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory
 // Inbox items as notifications, the dock badge and the tab title's count (Settings > Notifications).
 startNotifications(router);
 
-createRoot(document.getElementById("root")!).render(
+createRoot(document.getElementById("root")!, {
+  onCaughtError: error => captureRendererFailure("renderer.boundary", error, "renderer.root"),
+  onUncaughtError: error => captureRendererFailure("renderer.error", error, "renderer.root"),
+}).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <IncidentBoundary><RouterProvider router={router} /></IncidentBoundary>
   </StrictMode>,
 );
 

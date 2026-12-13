@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { bridgeMethods } from "../shared/bridgeMethods";
 import type { Bridge, Change, Patch } from "../shared/effort";
+import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentBridge } from "../shared/incidents";
 
 const bridge: Bridge = {
   ...bridgeMethods((name, ...args) => ipcRenderer.invoke(`rexEffort:${name}`, ...args)),
@@ -55,3 +56,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
 });
 contextBridge.exposeInMainWorld("rexEffort", bridge);
+if (process.isMainFrame) {
+  const incidents: IncidentBridge = {
+    async record(event) {
+      const safe = parseRendererIncident(event);
+      if (safe) await ipcRenderer.invoke(INCIDENT_RECORD_CHANNEL, safe);
+    },
+    preview: () => ipcRenderer.invoke(INCIDENT_PREVIEW_CHANNEL),
+  };
+  contextBridge.exposeInMainWorld("effortIncidents", incidents);
+}
