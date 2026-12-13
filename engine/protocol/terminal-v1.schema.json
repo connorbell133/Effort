@@ -698,6 +698,9 @@
                 },
                 "cwd": {
                   "type": "string"
+                },
+                "cmd": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -705,7 +708,8 @@
                 "name",
                 "port",
                 "label",
-                "cwd"
+                "cwd",
+                "cmd"
               ],
               "additionalProperties": false
             }
