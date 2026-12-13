@@ -60,10 +60,12 @@ import {
   handoff,
   handoffText,
   home,
+  observeHostScreenSignals,
   patchBlocks,
   persistHostScreenSignals,
   roles,
   summary,
+  type SuppressedScreenSignals,
 } from "./model.ts";
 import { fetchPrs } from "./gitinfo.ts";
 import { leadProblems } from "./leadHealth.ts";
@@ -295,6 +297,7 @@ class Live {
   actionsStamp: string;
   private detach = detachMemo();
   private readonly markerWrites = new AbortController();
+  private readonly suppressedMarkers: SuppressedScreenSignals = new Map();
   constructor(model: ServiceModel, cfg: Bag, sid: string) {
     this.model = model;
     this.cfg = cfg;
@@ -390,6 +393,7 @@ class Live {
     let bl: Bag[] = this.d?.blocks.map((b: Bag) => ({ ...b })) || [];
     const prevAt = this.d?.at;
     const fromLog = !!this.d && !layout && !full && !ids.size;
+    const observations: ReturnType<typeof observeHostScreenSignals> = [];
     if (!fromLog) {
       if (!layout && this.d) {
         for (const id of ids) {
@@ -401,19 +405,21 @@ class Live {
             break;
           }
           bl[index] = block;
+          if (acts) observations.push(...observeHostScreenSignals(cfg, [block]));
         }
       }
       if (layout || !this.d) {
         const raw = await this.model.link.request("snap", { args: { sid: this.sid } });
         this.view = raw.view || {};
         bl = projectBlocks(raw, cfg);
+        if (acts) observations.push(...observeHostScreenSignals(cfg, bl));
         full = true;
       }
       roles(cfg, bl);
     }
     if (this.retired) return;
     projectIdentity(cfg, bl);
-    if (acts) await persistHostScreenSignals(cfg, bl, this.markerWrites.signal);
+    if (acts) await persistHostScreenSignals(cfg, observations, bl, this.suppressedMarkers, this.markerWrites.signal);
     if (this.retired) return;
     const screenSignals = acts ? "recorded" : "observe";
     const retryWork = this.retryWork;

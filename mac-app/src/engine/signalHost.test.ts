@@ -57,28 +57,33 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     const blocks = [${JSON.stringify(block)}, ${JSON.stringify(marked)}];
     const sessions = { sessions: [{ label: ${JSON.stringify(effort)}, session_id: sid }] };
     const proc = { argv0: "opencode", name: "opencode", cwd: ${JSON.stringify(dir)} };
+    const marker = () => {
+      try { return fs.readFileSync(${JSON.stringify(markers)}, "utf8"); }
+      catch (error) { if (error.code !== "ENOENT") throw error; return ""; }
+    };
     const snap = query => query?.name !== undefined ? { sid, here: sid } : { sid, view: { windows: [] },
       blocks: blocks.filter(id => !query?.only || id === query.only).map((id) => ({
         block: { block_id: id, creator_name: "com.superlogical.terminal", label: id === blocks[0] ? "agents/Caller" : "agents/Recipient", placement: "detached" },
         process: { foreground: proc },
-        screen: { content: id === blocks[1] && fs.existsSync(${JSON.stringify(markers)}) ? "DONE: Verified fixture\\nDONE: Verified fixture" : "" },
+        screen: { content: id === blocks[1] ? marker() : "" },
         status: { records: [{ app: "opencode", state: "working" }] },
       })),
     };
     if (a.includes("--all")) {
       const { fifo } = JSON.parse(a.at(-1));
-      let announced = false;
+      let announced = "";
       setInterval(() => {
-        if (!announced && fs.existsSync(${JSON.stringify(markers)})) {
-          announced = true;
+        const current = marker();
+        if (current !== announced) {
+          announced = current;
           console.log(JSON.stringify({ event: "terminal.program_status_changed", session: sid, block: blocks[1] }));
         }
       }, 20).unref();
       require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
         const q = JSON.parse(line);
         const result = q.method === "session.list" ? sessions : q.method === "process" ? { foreground: proc } : snap(q.args);
-        if (q.op === "snap" && result.blocks?.some(row => row.screen.content.includes("Verified fixture")))
-          fs.writeFileSync(${JSON.stringify(observedMarker)}, "");
+        const observed = q.op === "snap" && result.blocks?.find(row => row.block.block_id === blocks[1])?.screen.content;
+        if (observed) fs.appendFileSync(${JSON.stringify(observedMarker)}, JSON.stringify(observed) + "\\n");
         console.log(JSON.stringify({ id: q.id, result }));
       });
     } else if (a[0] === "session") console.log(JSON.stringify(sessions));
@@ -89,7 +94,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     } else if (a[0] === "send" || a[0] === "send-key") {
       fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args: a, parent: process.ppid }) + "\\n");
       if (a.includes("Rex reply lost")) process.exit(1);
-      if (a.includes("Paused host send")) {
+      if (a.includes("Paused host send") || a.includes("Paused local send")) {
         fs.writeFileSync(${JSON.stringify(pausedSend)}, "");
         setInterval(() => { if (fs.existsSync(${JSON.stringify(releaseSend)})) process.exit(0); }, 20);
       }
@@ -188,7 +193,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const stalled = connection.requestEngine("block.send", { effort, block: marked, text: "Paused host send" }).catch(error => error);
   await eventually(() => existsSync(pausedSend), "the app send holding its work lock");
   // Both markers appeared while the same block's send was in flight.
-  writeFileSync(markers, "");
+  writeFileSync(markers, "DONE: Verified fixture\nDONE: Verified fixture");
   await eventually(() => existsSync(observedMarker), "the daemon's snapshot of the marker");
   await delay(150);
   const ping = await Promise.race([
@@ -203,14 +208,34 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   await eventually(() => actions().some(row => row.block === marked && row.action === "done"), "the deferred screen signal");
   assert.equal(actions().filter(row => row.block === marked && row.action === "done").length, 1);
 
-  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key"]);
+  rmSync(pausedSend);
+  rmSync(releaseSend);
+  const delivery = run("send", "Recipient", "--force", "--", "Paused local send");
+  // A CLI send appends a send action when Rex finishes. The captured screen is still from the preceding work.
+  await eventually(() => existsSync(pausedSend), "the local send holding its work lock");
+  writeFileSync(markers, "DONE: Previous task");
+  const oldObservations = () => lines(observedMarker).filter(line => line.includes("Previous task")).length;
+  await eventually(() => oldObservations() > 0, "a snapshot of the previous DONE before delivery");
+  await delay(150);
+  writeFileSync(releaseSend, "");
+  await delivery;
+  await assert.rejects(run("wait", "Recipient", "--until", "done", "--timeout", "0"), { code: 124 });
+  await eventually(() => oldObservations() > 1, "another snapshot of the unchanged previous DONE");
+  assert.equal(actions().filter(row => row.action === "done" && row.text === "Previous task").length, 0);
+  await assert.rejects(run("wait", "Recipient", "--until", "done", "--timeout", "0"), { code: 124 });
+  writeFileSync(markers, "DONE: Genuine completion after delivery");
+  assert.match((await run("wait", "Recipient", "--until", "done", "--timeout", "4")).stdout, /Genuine completion after delivery/);
+  assert.equal(actions().filter(row => row.action === "done" && row.text === "Genuine completion after delivery").length, 1);
+
+  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key", "send", "send-key"]);
   assert.equal(sent().filter(row => row.args.includes("Paused host send")).length, 1);
   assert.ok(sent().every(row => row.parent === daemon.pid), "the CLI let the host own delivery");
   assert.deepEqual(actions().find(row => row.action === "send")?.source, { host: "local", effort, block });
   const ambiguous = await connection.requestEngine("block.send", { effort, block: marked, text: "Rex reply lost" });
   assert.equal(ambiguous.status, "unknown");
   assert.match(ambiguous.message, /could not confirm delivery/);
-  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key", "send"], "an uncertain write never sends Enter or retries");
+  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key", "send", "send-key", "send"],
+    "an uncertain write never sends Enter or retries");
   await assert.rejects(run("send", "Recipient", "--force", "--", "Host reply lost"), /could not confirm delivery/);
   assert.deepEqual(await exited, [null, "SIGKILL"]);
   assert.equal(sent().filter(row => row.args.includes("Host reply lost")).length, 1, "the CLI did not fall back after loss of the host reply");
