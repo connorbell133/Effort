@@ -23,6 +23,15 @@ test("an id carries its host after @; a local id is unchanged", () => {
   assert.equal(hostOf("@studio", hosts), null);
 });
 
+test("a review stays on the effort's host and preserves verdict text that looks like a block ID", () => {
+  const action = { op: "verdict.reject", block: "block:b@studio", text: "block:report@mini", expectedRound: 2, expectedCheckout: "/work" };
+  assert.equal(callHost("reviewAction", ["main", action], hosts), "local");
+  assert.equal(callHost("reviewAction", ["main@studio", action], hosts), "studio");
+  assert.deepEqual(argsToHost("reviewAction", ["main@studio", action], "studio"), ["main", { ...action, block: "block:b" }]);
+  const queue = { op: "queue.start", name: "Next", expectedAfter: "block:aa@studio", expectedQueueId: "receipt" };
+  assert.deepEqual(argsToHost("reviewAction", ["main@studio", queue], "studio"), ["main", { ...queue, expectedAfter: "block:aa" }]);
+});
+
 test("a host's portfolio and board come back named for it, everywhere an id is", () => {
   const rows = resultFromHost("portfolio", fixtures.portfolio, "studio") as EffortSummary[];
   for (const [i, row] of rows.entries()) {

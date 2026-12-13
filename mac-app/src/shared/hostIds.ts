@@ -113,6 +113,7 @@ export function callHost(method: string, args: readonly unknown[], hosts: readon
   if (at !== undefined && typeof args[at] === "string" && hosts.includes(args[at])) return args[at];
   const first = hostOf(args[0], hosts);
   if (first) return first;
+  if (method === "reviewAction") return "local";
   let found: string | null = null;
   const look = (v: unknown, depth: number) => {
     if (found || depth > 6) return;
@@ -132,6 +133,9 @@ export function argsToHost(method: string, args: readonly unknown[], host: strin
   return args.map((arg, i) => {
     if (i === at && arg === host) return "local";
     if (i === 0 && typeof arg === "string") return isBlock(bare(arg, host)) ? bare(arg, host) : projectKey(bare(arg, host), host, "local");
+    if (method === "reviewAction" && i === 1 && arg && typeof arg === "object" && !Array.isArray(arg))
+      return Object.fromEntries(Object.entries(arg).map(([key, value]) =>
+        [key, ["block", "after", "expectedAfter"].includes(key) ? strip(value, host) : value]));
     return strip(arg, host);
   });
 }

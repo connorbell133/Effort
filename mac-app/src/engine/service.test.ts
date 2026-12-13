@@ -153,7 +153,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Bag } from "./core.ts";
+import { loadState, tryAcquireLock, updateState, workLockPath, type Bag } from "./core.ts";
 import { boardRows, checkoutRows } from "./boardTui.ts";
 
 test("the terminal Board keeps merge, ask and done rows actionable and filters older PRs", () => {
@@ -276,10 +276,10 @@ function fakeRex(dir: string) {
       [
         'const fs=require("node:fs"), readline=require("node:readline");const a=process.argv.slice(2),dir=process.env.HOME;',
         'const save=x=>fs.appendFileSync(dir+"/calls",JSON.stringify(x)+"\\n");save(a);',
-        'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
         "const send=x=>console.log(JSON.stringify(x));",
-        'const raw=(id,name)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd:"",name:"claude"}}});',
+        'const raw=(id,name)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd:id==="block:b"&&fs.existsSync(dir+"/checkout")?dir+"/checkout":"",name:"claude"}}});',
         'const blocks=[raw("block:c","Captain"),raw("block:b","Worker")];',
+        'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
         'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
         'if(q.method==="session.list")result={sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]};',
         'else if(q.op==="snap"&&q.args.name) result={sid:"session:1"};',
@@ -289,10 +289,159 @@ function fakeRex(dir: string) {
         'else if(q.method==="emit_close") {fs.writeFileSync(dir+"/session-closed","");send({event:"session_destroyed",session:"session:1"});result={ok:true};}',
         'else if(q.method==="emit_reopen") {fs.unlinkSync(dir+"/session-closed");send({event:"session_created",session:"session:1"});result={ok:true};}',
         "else result={};send({id:q.id,result});});}",
+        'else if(a[0]==="do") {const args=JSON.parse(a.at(-1));send(args.sid?{view:{windows:[]},blocks}:{sid:"session:1",here:"session:1"});}',
+        'else if(a[0]==="session"&&a[1]==="list")send([{session_id:"session:1",label:"Fixture"}]);',
+        'else if(a[0]==="window"&&a[1]==="new"&&fs.existsSync(dir+"/hold-create"))setTimeout(()=>send({block_ids:["block:created"]}),800);',
       ].join("\n"),
     { mode: 0o700 },
   );
 }
+
+test("HTTP and CLI decide the same round once and queue starts recover safely across host restart", async (t) => {
+  const { dir, env } = fixture();
+  fakeRex(dir);
+  const state = { state: join(dir, "Fixture", "state.json") };
+  writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({
+    session: "Fixture", orchestrator: "Captain",
+    burst: { checkout_policy: { protected: [] },
+      agents: { fixture: { cmd: "fake-harness", kind: "opencode" } },
+      profiles: { fixture: { agent: "fixture", place: "dir" } }, default: "fixture" },
+  }));
+  const missing = join(dir, "missing-checkout");
+  const queueRow = (name: string, fields: Bag = {}) => ({
+    name, after: "block:b", after_name: "Worker", args: { prompt: "continue", approved: true },
+    at: "2026-01-01T00:00:00Z", by: null, status: "queued", request_id: name.toLowerCase(), ...fields,
+  });
+  updateState(state, st => {
+    st.spawned["block:b"] = { name: "Worker", dir: missing };
+  });
+
+  let daemon = runner(env, "--daemon");
+  t.after(async () => {
+    if (daemon.child.exitCode === null) daemon.child.kill("SIGTERM");
+    await daemon.exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(join(dir, "serve.sock")), daemon.errors);
+  const entry = new URL("../main/bridgeServer.ts", import.meta.url).href;
+  const web = spawn(process.execPath, ["--input-type=module", "-e", `
+    import {startBridge} from ${JSON.stringify(entry)};
+    const app = startBridge(), server = app.listen(0);
+    server.once("listening", () => console.log(server.address().port));
+    process.once("SIGTERM", () => { app.stop(); server.close(() => process.exit()); });`], { env });
+  const webDone = once(web, "exit");
+  let stderr = "";
+  web.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  t.after(async () => {
+    if (web.exitCode === null) web.kill("SIGTERM");
+    await webDone;
+  });
+  const port = String((await once(web.stdout, "data"))[0]).trim();
+  const call = async (method: string, ...args: unknown[]) => {
+    const response = await fetch(`http://127.0.0.1:${port}/bridge/${method}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+    });
+    return { status: response.status, result: await response.json() };
+  };
+  const entryPoint = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const cli = (...args: string[]) => {
+    const child = spawn(process.execPath, [entryPoint, "-e", "Fixture", ...args], { env });
+    let out = "", err = "";
+    child.stdout.setEncoding("utf8").on("data", chunk => { out += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { err += chunk; });
+    return once(child, "close").then(([code]) => ({ code, out: out.trim(), err: err.trim() }));
+  };
+
+  async function readyBoard(): Promise<Bag> {
+    for (let attempts = 0; attempts < 100; attempts++) {
+      const response = await call("board", "Fixture");
+      if (response.status === 200) return response.result;
+      await delay(25);
+    }
+    throw Error("The HTTP bridge did not reconnect: " + stderr);
+  }
+  assert.equal((await readyBoard()).blocks.find((block: Bag) => block.id === "block:b")?.work_round, 0, stderr);
+  const stale = await call("reviewAction", "Fixture", {
+    op: "verdict.accept", block: "block:b", expectedRound: 0, expectedCheckout: join(dir, "older-checkout"), text: "",
+  });
+  assert.notEqual(stale.status, 200);
+  assert.match(JSON.stringify(stale.result), /checkout changed/);
+  assert.deepEqual(loadState(state).verdicts, {});
+  const calls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const reads = () => calls().filter(call => Array.isArray(call) && call[0] === "do" && call[1] === "-s").length;
+  const before = reads();
+  const unlock = tryAcquireLock(workLockPath(state, "block:b"));
+  assert.ok(unlock);
+  const accept = cli("accept", "Worker", "reviewed from CLI");
+  const reject = call("reviewAction", "Fixture", { op: "verdict.reject", block: "block:b", expectedRound: 0, text: "missing report" });
+  try {
+    await until(() => reads() >= before + 3, () => stderr + daemon.errors());
+  } finally { unlock(); }
+  const [a, b] = await Promise.all([accept, reject]);
+  assert.notEqual(a.code === 0, b.status === 200, JSON.stringify({ a, b }));
+  const winner = loadState(state).verdicts["block:b"];
+  assert.equal(winner.verdict, a.code === 0 ? "accepted" : "rejected");
+  assert.equal(winner.by, a.code === 0 ? null : "app");
+  assert.equal(winner.round, 0);
+  const audit = () => readFileSync(join(dir, "Fixture", "actions.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(audit().filter(row => row.action === "accept" || row.action === "reject").length, 1);
+  assert.equal(calls().filter(call => Array.isArray(call) && call[0] === "send").length, a.code === 0 ? 0 : 1);
+
+  // Keep automatic starts out of this manual claim case, regardless of which concurrent verdict won.
+  updateState(state, st => {
+    st.verdicts = {};
+    st.queue = [queueRow("Next")];
+  });
+  const wait = await call("reviewAction", "Fixture", { op: "queue.start", name: "Next", expectedQueueId: "next", expectedAfter: "block:b" });
+  assert.notEqual(wait.status, 200);
+  assert.match(JSON.stringify(wait.result), /checkout.*gone/);
+  assert.equal(loadState(state).queue[0].status, "failed");
+  assert.equal(audit().filter(row => row.action === "queue_failed").length, 1);
+  assert.equal(calls().filter(call => Array.isArray(call) && call[0] === "window").length, 0);
+  daemon.child.kill("SIGTERM");
+  await daemon.exited;
+  daemon = runner(env, "--daemon");
+  await until(() => existsSync(join(dir, "serve.sock")), daemon.errors);
+  await readyBoard();
+  const persisted = JSON.parse((await cli("queue", "--json")).out);
+  assert.equal(persisted[0].status, "failed");
+  assert.match(persisted[0].error, /checkout.*gone/);
+  assert.equal(persisted[0].identity, undefined);
+  const wrongEntry = await call("reviewAction", "Fixture", { op: "queue.cancel", name: "Next", expectedQueueId: "older-next" });
+  assert.notEqual(wrongEntry.status, 200);
+  assert.match(JSON.stringify(wrongEntry.result), /different queued burst/);
+  assert.equal(calls().filter(call => Array.isArray(call) && call[0] === "window").length, 0);
+
+  // Hold the Rex acknowledgement after the manual worker has durably claimed its resources.
+  const checkout = join(dir, "checkout");
+  execFileSync("git", ["init", "-q", "-b", "feature", checkout]);
+  execFileSync("git", ["-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "-qm", "base", "--allow-empty"]);
+  updateState(state, st => {
+    st.spawned["block:b"].dir = checkout;
+    st.spawned["block:b"].branch = "feature";
+    st.queue = [queueRow("Launch")];
+  });
+  writeFileSync(join(dir, "hold-create"), "");
+  const creates = () => calls().filter(call => Array.isArray(call) && call[0] === "window" && call[1] === "new");
+  const submit = () => call("reviewAction", "Fixture", { op: "queue.start", name: "Launch", expectedQueueId: "launch",
+    expectedAfter: "block:b", expectedCheckout: checkout });
+  const launch = submit().catch(error => ({ status: 0, result: String(error) }));
+  await until(() => creates().length === 1, () => stderr + daemon.errors() + JSON.stringify(loadState(state).queue));
+  const admitted = loadState(state).queue[0].claim;
+  assert.equal(admitted.dispatching, true);
+  assert.equal(admitted.resources.checkout, checkout);
+  assert.equal(admitted.owner?.scope, dir);
+  daemon.child.kill("SIGKILL");
+  assert.deepEqual(await daemon.exited, [null, "SIGKILL"]);
+  assert.notEqual((await launch).status, 200);
+  daemon = runner(env, "--daemon");
+  await until(() => loadState(state).queue[0].status === "failed", daemon.errors);
+  assert.match((await cli("queue", "--json")).out, /Launch outcome unknown/);
+  const retry = await submit();
+  assert.notEqual(retry.status, 200);
+  assert.match(JSON.stringify(retry.result), /may have started in Rex/);
+  assert.equal(creates().length, 1);
+});
 
 // Real stdio, socket, FIFO and file locks. All Rex calls resolve to this isolated fake executable.
 test("overlapping clients share one unconfigured Board sample and one revision", async (t) => {

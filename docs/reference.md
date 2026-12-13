@@ -1504,7 +1504,7 @@ repository). The orchestrator's first message adds `texts.checkout_policy` (the 
 
 ## Accept, reject and queued bursts
 
-The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout.
+The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout. Completion reports offer **Accept work** and **Reject work**.
 
 The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
 `accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
@@ -1518,13 +1518,16 @@ it in BLOCK's checkout, on its branch, with `texts.follows` in its brief; BLOCK 
 and is a helper there from then on. Acceptance belongs to one work round. Sending work through the CLI, app or Board
 starts a fresh round before delivery. Review the new round even if the send outcome is uncertain. A new DONE also
 opens a round for review. Repeating the same DONE within a round leaves its verdict alone. Verdicts saved before work
-rounds were recorded need fresh acceptance before automatic release.
+rounds were recorded need fresh acceptance before automatic release. The app and CLI decide the same round through the
+host when it is available. Concurrent conflicting decisions leave one verdict. If the host refuses a stale decision,
+read the current report and check the block’s checkout before trying again.
 
 The engine checks the accepted round again when a worker claims the queue entry and before it starts the successor.
 A working predecessor keeps the successor queued. Typing directly in Rex does not advance the Effort round, so
 under those conditions the engine can only check whether the block is currently working.
 The host resumes an interrupted automatic start when it can verify Rex dispatch had yet to begin. When Rex may
 have received the request, use **Check request** in the dashboard and inspect the Board and Rex before retrying.
+An interrupted manual start records a failure in the queue. Retry a confirmed failure with `queue start NAME`.
 
 Bursts waiting for the same block start in order. Each subsequent burst waits for acceptance of the one that started
 before it. A failed or stalled start holds its place. `queue start NAME` can retry a known failure or deliberately override
@@ -1543,7 +1546,7 @@ record goes, its name is free again, and the queued burst starts in OTHER's chec
 nothing acts for the effort. `--after` does not go with
 `--repo`, `--dir`, `--in`, `--fork`, `--replace`, `--as helper`, `--branch`, `--base` or `--shared`; the queued burst
 keeps `--owns`, `--holds`, `--approved` and a brief read from stdin until it starts. `queue --json` gives `QueuedBurst[]`, also the effort home's
-`queue`.
+`queue`. When Rex has not confirmed the original block’s close, the deferred entry waits for its archive record.
 
 ## Agent conventions
 

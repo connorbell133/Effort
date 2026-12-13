@@ -10,6 +10,7 @@ import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
+import { isReviewOperation, type ReviewRequest } from "../shared/reviewActions.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1040,9 +1041,12 @@ export async function serveCommand(args: string[]) {
             case "signal.ask":
             case "signal.done":
               return runWorkflowInWorker(signalEntry, request.op, request.params, { signal: disconnected.signal, timeoutMs: 120_000 });
+            case "queue.start": return bursts.manualQueue(request.params);
             default:
               if (checkoutOperation(request))
                 return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params);
+              if (isReviewOperation(request.op))
+                return runWorkflowInWorker(new URL("./reviewCommands.ts", import.meta.url), request.op, request.params as ReviewRequest["params"]);
               return model.query({ ...request.params, op: request.op });
           }
         }, request.traceparent);
