@@ -50,8 +50,8 @@ class MacPreflightPaths(unittest.TestCase):
             docs = commit()
             assert_selection(base, docs, "false")
             for path in (".github/workflows/macos-rc.yml", ".github/scripts/macos_release.py",
-                         "mac-app/scripts/sign.sh", "mac-app/build/entitlements.mac.plist",
-                         "mac-app/src/main/updater.ts", "skills/example/SKILL.md",
+                         "apps/desktop/scripts/sign.sh", "apps/desktop/build/entitlements.mac.plist",
+                         "apps/desktop/src/main/updater.ts", "skills/example/SKILL.md",
                          "tests/test_rc.py", "z\nstrange"):
                 with self.subTest(path=path):
                     file = repo / path

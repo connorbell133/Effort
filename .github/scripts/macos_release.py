@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-PACKAGE = Path("mac-app/package.json")
+PACKAGE = Path("apps/desktop/package.json")
 
 
 def git(*args):

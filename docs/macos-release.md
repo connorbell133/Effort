@@ -1,6 +1,6 @@
 # Release Effort for Apple Silicon
 
-The desktop version comes from `mac-app/package.json`. An increase on `main` creates an annotated tag such as `v0.1.0` on the landed commit and builds the DMG installer, a ZIP of the same signed app, its ZIP blockmap, and `latest-mac.yml`. The workflow uploads all four files to a draft GitHub Release. A maintainer downloads and tests the draft before publishing it.
+The desktop version comes from `apps/desktop/package.json`. An increase on `main` creates an annotated tag such as `v0.1.0` on the landed commit and builds the DMG installer, a ZIP of the same signed app, its ZIP blockmap, and `latest-mac.yml`. The workflow uploads all four files to a draft GitHub Release. A maintainer downloads and tests the draft before publishing it.
 
 ## Install and update Effort
 
@@ -13,12 +13,13 @@ The packaged desktop checks the public stable GitHub release at startup and ever
 On an Apple Silicon Mac with Xcode command-line tools, Node 24 and pnpm 10.26.2, run these commands from the repository root.
 
 ```sh
-pnpm --dir mac-app install --frozen-lockfile
-pnpm --dir mac-app package:mac
-(cd mac-app && bash scripts/verify-macos-dmg.sh --local)
+pnpm --dir apps/web install --frozen-lockfile
+pnpm --dir apps/desktop install --frozen-lockfile
+pnpm --dir apps/desktop package:mac
+(cd apps/desktop && bash scripts/verify-macos-dmg.sh --local)
 ```
 
-The image is in `mac-app/dist/`. Its app has an ad hoc signature for local testing. The verifier mounts the image read-only, checks the app and its bundled architectures, exercises the CLI and native dictation binding, checks the embedded GitHub provider, feed version, ZIP SHA-512 and blockmap, verifies the extracted ZIP app against the mounted app’s code directory hash, prints SHA-256 for all four files and ejects the image. An ad hoc package can exercise discovery and download. In-place release acceptance requires two increasing versions signed with a compatible Developer ID identity.
+The image is in `apps/desktop/dist/`. Its app has an ad hoc signature for local testing. The verifier mounts the image read-only, checks the app and its bundled architectures, exercises the CLI and native dictation binding, checks the embedded GitHub provider, feed version, ZIP SHA-512 and blockmap, verifies the extracted ZIP app against the mounted app’s code directory hash, prints SHA-256 for all four files and ejects the image. An ad hoc package can exercise discovery and download. In-place release acceptance requires two increasing versions signed with a compatible Developer ID identity.
 
 ## Configure release credentials
 
@@ -37,7 +38,7 @@ The release workflow uses GitHub's Apple Silicon `macos-15` runner. electron-bui
 ## Cut the first release
 
 1. Once the release automation is on `main`, dispatch **Prepare macOS release** from `main` with version `0.1.0`. This validates the already-prepared `release/v0.1.0` branch and creates or reuses its version-only PR. Future dispatches create the branch when needed. [Prepare a macOS release](../CONTRIBUTING.md#prepare-a-macos-release)
-2. Follow the run summary to the PR. Confirm its repo, head branch, base `main`, and one-line change from `0.0.0` to `0.1.0` in `mac-app/package.json`. Approve its CI runs if prompted, wait for green checks, then review and merge.
+2. Follow the run summary to the PR. Confirm its repo, head branch, base `main`, and one-line change from `0.0.0` to `0.1.0` in `apps/desktop/package.json`. Approve its CI runs if prompted, wait for green checks, then review and merge.
 3. Open the **macOS release** run for the push to `main`. Its read-only first job compares the manifest versions at the push’s before and after commits. Equal versions skip tagging, packaging and signing, including on workflow installation. The comparison works for direct pushes, squash merges, merge commits and pushes containing multiple commits. A decrease, invalid version or non-fast-forward history fails detection. A branch creation starts no release.
 4. For a stable numeric increase, that same run creates or validates an annotated tag on the exact after SHA, even if main moves on. It builds and verifies that commit, then creates the draft containing the DMG, ZIP, ZIP blockmap and update manifest. Manual tag pushes do not start this workflow. The signing job runs only after tag and release preflight.
 5. Wait for the draft upload to finish, then verify the browser download and smoke-test the app before publishing. [Verification and publication](#verify-the-github-download-and-publish)
@@ -111,7 +112,7 @@ Wait for **draft** to finish before publishing. The job checks draft status imme
 
 Run the file storage drill to check shared host state with both executable revisions. The signed rehearsal below checks app installation and reconnects an existing Rex block. [File storage upgrade and rollback drill](burst-launch-baseline.md#file-storage-upgrade-and-rollback-drill).
 
-1. Use a separate **public test repository** and an isolated Mac profile. In the test repository only, set `publish.owner` and `publish.repo` in `mac-app/electron-builder.yml` to that repository's exact owner and name. Keep `provider: github`, `private: false`, and the existing app ID. In the same test-only commit, change the two expected owner/repo string literals in the verifier's `Incorrect public update provider` assertion to those exact values. Retain the assertion and all signature and integrity checks. The production checkout and its verifier continue to require `connorbell133/Effort`.
+1. Use a separate **public test repository** and an isolated Mac profile. In the test repository only, set `publish.owner` and `publish.repo` in `apps/desktop/electron-builder.yml` to that repository's exact owner and name. Keep `provider: github`, `private: false`, and the existing app ID. In the same test-only commit, change the two expected owner/repo string literals in the verifier's `Incorrect public update provider` assertion to those exact values. Retain the assertion and all signature and integrity checks. The production checkout and its verifier continue to require `connorbell133/Effort`.
 2. Configure the test repository's signing secrets. Build **both A and a higher B** from commits containing the test provider configuration, using the main-push workflow above and the same Developer ID signing identity for both. The builder embeds the repository before signing. Publish A as the latest stable release **in the test repository**. Keep B in draft.
 3. For each downloaded test DMG, mount it read-only and inspect its app. Also extract each corresponding ZIP with `ditto -x -k` into a new temporary directory and inspect the extracted app. Run the following for each of the four bundle paths, with the test repository supplied explicitly.
 

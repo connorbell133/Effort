@@ -1,0 +1,289 @@
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { test } from "node:test";
+import type { OperationReceipt } from "../../../../engine/node/src/shared/effort.ts";
+
+// `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
+// make a host need the desktop app again.
+test("the bridge's handlers load with no Electron", async () => {
+  const [{ handlers, httpHandlers }, { startBridge, bridgePort }, { httpCommand }] = await Promise.all([
+    import("./handlers.ts"),
+    import("./bridgeServer.ts"),
+    import("../../../web/server/headless.ts"),
+  ]);
+  assert.equal(typeof startBridge, "function");
+  assert.equal(typeof httpCommand, "function");
+  assert.equal(bridgePort(), Number(process.env.REX_EFFORT_HTTP_PORT) || 5199);
+  // Over HTTP nothing that needs the desktop is offered: no Keychain writes, no Terminal window.
+  const offered = Object.keys(httpHandlers(handlers));
+  for (const name of ["portfolio", "board", "send", "burst", "setupStatus"]) assert.ok(offered.includes(name), name);
+  for (const name of ["saveLinearKey", "removeLinearKey", "openSetupTerminal"]) assert.ok(!offered.includes(name), name);
+  await assert.rejects(() => handlers.openSetupTerminal("codex-install"), /desktop app/);
+});
+
+test("checkout actions: only the commands this CLI's commands.json has, refused before Rex is asked", async () => {
+  const { handlers } = await import("./handlers.ts");
+  const commands = Object.keys((await import("../../../../engine/node/src/engine/commands.json", { with: { type: "json" } })).default);
+  const offered = await handlers.checkoutActions("fixture");
+  for (const id of offered) assert.ok(commands.includes(id), id);
+  await assert.rejects(() => handlers.checkoutAction("fixture", "sweep", "/r"), /not a checkout command/);
+  await assert.rejects(() => handlers.checkoutActions("-e"), /a name, not a path/);
+});
+
+test("bridge checkout actions send exact typed selections and do not replay a mutation after disconnect", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-checkout-route-");
+  const requests: unknown[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const { op, id, params } = JSON.parse(line);
+      if (op === "ping") {
+        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["checkout.action"] } } }) + "\n");
+        return;
+      }
+      requests.push({ op, params });
+      if (params.action === "abandon") socket.destroy();
+      else socket.write(JSON.stringify({ id, version: 1, result: { text: "fork created", exitCode: 0 } }) + "\n");
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const script = `
+    import assert from "node:assert/strict";
+    import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
+    import { start, stop } from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    start();
+    try {
+      assert.equal(await handlers.checkoutAction("Fixture", "fork", "/repo", "Side"), "fork created");
+      await assert.rejects(() => handlers.checkoutAction("Fixture", "abandon", "/repo/side"), { code: "disconnected_after_dispatch" });
+    } finally { stop(); }
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 12_000 });
+  assert.deepEqual(requests, [
+    { op: "checkout.action", params: { effort: "Fixture", path: "/repo", action: "fork", name: "Side" } },
+    { op: "checkout.action", params: { effort: "Fixture", path: "/repo/side", action: "abandon" } },
+  ]);
+});
+
+test("the app path and version are read without Electron", async () => {
+  const { appPath, appVersion, setAppPath } = await import("./appPath.ts");
+  assert.match(appPath(), /mac-app$/);
+  assert.match(appVersion(), /^\d+\.\d+\.\d+/);
+  setAppPath("/nowhere");
+  assert.equal(appVersion(), "unknown");
+  setAppPath(undefined);
+  assert.match(appPath(), /mac-app$/);
+});
+
+test("the browser bridge uses CLI preflight when an older host lacks burst.check", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-legacy-");
+  const ops: string[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op } = JSON.parse(line);
+      ops.push(op);
+      if (op === "ping") socket.write(JSON.stringify({
+        id, result: { runtime: "typescript", protocol: { version: 1, operations: ["board"] } },
+      }) + "\n");
+      else socket.end();
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
+  const expected = execFileSync(process.execPath, [entry, "-e", "Fixture", "burst", "--check", "--approved", "--dir", dir],
+    { env, encoding: "utf8", stdio: "pipe" });
+  const script = `
+    import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
+    import { once } from "node:events";
+    const bridge = startBridge();
+    const server = bridge.listen(0);
+    await once(server, "listening");
+    try {
+      const response = await fetch("http://127.0.0.1:" + server.address().port + "/bridge/burstCheck", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(["Fixture", { dir: ${JSON.stringify(dir)} }]),
+      });
+      if (response.status !== 200) throw Error(await response.text());
+      console.log(JSON.stringify(await response.json()));
+    } finally {
+      bridge.stop();
+      server.close();
+    }
+  `;
+  const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 10_000 });
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected));
+  assert.equal(ops.filter(op => op === "ping").length, 2, "the relay identifies the host and the client negotiates");
+  assert.ok(ops.every(op => op === "ping"));
+});
+
+test("a lost reply from a supporting engine returns an uncertain receipt and sends one launch", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-lost-reply-");
+  const sends: string[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params } = JSON.parse(line);
+      if (op === "ping") socket.write(JSON.stringify({
+        id, result: { runtime: "typescript", protocol: { version: 1, operations: ["burst.create"] } },
+      }) + "\n");
+      if (op === "burst.create") {
+        sends.push(params.requestId);
+        socket.destroy();
+      }
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const program = `
+    import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
+    import { once } from "node:events";
+    const bridge = startBridge();
+    const http = bridge.listen(0);
+    await once(http, "listening");
+    try {
+      const reply = await fetch("http://127.0.0.1:" + http.address().port + "/bridge/burst", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(["Fixture", { task: "Do the task", requestId: "known-id" }]),
+      });
+      if (reply.status !== 200) throw Error(await reply.text());
+      console.log(JSON.stringify(await reply.json()));
+    } finally {
+      bridge.stop();
+      http.close();
+    }
+  `;
+  const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env, timeout: 10_000 });
+  const receipt = JSON.parse(result.stdout);
+  assert.equal(receipt.phase, "uncertain");
+  assert.equal(receipt.requestId, "known-id");
+  assert.deepEqual(sends, ["known-id"]);
+  assert.doesNotMatch(result.stderr, /rex-effort -e Fixture burst/);
+});
+
+test("confirmed bursts use an observed configured Board stream and keep legacy or uncertain invalidation", async t => {
+  const dir = mkdtempSync("/tmp/effort-burst-refresh-");
+  const revision = { host: "local", epoch: "current-host", sequence: 1, observedAt: "2026-12-13T00:00:00Z" };
+  const server = createServer(socket => {
+    const send = (value: object) => socket.write(JSON.stringify(value) + "\n");
+    send({ link: "up", engine: "typescript", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params } = JSON.parse(line);
+      if (op === "ping") {
+        send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio", "burst.create"] } } });
+      } else if (op === "portfolio") {
+        send({ version: 1, patch: { effort: "Fixture", fields: { at: revision.observedAt }, revision } });
+        send({ id, version: 1, result: ["Fixture", "Older"].map(name => ({ name, session: name, effort: true, live: true })) });
+      } else if (op === "burst.create") {
+        const { requestId, effort } = params;
+        const result = requestId === "uncertain"
+          ? { phase: "uncertain", effort, requestId, message: "confirmation lost" }
+          : { phase: "started", effort, requestId, block: "block:fixture", name: "Burst", label: "Burst", harness: "settled" };
+        send({ id, version: 1, result });
+      }
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const program = `
+    import assert from "node:assert/strict";
+    import { setTimeout as delay } from "node:timers/promises";
+    import * as rex from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
+    const changes = [];
+    const off = rex.subscribe(event => { if (event.effort) changes.push(event.effort); });
+    rex.start();
+    try {
+      await handlers.portfolio();
+      assert.equal((await handlers.burst("Fixture", { task: "Normal", requestId: "known" })).phase, "started");
+      await delay(350);
+      assert.deepEqual(changes, []);
+      assert.equal((await handlers.burst("Fixture", { task: "Uncertain", requestId: "uncertain" })).phase, "uncertain");
+      assert.equal((await handlers.burst("Older", { task: "Older host", requestId: "older" })).phase, "started");
+      await delay(350);
+      assert.deepEqual(changes, ["Fixture", "Older"]);
+    } finally { off(); rex.stop(); }
+    process.exit(0);
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env, timeout: 10_000 });
+});
+
+test("the browser bridge returns a saved receipt while the engine is disconnected from Rex", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-offline-receipt-");
+  const params = { effort: "Fixture", requestId: "known-id" };
+  const receipt: OperationReceipt = {
+    operation: "burst.create", host: "fixture-host", createdAt: "2026-12-13T00:00:00Z", updatedAt: "2026-12-13T00:00:00Z",
+    result: { phase: "uncertain", ...params, message: "Launch confirmation was lost." }, evidence: { rexBlock: "unavailable" },
+  };
+  const requests: object[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"down","engine":"typescript","version":1}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const message = JSON.parse(line);
+      if (message.op === "ping") socket.write(JSON.stringify({
+        id: message.id, result: { runtime: "typescript", protocol: { version: 1, operations: ["operation.lookup"] } },
+      }) + "\n");
+      else {
+        requests.push(message);
+        socket.write(JSON.stringify({ id: message.id, version: 1, result: receipt }) + "\n");
+      }
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const program = `
+    import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
+    import { once } from "node:events";
+    const bridge = startBridge();
+    const http = bridge.listen(0);
+    await once(http, "listening");
+    try {
+      const reply = await fetch("http://127.0.0.1:" + http.address().port + "/bridge/operationLookup", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: ${JSON.stringify(JSON.stringify([params.effort, params.requestId]))},
+      });
+      if (reply.status !== 200) throw Error(await reply.text());
+      console.log(JSON.stringify(await reply.json()));
+    } finally {
+      bridge.stop();
+      http.close();
+    }
+  `;
+  const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env, timeout: 10_000 });
+  assert.deepEqual(JSON.parse(result.stdout), receipt);
+  assert.deepEqual(requests, [{ id: 2, op: "operation.lookup", version: 1, params }]);
+});

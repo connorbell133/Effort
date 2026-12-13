@@ -1,0 +1,11 @@
+{
+  "name": "@effort/cli",
+  "version": "0.1.3",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "rex-effort": "bin/rex-effort",
+    "rex-effort-read": "bin/rex-effort-read"
+  }
+}
