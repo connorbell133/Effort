@@ -3,7 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,8 @@ test("typed provisioning deduplicates effort and project ownership and never res
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"),
     PATH: dir + ":/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
   const entry = fileURLToPath(new URL("../../bin/rex-effort", import.meta.url));
-  const rows = (): { label: string; session_id: string }[] => JSON.parse(readFileSync(join(dir, "sessions.json"), "utf8"));
+  const rexDB = join(dir, "sessions.json");
+  const rows = (): { label: string; session_id: string; block: string }[] => JSON.parse(readFileSync(rexDB, "utf8"));
   let daemon: ChildProcess | undefined;
   let connection: ReturnType<typeof serveLink> | undefined;
   t.after(async () => {
@@ -43,7 +44,7 @@ test("typed provisioning deduplicates effort and project ownership and never res
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture");
   writeFileSync(join(dir, "sessions.json"), "[]");
   writeFileSync(join(dir, "burst.json"), JSON.stringify({
-    agents: { fixture: { cmd: "fixture", kind: "opencode" } }, profiles: { fixture: { agent: "fixture" } },
+    agents: { fixture: { cmd: "fixture", kind: "opencode", resume: "fixture --resume {thread}" } }, profiles: { fixture: { agent: "fixture" } },
     default: "fixture", worktrees: join(dir, "trees"),
   }));
   writeFileSync(join(dir, "fixture"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
@@ -94,4 +95,34 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal((await after.requestEngine("effort.create", interrupted)).phase, "uncertain");
   assert.equal(rows().filter(row => row.label === interrupted.name).length, 1);
   assert.equal(rows().length, 3, "one effort, one lead, and the single unacknowledged session");
+
+  const oldLead = rows().find(row => row.label.includes(" lead-"))!;
+  if (leadA.phase !== "complete") throw Error("Missing original lead");
+  const statePath = join(dir, "state", basename(leadA.effort.path, ".json"), "state.json");
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  state.transcripts[oldLead.block] = { session_id: "fixture-conversation", kind: "opencode" };
+  writeFileSync(statePath, JSON.stringify(state));
+  writeFileSync(rexDB, JSON.stringify(rows().filter(row => row.session_id !== oldLead.session_id)));
+
+  const reopened = { ...lead, requestId: "lead-reopen" };
+  writeFileSync(join(dir, "delay-lead"), "");
+  const preparing = await after.requestEngine("project.lead.open", reopened);
+  assert.equal(preparing.phase, "uncertain", JSON.stringify(preparing));
+  if (preparing.phase === "uncertain") assert.equal(preparing.problem?.code, "lead_starting", JSON.stringify(preparing));
+  const replacement = rows().find(row => row.label === oldLead.label)!;
+  assert.notEqual(replacement.session_id, oldLead.session_id);
+  rmSync(join(dir, "delay-lead"));
+  const finished = await after.requestEngine("provisioning.resume", { requestId: reopened.requestId });
+  assert.equal(finished?.phase, "complete", JSON.stringify(finished));
+  if (finished?.phase === "complete") assert.equal(finished.effort.orchestrator, replacement.block);
+  assert.deepEqual(await after.requestEngine("project.lead.open", reopened), finished);
+  assert.deepEqual(rows().filter(row => row.label.includes(" lead-")), [replacement]);
+
+  const manual = { label: "Manual Effort", session_id: "session:manual-fixture", block: "block:manual-fixture" };
+  writeFileSync(rexDB, JSON.stringify([...rows(), manual]));
+  const registration = { host: "local" as const, requestId: "register-effort", session: manual.session_id };
+  const registered = await after.requestEngine("effort.init", registration);
+  assert.equal(registered.phase, "complete", JSON.stringify(registered));
+  assert.deepEqual(await after.requestEngine("provisioning.lookup", { requestId: registration.requestId }), registered);
+  assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
 });

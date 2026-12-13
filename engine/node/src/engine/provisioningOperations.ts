@@ -54,16 +54,21 @@ function evidence(saved: Saved) {
   const files = "effort" in intent ? [join(effortHome, "efforts", intent.effort + ".json")] : configFiles();
   for (const file of files) {
     const config = loadConfig(file);
-    const mark = config._provisioning;
-    if (!config._path || mark?.requestId !== saved.requestId || typeof mark.session !== "string") continue;
-    if (intent.operation === "effort.init" && mark.session !== intent.session) continue;
+    if (!config._path) continue;
+    let mark = config._provisioning;
+    let reopened = false;
     if (intent.operation === "project.lead.open") {
       if (config.project_lead !== intent.project) continue;
       const lead = loadState(config).project_lead;
-      if (lead?.session !== mark.session || lead?.block !== mark.block || lead?.starting || lead?.failed_start) continue;
+      if (!lead || lead.starting || lead.failed_start) continue;
+      reopened = lead.reopened_request === saved.requestId;
+      if (reopened) mark = { requestId: saved.requestId, session: lead.session, block: lead.block };
+      if (lead.session !== mark?.session || lead.block !== mark?.block) continue;
     }
+    if (mark?.requestId !== saved.requestId || typeof mark.session !== "string") continue;
+    if (intent.operation === "effort.init" && mark.session !== intent.session) continue;
     return complete(saved, { host: "local", name: basename(config._path, ".json"), session: config.session, path: config._path,
-      ...(mark.block && { orchestrator: mark.block }) });
+      ...(mark.block && { orchestrator: mark.block }), ...(reopened && { disposition: "reused" }) });
   }
   return saved.outcome.result ?? unknown(saved);
 }

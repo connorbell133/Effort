@@ -147,14 +147,22 @@ function persistLead(receipt: Bag) {
   return cfg;
 }
 
+function reopenedLead(project: string, requestId: string) {
+  if (typeof requestId !== "string") return undefined;
+  return configFiles().map(file => loadConfig(file)).find(cfg => cfg.project_lead === project &&
+    loadState(cfg).project_lead?.reopened_request === requestId);
+}
+
 async function reconcileCreation(path: string, project: string, live: Bag[]) {
   if (!existsSync(path)) return;
   const pending = readJson(path);
   if (pending.project?.key !== project) throw new ProjectLeadError("lead_identity", "The saved project launch needs inspection in Rex.");
   if (pending.session && pending.block) persistLead(pending);
-  else if (pending.dispatched || live.some(s => s.label === pending.label))
-    throw new ProjectLeadError("lead_identity", "Rex has a session with the reserved Team Lead name, but its creation was interrupted before the block ID was recorded. Inspect the session in Rex before retrying.", { session: pending.label });
-  else if (pending.thread?.session_id) await interruptThread(pending.thread.session_id, true);
+  else if (!pending.reopening || !reopenedLead(project, pending.requestId)) {
+    if (pending.dispatched || live.some(s => s.label === pending.label))
+      throw new ProjectLeadError("lead_identity", "Rex has a session with the reserved Team Lead name, but its creation was interrupted before the block ID was recorded. Inspect the session in Rex before retrying.", { session: pending.label });
+    if (pending.thread?.session_id) await interruptThread(pending.thread.session_id, true);
+  }
   rmSync(path, { force: true });
 }
 
@@ -486,9 +494,11 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
       if (provisioning) {
         provisioning.onDispatch();
-        writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true });
+        writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true, reopening: true });
       }
-      const r = await (await import("./reopen.ts")).reopen(lost, block);
+      const r = await (await import("./reopen.ts")).reopen(lost, block, provisioning?.requestId);
+      // Reopen records the request together with the replacement Rex IDs before readiness is checked.
+      if (provisioning && !r.reopened) rmSync(journal, { force: true });
       await checkNewLead(loadConfig(lost._path));
       if (provisioning) rmSync(journal, { force: true });
       const reopened = { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
@@ -525,17 +535,24 @@ export async function resumeProvisionedLead(project: string, requestId: string) 
   const release = await acquireLock(journal.replace(/\.json$/, ".lock"), true);
   if (!release) return;
   try {
+    const reopened = reopenedLead(project, requestId);
     if (existsSync(journal)) {
       const pending = readJson(journal);
-      if (pending.requestId !== requestId || pending.project?.key !== project || !pending.session || !pending.block) return;
-      persistLead(pending);
+      if (pending.requestId !== requestId || pending.project?.key !== project) return;
+      if (pending.reopening) {
+        if (!reopened) return;
+      } else {
+        if (!pending.session || !pending.block) return;
+        persistLead(pending);
+      }
       rmSync(journal, { force: true });
     }
-    const cfg = configFiles().map(path => loadConfig(path)).find(config =>
+    const cfg = reopened ?? configFiles().map(path => loadConfig(path)).find(config =>
       config.project_lead === project && config._provisioning?.requestId === requestId);
-    const lead = cfg && loadState(cfg).project_lead;
-    if (lead?.starting && lead.session === cfg!._provisioning.session && lead.block === cfg!._provisioning.block)
-      await checkNewLead(cfg!);
+    if (!cfg) return;
+    const lead = loadState(cfg).project_lead;
+    if (lead?.starting && (lead.reopened_request === requestId ||
+      (lead.session === cfg._provisioning?.session && lead.block === cfg._provisioning?.block))) await checkNewLead(cfg);
   } finally { release(); }
 }
 

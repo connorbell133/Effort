@@ -35,7 +35,7 @@ export function agentBlock(cfg: Bag, st: Bag, spec: string): string {
  * it (Claude session, Codex thread) in a new block, and the agent's state, chat and routes follow it there. An agent
  * whose block is still running is left alone.
  */
-export async function reopen(cfg: Bag, spec: string) {
+export async function reopen(cfg: Bag, spec: string, provisioningRequestId?: string) {
   const st = loadState(cfg),
     id = agentBlock(cfg, st, spec),
     agent = blockChain(st, id)[0]!;
@@ -85,7 +85,10 @@ export async function reopen(cfg: Bag, spec: string) {
     delete s.transcripts[id];
     delete s.archived[id];
     // A lead is verified the way a new one is (`project-lead` checks a starting lead); a burst settles here.
-    if (lead) s.project_lead = { session: sid, block: bid, starting: true };
+    if (lead) s.project_lead = {
+      session: sid, block: bid, starting: true,
+      ...(provisioningRequestId && { reopened_request: provisioningRequestId }),
+    };
   });
   record(cfg, "reopen", { block: bid, from: id, agent, name, conversation: conversation.session_id });
   if (!lead && !(await settle(sid, bid, h.dialogs || {}))) throw Error(`${name} did not start in its new block ${bid}`);
