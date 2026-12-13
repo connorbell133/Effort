@@ -303,8 +303,9 @@ export function findBlock(bl: Bag[], spec: string): Bag {
     );
   return hits[0]!;
 }
-export function sendText(bid: string, text: string, app = "") {
+export function sendText(bid: string, text: string, app = "", typed?: () => void) {
   rex("send", "-b", bid, "--", text);
+  typed?.();
   if (app.toLowerCase() === "codex") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
   rex("send-key", "-b", bid, "enter");
 }

@@ -1517,6 +1517,7 @@ opens a round for review. Repeating the same DONE within a round leaves its verd
 rounds were recorded need fresh acceptance before automatic release. The app and CLI decide the same round through the
 host when it is available. Concurrent conflicting decisions leave one verdict. If the host refuses a stale decision,
 read the current report and check the block’s checkout before trying again.
+Repeat the same rejection when Effort confirms it never began delivery. When Rex cannot confirm delivery, inspect the block before sending further instructions.
 
 The engine checks the accepted round again when a worker claims the queue entry and before it starts the successor.
 A working predecessor keeps the successor queued. Typing directly in Rex does not advance the Effort round, so
@@ -1542,7 +1543,7 @@ record goes, its name is free again, and the queued burst starts in OTHER's chec
 nothing acts for the effort. `--after` does not go with
 `--repo`, `--dir`, `--in`, `--fork`, `--replace`, `--as helper`, `--branch`, `--base` or `--shared`; the queued burst
 keeps `--owns`, `--holds`, `--approved` and a brief read from stdin until it starts. `queue --json` gives `QueuedBurst[]`, also the effort home's
-`queue`. When Rex has not confirmed the original block’s close, the deferred entry waits for its archive record.
+`queue`. When Rex has not confirmed the original block’s close, the deferred entry waits for its archive record. If the original checkout gains files or another user during retirement, the checkout stays in place.
 
 ## Agent conventions
 
