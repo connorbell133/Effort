@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { codexHarness } from "../adapters/harness/codex.ts";
+import { createCodexLive } from "../adapters/harness/codexLive.ts";
 import { discoverHarness, discoverOffline } from "./harnessReads.ts";
 
 test("host discovery uses the requested block, respects the Board hint and distinguishes shells", async () => {
@@ -50,4 +52,18 @@ echo '${JSON.stringify({ child: { argv0: "claude", cwd } })}'
   const picker = await read("harness.models", { block: "block:b" });
   assert.equal(picker.harness, "claude");
   assert.ok(picker.models.length > 0);
+});
+
+test("catalog reads never claim the live approval subscription", async () => {
+  const watches: string[] = [];
+  const harness = codexHarness({
+    ...createCodexLive(async () => null),
+    models: async () => ({ models: [], efforts: [], current: { model: "demo", effort: null, fast: null } }),
+    watch: async (_home, id) => { watches.push(id); return true; },
+  });
+  const picker = await harness.models!({ home: "/home", cwd: "/home", args: "" }, null, "example");
+  assert.equal(picker?.channel?.send, "server");
+  assert.deepEqual(watches, []);
+  await harness.server!.live("/home", "example");
+  assert.deepEqual(watches, ["example"]);
 });
