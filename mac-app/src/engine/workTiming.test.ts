@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { durationStats, readWorkTiming, WorkTimingRecorder } from "./workTiming.ts";
+import { durationStats, readWorkTiming, WORK_TIMING_MAX_BYTES, WorkTimingRecorder } from "./workTiming.ts";
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "effort-timing-"));
@@ -124,7 +125,7 @@ test("a damaged local timing file yields missing coverage and can be rebuilt fro
   const { cfg, file, at, date } = fixture(t);
   const query = { from: at(0), to: at(2) };
   const invalid = JSON.stringify({ version: 1, key: "a".repeat(64), since: at(0), tracks: { ["a".repeat(64)]: null }, asks: {}, queue: {} });
-  writeFileSync(file, invalid);
+  writeFileSync(file, invalid, { mode: 0o600 });
   assert.equal(readWorkTiming(cfg, query).coverage.ratio, null);
   assert.equal(readFileSync(file, "utf8"), invalid, "the report did not rewrite existing data");
   const recorder = new WorkTimingRecorder(cfg);
@@ -134,4 +135,66 @@ test("a damaged local timing file yields missing coverage and can be rebuilt fro
   recorder.snapshot(snapshot, st, at(1), true);
   recorder.flush();
   assert.equal(readWorkTiming(cfg, query).work.waiting.meanMs, 1000);
+});
+
+test("the optional timing reader rejects unsafe paths, modes and oversized files without blocking", t => {
+  const { cfg, file, at } = fixture(t);
+  const query = { from: at(0), to: at(2) };
+  execFileSync("mkfifo", [file]);
+  const source = `
+    import { readWorkTiming } from ${JSON.stringify(new URL("./workTiming.ts", import.meta.url).href)};
+    console.log(readWorkTiming(${JSON.stringify(cfg)}, ${JSON.stringify(query)}).coverage.ratio);
+  `;
+  const fifo = spawnSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8", timeout: 3000 });
+  assert.ifError(fifo.error);
+  assert.equal(fifo.status, 0, fifo.stderr);
+  assert.equal(fifo.stdout.trim(), "null");
+  rmSync(file);
+  const target = file + ".external";
+  const valid = JSON.stringify({
+    version: 1, key: "a".repeat(64), since: at(0), asks: {}, queue: {},
+    tracks: { ["b".repeat(64)]: { at: at(1), state: "working", epoch: "fixture", active: false,
+      spans: [{ from: at(0), to: at(1), state: "working" }] } },
+  });
+  writeFileSync(target, valid, { mode: 0o600 });
+  symlinkSync(target, file);
+  assert.equal(readWorkTiming(cfg, query).coverage.ratio, null);
+  rmSync(file);
+  writeFileSync(file, valid.padEnd(WORK_TIMING_MAX_BYTES + 1), { mode: 0o600 });
+  assert.equal(readWorkTiming(cfg, query).coverage.ratio, null);
+  rmSync(file);
+  writeFileSync(file, valid, { mode: 0o600 });
+  chmodSync(file, 0o644);
+  assert.equal(readWorkTiming(cfg, query).coverage.ratio, null);
+  const record = new WorkTimingRecorder(cfg);
+  record.snapshot([{ id: "block:a", state: "working" }], { spawned: { "block:a": {} } }, at(0), true);
+  record.flush();
+  assert.equal(readFileSync(file, "utf8"), valid, "a file with unsafe permissions is not overwritten");
+});
+
+test("the byte ceiling coalesces the oldest observations into unknown coverage", t => {
+  const { cfg, file, at } = fixture(t);
+  const makeSpan = (i: number) => ({
+    from: at(0) + i, to: at(0) + i + 1, state: i % 2 ? "waiting" : "working",
+  });
+  const track = { at: at(25), state: "unknown", epoch: "fixture", active: false, spans: [makeSpan(0)] };
+  const store = { version: 1, key: "a".repeat(64), since: at(0), tracks: { ["b".repeat(64)]: track }, asks: {}, queue: {} };
+  const encode = () => JSON.stringify(store, null, 2) + "\n";
+  const one = Buffer.byteLength(encode());
+  track.spans.push(makeSpan(1));
+  const sizePerSpan = Buffer.byteLength(encode()) - one;
+  const count = 1 + Math.floor((WORK_TIMING_MAX_BYTES - one) / sizePerSpan);
+  track.spans = Array.from({ length: count }, (_, i) => makeSpan(i));
+  writeFileSync(file, encode(), { mode: 0o600 });
+  const range = { from: at(0), to: at(26) };
+  assert.equal(readWorkTiming(cfg, range).coverage.observedMs, count);
+  const recorder = new WorkTimingRecorder(cfg);
+  recorder.snapshot([{ id: "block:new", state: "idle" }], { spawned: { "block:new": {} } }, at(25), true);
+  recorder.flush();
+  assert.ok(statSync(file).size <= WORK_TIMING_MAX_BYTES);
+  const report = readWorkTiming(cfg, range);
+  assert.equal(report.coverage.totalMs, count + 1000);
+  assert.ok(report.coverage.observedMs < count);
+  assert.ok(report.coverage.observedMs > 0);
+  assert.ok((report.work.unknown.meanMs ?? 0) > 500);
 });
