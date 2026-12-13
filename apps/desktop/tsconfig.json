@@ -17,15 +17,11 @@
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "allowImportingTsExtensions": true,
-    "paths": {
-      "~/*": [
-        "../web/src/*"
-      ]
-    }
+    "allowImportingTsExtensions": true
   },
   "include": [
     "src",
-    "electron.vite.config.ts"
+    "electron.vite.config.ts",
+    "renderer"
   ]
 }

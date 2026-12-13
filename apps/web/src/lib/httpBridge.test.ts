@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { httpBridge } from "./httpBridge.ts";
+import { httpBridge } from "@effort/ui/http";
 
 test("a patch subscriber owns the event stream until its own unsubscribe", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json([]));

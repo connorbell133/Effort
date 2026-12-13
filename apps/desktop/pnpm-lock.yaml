@@ -78,6 +78,9 @@ importers:
         specifier: 7.30.5
         version: 7.30.5
     devDependencies:
+      '@effort/ui':
+        specifier: link:../../packages/ui
+        version: link:../../packages/ui
       '@babel/parser':
         specifier: 7.29.17
         version: 7.29.17
