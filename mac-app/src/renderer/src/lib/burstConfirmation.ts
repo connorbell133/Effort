@@ -1,9 +1,10 @@
-import type { BoardRevision, BurstCreateReceipt, BurstCreateResult, EffortHome } from "../../../shared/effort";
+import type { BoardRevision, BurstCreateReceipt, EffortHome } from "../../../shared/effort";
 import type { BurstConfirmationMetric, BurstPresentation } from "../../../shared/burstConfirmationMetrics";
 import { version } from "../../../../package.json";
 import { isElectron } from "../env";
 import { refreshEffortHome } from "./api";
 import { api, sampleData } from "./bridge";
+import { burstDisplayEvidence, queuedBurstEvidence, type BurstDisplayTarget } from "./burstConfirmationEvidence";
 import { saveBurstConfirmationMetric } from "./burstConfirmationMetrics";
 import { captureIncident, createIncidentCorrelation } from "./incidents";
 
@@ -14,7 +15,6 @@ const lateWindow = 30_000;
 const pendingWindow = 130_000;
 const receiptGrace = 1500;
 
-type Target = { kind: "block" | "queue"; id: string };
 type Cause = "not_in_board" | "render_missing" | "notification_missing";
 type Revision = "unchanged" | "advanced" | "unavailable";
 type View = { root: HTMLElement; board: () => EffortHome | null };
@@ -26,7 +26,7 @@ type Attempt = {
   correlation: ReturnType<typeof createIncidentCorrelation>;
   submitted: number;
   baseline: BoardRevision | undefined;
-  receipt?: { at: number; target: Target };
+  receipt?: { at: number; target: BurstDisplayTarget };
   toast: boolean;
   rendered: boolean;
   incident?: { at: number; cause: Cause };
@@ -35,7 +35,7 @@ type Attempt = {
 
 const dashboards = new Map<string, View>();
 const attempts = new Map<string, Attempt>();
-const markers = new WeakMap<HTMLElement, { effort: string; target: Target }>();
+const markers = new WeakMap<HTMLElement, { effort: string; target: BurstDisplayTarget }>();
 let timer: ReturnType<typeof setInterval> | undefined;
 let previousSample: { wall: number; mono: number };
 
@@ -46,12 +46,10 @@ const interrupted = (last: ReturnType<typeof time>, now: ReturnType<typeof time>
 const visibleElement = (node: HTMLElement) =>
   node.getClientRects().length > 0 && !node.closest("[inert], [aria-hidden=true]")
   && (node.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? getComputedStyle(node).visibility === "visible");
-const sameTarget = (a: Target, b: Target) => a.kind === b.kind && a.id === b.id;
-const targetFor = (result: BurstCreateResult): Target => result.phase === "started"
-  ? { kind: "block", id: result.block } : { kind: "queue", id: result.queueId };
+const sameTarget = (a: BurstDisplayTarget, b: BurstDisplayTarget) => a.kind === b.kind && a.id === b.id;
 
 /** Capture a committed row for comparison in memory. The DOM marker has no identifier. */
-export function burstConfirmationRow(effort: string, kind: Target["kind"], id?: string) {
+export function burstConfirmationRow(effort: string, kind: BurstDisplayTarget["kind"], id?: string) {
   return (node: HTMLElement | null) => {
     if (node && id) markers.set(node, { effort, target: { kind, id } });
   };
@@ -122,21 +120,22 @@ export function watchBurstSubmission(effort: string, requestId: string) {
 /** Only an exact positive typed result establishes server-side success. */
 export function watchBurstReceipt(effort: string, requestId: string, result: string | BurstCreateReceipt) {
   const attempt = attempts.get(requestId);
-  if (!attempt || attempt.effort !== effort) return;
-  if (typeof result === "string" || result.phase === "failed") { finish(attempt, "unknown"); return; }
-  if ("message" in result || result.requestId !== requestId || result.effort !== effort || attempt.receipt) return;
-  attempt.receipt = { at: performance.now(), target: targetFor(result) };
-  attempt.metric.phase = result.phase === "started" ? "started" : "queued";
+  if (!attempt || attempt.effort !== effort || attempt.receipt) return;
+  const evidence = burstDisplayEvidence(result, effort, requestId);
+  if (typeof result === "string" || evidence?.phase === "failed") { finish(attempt, "unknown"); return; }
+  if (!evidence || !("target" in evidence)) return;
+  attempt.receipt = { at: performance.now(), target: evidence.target };
+  attempt.metric.phase = evidence.phase;
   save(attempt, "pending");
   return () => { if (foreground()) attempt.toast = true; };
 }
 
-function presentInBoard(board: EffortHome | null, target: Target): boolean {
+function presentInBoard(board: EffortHome | null, target: BurstDisplayTarget): boolean {
   return target.kind === "block" ? !!board?.blocks.some(block => block.id === target.id)
     : !!board?.queue?.some(entry => entry.identity === target.id);
 }
 
-function renderedInView(attempt: Attempt, target: Target): boolean {
+function renderedInView(attempt: Attempt, target: BurstDisplayTarget): boolean {
   for (const node of attempt.dashboard.root.querySelectorAll<HTMLElement>("[data-burst-confirmation-row]")) {
     const marker = markers.get(node);
     if (marker?.effort === attempt.effort && sameTarget(target, marker.target) && visibleElement(node)) return true;
@@ -158,13 +157,20 @@ function incident(attempt: Attempt, code: "ui.stale-view" | "ui.notification-fai
 
 function checkQueuePromotion(attempt: Attempt, now: number): boolean {
   if (attempt.checkingUntil !== undefined || !api.operationLookup || attempt.receipt?.target.kind !== "queue") return false;
+  const current = attempt.receipt;
   attempt.checkingUntil = now + receiptGrace;
-  void api.operationLookup(attempt.effort, attempt.requestId).then(receipt => {
+  const verify = (receipt: unknown) => {
     if (attempts.get(attempt.requestId) !== attempt) return;
-    const result = receipt?.result;
-    if (result?.phase === "started" && result.requestId === attempt.requestId && result.effort === attempt.effort)
-      attempt.receipt!.target = targetFor(result);
-  }).catch(() => {}).finally(() => { attempt.checkingUntil = 0; });
+    const evidence = queuedBurstEvidence(receipt, attempt.effort, attempt.requestId);
+    if (evidence?.phase === "started") current.target = evidence.target;
+    else if (!(evidence?.phase === "queued" && sameTarget(evidence.target, current.target)) &&
+      !attempt.rendered && !presentInBoard(attempt.dashboard.board(), current.target)) {
+      finish(attempt, "unknown");
+      return;
+    }
+    attempt.checkingUntil = 0;
+  };
+  void api.operationLookup(attempt.effort, attempt.requestId).then(verify, () => verify(null));
   return true;
 }
 
@@ -195,7 +201,10 @@ function sample(attempt: Attempt, now: number) {
   if (now - receipt.at < confirmationWindow) return;
   if (!visible) { finish(attempt, "excluded"); return; }
   if (!attempt.rendered && !present && checkQueuePromotion(attempt, now)) return;
-  if (attempt.checkingUntil && attempt.checkingUntil > now) return;
+  if (!attempt.rendered && !present && attempt.checkingUntil) {
+    if (attempt.checkingUntil <= now) finish(attempt, "unknown");
+    return;
+  }
   const cause = attempt.rendered ? "notification_missing" : present ? "render_missing" : "not_in_board";
   attempt.incident = { at: now, cause };
   incident(attempt, attempt.rendered ? "ui.notification-failed" : "ui.stale-view", cause);

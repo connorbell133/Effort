@@ -124,10 +124,12 @@ The drill uses real Git and scripted Rex peers. The fault injection models a kil
 After building the app, run `CHROMIUM_PATH=/path/to/chromium node mac-app/scripts/burst-launch.test.mjs --confirmation`.
 The fixture drops a real host Board update, verifies one incident, and lets the automatic Board read confirm the exact launch.
 It also holds a successful queue reply past the incident threshold and hides a success notification to exercise the separate feedback outcome.
+The test cancels a queued request before its row appears and checks that the resulting unknown outcome raises zero incidents.
 
 The detector covers dashboard submissions while the document is visible and focused. It waits for a positive typed host
 receipt, then allows five seconds for an exact Board row and tracks the success toast separately. A row must be committed
-in the dashboard and available by scrolling. A stale-view incident triggers one scoped Board refresh, and matching
+in the dashboard and available by scrolling. For a missing queue row, a bounded receipt lookup can establish that the
+burst already became a block or that the host no longer confirms its queue entry. A stale-view incident triggers one scoped Board refresh, and matching
 display within the following 30 seconds records recovery under the same synthetic correlation. Navigation,
 backgrounding and suspended timer samples end the observation. An absent typed receipt leaves the UI outcome unknown.
 Desktop timing records are local to the desktop state directory. Browser timing records stay with the browser origin.

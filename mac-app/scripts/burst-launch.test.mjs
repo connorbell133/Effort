@@ -427,6 +427,21 @@ async function browserTests(browser) {
         assert.equal((await observations()).find(item => item.id === missedFeedback.correlation).status, "confirmed");
 
         await page.route(boardUrl, route => route.fulfill({ json: board.body }));
+        await page.evaluate(() => { window.dropConfirmationUpdates = true; });
+        const withdrawn = await launch("Withdrawn", f.ids.Predecessor);
+        assert.equal(withdrawn.phase, "queued");
+        const withdrawnMetric = (await observations()).at(-1);
+        const departed = await post(url, "reviewAction", effort, {
+          op: "queue.cancel", name: withdrawn.name, expectedQueueId: withdrawn.queueId,
+        });
+        assert.equal(departed.status, 200, JSON.stringify(departed));
+        assert.equal(f.state().queue.some(item => item.request_id === withdrawn.requestId), false);
+        const lookup = await waitForCall("operationLookup");
+        assert.equal((await lookup.json()).result.phase, "uncertain");
+        await eventual(async () => (await observations()).find(item => item.id === withdrawnMetric.id)?.status === "unknown",
+          "host no longer confirms the exact queue");
+        assert.equal((await incidents()).some(item => item.correlation === withdrawnMetric.id), false);
+
         const exclude = async (name, action) => {
           await page.evaluate(() => { window.dropConfirmationUpdates = true; });
           assert.equal((await launch(name, f.ids.Predecessor)).phase, "queued");
@@ -450,7 +465,10 @@ async function browserTests(browser) {
         assert.equal((await observations()).filter(item => item.status === "excluded").length, 3);
         assert.equal((await incidents()).filter(item => item.code === "ui.stale-view").length, 1);
         assert.deepEqual(errors, []);
-        return { droppedPatchIncidents: 1, lateRecovery: true, slowQueueIncidents: 0, notificationFailure: true, excludedObservations: 3 };
+        return {
+          droppedPatchIncidents: 1, lateRecovery: true, slowQueueIncidents: 0, notificationFailure: true,
+          withdrawnQueueIncidents: 0, excludedObservations: 3,
+        };
       }
       if (clientRecovery) {
         const launchUrl = url + "/bridge/burst";
