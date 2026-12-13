@@ -305,6 +305,25 @@ observer you started with `rex-effort live serve`.
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
   that is gone with no blocks (`gone`), not a Lua error. While serve is down the app takes the process path, slowly and uncached.
 
+#### Engine client protocol
+
+The bridge uses a typed client on the private, owner-only `serve.sock` connection. It discovers the protocol
+version and supported operation names through the existing `ping` and caches them while the Rex link is up. An earlier
+TypeScript service that returns the original ping result receives the original request format for its existing
+operations. An older client can still send that format to a current service. Direct HTTP and Electron callers
+continue to use the named bridge methods and their existing caller and host checks.
+
+Version 1 requests carry `version`, a positive integer `id`, `op` and a `params` object. The service validates
+the envelope and parameters before dispatch. The Rex adapters exposed in version 1 cover session listing,
+process inspection and screen reads. Replies echo the `id` and include `result` or a machine-readable
+`code` with an `error` message. Pushed link status, Rex events and model patches carry `version` alongside
+their existing fields.
+
+Cancellation during capability discovery reports `cancelled_before_dispatch`. A timeout or disconnect after
+the client writes the request reports `timeout_after_dispatch` or `disconnected_after_dispatch`, respectively.
+The operation may already have run. The client negotiates compatibility before sending the operation and never
+replays it on a timeout, a rejection or a new connection. Callers can still use the existing read fallback.
+
 It holds ONE Rex connection, a `rex do --all rex_effort/link.lua` child, so requests share a live connection, and its events never include the client join / leave lines `rex events --all` is full of.
 Writes that happen once (send, send-key, burst, sweep, open in Rex) stay `rex` / `rex-effort` processes. When serve is
 not running or dies, the app starts it again (0.5 s later) and takes the process path meanwhile, so it is never blank.

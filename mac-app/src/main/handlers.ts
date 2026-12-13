@@ -1,3 +1,4 @@
+import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
@@ -21,7 +22,6 @@ import { recordedLead } from "./leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../shared/projectOpen.ts";
 import { TERMINAL_KEYS } from "../shared/effort.ts";
 import type {
-  ArchivedBlock,
   BlockDiff,
   BlockLive,
   BlockModels,
@@ -31,7 +31,6 @@ import type {
   BurstRequest,
   SkillCheck,
   EffortHome,
-  Handoff,
   NewEffort,
   Note,
   TranscriptQuery,
@@ -69,7 +68,7 @@ export async function launchProjectLead(...args: string[]): Promise<NewEffort> {
   return result;
 }
 
-function readEffort<T>(command: string, name: string): Promise<T> {
+function readEffort<K extends "board" | "archived" | "handoff">(command: K, name: string): Promise<EngineResult<K>> {
   const effort = effortArg(name);
   return rex.viaServe(command, { effort }, async () => JSON.parse(await cli("rex-effort", "-e", effort, command, "--json")));
 }
@@ -118,7 +117,7 @@ const SCREEN_LINES = 400;
 
 /** The block's foreground process, as Rex reports it. */
 async function foregroundOf(blockId: string) {
-  const proc = await rex.viaServe<any>("block", { block: blockId, method: "process" }, async () =>
+  const proc = await rex.viaServe("block", { block: blockId, method: "process" }, async () =>
     JSON.parse(await cli("rex", "block", "call", "-s", blockId, "-b", blockId, "process", "{}")),
   );
   return proc.foreground ?? proc.child ?? {};
@@ -273,7 +272,7 @@ async function blockDiff(effort: string, blockId: string, recorded = false): Pro
  */
 const captures = new Map<string, { at: number; text: Promise<string> }>();
 function screenTail(blockId: string): Promise<string> {
-  return rex.viaServe<string>("screen", { block: blockId, bytes: 65536 }, () => {
+  return rex.viaServe("screen", { block: blockId, bytes: 65536 }, () => {
     const hit = captures.get(blockId);
     if (hit && Date.now() - hit.at < 2000) return hit.text;
     const text = cli("rex", "capture", "-s", blockId, "-b", blockId, "--trim", "--unwrap");
@@ -340,7 +339,7 @@ export const handlers = {
   removeLinearKey: () => changeLinearKey(undefined, true),
   // From serve's model (milliseconds); the process path (a collect and gh calls per effort) only while serve is down.
   portfolio: rex.portfolio,
-  board: (effort: string) => readEffort<EffortHome>("board", effort),
+  board: (effort: string) => readEffort("board", effort),
   // GitHub now: on window focus and after a merge. Without serve nothing polls: the next board asks gh itself.
   poll: rex.poll,
   transcript: async (blockId: string) => (await chatSlice(STATE_DIR, blockId, null, watchTranscript)).messages,
@@ -531,13 +530,13 @@ export const handlers = {
     rex.changed({ effort, block: blockId }); // its own views switch to the saved screen and transcript
     return out;
   },
-  archived: (effort: string) => readEffort<ArchivedBlock[]>("archived", effort),
+  archived: (effort: string) => readEffort("archived", effort),
   closeEffort: async (effort: string, dry: boolean) => {
     const out = await lines(effort, "archive", dry);
     if (!dry) rex.changed({ portfolio: true }); // the effort is not live any more: the list again
     return out;
   },
-  handoff: (effort: string) => readEffort<Handoff>("handoff", effort),
+  handoff: (effort: string) => readEffort("handoff", effort),
   notes: async (effort: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...effortArgs(effort, "note", "--json"))),
   addNote: async (effort: string, text: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...noteArgs(effort, text))),
   newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, homedir(), null, null),
