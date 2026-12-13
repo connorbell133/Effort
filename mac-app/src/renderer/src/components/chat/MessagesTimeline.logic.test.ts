@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatMessage } from "../../../../shared/effort";
-import { elapsed, withoutHint, deriveTimelineRows, imageLabel, reuseRows, toolInputSummary, workGroupSummary } from "./MessagesTimeline.logic.ts";
+import { elapsed, withoutHint, deriveTimelineRows, historyMarker, imageLabel, reuseRows, toolInputSummary, workGroupSummary } from "./MessagesTimeline.logic.ts";
 
 const m = (id: string, role: ChatMessage["role"], name = ""): ChatMessage => ({
   id,
@@ -83,4 +83,12 @@ test("withoutHint drops a harness's own timer and key hint from its now line, an
   assert.equal(withoutHint("Fixing action deduplication (8m 27s • esc to interrupt)"), "Fixing action deduplication");
   assert.equal(withoutHint("Running 2 shell commands… (esc to interrupt)"), "Running 2 shell commands…");
   assert.equal(withoutHint("Reading effort.py (the parser)"), "Reading effort.py (the parser)");
+});
+
+test("the top of a fully loaded conversation says where it starts, or that earlier history is missing", () => {
+  assert.equal(historyMarker(3, [m("a1", "assistant")]), null, "earlier messages still load");
+  assert.equal(historyMarker(0, []), null);
+  assert.equal(historyMarker(0, null), null);
+  assert.equal(historyMarker(0, [m("t1", "tool", "Bash"), m("u1", "user"), m("a1", "assistant")]), "Start of the conversation");
+  assert.equal(historyMarker(0, [m("a1", "assistant"), m("u1", "user")]), "Earlier history isn’t available");
 });

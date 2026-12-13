@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import type { LeadRoute } from "../../../shared/projectOpen";
 import { readLeadFailure, type RecoveryAgent } from "../../../shared/leadRecovery";
 import { api, useEffortsState } from "~/lib/api";
-import { sendMessage, useChat, useLeadDelivery } from "~/lib/chat";
+import { loadEarlier, sendMessage, useChat, useLeadDelivery } from "~/lib/chat";
 import { bindDraft, draftKey } from "~/lib/projectOpening";
 import { useLeadChannel } from "~/lib/useLeadChannel";
 import { isElectron } from "../env";
+import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { SettingsLeadRecovery, useLeadRecovery, type Selection } from "./LeadRecovery";
 import { pickerProjects } from "./ProjectPicker.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -55,7 +56,7 @@ function Opening({ selection }: { selection: Selection }) {
   const channel = useLeadChannel(phase === "binding" ? route : null, selection.key, history, selection.trace);
   const heading = phase === "provider" ? "Checking the Team Lead agent…" :
     phase === "lead" ? `Connecting ${provider} to Rex…` :
-    selection.terminalOnly && route ? "This Team Lead uses its Rex terminal." : phase === "binding" ? (channel.writable ? "Team Lead is ready." : channel.recovery ?? "Opening the native conversation…") :
+    selection.terminalOnly && route ? "This Team Lead uses its Rex terminal." : phase === "binding" ? (channel.writable ? "Team Lead is ready." : channel.unreachable?.title ?? "Opening the native conversation…") :
     phase === "paused" ? "Connection paused. Your draft is saved." : error;
 
   useEffect(() => {
@@ -120,10 +121,11 @@ function Opening({ selection }: { selection: Selection }) {
       <h1 ref={title} tabIndex={-1} className="text-sm font-medium outline-none">Team Lead</h1>
       <span className="truncate text-xs text-muted-foreground">{selection.name}</span>
     </WorkspacePageHeader>
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
-      <div className="min-w-0"><p className="break-all text-xs text-muted-foreground">This Mac · {selection.root}</p>
-        <p role="status" className="mt-1 break-words text-sm">{heading}</p></div>
-      <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2">
+      <div className="min-w-0 flex-1 basis-80"><p className="break-all text-xs text-muted-foreground">This Mac · {selection.root}</p>
+        {phase === "binding" && channel.unreachable ? <div className="mt-1"><LeadUnreachableNotice notice={channel.unreachable} /></div> :
+          <p role="status" className="mt-1 break-words text-sm">{heading}</p>}</div>
+      <div className="flex shrink-0 flex-wrap gap-2">
         {phase === "paused" || (phase === "failed" && !controls.pending) ? <Button size="sm" onClick={retry}>Retry connection</Button> : null}
         {channel.detached && <Button size="sm" onClick={channel.retry}>Retry connection</Button>}
         {slow && !channel.detached && phase !== "paused" && phase !== "failed" && <Button size="sm" variant="outline"
@@ -142,13 +144,14 @@ function Opening({ selection }: { selection: Selection }) {
         <option value="">Configured agent</option><option value="codex">Codex</option><option value="claude">Claude</option>
       </select></label>}
     <div className="relative flex min-h-0 flex-1 flex-col">
-      {displayed ? <MessagesTimeline key={displayed.block} messages={history.messages} pending={delivery ? [delivery] : []} author="Team Lead"
+      {displayed ? <MessagesTimeline key={displayed.block} messages={history.messages} earlier={history.start}
+        onEarlier={() => loadEarlier(displayed.block)} marker pending={delivery ? [delivery] : []} author="Team Lead"
         contentInsetEnd={0} emptyText={history.binding ? "No messages yet." : "Waiting for saved history…"} /> : null}
     </div>
     <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5">
       <ComposerSurface.Shell><ComposerSurface.Host>
         <ChatComposer key={displayed?.block ?? selection.key} draftKey={draftKey(selection.key, displayed?.block)} visible
-          blockId={displayed?.block ?? ""} blockName="Team Lead" disabled={delivery ? "Check the saved delivery before sending again." : channel.writable ? null : heading} placeholder="Draft a message to Team Lead…"
+          blockId={displayed?.block ?? ""} blockName="Team Lead" disabled={delivery ? "Check the saved delivery before sending again." : channel.writable ? null : channel.unreachable?.composer ?? heading} placeholder="Draft a message to Team Lead…"
           upload={async () => { throw Error("Wait for the conversation before attaching a file."); }}
           onSend={async text => { if (route && channel.writable) await sendMessage(route.effort, route.block, text, undefined, channel.writable, selection.trace); }} />
       </ComposerSurface.Host></ComposerSurface.Shell>

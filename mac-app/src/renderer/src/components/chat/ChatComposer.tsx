@@ -246,7 +246,8 @@ export function ChatComposer({
           </ComposerCommandMenuLayer>
         ) : null}
         <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
-          {disabled && <span className="sr-only" id={listId + "-reason"}>{disabled}</span>}
+          {/* Why Send is off: shown while the composer still takes a draft, else read to screen readers only. */}
+          {disabled && <p data-composer-reason className={draftKey ? "px-4 pt-3 text-xs text-muted-foreground" : "sr-only"} id={listId + "-reason"}>{disabled}</p>}
           <div
             data-chat-composer-surface="true"
             className={cn("rounded-2xl transition-[background-color] duration-200", dragging && "bg-accent/60")}
@@ -308,7 +309,7 @@ export function ChatComposer({
                 disabled={!draftKey && disabled !== null}
                 placeholder={
                   placeholder ??
-                  disabled ??
+                  (draftKey ? null : disabled) ??
                   (channel?.send === "server" ? gt`Message ${{ title: blockName }}… (to its thread, not typed)` : gt`Message ${{ title: blockName }}…`)
                 }
                 value={prompt}

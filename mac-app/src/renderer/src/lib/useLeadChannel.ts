@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { leadUnreachable } from "../../../shared/leadUnreachable";
 import type { LeadRoute } from "../../../shared/projectOpen";
 import { api, everything, useLiveState } from "./api";
 import { refreshChat, type ChatState } from "./chat";
@@ -24,8 +25,6 @@ export function useLeadChannel(route: LeadRoute | null, project: string | null, 
     if (bound) trace?.mark("transport-bound");
     if (writable) trace?.mark("send-writable");
   }, [bound, writable, trace]);
-  const recovery = detached && "The current Codex daemon doesn’t hold this conversation. You can use the terminal meanwhile. " +
-    "When the lead is idle, exit Codex in the same Rex block. At “Harness exited”, press Enter to resume. " +
-    `If you see a shell prompt, run codex resume ${detached.session} to keep the conversation.`;
-  return { writable, detached, recovery, error: state.error, retry: state.retry };
+  const unreachable = detached ? leadUnreachable(detached.session) : null;
+  return { writable, detached, unreachable, error: state.error, retry: state.retry };
 }
