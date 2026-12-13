@@ -83,6 +83,8 @@ export interface Verdict {
   at: string; // ISO time recorded
   done: string | null; // the DONE it judged (its signal time), when there was one
   by: string | null; // block id of whoever recorded it
+  round?: number;
+  delivery?: "sending" | "not_sent" | "unknown" | "sent";
   /** An acceptance ends when the block gets new work (a send, its next DONE): when that happened. */
   stale_at?: string | null;
 }

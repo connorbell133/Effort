@@ -49,24 +49,30 @@ export function createBlockSender(io: SendIO) {
     };
     const done = (sending.get(block) ?? Promise.resolve()).catch(() => {}).then(async () => {
       signal?.throwIfAborted();
-      let kind: Promise<string | null> | string;
+      let kind: string | null;
       let terminalCodex = false;
+      let verifyRecipient: () => Promise<void>;
       if (binding !== undefined) {
         if (!binding || binding.effort !== effort || binding.block !== block) throw changed();
         await lock();
-        if (binding.kind === "opencode") {
-          const lead = await io.projectLead(effort);
-          if (!lead || !ownsActiveLead(block, binding.project, lead.config, lead.state) ||
-              harnessOf(await io.foreground(block)) !== "opencode") throw changed();
-        } else {
-          const current = await io.leadBinding(effort, block, binding.project);
-          terminalCodex = binding.kind === "codex" && "terminal" in binding && binding.terminal === true;
-          if (!current || terminalCodex !== ("detached" in current) ||
-              !sameBinding(binding, "detached" in current ? current.detached : current)) throw changed();
-        }
+        terminalCodex = binding.kind === "codex" && "terminal" in binding && binding.terminal === true;
+        verifyRecipient = async () => {
+          if (binding.kind === "opencode") {
+            const lead = await io.projectLead(effort);
+            if (!lead || !ownsActiveLead(block, binding.project, lead.config, lead.state) ||
+                harnessOf(await io.foreground(block)) !== "opencode") throw changed();
+          } else {
+            const current = await io.leadBinding(effort, block, binding.project);
+            if (!current || terminalCodex !== ("detached" in current) ||
+                !sameBinding(binding, "detached" in current ? current.detached : current)) throw changed();
+          }
+        };
+        await verifyRecipient();
 
         if (binding.kind === "codex" && !terminalCodex && !text.startsWith("/")) {
           await prepare();
+          await verifyRecipient();
+          signal?.throwIfAborted();
           if (!await sendToHarness(harnessFor("codex")!.server!.send, binding.session))
             throw Error("The Codex thread is unavailable. Reconnect before sending.");
           io.changed(effort, block);
@@ -74,12 +80,24 @@ export function createBlockSender(io: SendIO) {
         }
         kind = binding.kind;
       } else {
-        // Query the foreground beside typing. A slash command always belongs to the TUI.
-        kind = io.foreground(block).then(harnessOf, () => null);
-        const known = text.startsWith("/") ? null : await io.recordedLog(block);
+        await lock();
+        // A slash command belongs to the TUI, even if there is a recorded native conversation.
+        const recipient = () => Promise.all([
+          io.foreground(block).then(harnessOf, () => null),
+          text.startsWith("/") ? null : io.recordedLog(block),
+        ]);
+        const [initialKind, known] = await recipient();
+        kind = initialKind;
+        verifyRecipient = async () => {
+          const [currentKind, current] = await recipient();
+          if (currentKind !== initialKind || current?.kind !== known?.kind || current?.session !== known?.session)
+            throw Error("The block's conversation changed. Reconnect before sending.");
+        };
         const server = known?.session && harnessFor(known.kind)?.server?.send;
-        if (server && harnessFor(await kind) === harnessFor(known.kind)) {
+        if (server && harnessFor(kind) === harnessFor(known.kind)) {
           await prepare();
+          await verifyRecipient();
+          signal?.throwIfAborted();
           if (await sendToHarness(server, known.session!)) {
             io.changed(effort, block);
             return;
@@ -88,9 +106,10 @@ export function createBlockSender(io: SendIO) {
       }
 
       await prepare();
+      await verifyRecipient();
       const session = terminalCodex ? ["-s", block] : [];
       const [, ...args] = sendArgs(block, text);
-      const pause = harnessFor(await kind)?.submitPause;
+      const pause = harnessFor(kind)?.submitPause;
       signal?.throwIfAborted();
       await terminalDelivery(io.rex, [...session, ...args], [...session, "-b", block, "enter"], pause);
       io.changed(effort, block);

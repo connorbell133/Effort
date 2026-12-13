@@ -6,12 +6,15 @@ import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
 
 export function WorkReviewActions({ effort, block, reportAt }: { effort: string; block: Block; reportAt?: string }) {
-  const [rejecting, setRejecting] = useState(false);
-  const [text, setText] = useState("");
+  const retry = block.verdict?.delivery === "not_sent" && block.verdict.done === reportAt ? block.verdict : null;
+  const [rejecting, setRejecting] = useState(!!retry);
+  const [text, setText] = useState(retry?.text ?? "");
   const [busy, setBusy] = useState(false);
   const review = api.reviewAction;
   const expectedRound = block.work_round;
   if (!review || expectedRound === undefined || block.role !== "agent") return null;
+  if ((block.verdict?.delivery === "unknown" || block.verdict?.delivery === "sending") && block.verdict.done === reportAt)
+    return <p className="ps-9 pe-2.5 pt-1.5 text-xs text-muted-foreground">Rex did not confirm the rejection. Check the block.</p>;
 
   const submit = async (op: "verdict.accept" | "verdict.reject") => {
     setBusy(true);
@@ -37,7 +40,7 @@ export function WorkReviewActions({ effort, block, reportAt }: { effort: string;
       if (text.trim() && !busy) void submit("verdict.reject");
     }}>
       <Input size="sm" className="w-56" value={text} onChange={(event) => setText(event.currentTarget.value)}
-        disabled={busy} placeholder="What is missing?" aria-label="What is missing?" />
+        disabled={busy || !!retry} placeholder="What is missing?" aria-label="What is missing?" />
       <Button type="submit" size="xs" disabled={!text.trim() || busy}>Send rejection</Button>
       <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setRejecting(false)}>Cancel</Button>
     </form>

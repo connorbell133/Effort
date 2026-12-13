@@ -2,14 +2,16 @@
 // branch. The engine (serve, or a Board when no serve runs) starts them, as it drives nudges.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
+  configFiles,
   engineOf,
   findBlock,
+  loadConfig,
   loadState,
   rawBlocks,
   record,
@@ -18,6 +20,7 @@ import {
   serveLockPath,
   serveSocketPath,
   sessionId,
+  sessions,
   successor,
   tryAcquireLock,
   tryUpdateState,
@@ -585,6 +588,25 @@ export function deferKeeps(ignored: string[], bootstrap?: Bag | null): boolean {
   const copies = new Set<string>(bootstrap?.copied ?? []);
   return ignored.some((p) => !copies.has(p));
 }
+
+/** Capture the exact checkout and ignored leaf files without reading their contents. */
+function deferFiles(dir: string) {
+  const git = (...args: string[]) => run("git", "--no-optional-locks", "-C", dir, ...args);
+  const stat = (path: string) => lstatSync(path, { bigint: true });
+  const inode = (path: string) => {
+    const info = stat(path);
+    return [String(info.dev), String(info.ino)];
+  };
+  const ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0").filter(Boolean).sort();
+  return JSON.stringify([
+    inode(dir), inode(git("rev-parse", "--absolute-git-dir").trim()), git("rev-parse", "HEAD").trim(), branch(dir),
+    git("status", "--porcelain", "-z"),
+    ignored.map(path => {
+      const info = stat(join(dir, path));
+      return [path, info.dev, info.ino, info.mode, info.mtimeNs, info.ctimeNs, info.size].map(String);
+    }),
+  ]);
+}
 function observeDefer(cfg: Bag, spec: string) {
   const st = loadState(cfg);
   const blocks = liveBlocks(cfg, st);
@@ -647,7 +669,6 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
     throw Error("A block cannot defer itself. Run queue defer from another block.");
   if (preserve && (!dir || !existsSync(dir))) throw Error(b.name + " has no available checkout to preserve.");
   const made = !!sp.base_commit && !jjOnly(dir);
-  const currentBranch = made ? branch(dir) : null;
   if (made && !preserve) {
     if (run("git", "-C", dir, "rev-parse", "HEAD").trim() !== sp.base_commit)
       throw Error(b.name + " has commits of its own: it has started; send it what to do instead");
@@ -674,7 +695,8 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   const { retireBlock, inside } = await import("./upkeep.ts");
   // Preserve a checkout still in use, and ignored work beyond bootstrap copies.
   const users = blocks.filter((x) => x.id !== b.id && x.cwd && inside(dir, x.cwd)).map((x) => x.name);
-  const kept = made && !preserve && (users.length ? users.join(", ") + " still works in it" : !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap) ? "it has ignored files" : "");
+  let kept = made && !preserve && (users.length ? users.join(", ") + " still works in it" : !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap) ? "it has ignored files" : "");
+  const files = made && !kept && !preserve ? deferFiles(dir) : null;
   const args: Bag = {
     after, name: b.name, profile: sp.profile || undefined, agent: sp.agent,
     model: sp.model_source === "override" ? sp.model : undefined, until: sp.until, brief,
@@ -686,17 +708,33 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   const reserved = queueBurst(cfg, args, null, b, preservedBrief, { block: b.id, checkout: dir }, {
     requestId: randomUUID(), callerBlock: caller.callerBlock, expectedRound: workRound(st, b.id).number,
   });
+  const sid = sessionId(cfg.session);
   try {
-    retireBlock(cfg, b, sessionId(cfg.session));
+    retireBlock(cfg, b, sid);
   } catch (error) {
     // The close may have reached Rex. Keep the reserved handoff and require archive evidence before it can start.
     const detail = error instanceof Error ? error.message : String(error);
     throw Error(b.name + " was queued, but Rex did not confirm its close. Check the Board and Rex. " + detail);
   }
-  if (made && !kept && !preserve) {
+  if (files !== null) {
     try {
-      if (branch(dir) !== currentBranch || run("git", "-C", dir, "rev-parse", "HEAD").trim() !== sp.base_commit)
-        throw Error("checkout changed during defer");
+      const otherSessions = sessions().filter(session => session.session_id !== sid);
+      const currentBlocks = [...rawBlocks(sid, cfg), ...otherSessions.flatMap(session => rawBlocks(session.session_id))];
+      const inCheckout = (cwd?: string) => !!cwd && !!current.checkout && inside(current.checkout, workCheckout(cwd) || cwd);
+      const occupants = currentBlocks.filter(block => inCheckout(block.cwd)).map(block => block.name);
+      const occupied = [cfg, ...configFiles().map(path => loadConfig(path))].some(config => {
+        const state = loadState(config);
+        return queueOf(state).some(({ claim }) => (claim?.running || claim?.dispatching)
+          && inCheckout(claim.resources?.checkout || state.spawned[claim.predecessor]?.dir || state.archived[claim.predecessor]?.cwd));
+      });
+      kept = occupants.length ? occupants.join(", ") + " still works in it" : occupied ? "a queue launch uses it"
+        : deferFiles(dir) !== files ? "its checkout or files changed during defer" : "";
+    } catch {
+      kept = "its checkout or live usage could not be rechecked";
+    }
+  }
+  if (files !== null && !kept) {
+    try {
       const [main] = repoOf(dir);
       // A pinned checkout (Checkout policy) is never removed: it is freed for the next burst.
       if (sp.pinned) freePinned(dir, sp.branch, sp.base_commit);
