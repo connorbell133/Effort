@@ -55,7 +55,7 @@ function refuse(message: string): never {
 
 function requireBurst(cfg: Bag, texts: Bag, block: string): { id: string; rec: Bag } {
   if (!block) refuse(texts.no_block);
-  if (!cfg._path) refuse(cfg.session + " is not a configured effort");
+  if (!cfg._path) refuse(fill(texts.not_configured, { session: cfg.session }));
   const { id, rec } = callerBurst(cfg, texts, block);
   if (!rec?.dir) refuse(texts.not_burst);
   return { id, rec };
@@ -67,17 +67,27 @@ const BY_BRANCH = `query($owner:String!,$name:String!,$head:String!){repository(
 const HAS_BRANCH = "query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){name}}}";
 const BY_NUMBER = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){${PR_FIELDS}}}}`;
 
+function githubRepository(output: string): Bag | null {
+  try {
+    const response = JSON.parse(output);
+    const repository = response?.data?.repository;
+    if (!response?.errors?.length && repository && typeof repository === "object" && !Array.isArray(repository)) return repository;
+  } catch {
+    /* Invalid JSON provides no evidence about the repository. */
+  }
+  return null;
+}
+
 // comments(last:10), as fetchPrs reads them: proof the engine does not see is not proof here either.
 /** A PR as the engine sees it: `n`, `state`, `ci` (its head's check rollup), `head`, `rec` (the proof comment). */
-export function findPr(repo: string, by: { branch?: string; n?: number; since?: string }, marker?: string | null): Bag | null {
+function findPr(repo: string, by: { branch?: string; n?: number; since?: string }, texts: Bag, marker?: string | null): Bag | null {
   const [owner, name] = repo.split("/");
   const args = ["api", "graphql", "-f", "query=" + (by.n ? BY_NUMBER : BY_BRANCH), "-f", "owner=" + owner, "-f", "name=" + name];
   if (by.n) args.push("-F", "n=" + by.n);
   else args.push("-f", "head=" + by.branch);
-  const response = JSON.parse(gh(...args));
-  const data = response.data?.repository;
-  if (!data || response.errors?.length || (by.n ? !Object.hasOwn(data, "pullRequest") : !Array.isArray(data.pullRequests?.nodes)))
-    throw Error("GitHub did not return pull request data for " + repo);
+  const data = githubRepository(gh(...args));
+  if (!data || (by.n ? !Object.hasOwn(data, "pullRequest") : !Array.isArray(data.pullRequests?.nodes)))
+    throw Error(fill(texts.pr_lookup_unavailable, { repo, branch: by.branch ?? "", n: by.n ?? "" }));
   // A closed or merged PR from before the burst started is an earlier burst's, on the same branch name.
   const since = Date.parse(by.since || "") || 0;
   const nodes: Bag[] = by.n
@@ -130,7 +140,7 @@ function burstPr(cfg: Bag, rec: Bag, texts: Bag): Bag | null {
     if (top) return null;
     refuse(fill(texts.no_github, { dir: rec.dir }));
   }
-  return findPr(repo, { branch: rec.branch, since: rec.at }, proofMarker(cfg));
+  return findPr(repo, { branch: rec.branch, since: rec.at }, texts, proofMarker(cfg));
 }
 
 // Right after a push GitHub may not have registered any checks yet: an empty rollup is waited on for
@@ -176,7 +186,7 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       if (top) refuse(fill(texts.pr_no_remote, { dir: rec.dir, report: rec.report || "", name: rec.name }));
       refuse(fill(texts.no_github, { dir: rec.dir }));
     }
-    const read = () => findPr(repo, { branch: rec.branch, since: rec.at });
+    const read = () => findPr(repo, { branch: rec.branch, since: rec.at }, texts);
     const checkMerged = (pr: Bag | null) => {
       if (pr?.state === "MERGED") throw new FinishIssue("refused", fill(texts.pr_merged, { n: pr.n, url: pr.url }), identity(pr));
     };
@@ -190,10 +200,12 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
     const title = a.title ? (has(a.title) ? a.title : label + ": " + a.title) : task ? label + ": " + task : label;
     // GitHub accepts a branch as a base. A commit, tag or local branch leaves the repository default.
     const base = String(rec.base || "").replace(/^origin\//, "");
-    const onGithub = base && JSON.parse(gh("api", "graphql", "-f", "query=" + HAS_BRANCH, "-f", "owner=" + repo.split("/")[0], "-f", "name=" + repo.split("/")[1], "-f", "ref=refs/heads/" + base));
-    if (onGithub && (!onGithub.data?.repository || onGithub.errors?.length))
-      throw Error("GitHub did not return base branch data for " + repo);
-    const named = onGithub?.data?.repository?.ref ? base : "";
+    let named = "";
+    if (base) {
+      const onGithub = githubRepository(gh("api", "graphql", "-f", "query=" + HAS_BRANCH, "-f", "owner=" + repo.split("/")[0], "-f", "name=" + repo.split("/")[1], "-f", "ref=refs/heads/" + base));
+      if (!onGithub || !Object.hasOwn(onGithub, "ref")) throw Error(fill(texts.pr_base_unavailable, { repo, base }));
+      if (onGithub.ref) named = base;
+    }
     try {
       run("git", ["-C", rec.dir, "push", "-u", ...(a.force ? ["--force-with-lease"] : []), "origin", rec.branch], undefined, false, pushTimeout);
     } catch (error) {
@@ -229,7 +241,7 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
         try {
           gh("pr", "edit", String(pr.n), "-R", repo, "--title", title);
         } catch (error) {
-          const updated = tryReadPr(() => findPr(repo, { n: pr.n }));
+          const updated = tryReadPr(() => findPr(repo, { n: pr.n }, texts));
           if (updated?.title !== title) return afterPush(error, updated ?? pr);
         }
       }
@@ -243,7 +255,7 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
         ...(a.draft ? ["--draft"] : []),
       ).split("\n").at(-1) ?? "";
       const number = url.match(/\/pull\/(\d+)$/)?.[1];
-      if (!number) throw Error("GitHub did not return the created pull request URL");
+      if (!number) throw Error(fill(texts.pr_create_unconfirmed, { repo, branch: rec.branch }));
       return { status: "created", branch: rec.branch, pr: { n: Number(number), url }, uncommitted };
     } catch (error) {
       // A lost acknowledgment or a concurrent creation can leave the PR visible even though gh failed.
@@ -383,14 +395,14 @@ export async function postBurstProof(
     if (!dir) refuse(texts.not_burst);
     const marker = proofMarker(cfg);
     const repo = githubRepo(dir, texts);
-    const number = a.pr || findPr(repo, { branch: branch(dir) })?.n;
+    const number = a.pr || findPr(repo, { branch: branch(dir) }, texts)?.n;
     if (!number) refuse(texts.no_pr);
     // Use the same kernel lock in daemon and standalone callers, including callers in other efforts.
     // The last reader must see a concurrent caller's comment before deciding to write it again.
     const key = createHash("sha256").update(repo.toLowerCase() + "#" + number).digest("hex");
     const release = await acquireLock(join(effortState(), ".delivery-locks", key + ".lock"), false, signal);
     try {
-      const pr = findPr(repo, { n: number }, marker);
+      const pr = findPr(repo, { n: number }, texts, marker);
       if (!pr) refuse(texts.no_pr);
       if (pr.state !== "OPEN") refuse(fill(texts.proof_closed, { n: pr.n, state: pr.state.toLowerCase() }));
       // A recorder's checkout may be detached. It still must be at the PR head.
@@ -413,7 +425,7 @@ export async function postBurstProof(
       try {
         run("gh", ["pr", "comment", String(pr.n), "-R", repo, "--body-file", "-"], body);
       } catch (error) {
-        if (hasBody(tryReadPr(() => findPr(repo, { n: pr.n })))) return { status: "already_posted", ...result };
+        if (hasBody(tryReadPr(() => findPr(repo, { n: pr.n }, texts)))) return { status: "already_posted", ...result };
         throw new FinishIssue("uncertain", (error as Error).message, identity(pr));
       }
       return { status: "posted", ...result };
