@@ -36,6 +36,17 @@ function recover(cfg: Bag, receipt: Receipt): BurstCreateReceipt | null {
   return null;
 }
 
+function recoverStored(receipt: Receipt): BurstCreateReceipt | null {
+  try {
+    // A receipt retains the original state path even if the effort configuration was changed or removed.
+    const cfg = receipt.state ? { state: receipt.state.path, name: receipt.state.effort }
+      : withCommandDeadline(Date.now() + 250, () => loadConfig(receipt.effort, { allowPath: false }));
+    return recover(cfg, receipt);
+  } catch {
+    return null;
+  }
+}
+
 function uncertain(receipt: Receipt): BurstCreateReceipt {
   const block = "block" in receipt.outcome ? receipt.outcome.block : undefined;
   return {
@@ -75,7 +86,7 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
     if (current) {
       if (current.fingerprint !== fingerprint) throw new EngineError("invalid_request", "This request ID was already used for different burst settings.");
       if (!["pending", "uncertain"].includes(current.outcome.phase)) return current.outcome as BurstCreateReceipt;
-      const outcome = recover(loadConfig(effort, { allowPath: false }), current) ?? uncertain(current);
+      const outcome = recoverStored(current) ?? uncertain(current);
       journal.save({ ...current, outcome });
       return outcome;
     }
@@ -83,9 +94,14 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
     const receipt = journal.create(requestId, effort, fingerprint, { phase: "pending" });
     journal.save(receipt);
     const pending: Pending = { phase: "pending" };
+    const onResource: NonNullable<BurstCreateContext["onResource"]> = (resource) => {
+      receipt.resources = { ...receipt.resources, ...resource };
+      journal.save({ ...receipt, outcome: pending });
+    };
     const onBlockChange: NonNullable<BurstCreateContext["onBlockChange"]> = (step, block, resources) => {
-      Object.assign(pending, { step, block });
-      receipt.resources = { ...resources, ...(step === "created" && block ? { block } : {}) };
+      const recordedBlock = step === "created" ? block : undefined;
+      Object.assign(pending, { step, block: recordedBlock });
+      receipt.resources = { ...receipt.resources, ...resources, block: recordedBlock };
       journal.save({ ...receipt, outcome: pending });
     };
     let outcome: BurstCreateReceipt;
@@ -97,7 +113,7 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
       outcome = await createBurst(cfg, {
         profile, repo, dir, base, name, parent, after, skill: skills, without_skill: without, prompt: task,
         approved: true, from_orchestrator: !after,
-      }, { requestId, cwd: process.cwd(), actor: "app", onBlockChange, signal });
+      }, { requestId, cwd: process.cwd(), actor: "app", onResource, onBlockChange, signal });
     } catch (error) {
       const interrupted = { ...receipt, outcome: pending };
       try {
@@ -140,15 +156,7 @@ export async function lookupBurstOperation(effort: string, requestId: string): P
     const record = journal.read(requestId);
     if (!record || record.effort !== effort) return null;
     if (!needsReconciliation(record)) return receiptView(record, record.outcome as BurstCreateReceipt);
-    let proven: BurstCreateReceipt | null;
-    try {
-      // Older receipts have only an effort name. Bound the legacy config lookup so a sleeping Rex can't block lookup.
-      const cfg = record.state ? { state: record.state.path, name: record.state.effort }
-        : withCommandDeadline(Date.now() + 250, () => loadConfig(effort, { allowPath: false }));
-      proven = recover(cfg, record);
-    } catch {
-      return receiptView(record, uncertain(record));
-    }
+    const proven = recoverStored(record);
     if (!proven) return receiptView(record, uncertain(record));
     if (proven.phase !== record.outcome.phase) {
       const resources = { ...record.resources, ...("block" in proven && proven.block ? { block: proven.block } : {}) };

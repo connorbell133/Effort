@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { frame, unframe } from "../main/harness/appserver.ts";
 import { serveLink } from "../main/serve.ts";
 import { burstFingerprint } from "./burstReceipts.ts";
 
@@ -27,18 +28,53 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   });
   const config = join(dir, "efforts"), repo = join(dir, "repo"), state = join(dir, "state.json");
   const gitStarted = join(dir, "git-started"), gitRelease = join(dir, "git-release"), creates = join(dir, "creates");
+  const blockCheckout = join(dir, "block-checkout");
+  const daemonPid = join(dir, "daemon-pid");
+  const harnessBoundary = join(dir, "harness-boundary");
   mkdirSync(config);
   mkdirSync(repo);
-  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin" };
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin", CODEX_HOME: dir };
   const git = execFileSync("sh", ["-c", "command -v git"], { env, encoding: "utf8" }).trim();
   const setup = (...args: string[]) => execFileSync(git, ["-C", repo, ...args], { env, stdio: "pipe" });
   setup("init", "-qb", "main");
   setup("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture");
   writeFileSync(join(config, "Fixture.json"), JSON.stringify({
     session: "Fixture", state,
-    burst: { worktrees: join(dir, "trees"), default: "fixture", agents: { fixture: { cmd: "fixture", kind: "opencode" } },
+    burst: { worktrees: join(dir, "trees"), default: "fixture", agents: { fixture: { cmd: "fixture", kind: "codex", thread: {}, resume: "fixture resume {thread}" } },
       profiles: { fixture: { agent: "fixture" } } },
   }));
+  const harnessSocket = join(dir, "app-server-control");
+  mkdirSync(harnessSocket, { mode: 0o700 });
+  const threads: string[] = [], harnessCalls: string[] = [];
+  const harness = createServer(peer => {
+    let handshake = true, buffer = Buffer.alloc(0);
+    peer.on("error", () => peer.destroy());
+    peer.on("data", (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (handshake) {
+        const end = buffer.indexOf("\r\n\r\n");
+        if (end < 0) return;
+        buffer = buffer.subarray(end + 4);
+        handshake = false;
+        peer.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+      }
+      const { frames, rest } = unframe(buffer);
+      buffer = Buffer.from(rest);
+      for (const [opcode, payload] of frames) {
+        if (opcode !== 1) continue;
+        const { method, id } = JSON.parse(payload.toString());
+        harnessCalls.push(method);
+        if (id === undefined) continue;
+        const threadId = "fixture-thread-" + (threads.length + 1);
+        if (method === "thread/start") threads.push(threadId);
+        const result = method === "thread/start" ? { thread: { id: threadId } } : {};
+        peer.write(frame(Buffer.from(JSON.stringify({ id, result }))));
+      }
+    });
+  });
+  harness.listen(join(harnessSocket, "app-server-control.sock"));
+  await once(harness, "listening");
+  t.after(() => new Promise<void>(resolve => harness.close(() => resolve())));
   writeFileSync(join(dir, "git"), `#!${process.execPath}
     const args = process.argv.slice(2), fs = require("node:fs");
     const invoke = () => process.exit(require("node:child_process").spawnSync(${JSON.stringify(git)}, args, { stdio: "inherit" }).status ?? 1);
@@ -53,8 +89,22 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
     const args = process.argv.slice(2), fs = require("node:fs");
     const sessions = { sessions: [{ label: "Fixture", session_id: "session:fixture" }] };
     if (args[0] === "window") {
+      if (args[2] === "InterruptedHarness") {
+        fs.writeFileSync(${JSON.stringify(harnessBoundary)}, "");
+        process.kill(Number(fs.readFileSync(${JSON.stringify(daemonPid)}, "utf8")), "SIGKILL");
+        process.exit(0);
+      }
+      if (args[2] === "UnknownClose") {
+        console.log(JSON.stringify({ block_ids: ["block:unknown-close"] }));
+        process.exit(0);
+      }
       fs.appendFileSync(${JSON.stringify(creates)}, "created\\n");
+      fs.writeFileSync(${JSON.stringify(blockCheckout)}, args[args.indexOf("-c") + 1]);
       console.error("Rex reply lost");
+      process.exit(1);
+    }
+    if (args[0] === "block" && args[1] === "close") {
+      console.error("Rex close reply lost");
       process.exit(1);
     }
     if (args.includes("--all")) {
@@ -73,6 +123,7 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   async function connect() {
     const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], { env, cwd: dir, stdio: "ignore" });
     const done = once(daemon, "exit");
+    writeFileSync(daemonPid, String(daemon.pid));
     const link = serveLink({ start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {} });
     let stopped = false;
     const stop = async () => {
@@ -87,7 +138,7 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
     await waitFor(() => existsSync(socket));
     link.start();
     await waitFor(link.up);
-    return { link, stop };
+    return { link, stop, done };
   }
 
   const first = await connect();
@@ -135,14 +186,116 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   assert.equal(one.phase, "uncertain");
   assert.deepEqual(await duplicate, one);
   assert.equal(readFileSync(creates, "utf8"), "created\n");
+  const checkout = readFileSync(blockCheckout, "utf8");
+  assert.ok(existsSync(join(checkout, ".git")), "the block with the lost reply can still use its checkout");
   await first.stop();
 
   const restarted = await connect();
   const recovered = await restarted.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: params.requestId });
   assert.equal(recovered?.result.phase, "uncertain");
   assert.equal(recovered?.resources?.session, "session:fixture");
+  assert.equal(recovered?.resources?.checkout, checkout);
+  assert.equal(recovered?.resources?.thread, threads[0]);
   assert.equal((await restarted.link.requestEngine("burst.create", params)).phase, "uncertain");
   assert.equal(readFileSync(creates, "utf8"), "created\n");
+  assert.equal(threads.length, 1);
+  assert.equal(harnessCalls.includes("thread/read"), false, "a lost acknowledgement does not interrupt the prepared thread");
+
+  const interrupted = { ...params, name: "InterruptedHarness", requestId: "fixture-harness" };
+  const submitted = restarted.link.requestEngine("burst.create", interrupted).catch(() => null);
+  await waitFor(() => existsSync(harnessBoundary));
+  assert.deepEqual(await restarted.done, [null, "SIGKILL"]);
+  assert.equal(await submitted, null);
+  await restarted.stop();
+  assert.equal(threads.length, 2);
+  assert.equal(harnessCalls.includes("turn/start"), false);
+
+  const resumed = await connect();
+  const atHarness = await resumed.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: interrupted.requestId });
+  assert.equal(atHarness?.result.phase, "uncertain");
+  assert.equal(atHarness?.resources?.thread, threads[1]);
+  assert.ok(existsSync(atHarness?.resources?.checkout ?? ""));
+  assert.equal(atHarness?.resources?.block, undefined);
+  assert.deepEqual(await resumed.link.requestEngine("burst.create", interrupted), atHarness?.result);
+  assert.equal(threads.length, 2);
+
+  const close = { ...params, name: "UnknownClose", requestId: "fixture-close" };
+  const unknown = await resumed.link.requestEngine("burst.create", close);
+  assert.equal(unknown.phase, "uncertain");
+  assert.equal("block" in unknown && unknown.block, "block:unknown-close");
+  const closing = await resumed.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: close.requestId });
+  assert.equal(closing?.resources?.thread, threads[2]);
+  assert.ok(existsSync(closing?.resources?.checkout ?? ""));
+  assert.equal(harnessCalls.includes("thread/read"), false, "a lost close reply also retains the thread");
+});
+
+test("a crash on either side of Git worktree creation preserves the exact candidate without retrying", (t) => {
+  const dir = mkdtempSync("/tmp/effort-checkout-receipt-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin", CODEX_HOME: dir };
+  const repo = join(dir, "repo"), config = join(dir, "efforts"), trees = join(dir, "trees");
+  const alias = join(dir, "trees-alias");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { env, encoding: "utf8" }).trim();
+  for (const path of [repo, config, trees]) mkdirSync(path);
+  symlinkSync(trees, alias, "dir");
+  const git = (...args: string[]) => execFileSync(realGit, ["-C", repo, ...args], { env, stdio: "pipe" });
+  git("init", "-qb", "main");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture");
+  const unrelated = join(trees, "unrelated");
+  git("worktree", "add", "-qb", "unrelated", unrelated);
+  writeFileSync(join(unrelated, "keep"), "other work");
+  writeFileSync(join(config, "Fixture.json"), JSON.stringify({
+    session: "Fixture", state: join(dir, "state.json"),
+    burst: { worktrees: alias, default: "fixture", agents: { fixture: { cmd: "fixture", kind: "opencode" } }, profiles: { fixture: { agent: "fixture" } } },
+  }));
+  const gitCalls = join(dir, "git-calls");
+  writeFileSync(join(dir, "git"), `#!${process.execPath}
+    const args = process.argv.slice(2), fs = require("node:fs");
+    const worktree = args.includes("worktree") && args.includes("add");
+    const crash = process.env.REX_FIXTURE_CRASH;
+    if (worktree) fs.appendFileSync(${JSON.stringify(gitCalls)}, "create\\n");
+    if (worktree && crash === "before") { process.kill(process.ppid, "SIGKILL"); process.exit(0); }
+    const child = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+    if (worktree && crash === "after" && child.status === 0) process.kill(process.ppid, "SIGKILL");
+    process.exit(child.status ?? 1);
+  `, { mode: 0o700 });
+  const rexCalls = join(dir, "rex-calls");
+  writeFileSync(join(dir, "rex"), `#!${process.execPath}
+    const args = process.argv.slice(2);
+    if (args[0] === "window") {
+      require("node:fs").appendFileSync(${JSON.stringify(rexCalls)}, "create\\n");
+      process.exit(1);
+    }
+    if (args[0] === "session") console.log(JSON.stringify({ sessions: [{ label: "Fixture", session_id: "session:fixture" }] }));
+    else console.log(JSON.stringify({ sid: "session:fixture", blocks: [], view: { windows: [] } }));
+  `, { mode: 0o700 });
+  const module = JSON.stringify(new URL("./burstReceipts.ts", import.meta.url).href);
+  const nodeArgs = (script: string) => ["--input-type=module", "-e", `import { lookupBurstOperation, submitBurst } from ${module}; ${script}`];
+  for (const boundary of ["before", "after"]) {
+    const params = { effort: "Fixture", requestId: "fixture-git-" + boundary, name: boundary, repo, task: "Check the fixture" };
+    const checkout = join(realpathSync(trees), "repo-" + boundary);
+    const input = JSON.stringify(params);
+    const killed = spawnSync(process.execPath, nodeArgs(`await submitBurst(${input});`), {
+      cwd: dir, env: { ...env, REX_FIXTURE_CRASH: boundary }, encoding: "utf8", timeout: 10_000,
+    });
+    assert.equal(killed.signal, "SIGKILL", killed.stderr);
+    assert.equal(existsSync(checkout), boundary === "after");
+    const observed = execFileSync(process.execPath, nodeArgs(`
+      const params = ${input};
+      const receipt = await lookupBurstOperation(params.effort, params.requestId);
+      const replay = await submitBurst(params);
+      console.log(JSON.stringify({ receipt, replay }));
+    `), { cwd: dir, env, encoding: "utf8" });
+    const { receipt, replay } = JSON.parse(observed);
+    assert.equal(receipt.result.phase, "uncertain");
+    assert.equal(receipt.resources.checkout, checkout);
+    assert.equal(receipt.resources.block, undefined);
+    assert.deepEqual(replay, receipt.result);
+    assert.equal(existsSync(checkout), boundary === "after");
+    assert.equal(readFileSync(join(unrelated, "keep"), "utf8"), "other work");
+  }
+  assert.equal(readFileSync(gitCalls, "utf8"), "create\ncreate\n");
+  assert.equal(existsSync(rexCalls), false);
 });
 
 test("a failed queued burst remains failed when its pending receipt is recovered", (t) => {
@@ -199,6 +352,36 @@ test("receipt lookup only reconciles an exact request identity", (t) => {
     assert.deepEqual((await lookup()).result, result);
   `;
   execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+    cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir }, stdio: "pipe",
+  });
+});
+
+test("replay uses the recorded state even after the effort configuration changes", (t) => {
+  const dir = mkdtempSync("/tmp/effort-replay-state-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = join(dir, "efforts");
+  const receipts = join(dir, "burst-receipts");
+  for (const path of [config, receipts]) mkdirSync(path);
+  const original = join(dir, "old-state.json");
+  const params = { effort: "Fixture", requestId: "recorded-state", task: "Do the work" };
+  writeFileSync(join(config, "Fixture.json"), JSON.stringify({ session: "Fixture", state: join(dir, "new-state.json") }));
+  writeFileSync(original, JSON.stringify({ spawned: { "block:exact": { name: "Same", request_id: params.requestId } } }));
+  writeFileSync(join(receipts, params.requestId + ".json"), JSON.stringify({
+    version: 1, fingerprint: burstFingerprint(params), requestId: params.requestId, effort: params.effort,
+    state: { path: original, effort: params.effort }, outcome: { phase: "pending" },
+  }));
+  const script = `
+    import assert from "node:assert/strict";
+    import { rmSync } from "node:fs";
+    import { submitBurst } from ${JSON.stringify(new URL("./burstReceipts.ts", import.meta.url).href)};
+    const params = ${JSON.stringify(params)};
+    const first = await submitBurst(params);
+    assert.equal(first.phase, "started");
+    assert.equal(first.block, "block:exact");
+    rmSync(${JSON.stringify(original)});
+    assert.deepEqual(await submitBurst(params), first);
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], {
     cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir }, stdio: "pipe",
   });
 });
