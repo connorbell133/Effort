@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { address } from "../src/engine/supervisor.ts";
 
-const temp = mkdtempSync(join(tmpdir(), "effort-engine-smoke-"));
+const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-engine-smoke-")));
 const supervisors = [];
 let host, client;
 
@@ -66,11 +68,8 @@ try {
     process: { foreground: { cwd: repo, name: "fixture-harness" } },
   } });
   writeFileSync(join(temp, "events.jsonl"), "");
-  // Reuse the protocol fixture without loading the desktop app or any of its dependencies.
-  const rex = readFileSync(new URL("../../../apps/desktop/scripts/fixtures/burst-rex.cjs", import.meta.url), "utf8");
+  const rex = readFileSync(new URL("./fixtures/smoke-rex.cjs", import.meta.url), "utf8");
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
-  const engineModule = path => pathToFileURL(join(artifact, "src", path)).href;
-  const { address } = await import(engineModule("engine/supervisor.ts"));
   for (const name of ["Launch", "Failed"]) {
     const peer = createServer(socket => socket.once("data", data => {
       assert.equal(JSON.parse(data), "status");
@@ -83,18 +82,41 @@ try {
   host = spawn(process.execPath, [entry, "serve", "--daemon"], { cwd: temp, env, stdio: ["ignore", "ignore", "inherit"] });
   const socket = join(state, "serve.sock");
   await until(() => existsSync(socket), "the standalone daemon socket");
-  const { serveLink } = await import(engineModule("node/engineClient.ts"));
-  client = serveLink({ start: () => createConnection(socket), engine: "typescript", onState() {}, onEvent() {} });
-  client.start();
-  await until(client.up, "the Rex link");
-  const info = await client.request("ping");
+  client = createConnection(socket);
+  const messages = createInterface({ input: client })[Symbol.asyncIterator]();
+  client.setTimeout(15_000, () => client.destroy(Error("The standalone engine did not answer")));
+  async function nextMessage() {
+    const next = await messages.next();
+    if (next.done) throw Error("The standalone engine connection ended");
+    return JSON.parse(next.value);
+  }
+  for (;;) {
+    const state = await nextMessage();
+    if (state.link === "up") {
+      assert.equal(state.engine, "typescript");
+      break;
+    }
+  }
+  let requestId = 0;
+  async function request(op, params) {
+    const id = ++requestId;
+    const message = params ? { id, version: 1, op, params } : { id, op };
+    client.write(JSON.stringify(message) + "\n");
+    for (;;) {
+      const response = await nextMessage();
+      if (response.id !== id) continue;
+      if (response.error) throw Error(response.error);
+      return response.result;
+    }
+  }
+  const info = await request("ping");
   assert.equal(info.pid, host.pid);
   assert.equal(info.protocol.version, 1);
   assert.ok(info.protocol.operations.includes("operation.lookup"));
-  assert.ok((await client.requestEngine("settings.global", {})).length > 0);
-  assert.equal((await client.requestEngine("board", { effort: "Baseline" })).name, "Baseline");
+  assert.ok((await request("settings.global", {})).length > 0);
+  assert.equal((await request("board", { effort: "Baseline" })).name, "Baseline");
 
-  const submit = name => client.requestEngine("burst.create", {
+  const submit = name => request("burst.create", {
     effort: "Baseline", requestId: randomUUID(), task: "Standalone fixture", profile: "fixture", repo, name,
   });
   const launched = await submit("Launch");
@@ -112,14 +134,14 @@ try {
   });
   assert.equal(JSON.parse(readFileSync(stateFile, "utf8")).transcripts[ids.Launch].session_id, "fixture-thread");
 
-  client.stop();
+  client.destroy();
   const exited = once(host, "exit", { signal: AbortSignal.timeout(10_000) });
   host.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
   assert.equal(existsSync(socket), false);
   console.log("Standalone engine negotiated, launched with real Git and scripted Rex, ran a private hook, and cleaned up");
 } finally {
-  client?.stop();
+  client?.destroy();
   if (host && host.exitCode === null && host.signalCode === null) {
     const exited = once(host, "exit", { signal: AbortSignal.timeout(10_000) }).catch(() => host.kill("SIGKILL"));
     host.kill("SIGTERM");

@@ -1,0 +1,34 @@
+{
+  "accepted": [
+    {
+      "request": { "version": 1, "id": 4, "op": "operation.lookup", "params": { "effort": "Fixture", "requestId": "launch-1" } },
+      "reply": {
+        "version": 1, "id": 4,
+        "result": {
+          "operation": "burst.create", "host": "local",
+          "createdAt": "2026-12-13T00:00:00Z", "updatedAt": "2026-12-13T00:00:01Z",
+          "resources": { "session": "session:fixture", "block": "block:fixture" },
+          "evidence": { "rexBlock": "unavailable" },
+          "result": { "phase": "uncertain", "requestId": "launch-1", "effort": "Fixture", "message": "Confirmation lost." }
+        }
+      }
+    },
+    {
+      "request": { "version": 1, "id": 5, "op": "operation.lookup", "params": { "effort": "Fixture", "requestId": "unknown" } },
+      "reply": { "version": 1, "id": 5, "result": null }
+    }
+  ],
+  "rejected": [
+    { "code": "invalid_request", "request": { "version": 1, "id": 4, "op": "operation.lookup", "params": { "effort": "Fixture" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 4, "op": "operation.lookup", "params": { "effort": "Fixture", "requestId": "bad/id" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 4, "op": "operation.lookup", "params": { "effort": "Fixture", "requestId": "launch-1", "extra": true } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 4, "op": "operation.lookup", "extra": true, "params": { "effort": "Fixture", "requestId": "launch-1" } } }
+  ],
+  "invalidResults": [
+    { "phase": "uncertain", "requestId": "launch-1" },
+    {
+      "operation": "burst.create", "host": "local", "createdAt": "2026-12-13T00:00:00Z", "updatedAt": "2026-12-13T00:00:01Z",
+      "result": { "phase": "started", "effort": "Fixture", "requestId": "launch-1" }
+    }
+  ]
+}
