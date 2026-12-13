@@ -185,7 +185,7 @@ The checkout commands also work in native Jujutsu workspaces. A native fork runs
 
 **Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
 
-Run `rex-effort scorecard` for a weekly summary of launch, burst work and queue timing, verified work, PR conversion, recovery, UI failures, and command outcomes. The report shows local coverage and can filter by release. [Weekly scorecard](docs/reference.md#weekly-product-and-release-scorecard)
+Run `rex-effort scorecard` for a weekly summary of launch, burst work and queue timing, verified work, PR conversion, recovery, UI failures, and command outcomes. The report shows local coverage and can filter by release. With usage consent, `rex-effort scorecard --posthog` publishes a completed device week of aggregate metrics. [Weekly scorecard](docs/reference.md#weekly-product-and-release-scorecard)
 
 The dashboard Burst dialog previews the Automatic checkout before you approve it. Choose **Run → After…** to queue a burst in the preceding burst’s checkout. The checkout map shows queued work under that checkout.
 

@@ -1233,6 +1233,34 @@ bin/rex-effort scorecard --week 2026-12-07 --as-of 2026-12-14T00:00:00Z --releas
 
 `--input FILE` or `--input -` reads only a supplied version 1 observation document. Its `observations` array takes durable rows with `evidence: "durable"`, a metric `kind`, a stable opaque `id`, epoch milliseconds `at` and `observedAt`, `origin` and a `release` or null. Metric fields follow the labeled fixture. `at` anchors the weekly cohort, and the latest observation for a subject available at the cutoff supplies its outcome. Use `evidence: "sampled-trace"` to identify any diagnostic rows in a mixed input. The report counts them as excluded.
 
+### Publish a weekly scorecard to PostHog
+
+Enable local usage consent and set `REX_EFFORT_POSTHOG_PROJECT_TOKEN` to the ingestion token for your PostHog project. Choose US Cloud, EU Cloud, or an explicitly configured loopback PostHog instance in the local consent file. Run `rex-effort scorecard --posthog`. Add `--json` to print the local report as JSON after acknowledgement. You can publish an earlier complete Monday-to-Sunday UTC week with `--week YYYY-MM-DD`. `--input` and `--release` remain local report options. [Consent and configuration](effort-telemetry-privacy.md#change-consent-on-this-machine)
+
+An acknowledged publication keeps the ordinary report output. Failed or unacknowledged publication exits 1 with a short error. Run `rex-effort scorecard` for the offline report. You can retry after a timeout even if PostHog received the first request.
+
+Each publish sends one `effort_weekly_scorecard` event with the week, observation cutoff, aggregate counts, sample sizes, duration summaries, and coverage. Effort keeps a 32-byte owner-only `telemetry-publisher.key` in its state directory. The key derives an anonymous `distinct_id` scoped to the destination and week. Retries use the same ID for that week. Rotating the project token, changing the origin, or replacing the key creates a new publisher identity for the week. Effort keeps no publication spool or copy of the sent report. [PostHog Capture API](https://posthog.com/docs/api/capture)
+
+For charts, select the latest snapshot for each `distinct_id` and `week_start` before aggregating. Retries and newer measurements can both appear as raw events. The example counts launch duration samples. Use the same latest-row filter for other scalar metrics. Compute rates from the aggregate numerators and denominators. Device medians, p90s and distinct PR counts cannot be combined into exact cross-device values. [PostHog SQL insights](https://posthog.com/docs/product-analytics/sql)
+
+```sql
+SELECT week_start, sum(launch_samples) AS measured_launches
+FROM (
+    SELECT
+        toString(properties.week_start) AS week_start,
+        toInt(properties.launch_samples) AS launch_samples,
+        row_number() OVER (
+            PARTITION BY distinct_id, toString(properties.week_start)
+            ORDER BY toInt(properties.observed_through_ms) DESC, timestamp DESC, uuid DESC
+        ) AS snapshot_rank
+    FROM events
+    WHERE event = 'effort_weekly_scorecard' AND toInt(properties.schema_version) = 1
+)
+WHERE snapshot_rank = 1
+GROUP BY week_start
+ORDER BY week_start
+```
+
 ## Inbox and completion reports
 
 The dashboard shows completion reports under **Unread reports**. The notification panel's default **Inbox** shows both read and unread **Active** notifications. Each notification has a separate action footer: the outlined **Mark read** / **Mark unread** button changes read status only; **Archive** / **Restore** independently hides or restores that event in Active. Read status and **View report** stay in the metadata row, separate from these buttons. Compact filters select read status (**All / Unread / Read**), archive status (**Active / Archived / All**) and type (**All types / Completion / Question / Merge**). The Inbox tab count includes all nonarchived notifications, independently of the selected filters. **View report** opens a linked report in its owning block’s File tab; text-only reports offer **Open conversation**. Viewing either marks the completion read without archiving it. Opening Inbox or changing filters marks nothing read. Read and archive preferences persist on that device independently; existing visits never migrate to archives. Completion read state retains the per-block visit semantics used by the sidebar’s unread counts, including unread archived notifications. Questions and merge decisions remain actionable until resolved, even when their notifications are read or archived. Archives identify the exact event (completion time, question signal/activity time or PR head/update time, plus notification content and effort/host); a new event or revision appears active. Older notifications without a reliable generation remain visible with Archive unavailable. A missing block identity disables completion read controls but does not hide the report. Archived notifications are separate from archived Rex blocks/efforts and never delete reports. Retained bursts and unmet finish checks alone do not mean Working or Needs you.

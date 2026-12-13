@@ -26,6 +26,7 @@ To revoke a permission, set it to `false` or remove the file. Each new item and 
 | --- | --- | --- |
 | Diagnostics | OTLP/HTTP JSON log named `effort.incident` | UTC time, static service and scope, severity, and an allowed incident kind. The owner that records and deduplicates a local incident calls the export boundary once. |
 | Usage | PostHog event named `effort_command_outcome` | UTC time, registered CLI command, coarse outcome, and a random process-scoped anonymous ID. Person profiles and GeoIP enrichment are disabled in the event. The local command outcome recorder supplies the outcome independently of trace sampling. |
+| Usage and explicit `scorecard --posthog` | PostHog event named `effort_weekly_scorecard` | Completed UTC week, observed-through time, aggregate counts and durations, source coverage, and an anonymous ID scoped to this publisher, destination and week. [Publish a weekly scorecard](reference.md#publish-a-weekly-scorecard-to-posthog) |
 
 The provider sees ordinary connection information. Payloads exclude task text, arguments, answers, terminal output, transcript contents, checkout paths, repository identifiers, request IDs, and credentials other than the project ingestion token. Effort uses no PostHog SDK, autocapture, session replay, or person identification.
 
