@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af6772625 # v4
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
@@ -18,8 +18,8 @@ jobs:
       - name: Verify product source revision
         run: |
           git rev-parse HEAD
-          git diff-tree --no-commit-id --name-only -r HEAD^ HEAD
-          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/eft-182-native-proof.yml'
+          git diff --name-only c3a06ee23fe5f224119c49f3affd97efbcbc1efd HEAD
+          git diff --exit-code c3a06ee23fe5f224119c49f3affd97efbcbc1efd HEAD -- . ':!.github/workflows/eft-182-native-proof.yml'
       - name: Install existing package dependencies
         run: |
           pnpm --dir engine/node install --frozen-lockfile
