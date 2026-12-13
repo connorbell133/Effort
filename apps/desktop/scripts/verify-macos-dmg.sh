@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from mac-app. Inspect and exercise the app on the read-only image.
+# Run from apps/desktop. Inspect and exercise the app on the read-only image.
 set -euo pipefail
 version=$(node -p "require('./package.json').version")
 if [[ ${RELEASE_TAG:-} == *-rc.* ]]; then version=${RELEASE_TAG#v}; fi
@@ -46,6 +46,7 @@ if [[ ${1:-} != --local ]]; then
   done < "$temp/machos"
 fi
 for resource in engine/node/starter/prompts/backend.md engine/node/rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
+  engine/node/engine-artifact.json engine/node/node_modules/@opentelemetry/sdk-trace/package.json \
   engine/node/src/node/engineClient.ts engine/node/src/engine/commandMetrics.ts \
   engine/node/src/node/{telemetryIdentity,telemetryTraces}.ts \
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do

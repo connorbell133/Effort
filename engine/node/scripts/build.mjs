@@ -18,8 +18,8 @@ try {
   for (const path of ["LICENSE", "rex", "skills", ".claude-plugin", "hooks", "bin/rex-effort-guard"]) {
     cpSync(join(repo, path), join(stage, path), { recursive: true });
   }
-  writeFileSync(join(stage, ".effort-engine-artifact"), "\n");
-  execFileSync("pnpm", ["install", "--prod", "--frozen-lockfile", "--offline", "--ignore-scripts"], { cwd: stage, stdio: "inherit" });
+  writeFileSync(join(stage, "engine-artifact.json"), '{"format":1}\n');
+  execFileSync("pnpm", ["install", "--prod", "--frozen-lockfile", "--offline", "--ignore-scripts", "--config.node-linker=hoisted"], { cwd: stage, stdio: "inherit" });
   rmSync(output, { recursive: true, force: true });
   renameSync(stage, output);
   console.log("Built standalone Effort engine at " + output);

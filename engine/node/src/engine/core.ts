@@ -32,10 +32,10 @@ function locateResources() {
   // The source, a standalone artifact, and an Electron bundle all load this module.
   let directory = dirname(fileURLToPath(import.meta.url));
   for (;;) {
-    if (existsSync(join(directory, ".effort-engine-artifact"))) return { engineResources: directory, root: directory };
+    if (existsSync(join(directory, "engine-artifact.json"))) return { engineResources: directory, root: directory };
     const source = join(directory, "engine", "node");
     if (existsSync(join(source, "starter", "burst.json"))) {
-      const packaged = existsSync(join(source, ".effort-engine-artifact"));
+      const packaged = existsSync(join(source, "engine-artifact.json"));
       return { engineResources: source, root: packaged ? source : directory };
     }
     const parent = dirname(directory);
