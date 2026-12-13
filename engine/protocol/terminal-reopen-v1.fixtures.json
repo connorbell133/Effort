@@ -1,0 +1,43 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.reopen",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "status": "uncertain",
+          "message": "Check the affected effort"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.reopen",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent",
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

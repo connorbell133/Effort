@@ -496,7 +496,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
         provisioning.onDispatch();
         writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true, reopening: true });
       }
-      const r = await (await import("./reopen.ts")).reopen(lost, block, provisioning?.requestId);
+      const r = await (await import("./reopen.ts")).reopen(lost, block, undefined, provisioning?.requestId);
       // Reopen records the request together with the replacement Rex IDs before readiness is checked.
       if (provisioning && !r.reopened) rmSync(journal, { force: true });
       await checkNewLead(loadConfig(lost._path));
