@@ -43,6 +43,7 @@ async function execute(cmd: string, raw: string[], effort: string) {
   if ((cmd === "supervise" ? raw.length === 1 : true) && before.some((s) => s === "--help" || s === "-h"))
     return console.log(help(cmd));
   const a = parse(cmd, raw);
+  if (cmd === "scorecard") return (await import("./scorecardCli.ts")).scorecardCommand(a, effort);
   if (cmd === "transcript") {
     try {
       const bid = process.env.REX_BLOCK;

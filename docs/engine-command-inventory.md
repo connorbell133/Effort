@@ -57,6 +57,7 @@ This inventory covers every entry in [`commands.json`](../mac-app/src/engine/com
 | `reopen` | Upkeep | Existing local session/harness restoration and scoped app adapter | `reopen.test.ts` |
 | `retire` | Upkeep | EFT-134 separates preview from batch apply and revalidates cleanup | `reopen.test.ts`, EFT-134 |
 | `send` | Delivery and block controls | EFT-130 preserves recipient binding and reports an unknown delivery without replay | `blockControl.test.ts`, EFT-130 |
+| `scorecard` | Product and release analytics | Local output from durable observations, even with the host stopped | `scorecard.test.ts`, EFT-142 |
 | `serve` | Host lifecycle | Local daemon, relay, HTTP bridge, and launchd administration | `commandInventory.test.ts`, `service.test.ts` |
 | `service` | Local services | Starts or retires checkout-scoped local shell services | `checkoutRuntime.test.ts` |
 | `settings` | Configuration | Local inspection and recovery of effective settings | `cli.test.ts`, `projectConfig.test.ts` |
