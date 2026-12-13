@@ -151,7 +151,8 @@ function patched(p: Patch) {
 /** A live configured board receives state changes from its owner after a confirmed typed launch. */
 export function burstChanged(effort: string, receipt: BurstCreateReceipt | string) {
   const configured = efforts.find(row => row.effort && row.live && (row.name === effort || row.session === effort));
-  if (typeof receipt !== "string" && !("message" in receipt) && serve.up() && configured && versionedBoards.has(configured.name)) return;
+  const phase = typeof receipt === "object" ? receipt?.phase : undefined;
+  if ((phase === "started" || phase === "queued" || phase === "starting") && serve.up() && configured && versionedBoards.has(configured.name)) return;
   changed({ effort });
 }
 let pending: Change[] = [];
