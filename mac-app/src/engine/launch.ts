@@ -526,7 +526,8 @@ interface QueueLaunch {
 
 class UnconfirmedBurst extends Error {
   constructor(cause: unknown) {
-    super("Rex could not confirm the burst. Check the Board and checkout before retrying.", { cause });
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super("Rex could not confirm the burst. Check the Board and checkout before retrying. " + detail, { cause });
   }
 }
 
