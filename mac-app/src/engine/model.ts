@@ -95,6 +95,9 @@ export function seen(value: unknown, sig?: Bag | null): boolean {
 type SignalKind = "done" | "ask";
 type ScreenSignals = "observe" | "recorded";
 const signalKinds = ["done", "ask"] as const;
+// Bursts running plain commands have no Rex harness status, but they can still report work.
+const reportsSignals = (block: Bag, spawned?: Bag) =>
+  block.role === "agent" || (block.role === "shell" && !!spawned?.[block.id]);
 const signalsOf = (log: Bag[], block: Bag) =>
   log.filter(a => a.by === block.id && signalKinds.some(kind => a.action === kind) && typeof a.text === "string");
 
@@ -138,10 +141,11 @@ export function observeHostScreenSignals(cfg: Bag, blocks: Bag[]): HostScreenObs
 export async function persistHostScreenSignals(
   cfg: Bag, observations: HostScreenObservation[], live: Bag[], suppressed: SuppressedScreenSignals, signal: AbortSignal,
 ) {
-  const agents = new Set(live.filter(block => block.role === "agent").map(block => block.id));
-  for (const id of suppressed.keys()) if (!agents.has(id)) suppressed.delete(id);
+  const spawned = live.some(block => block.role === "shell") ? loadState(cfg).spawned : undefined;
+  const eligible = new Set(live.filter(block => reportsSignals(block, spawned)).map(block => block.id));
+  for (const id of suppressed.keys()) if (!eligible.has(id)) suppressed.delete(id);
   for (const { block, candidates } of observations) {
-    if (!agents.has(block.id)) continue;
+    if (!eligible.has(block.id)) continue;
     const stale = suppressed.get(block.id) ?? {};
     for (const kind of signalKinds) {
       const text = block["screen_" + kind];
@@ -160,7 +164,7 @@ export async function persistHostScreenSignals(
 
 export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actions(cfg, null), screen: ScreenSignals = "observe") {
   const marks: Bag = {};
-  for (const b of bl.filter((b) => b.role === "agent")) {
+  for (const b of bl.filter(block => reportsSignals(block, st.spawned))) {
     // Status-only and action-only refreshes reuse blocks. Restore Rex's question
     // before applying a standing signal or a nudge-generated question again.
     b.status_question ??= b.question || "";
