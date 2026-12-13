@@ -1051,6 +1051,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     cfg = standing();
     scope(cfg);
   }
+  if (cmd === "profiles" && a.json) return json(profiles(cfg));
   const c = loadBurst(cfg);
   if (cmd === "prompt") {
     if (a.text !== undefined || a.unset) console.log(writePrompt(c, name!, a.unset ? null : a.text));
@@ -1062,7 +1063,6 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     return;
   }
   if (cmd === "profiles") {
-    if (a.json) return json(profiles(cfg));
     for (const n of Object.keys(c.profiles)) {
       const p = resolveProfile(c, n);
       console.log(

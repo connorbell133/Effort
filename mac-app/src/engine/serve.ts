@@ -1107,6 +1107,14 @@ export async function serveCommand(args: string[]) {
             case "burst.check": return checkBurstInWorker(request.params);
             case "burst.create": return bursts.create(request.params);
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "profiles":
+            case "settings":
+            case "settings.global":
+            case "project.config":
+            case "notes":
+              return runWorkflowInWorker(new URL("./configReads.ts", import.meta.url), request.op, request.params, {
+                signal: disconnected.signal, pool: "configuration",
+              });
             case "checkout.touched":
               return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "hook", timeoutMs: 6000, onBusy: () => ({ status: "use-local" }),

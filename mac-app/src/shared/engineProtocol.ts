@@ -1,4 +1,4 @@
-import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
@@ -11,7 +11,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move",
   ].includes(operation);
 }
@@ -33,6 +33,11 @@ type Operations = FinishOperations & SignalOperations & {
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
   handoff: [Effort, Handoff];
+  profiles: [Effort, Profile[]];
+  settings: [Effort, SettingRow[]];
+  "settings.global": [Empty, SettingRow[]];
+  "project.config": [Effort, ProjectConfig];
+  notes: [Effort, Note[]];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
   "checkout.action": [Effort & { action: CheckoutActionName; path: string; name?: string; expected?: CheckoutIdentity }, CheckoutResult];
@@ -200,6 +205,11 @@ const validators: Validators = {
   board: { effort: validEffort },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
+  profiles: { effort: validEffort },
+  settings: { effort: validEffort },
+  "settings.global": {},
+  "project.config": { effort: validEffort },
+  notes: { effort: validEffort },
   "burst.check": burstFields,
   "upkeep.preview": upkeepFields,
   "upkeep.apply": {
