@@ -62,14 +62,10 @@ import {
   modelChoice,
   modelOf,
   nextName,
-  profiles,
   promptFile,
-  promptInfo,
   resolveProfile,
-  settings,
   shellJoin,
   splitArgs,
-  writePrompt,
 } from "./burst.ts";
 import { recorded, requireAvailable, selectSkills } from "./skills.ts";
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
@@ -1103,73 +1099,12 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     console.log(result.block);
     return;
   }
-  if (cmd === "settings") {
-    const rows = settings(a.glob ? { ...defaults, session: "", name: "" } : cfg).filter(
-      (r) => (!a.filter || r.key.includes(a.filter)) && (!a.problems || r.problem),
-    );
-    if (a.json) return json(rows);
-    for (const [i, r] of rows.entries()) {
-      if (!i || r.area !== rows[i - 1]!.area) console.log("\n" + r.area);
-      const v = typeof r.value === "string" ? r.value : JSON.stringify(r.value);
-      console.log(
-        "  " +
-          r.key.padEnd(44) +
-          " " +
-          r.source.padEnd(9) +
-          " " +
-          v.slice(0, 90) +
-          (r.problem ? "\n  " + " ".repeat(44) + " !! " + r.problem : ""),
-      );
-    }
-    console.log(
-      rows.length +
-        " settings, " +
-        rows.filter((r) => r.problem).length +
-        " with a problem. Change one: rex-effort config set KEY VALUE (--global for every effort)",
-    );
-    return;
-  }
   if (cmd === "burst" && a.check) return burstCheck(cfg, a);
   if (cmd === "burst" && !explicitEffort && !cfg._path) {
     cfg = standing();
     scope(cfg);
   }
-  if (cmd === "profiles" && a.json) return json(profiles(cfg));
   const c = loadBurst(cfg);
-  if (cmd === "prompt") {
-    if (a.text !== undefined || a.unset) console.log(writePrompt(c, name!, a.unset ? null : a.text));
-    else {
-      const info = promptInfo(c, name!);
-      if (a.json) json(info);
-      else console.log(info.text);
-    }
-    return;
-  }
-  if (cmd === "profiles") {
-    for (const n of Object.keys(c.profiles)) {
-      const p = resolveProfile(c, n);
-      console.log(
-        (c.default === n ? "* " : "  ") +
-          n.padEnd(12) +
-          " until " +
-          p.until.padEnd(9) +
-          " " +
-          p.place.padEnd(9) +
-          " " +
-          shellJoin(command(c, p)) +
-          (p.skills.length ? "  skills: " + p.skills.join(", ") : ""),
-      );
-    }
-    console.log(
-      "harnesses: " +
-        Object.keys(c.agents).join(", ") +
-        "\nfinish modes: " +
-        Object.keys(c.finish).join(", ") +
-        "\nglobal: " +
-        join(effortHome, "burst.json"),
-    );
-    return;
-  }
   const context: BurstCreateContext = {
     requestId: a.request_id ?? randomUUID(),
     queueLaunch,

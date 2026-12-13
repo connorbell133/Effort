@@ -276,3 +276,23 @@ export function createClient(opts: ClientOptions): Client {
   };
   return client;
 }
+
+/** Local private-socket edits. No implicit fallback or automatic mutation retry. */
+export function configuration(client: Client) {
+  return {
+    set: (params: EngineParams<"settings.set">, signal?: AbortSignal) =>
+      client.requestEngine("settings.set", params, signal),
+    patch: (params: EngineParams<"settings.patch">, signal?: AbortSignal) =>
+      client.requestEngine("settings.patch", params, signal),
+    unset: (params: EngineParams<"settings.unset">, signal?: AbortSignal) =>
+      client.requestEngine("settings.unset", params, signal),
+    updateProject: (params: EngineParams<"project.config.update">, signal?: AbortSignal) =>
+      client.requestEngine("project.config.update", params, signal),
+    readPrompt: (params: EngineParams<"prompt.read">, signal?: AbortSignal) =>
+      client.requestEngine("prompt.read", params, signal),
+    writePrompt: (params: EngineParams<"prompt.write">, signal?: AbortSignal) =>
+      client.requestEngine("prompt.write", params, signal),
+    appendNote: (params: EngineParams<"notes.append">, signal?: AbortSignal) =>
+      client.requestEngine("notes.append", params, signal),
+  };
+}

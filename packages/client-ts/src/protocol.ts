@@ -16,6 +16,7 @@ export const operations = [
   "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
+  "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
 ] as const;
 export type EngineOperation = typeof operations[number];
 export const legacyOperations = [
@@ -23,6 +24,7 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
+  "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
   "project.inspect", "provisioning.lookup", "provisioning.resume",
@@ -136,6 +138,26 @@ export interface TerminalOperations {
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
     Receipt<{ block: string; name: string; port: number; label: string; cwd: string }>];
 }
+
+type SettingTarget = { scope: SettingsScope; key: string };
+type PromptTarget = { effort: string; name: string };
+export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
+
+export type SettingRow = { key: string; area: string; value?: unknown; problem: string; source: "project" | "effort" | "global" | "built-in" | "" };
+export type Note = { n: number; at: string | null; text: string };
+export type PromptFile = { name: string; path: string; text: string; source: "global" | "built-in"; builtin: boolean };
+export type ProjectConfig = {
+  host: string;
+  key: string;
+  root: string;
+  name: string;
+  folders: { path: string; repo?: string; prefixes?: string[] }[];
+  linear_projects: { id: string; name?: string }[];
+  conflicts: { key: string; efforts: string[] }[];
+  burst: WireObject;
+  jj_enabled?: boolean;
+  bootstrap?: { copy?: string[]; setup?: string };
+};
 
 export type UpkeepAction = "retire" | "sweep" | "close";
 
@@ -286,6 +308,17 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   archived: [BoardParams, ArchivedRow[]];
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
   "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
+  settings: [BoardParams, SettingRow[]];
+  "settings.global": [Record<string, never>, SettingRow[]];
+  "project.config": [BoardParams, ProjectConfig];
+  notes: [BoardParams, Note[]];
+  "settings.set": [SettingTarget & { value: string }, SettingRow[]];
+  "settings.patch": [SettingTarget & { fields: Record<string, string> }, SettingRow[]];
+  "settings.unset": [SettingTarget, SettingRow[]];
+  "project.config.update": [{ effort: string; changes: Record<string, string | null> }, ProjectConfig];
+  "prompt.read": [PromptTarget, PromptFile];
+  "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
+  "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
   "caller.resolve": [{ effort?: string; block?: string; session?: string }, (Effort & { block?: string }) | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
   "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
