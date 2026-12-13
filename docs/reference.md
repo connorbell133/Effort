@@ -1268,6 +1268,12 @@ until reconnection (an older engine needs updating). No key is passed to the eng
 To reproduce native storage verification with isolated synthetic credentials, run
 `node mac-app/scripts/check-linear-keychain.ts` from the repository root on macOS; this never changes the default/search-list keychains.
 
+### Local incident history
+
+Open **Settings → Setup → View local incident history** to preview recent renderer errors, startup failures, and desktop renderer exits or hangs. If a view fails to load, the recovery screen offers the same preview. It lists event codes, categorized source locations, app versions, and occurrence counts. Error messages, raw stack traces, and workspace or terminal content stay out of the history.
+
+The desktop app keeps at most 40 incident groups, with counts for the most recent 35 UTC days, in the private `desktop-incidents.json` file in the Effort state directory. A browser keeps a separate history in local storage for its current origin.
+
 ## Config (all keys optional)
 
 | key | meaning |

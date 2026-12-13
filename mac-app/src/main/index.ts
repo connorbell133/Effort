@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Notification, session, shell } from "electron";
 import { registerDesktopUpdates } from "./desktopUpdates";
 import { registerBridge } from "./bridge";
+import { registerDesktopIncidents } from "./desktopIncidents";
 import { isAppUrl, isExternalUrl } from "./links";
 
 // The app is not a block: started from a Rex terminal it inherits REX_BLOCK, which `rex-effort burst` would record
@@ -20,6 +21,7 @@ if (windowlessBridge) app.setActivationPolicy("prohibited");
 const indexHtml = join(__dirname, "../renderer/index.html");
 const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(indexHtml).href;
 const enableUpdates = app.isPackaged && process.platform === "darwin" && !windowlessBridge && !process.env.ELECTRON_RENDERER_URL;
+let watchIncidents: ((win: BrowserWindow) => void) | undefined;
 
 function open() {
   const win = new BrowserWindow({
@@ -30,6 +32,7 @@ function open() {
     trafficLightPosition: { x: 16, y: 52 / 2 - 7 },
     webPreferences: { preload: join(__dirname, "../preload/index.cjs"), additionalArguments: enableUpdates ? ["--effort-updates"] : [] },
   });
+  watchIncidents?.(win);
   // Links never open app windows or replace the app: http(s) and mailto go to the system browser, the rest nowhere.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) void shell.openExternal(url);
@@ -86,6 +89,7 @@ ipcMain.handle("desktop:notify", (e, id: unknown, title: unknown, body: unknown)
 
 app.whenReady().then(() => {
   if (enableUpdates) registerDesktopUpdates(appUrl);
+  if (!windowlessBridge) watchIncidents = registerDesktopIncidents(appUrl);
   registerBridge();
   if (!windowlessBridge) open();
 });
