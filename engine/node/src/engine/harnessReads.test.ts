@@ -24,7 +24,7 @@ test("host discovery uses the requested block, respects the Board hint and disti
 });
 
 test("the private helper only accepts validated discovery requests", async () => {
-  await assert.rejects(discoverOffline(["profiles", "{}"]), /Expected a harness read/);
+  await assert.rejects(discoverOffline(["portfolio", "{}"]), /Expected a harness read/);
   for (const params of [{ block: "--help" }, { block: "block:b", cwd: "/tmp" }, { block: "block:b", pid: 42 }])
     await assert.rejects(discoverOffline(["harness.commands", JSON.stringify(params)]), /Invalid engine operation parameters/);
 });
