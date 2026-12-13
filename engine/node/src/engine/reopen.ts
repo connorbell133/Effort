@@ -35,8 +35,8 @@ export function agentBlock(cfg: Bag, st: Bag, spec: string): string {
  * it (Claude session, Codex thread) in a new block, and the agent's state, chat and routes follow it there. An agent
  * whose block is still running is left alone.
  */
-export async function reopen(cfg: Bag, spec: string) {
-  const release = (await acquireLock(cfg.state + ".reopen.lock"))!;
+export async function reopen(cfg: Bag, spec: string, signal?: AbortSignal) {
+  const release = (await acquireLock(cfg.state + ".reopen.lock", false, signal))!;
   try {
     return await reopenLocked(cfg, spec);
   } finally {
