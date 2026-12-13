@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { defaults } from "./core.ts";
+import { advanceWork, defaults, updateState } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
 import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment } from "./finish.ts";
@@ -17,7 +17,9 @@ import { finishTexts, signal } from "./localCommands.ts";
 import { triage, unmet } from "./model.ts";
 import { dueNudges } from "./acting.ts";
 import { putVerdict } from "./verdicts.ts";
-import { freezeFinishContract } from "./workOutcomeEvidence.ts";
+import { freezeFinishContract, observeBoardWork, readWorkOutcomeEvidence, rememberWorkLaunch } from "./workOutcomeEvidence.ts";
+import { runSignal } from "./signalWorkflow.ts";
+import { CONVERSION_WINDOW_MS, workRoundOutcomes } from "../shared/workOutcomes.ts";
 
 // A fake gh on PATH (as gitinfo.test.ts does) that keeps one PR in world.json, and a real Git
 // checkout whose origin reads as GitHub but pushes to a local bare repository.
@@ -43,6 +45,7 @@ if (args[0] === "api" && args[1] === "graphql") {
     process.exit(0);
   }
   if (world.ciSeq?.length) { world.ci = world.ciSeq.shift(); save(); }
+  if (world.pushedRef && fs.existsSync(world.pushedRef)) world.head = fs.readFileSync(world.pushedRef, "utf8").trim();
   const repository = q.includes("pullRequests(") ? { pullRequests: { nodes: world.pr ? [node()] : [] } } : { pullRequest: node() };
   console.log(JSON.stringify({ data: { repository } }));
 } else if (args[0] === "pr" && args[1] === "create") {
@@ -126,6 +129,60 @@ function fixture(t: test.TestContext) {
 
 const typedCaller = { effort: "e", block: "block:me" };
 const currentPr = { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" };
+
+test("pr then done keeps a confirmed receipt only for the completed work", async t => {
+  for (const activity of ["creation", "update", "send", "reject", "checkpoint"] as const) await t.test(activity, async t => {
+    const f = fixture(t);
+    const existing = activity === "update";
+    const unbroken = activity === "creation" || existing;
+    const block = typedCaller.block;
+    const initial = f.git(f.dir, "rev-parse", "HEAD~1");
+    const checks = ["pr", "green", "report"];
+    const context = { ...freezeFinishContract(checks, {}, f.dir, "dev-42"), initialHead: initial };
+    const launchedAt = new Date().toISOString();
+    f.setRec({ outcome_id: block, finish_contract: context.finish, at: launchedAt });
+    updateState(f.cfg, state => rememberWorkLaunch(state, block, launchedAt, context));
+    f.setWorld({
+      pr: existing ? currentPr : null, head: initial, ci: "SUCCESS",
+      pushedRef: join(f.bare, "refs", "heads", "dev-42"),
+    });
+    mkdirSync(join(f.root, "reports"));
+    writeFileSync(f.report, "# verified work\n");
+    const opened = openBurstPr(f.cfg, typedCaller, f.conf);
+    assert.equal(opened.status, existing ? "updated" : "created");
+    const before = readWorkOutcomeEvidence(f.cfg)[0]!.rounds[0]!.prs![0]!;
+    assert.equal(before.action, existing ? "updated" : "created");
+
+    if (activity === "send" || activity === "reject") {
+      updateState(f.cfg, state => {
+        const at = new Date().toISOString();
+        if (activity === "reject") putVerdict(state, block, "rejected", "More work", null, null, at);
+        advanceWork(state, block, at);
+      });
+    } else if (activity === "checkpoint") {
+      f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "checkpoint");
+      f.git(f.dir, "push", "-q", "origin", "dev-42");
+      const newer = f.git(f.dir, "rev-parse", "HEAD");
+      observeBoardWork(f.cfg, { work_outcomes: { [block]: true } }, [], [],
+        [{ ...currentPr, repo: "owner/r", n: 7, head: newer }], {}, new Date().toISOString());
+      assert.equal(readWorkOutcomeEvidence(f.cfg)[0]!.rounds[0]!.prs![0]!.head, newer);
+    }
+
+    await runSignal(f.cfg, "signal.done", typedCaller);
+    await runSignal(f.cfg, "signal.done", typedCaller);
+    const evidence = readWorkOutcomeEvidence(f.cfg);
+    const result = workRoundOutcomes(evidence, Date.parse(launchedAt) + CONVERSION_WINDOW_MS);
+    const current = result.rounds.find(round => round.current)!;
+    assert.equal(current.round, activity === "send" || activity === "reject" ? 2 : 1);
+    assert.equal(current.verification, "verified");
+    assert.equal(current.association, unbroken ? (existing ? "updated" : "new") : "identified");
+    assert.equal(evidence[0]!.rounds.find(round => round.round === current.round)?.prs?.[0]?.source, unbroken ? "receipt" : "exact_head");
+    if (unbroken) assert.equal(current.pullRequests[0]?.attributedAt, before.attributedAt);
+    assert.equal(result.rounds.flatMap(round => round.pullRequests).length, unbroken ? 1 : 2);
+    assert.equal(result.distinctPrs, 1);
+    assert.equal(result.conversion24h.converted, 1);
+  });
+});
 
 test("typed finish calls distinguish missing, pending, created, merged and local-only outcomes", async (t) => {
   const f = fixture(t);

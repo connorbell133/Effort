@@ -263,7 +263,7 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       ).split("\n").at(-1) ?? "";
       const number = url.match(/\/pull\/(\d+)$/)?.[1];
       if (!number) throw Error(fill(texts.pr_create_unconfirmed, { repo, branch: rec.branch }));
-      rememberPrReceipt(cfg, work, { repo, n: Number(number), branch: rec.branch, state: "OPEN" }, "created");
+      rememberPrReceipt(cfg, work, { repo, n: Number(number), branch: rec.branch, head: pushedHead?.head ?? undefined, state: "OPEN" }, "created");
       return { status: "created", branch: rec.branch, pr: { n: Number(number), url }, uncommitted };
     } catch (error) {
       // A lost acknowledgment or a concurrent creation can leave the PR visible even though gh failed.
