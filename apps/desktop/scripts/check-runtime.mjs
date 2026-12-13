@@ -64,7 +64,7 @@ const rex = (...args) =>
     }),
   );
 const cmd = (...args) =>
-  execFileSync(process.execPath, [join(appDir, "../bin/rex-effort"), ...args], {
+  execFileSync(process.execPath, [join(appDir, "../../bin/rex-effort"), ...args], {
     encoding: "utf8",
     env,
     timeout: 20000,
@@ -172,7 +172,7 @@ try {
   assert.match(effort("capture", worker), /stub harness ready/);
   assert.match(effort("place"), /worker/);
   const scopedEnv = { ...env, REX_BLOCK: worker };
-  execFileSync(process.execPath, [join(appDir, "../bin/rex-effort"), "-e", "WriteTest", "transcript"], {
+  execFileSync(process.execPath, [join(appDir, "../../bin/rex-effort"), "-e", "WriteTest", "transcript"], {
     env: scopedEnv,
     input: JSON.stringify({ session_id: "thread-test", transcript_path: join(dir, "thread.jsonl") }),
   });
@@ -180,7 +180,7 @@ try {
     JSON.parse(await readFile(join(dir, "WriteTest", "state.json"), "utf8")).transcripts[worker].session_id,
     "thread-test",
   );
-  execFileSync(process.execPath, [join(appDir, "../bin/rex-effort"), "-e", "WriteTest", "done", "sample report"], {
+  execFileSync(process.execPath, [join(appDir, "../../bin/rex-effort"), "-e", "WriteTest", "done", "sample report"], {
     env: scopedEnv,
   });
   assert(rex("session", "list").sessions.some((s) => s.label === "WriteTest"));

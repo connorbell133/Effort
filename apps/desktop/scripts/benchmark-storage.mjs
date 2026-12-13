@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const script = fileURLToPath(import.meta.url);
-const root = resolve(import.meta.dirname, "../..");
+const root = resolve(import.meta.dirname, "../../..");
 const stateFixture = count => ({
   spawned: Object.fromEntries(Array.from({ length: count }, (_, i) => [
     "block:" + i, { name: "Example block " + i, dir: "/fixture/worktree-" + i, branch: "example-" + i, task: "x".repeat(96) },
