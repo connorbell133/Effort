@@ -80,7 +80,13 @@ export function createBoardCache() {
     },
     patch(scope: BoardScope, patch: Patch): { status: "applied" | "ignored" | "refresh"; board?: Board } {
       const previous = read(scope);
-      if (!("effort" in patch) || patch.effort !== scope.effort) return { status: "ignored", board: previous?.home };
+      if ("summary" in patch) {
+        const revision = patch.boardRevision;
+        if (previous && patch.summary.name === scope.effort && revision?.host === scope.host
+          && !checkBoardWatermark(previous, revision)) return { status: "refresh", board: previous.home };
+        return { status: "ignored", board: previous?.home };
+      }
+      if (patch.effort !== scope.effort) return { status: "ignored", board: previous?.home };
       if (patch.revision && patch.revision.host !== scope.host) return { status: "ignored", board: previous?.home };
       if (!previous) return { status: "refresh" };
       const updated = applyBoardPatch(previous, patch);

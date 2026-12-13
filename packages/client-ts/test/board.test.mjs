@@ -35,6 +35,22 @@ test("a gap, disconnect or restart can refresh just the affected host", () => {
   assert.equal(cache.patch(local, { effort, fields: { prs_at: null } }).status, "applied");
 });
 
+test("closing summary watermarks refresh only the affected cached Board", () => {
+  const cache = createBoardCache();
+  const scope = { host: "local", effort };
+  const initial = board("local", "a", 4);
+  cache.snapshot(scope, initial);
+
+  const summary = { name: effort, closed: true };
+  const ahead = board("local", "a", 5).revision;
+  assert.deepEqual(cache.patch(scope, { summary, boardRevision: ahead }), { status: "refresh", board: initial });
+  assert.equal(cache.read(scope), initial);
+  assert.deepEqual(cache.patch(scope, { summary, boardRevision: initial.revision }), { status: "ignored", board: initial });
+  assert.deepEqual(cache.patch(scope, { summary, boardRevision: board("studio", "a", 5).revision }), { status: "ignored", board: initial });
+  assert.deepEqual(cache.patch(scope, { summary: { name: "Other" }, boardRevision: ahead }), { status: "ignored", board: initial });
+  assert.deepEqual(cache.patch(scope, { summary }), { status: "ignored", board: initial });
+});
+
 test("subscriptions distinguish Rex loss and permit lookup until the engine disconnects", async () => {
   let receiver;
   const commands = [], observations = [], patches = [];
