@@ -107,6 +107,33 @@
     "result": "reads-v1.schema.json#/$defs/blockProcess",
     "fixtures": "reads-block-v1.fixtures.json"
   },
+  "harness.commands": {
+    "version": 1,
+    "advertise": "harness.commands",
+    "legacy": false,
+    "needsRex": true,
+    "params": "harness-v1.schema.json#/$defs/block",
+    "result": "harness-v1.schema.json#/$defs/commands",
+    "fixtures": "harness-commands-v1.fixtures.json"
+  },
+  "harness.models": {
+    "version": 1,
+    "advertise": "harness.models",
+    "legacy": false,
+    "needsRex": true,
+    "params": "harness-v1.schema.json#/$defs/block",
+    "result": "harness-v1.schema.json#/$defs/models",
+    "fixtures": "harness-models-v1.fixtures.json"
+  },
+  "harness.profileModels": {
+    "version": 1,
+    "advertise": "harness.profileModels",
+    "legacy": false,
+    "needsRex": false,
+    "params": "harness-v1.schema.json#/$defs/profile",
+    "result": "harness-v1.schema.json#/$defs/profileModels",
+    "fixtures": "harness-profileModels-v1.fixtures.json"
+  },
   "screen": {
     "version": 1,
     "advertise": "screen",

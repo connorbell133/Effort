@@ -1019,6 +1019,11 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "harness.commands":
+            case "harness.models":
+            case "harness.profileModels":
+              return import("./harnessReads.ts").then(({ discoverHarness }) =>
+                discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "profiles":
             case "settings":
             case "settings.global":

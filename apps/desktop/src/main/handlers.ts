@@ -33,7 +33,6 @@ import { TERMINAL_KEYS } from "../../../../engine/node/src/shared/effort.ts";
 import type {
   BlockDiff,
   BlockLive,
-  BlockModels,
   BlockSession,
   Bridge,
   BridgeEvent,
@@ -51,7 +50,7 @@ import type {
 import * as rex from "./rexConnection.ts";
 import { cli, loginPath, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
-import { blockHarness } from "../../../../engine/node/src/adapters/commands.ts";
+import { harnessReads } from "./harnessReads.ts";
 import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
 import { harnessTargets, switchArgs, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "../../../../engine/node/src/shared/favorites.ts";
@@ -132,17 +131,6 @@ async function foregroundOf(blockId: string) {
   return proc.foreground ?? proc.child ?? {};
 }
 
-/**
- * The harness a block runs (the board's, else its foreground process), with its folder and command line; harness null
- * for a shell.
- */
-async function harnessIn(blockId: string, board?: unknown) {
-  const fg = await foregroundOf(blockId);
-  const harness = blockHarness(board, fg);
-  const args = harness && fg.pid ? await cli("ps", "-ww", "-o", "args=", "-p", String(fg.pid)).catch(() => "") : "";
-  return { harness, cwd: String(fg.cwd ?? ""), args };
-}
-
 async function leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult> {
   const cfg = loadConfig(checkEffort(effort));
   if (!cfg._path || typeof project !== "string") return null;
@@ -172,15 +160,6 @@ async function serverOf(blockId: unknown) {
     }
   }
   return { server, session: known?.session ?? null };
-}
-
-/**
- * A block's slash commands: from its foreground process (which harness, in which folder, with which command line) and
- * what that harness loads, read on each ask. Implementation note: reads this Mac's files, also for a block on another host.
- */
-async function commandsOf(blockId: string, board?: unknown) {
-  const { harness, cwd, args } = await harnessIn(blockId, board);
-  return (await harnessFor(harness)?.commands({ home: homedir(), cwd, args })) ?? [];
 }
 
 // Implementation note: watches every transcript ever viewed, until quit; drop old ones if that grows past a handful.
@@ -429,24 +408,7 @@ export const handlers = {
     rex.changed({ effort });
     return out;
   },
-  commands: commandsOf,
-  models: async (blockId: string, board?: unknown): Promise<BlockModels | null> => {
-    // A Rex block id, never a flag: it goes on rex's command line.
-    if (typeof blockId !== "string" || !/^block:[\w-]+$/.test(blockId)) throw new Error("models: a block id");
-    const { harness, cwd, args } = await harnessIn(blockId, board);
-    const adapter = harnessFor(harness);
-    if (!adapter) return null;
-    if (!adapter.models) {
-      // This kind has no model list of its own, but its picker can still switch to another harness.
-      return { harness: harness as BlockModels["harness"], models: [], efforts: [], fast: false, current: { model: null, effort: null, fast: null } };
-    }
-    const known = await recordedLog(STATE_DIR, blockId);
-    return adapter.models({ home: homedir(), cwd, args }, known?.path ?? null, known?.session ?? null);
-  },
-  profileModels: async (kind: unknown) => {
-    const list = harnessFor(kind)?.models;
-    return list ? (await list({ home: homedir(), cwd: homedir(), args: "" }, null, null)).models : [];
-  },
+  ...harnessReads(rex.viaServe),
   switchTargets: async (effort: string, blockId: string): Promise<SwitchTarget[]> => {
     const block = await switchBlock(effort, blockId, handlers.board);
     return switchTargets(block, await handlers.settings(effort), handlers.which, homedir());

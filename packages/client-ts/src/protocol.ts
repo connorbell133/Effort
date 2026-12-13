@@ -7,6 +7,7 @@ export const operations = [
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
+  "harness.commands", "harness.models", "harness.profileModels",
   "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
@@ -17,7 +18,7 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
-  "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "harness.profileModels", "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -89,12 +90,34 @@ export interface OperationReceipt {
   result: BurstCreateReceipt;
 }
 
+type HarnessBlock = { block: string; harness?: string | null };
+export type HarnessKind = "claude" | "codex" | "opencode";
+export interface SlashCommand {
+  name: string;
+  description: string;
+  source: "built-in" | "personal" | "project" | "plugin";
+  sigil?: "$";
+}
+export interface HarnessModel { id: string; label: string; description: string }
+export interface BlockModels {
+  harness: HarnessKind;
+  models: HarnessModel[];
+  efforts: string[];
+  effortLine?: string;
+  fast: boolean;
+  current: { model: string | null; effort: string | null; fast: boolean | null };
+  channel?: { send: "server" | "typed"; steer: boolean; approvals: boolean; live: boolean };
+}
+
 // Keep opaque results unknown until the corresponding contract is published.
 type Contracts = {
   board: [BoardParams, Board];
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.create": [BurstParams, BurstCreateReceipt];
   portfolio: [Record<string, never>, WireObject[]];
+  "harness.commands": [HarnessBlock, SlashCommand[]];
+  "harness.models": [HarnessBlock, BlockModels | null];
+  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];

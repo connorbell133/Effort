@@ -16,6 +16,12 @@ export async function engineMain([command, ...args]: string[]) {
         throw Error("Unknown engine service arguments. Run rex-effort-engine --help.");
       return (await import("./serve.ts")).serveCommand(args);
     }
+    case "harness-read": {
+      const result = await (await import("./harnessReads.ts")).discoverOffline(args);
+      // A model query may have opened a live Codex connection. Only this one-shot process ends here.
+      process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
+      return;
+    }
     case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);
     case "transcript":
       parse(command, args);

@@ -144,3 +144,13 @@ interrupt controls out of requests supplied by remote users.
 Conformance checks require a portable contract for every advertised operation. Add the parameter and result definitions and include a successful call, rejected request and rejected result when changing capabilities. Keep the legacy set and minimum operation names in [the v1 compatibility floor](v1-compatibility-floor.json). A new name can be advertised independently. Changes that break an existing v1 peer require explicit negotiation.
 
 Run `node --test engine/protocol/portable.test.mjs` with only the protocol files present. The Node conformance suite runs this corpus plus the engine validator and inventory checks. Shape, authorization and retry behavior have separate coverage.
+
+## Harness discovery
+
+Hosts explicitly advertise `harness.commands`, `harness.models` and `harness.profileModels`.
+The first two resolve the qualified block through Rex on the host. An optional Board
+harness hint takes precedence over process detection. A shell returns an empty command
+list and a null model picker. A recognized harness without a catalog retains its empty picker.
+Profile catalogs use the host's home directory and need no live Rex connection.
+Clients supply no process ID, command line, working directory, transcript path or session ID.
+See the [parameter and result schemas](harness-v1.schema.json).
