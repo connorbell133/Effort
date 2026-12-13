@@ -1,4 +1,5 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -27,9 +28,9 @@ type Operations = {
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
   poll: [{ effort?: string }, { ok: true }];
   "linear-credential-changed": [Empty, { ok: true }];
-};
+} & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
-export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create">;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create" | ReviewOperation>;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -89,6 +90,20 @@ export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
 export const validOperationId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value);
 const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
 const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const nonempty = (value: unknown) => typeof value === "string" && value.trim().length > 0 && optionalText(value);
+const optionalBoolean = (value: unknown) => value === undefined || typeof value === "boolean";
+const reviewCaller = { callerBlock: (value: unknown) => value === undefined || validBlock(value), by: optionalText };
+const workExpectation = {
+  expectedRound: (value: unknown) => value === undefined || value === 0 || validBytes(value),
+  expectedCheckout: (value: unknown) => value === null || optionalText(value),
+};
+const verdictFields = { effort: validEffort, block: nonempty, text: (value: unknown) => typeof value === "string" && optionalText(value), ...reviewCaller, ...workExpectation };
+const queueFields = {
+  effort: validEffort, name: nonempty, ...reviewCaller,
+  expectedQueueId: (value: unknown) => value === undefined || nonempty(value),
+  expectedAfter: (value: unknown) => value === undefined || nonempty(value),
+  expectedCheckout: workExpectation.expectedCheckout,
+};
 type Field = (value: unknown) => boolean;
 type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Field } };
 
@@ -113,6 +128,12 @@ const validators: Validators = {
   block: { block: validBlock, method: value => value === "process" },
   poll: { effort: value => value === undefined || validEffort(value) },
   "linear-credential-changed": {},
+  "verdict.accept": verdictFields,
+  "verdict.reject": verdictFields,
+  "queue.defer": { effort: validEffort, block: nonempty, after: nonempty, preserve: optionalBoolean, ...reviewCaller, ...workExpectation },
+  "queue.start": queueFields,
+  "queue.cancel": queueFields,
+  "queue.move": { ...queueFields, position: validBytes, json: optionalBoolean },
 };
 
 export const engineCapabilities = {

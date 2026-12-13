@@ -371,7 +371,7 @@ export function workLockPath(cfg: Bag, block: string): string {
   return join(dirname(cfg.state), "work-locks", key + ".lock");
 }
 
-function advanceWork(st: Bag, block: string, at: string, done?: string): boolean {
+export function advanceWork(st: Bag, block: string, at: string, done?: string): boolean {
   const round = workRound(st, block);
   const digest = done === undefined ? null : createHash("sha256").update(done.trim()).digest("hex");
   if (digest && digest === round.done?.digest) return false;
