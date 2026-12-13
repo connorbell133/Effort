@@ -2,8 +2,7 @@ import { EngineError, type EngineOperation, type EngineParams, type EngineRead, 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "../../../../engine/node/src/shared/effort.ts";
-import { appPath } from "./appPath.ts";
-import { cli, effortProcess, loginPath } from "./cli.ts";
+import { cli, engineRelay, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { canUseLegacyPath, serveLink } from "./serve.ts";
 
@@ -11,7 +10,7 @@ let legacyOwner = false;
 const versionedBoards = new Set<string>();
 const serve = serveLink({
   start: () => {
-    const child = effortProcess(appPath(), ["serve", "--connect"]);
+    const child = engineRelay();
     child.once("exit", code => { if (code === 78) { legacyOwner = true; started(); changed({}); } });
     return child;
   },
