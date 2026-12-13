@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { flushTelemetry, initializeTelemetry } from "../node/telemetry.ts";
+import type { OperationReceipt } from "../shared/effort.ts";
 import { type RexEvent, serveLink } from "./serve.ts";
 
 const exporter = new InMemorySpanExporter();
@@ -136,6 +137,88 @@ test("a read socket requires its own engine and fails in-flight reads when Rex d
 });
 
 const capabilities = (...operations: string[]) => ({ runtime: "typescript", protocol: { version: 1, operations } });
+
+test("an identified TypeScript service can negotiate and answer a receipt lookup with Rex already down", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, engine: "typescript", onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  const params = { effort: "Demo", requestId: "launch-1" };
+  peer.say({ link: "down", engine: "typescript" });
+  assert.equal(link.up(), false);
+  assert.equal(link.ready("operation.lookup"), true);
+  await assert.rejects(link.requestEngine("board", { effort: "Demo" }), { code: "unavailable_before_dispatch" });
+  await assert.rejects(link.request("operation.lookup", params), { code: "unavailable_before_dispatch" });
+  const lookup = link.requestEngine("operation.lookup", params);
+  assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }]);
+  peer.say({ id: 1, result: capabilities("operation.lookup", "board") });
+  await tick();
+  assert.deepEqual(peer.sent[1], { id: 2, version: 1, op: "operation.lookup", params });
+  const receipt: OperationReceipt = {
+    operation: "burst.create", host: "fixture-host", createdAt: "2026-12-13T00:00:00Z", updatedAt: "2026-12-13T00:00:00Z",
+    result: { phase: "uncertain", ...params, message: "Launch confirmation was lost." }, evidence: { rexBlock: "unavailable" },
+  };
+  peer.say({ id: 2, version: 1, result: receipt });
+  assert.deepEqual(await lookup, receipt);
+});
+
+test("a Rex disconnect preserves receipt lookups and fails Rex work during discovery and dispatch", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, engine: "typescript", onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  const params = { effort: "Demo", requestId: "launch-2" };
+  peer.say({ link: "up", engine: "typescript" });
+  const discovery = assert.rejects(link.requestEngine("poll", {}), { code: "unavailable_before_dispatch" });
+  const lookup = link.requestEngine("operation.lookup", params);
+  peer.say({ link: "down", engine: "typescript" });
+  await discovery;
+  peer.say({ id: 2, result: capabilities("operation.lookup", "poll") });
+  await tick();
+  peer.say({ link: "up", engine: "typescript" });
+  const onWire = assert.rejects(link.requestEngine("poll", {}), { code: "disconnected_after_dispatch" });
+  peer.say({ id: 4, result: capabilities("operation.lookup", "poll") });
+  await tick();
+  assert.deepEqual(peer.sent, [
+    { id: 1, op: "ping" },
+    { id: 2, op: "ping" },
+    { id: 3, version: 1, op: "operation.lookup", params },
+    { id: 4, op: "ping" },
+    { id: 5, version: 1, op: "poll", params: {} },
+  ]);
+  peer.say({ link: "down", engine: "typescript" });
+  await onWire;
+  peer.say({ id: 3, version: 1, result: null });
+  assert.equal(await lookup, null);
+
+  const disconnected = assert.rejects(link.requestEngine("operation.lookup", params), { code: "disconnected_after_dispatch" });
+  await tick();
+  assert.deepEqual(peer.sent[5], { id: 6, version: 1, op: "operation.lookup", params });
+  peer.exit();
+  await disconnected;
+  assert.equal(link.ready("operation.lookup"), false);
+});
+
+test("a down greeting without a TypeScript identity or typed capability cannot dispatch a receipt lookup", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, engine: "typescript", onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  const params = { effort: "Demo", requestId: "launch-3" };
+  for (const engine of [undefined, "legacy", "typescript-read"]) {
+    peer.say({ link: "down", engine });
+    await assert.rejects(link.requestEngine("operation.lookup", params), { code: "unavailable_before_dispatch" });
+  }
+  assert.deepEqual(peer.sent, []);
+  peer.say({ link: "down", engine: "typescript" });
+  const absent = assert.rejects(link.requestEngine("operation.lookup", params), { code: "unsupported_operation", afterDispatch: false });
+  peer.say({ id: 1, result: { runtime: "typescript", link: false } });
+  await absent;
+  assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }]);
+});
 
 test("the typed client shares one ping and sends only advertised operations to a versioned peer", async (t) => {
   const f = fakeServe();

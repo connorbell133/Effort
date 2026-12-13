@@ -195,6 +195,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   needs fresh acceptance for automatic release. Changed your mind about a burst that has
   not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the
   same burst (brief, profile, skills, level, holds). The engine starts queued bursts; with no engine, `accept` starts them itself.
+- If the dashboard cannot confirm a burst launch, use **Check request** before retrying. The Effort engine can read the
+  saved launch result while Rex is disconnected. Live block evidence may be unavailable until Rex reconnects.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
   an isolated checkout, or report the blocker and decision needed. Do not silently take over the worker's task.
 - New efforts, harness switches and regenerated handoffs carry this role from `burst.texts.orchestrator`; it is guidance,
