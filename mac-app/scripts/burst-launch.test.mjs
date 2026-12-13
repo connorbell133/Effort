@@ -343,6 +343,21 @@ async function mixedVersionTests() {
   });
 }
 
+async function waitForFixtureBoard(socket, block) {
+  const client = serveLink({
+    start: () => createConnection(socket), engine: "typescript", onState: () => {}, onEvent: () => {},
+    retryMs: 40, timeoutMs: 1000,
+  });
+  client.start();
+  try {
+    await eventual(async () => {
+      if (!client.up()) return false;
+      const board = await client.requestEngine("board", { effort }).catch(() => null);
+      return board?.blocks.some(row => row.id === block);
+    }, "fixture daemon's first typed Board");
+  } finally { client.stop(); }
+}
+
 // Timestamp form submit and the first animation frame with rendered matching DOM on the browser's clock.
 // The two confirmations are independent: a layout event may make a block visible before settlement completes.
 async function observeSubmit(page, toast, description, row, name) {
@@ -379,6 +394,7 @@ async function browserTests(browser) {
     while (!existsSync(socket) && daemon.child.exitCode === null && Date.now() < deadline)
       await delay(20);
     assert.ok(existsSync(socket), daemon.stderr());
+    if (trace) await waitForFixtureBoard(socket, f.ids.Predecessor);
     const bridge = f.start([worker], true);
     const [port] = await once(bridge.child, "message", { signal: AbortSignal.timeout(10_000) });
     const url = "http://127.0.0.1:" + port;
@@ -712,6 +728,7 @@ async function desktopTests(executable) {
     const daemon = f.start([packagedEntry, "serve", "--daemon"], false, "trace-daemon");
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
     await eventual(() => existsSync(socket), "owned serve daemon socket");
+    await waitForFixtureBoard(socket, f.ids.Predecessor);
     const port = createServer().listen(0, "127.0.0.1");
     await once(port, "listening");
     const httpPort = port.address().port;
