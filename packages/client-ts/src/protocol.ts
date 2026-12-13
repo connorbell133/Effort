@@ -6,7 +6,7 @@ export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
-  "effort.create", "effort.init", "project.inspect", "project.provider", "project.git", "project.lead.binding", "project.lead.open", "provisioning.lookup", "provisioning.resume", "burst.check",
+  "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "checkout.hold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",

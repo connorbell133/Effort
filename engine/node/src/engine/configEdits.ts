@@ -74,7 +74,7 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
       let value: string | undefined;
       if (request.op === "settings.patch") {
         const fields = request.params.fields;
-        if (Object.keys(fields).some(field => !/^[\w-]+$/.test(field) || !editable(key + "." + field, glob)))
+        if (Object.keys(fields).some(field => !/^[\w-]+$/.test(field) || !scopedSettingEditable(key + "." + field, glob)))
           throw Error("Unsupported patch field.");
         for (const [field, entry] of Object.entries(fields)) validateValue(key + "." + field, entry);
         value = JSON.stringify(fields);

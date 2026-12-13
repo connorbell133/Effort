@@ -60,6 +60,9 @@
             "effort.init",
             "project.inspect",
             "project.lead.open",
+            "project.provider",
+            "project.git",
+            "project.lead.binding",
             "provisioning.lookup",
             "provisioning.resume",
             "burst.check",
@@ -100,10 +103,7 @@
             "project.config.update",
             "prompt.read",
             "prompt.write",
-            "notes.append",
-            "project.provider",
-            "project.git",
-            "project.lead.binding"
+            "notes.append"
           ]
         },
         "params": {
