@@ -228,7 +228,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
   A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). When the
-  human takes a burst's local commit as the handoff ("no PR"), accept it.
+  human takes a burst's local commit as the handoff ("no PR"), accept it. Effort records the effective checks and PR intent
+  at launch and tracks verified outcomes per work round.
 - A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
   checkout holds changes it made. Revert only your own edits, file by file (never checkout, restore, reset or stash), and
   put them in the report for a writer; a change that is not yours goes in `rex-effort ask`.

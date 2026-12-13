@@ -1,6 +1,8 @@
 import { ownsProjectLead } from "./project.ts";
 import { leadProblems } from "./leadHealth.ts";
 import { blockChain } from "../shared/blockChain.ts";
+import { hasFinishContract } from "../shared/workOutcomes.ts";
+import { observeBoardWork, PR_FINISH_CHECKS as PR_CHECKS } from "./workOutcomeEvidence.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { AmbiguousProject, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { spawnSync } from "node:child_process";
@@ -240,7 +242,7 @@ export function runCheck(command: string, cwd: string, env: Record<string, strin
   return result;
 }
 /** The finish checks that need a pull request. */
-export const PR_CHECKS = ["pr", "green", "proof"];
+export { PR_FINISH_CHECKS as PR_CHECKS } from "./workOutcomeEvidence.ts";
 /** A Git checkout with no GitHub origin: `rex-effort pr` cannot open a pull request from it. */
 export function noRemote(dir?: string | null): boolean {
   if (!dir) return false;
@@ -250,8 +252,12 @@ export function noRemote(dir?: string | null): boolean {
 /** The checks a burst finishes on. In a checkout with no GitHub origin its PR checks cannot be met, so the burst
  * finishes on its commits and the rest (its report) instead of being held unfinished for a PR it cannot open. */
 export function finishChecks(sp: Bag): string[] {
+  if (hasFinishContract(sp.finish_contract) && sp.finish_contract.intent !== "unknown") return sp.finish_contract.checks;
   const checks: string[] = sp.checks || [];
   return checks.some((c) => PR_CHECKS.includes(c)) && noRemote(sp.dir) ? checks.filter((c) => !PR_CHECKS.includes(c)) : checks;
+}
+function declaredChecks(sp: Bag): string[] {
+  return hasFinishContract(sp.finish_contract) ? sp.finish_contract.checks : sp.checks || [];
 }
 export function unmet(b: Bag, commands: Bag = {}, texts: Bag = starter.texts): [string, string][] {
   const sp = b.spawn || {},
@@ -458,7 +464,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     const [cell, want] = recorderCell(rc, p, st, recorders, changed);
     p.cell = cell;
     p.proof_ok = !!p.rec && !changed.length;
-    p.needs_proof = !!p.block && !!st.spawned[p.block.id]?.checks?.includes("proof");
+    p.needs_proof = !!p.block && !!declaredChecks(st.spawned[p.block.id] ?? {}).includes("proof");
     if (p.needs_proof && !rc) p.cell = p.proof_ok ? "✓ " + p.rec.sha.slice(0, 7) : p.rec ? "stale" : "none";
     if (want && p.via && p.state === "OPEN" && !p.draft && p.ci === "SUCCESS" && p.worktree) todo.push(p);
   }
@@ -495,6 +501,12 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   signals(cfg, agentBlocks, st, opts.writeSignals, undefined, opts.screenSignals);
   const project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
+  if (opts.writeSignals) {
+    try {
+      observeBoardWork(cfg, st, agentBlocks, checkoutRows, allprs, conf.check_commands || {},
+        !cache.stale && !cache.pending && cache.at ? new Date(cache.at * 1000).toISOString() : undefined);
+    } catch { /* Work outcome evidence is optional to the Board's observation. */ }
+  }
   const linearWork = await linearProjectWork(project, opts.retryWork);
   if (Object.keys(st.compare).length !== oldCompareSize)
     updateState(cfg, (cur) => Object.assign(cur.compare, st.compare));
@@ -766,7 +778,7 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
     parent: sp.parent ?? null,
     profile: sp.profile ?? null,
     until: sp.until ?? null,
-    checks: sp.checks || [],
+    checks: declaredChecks(sp),
     unfinished: b.unfinished || null,
     transcript: tr[b.id]?.transcript_path ?? null,
     brief: sp.brief ?? null,
