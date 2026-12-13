@@ -1,0 +1,19 @@
+name: EFT-170 baseline audit
+on:
+  push:
+    branches: [connor/eft-170-make-implementation-imports-and-hidden]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - run: pnpm --dir apps/desktop install --frozen-lockfile --ignore-scripts
+      - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs
+      - run: node apps/desktop/scripts/check-package-boundaries.mjs --print
