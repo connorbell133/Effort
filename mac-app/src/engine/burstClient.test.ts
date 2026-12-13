@@ -39,7 +39,7 @@ test("the CLI keeps explicit config paths local and speaks the original burst.cr
   const code = `
     import assert from "node:assert/strict";
     import { tryHostBurst } from ${JSON.stringify(new URL("./burstClient.ts", import.meta.url).href)};
-    const args = { approved: true, after: "block:example", prompt: "Task" };
+    const args = { approved: true, after: "block:example", base: "HEAD", prompt: "Task" };
     assert.equal(await tryHostBurst(args, { name: "Example", _path: ${JSON.stringify(join(dir, "Example.json"))} }), undefined);
     const result = await tryHostBurst(args, { name: "Example", _path: ${JSON.stringify(join(dir, "efforts/Example.json"))} });
     assert.equal(result.phase, "queued");

@@ -10,7 +10,7 @@ import { effortHome, stateDir, type Bag } from "./core.ts";
 export async function tryHostBurst(a: Bag, cfg: Bag): Promise<BurstCreateReceipt | undefined> {
   const socket = join(stateDir, "serve.sock");
   if (!cfg._path || resolve(cfg._path) !== resolve(effortHome, "efforts", cfg.name + ".json") || !a.approved || (!a.after && !a.from_orchestrator) || process.env.REX_BLOCK || a.request_id
-    || (a.after && a.from_orchestrator) || !a.prompt || !existsSync(socket)
+    || (a.after && (a.from_orchestrator || a.repo || a.dir || (a.base && a.base !== "HEAD"))) || !a.prompt || !existsSync(socket)
     || ["agent", "model", "level", "until", "branch", "brief", "replace", "move_to", "fork", "as", "in", "shared",
       "holds", "from_last_commit", "ask_writer"].some(key => a[key]) || a.owns?.length) return;
   const requestId = randomUUID();
@@ -27,7 +27,7 @@ export async function tryHostBurst(a: Bag, cfg: Bag): Promise<BurstCreateReceipt
     await Promise.race([up, new Promise<void>(resolve => { timer = setTimeout(resolve, 500); })]);
     if (!connection.up()) return;
     return await connection.requestEngine("burst.create", {
-      effort: cfg.name, requestId, profile, repo, dir, base, name, parent, after, task: prompt, skills: skill, without: without_skill,
+      effort: cfg.name, requestId, profile, repo, dir, base: after ? undefined : base, name, parent, after, task: prompt, skills: skill, without: without_skill,
     });
   } catch (error) {
     if (canUseLegacyPath(error)) return;
