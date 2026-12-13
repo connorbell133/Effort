@@ -8,7 +8,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, withGitWorktreeAdd, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -62,14 +62,10 @@ import {
   modelChoice,
   modelOf,
   nextName,
-  profiles,
   promptFile,
-  promptInfo,
   resolveProfile,
-  settings,
   shellJoin,
   splitArgs,
-  writePrompt,
 } from "./burst.ts";
 import { recorded, requireAvailable, selectSkills } from "./skills.ts";
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
@@ -462,6 +458,26 @@ export function inspectProject(cfg: Bag, host: unknown, checkout?: string): Proj
     known: block ? { host: project.host, effort: lead!.name, block } : null };
 }
 
+export function inspectProjectProvider(cfg: Bag, host: unknown, checkout?: string) {
+  const project = inspectProject(cfg, host, checkout);
+  const lead = project.known && loadConfig(project.known.effort);
+  return { agent: lead?.agent_cmd || effectiveAgent(cfg, loadBurst({ project })), existing: !!lead };
+}
+
+export async function projectSetupGit(cfg: Bag, host: unknown, checkout?: string, expectedProject?: string) {
+  const project = selectedOwner(cfg, host, checkout);
+  if (expectedProject === undefined) return projectGitState(project.root);
+  const lock = leadJournalPath(project.key).replace(/\.json$/, ".git.lock");
+  const release = await acquireLock(lock);
+  try {
+    const current = cfg._path ? loadConfig(cfg._path) : cfg;
+    const owner = selectedOwner(current, host, checkout);
+    if (owner.key !== expectedProject || owner.key !== project.key) throw Error("Confirm the project before initializing Git.");
+    initializeProjectGit(owner.root);
+    return projectGitState(owner.root);
+  } finally { release!(); }
+}
+
 /** All callers for one canonical project serialize, including separate windows and CLI processes. */
 export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string, expectedKey?: string, provisioning?: ProvisioningAttempt) {
   const project = selectedOwner(cfg, host, checkout);
@@ -812,8 +828,11 @@ async function startBlock(
       "--end-of-options",
       (layout.base || "HEAD") + "^{commit}",
     ).trim();
-    context.onResource?.({ session: sid, checkout: path });
-    run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
+    const worktreeRepo = main, startCommit = baseCommit;
+    await withGitWorktreeAdd(worktreeRepo, () => {
+      context.onResource?.({ session: sid, checkout: path });
+      run("git", "-C", worktreeRepo, "worktree", "add", "-q", "-b", newBranch!, path, startCommit);
+    }, context.signal);
     path = realpathSync(path);
     if (role === "helper") role = "writer"; // a new worktree has no one else to help
     key = path;
@@ -1069,19 +1088,11 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   if (cmd === "new") return newEffort(name!, a);
   if (cmd === "project-lead") {
     if (a.git_state || a.initialize_git) {
-      const project = selectedOwner(cfg, a.host, a.repo);
-      if (a.initialize_git) {
-        if (project.key !== a.project_key) throw Error("Confirm the project before initializing Git.");
-        initializeProjectGit(project.root);
-      }
-      return json(projectGitState(project.root));
+      if (a.initialize_git && !a.project_key) throw Error("Confirm the project before initializing Git.");
+      return json(await projectSetupGit(cfg, a.host, a.repo, a.initialize_git ? a.project_key : undefined));
     }
     if (a.inspect) return json(inspectProject(cfg, a.host, a.repo));
-    if (a.provider) {
-      const project = inspectProject(cfg, a.host, a.repo);
-      const lead = project.known && loadConfig(project.known.effort);
-      return json({ agent: lead?.agent_cmd || effectiveAgent(cfg, loadBurst({ project })), existing: !!lead });
-    }
+    if (a.provider) return json(inspectProjectProvider(cfg, a.host, a.repo));
     return json(await openProjectLead(cfg, a.host, a.repo, a.agent, a.project_key));
   }
   if (cmd === "open") {
@@ -1103,73 +1114,12 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     console.log(result.block);
     return;
   }
-  if (cmd === "settings") {
-    const rows = settings(a.glob ? { ...defaults, session: "", name: "" } : cfg).filter(
-      (r) => (!a.filter || r.key.includes(a.filter)) && (!a.problems || r.problem),
-    );
-    if (a.json) return json(rows);
-    for (const [i, r] of rows.entries()) {
-      if (!i || r.area !== rows[i - 1]!.area) console.log("\n" + r.area);
-      const v = typeof r.value === "string" ? r.value : JSON.stringify(r.value);
-      console.log(
-        "  " +
-          r.key.padEnd(44) +
-          " " +
-          r.source.padEnd(9) +
-          " " +
-          v.slice(0, 90) +
-          (r.problem ? "\n  " + " ".repeat(44) + " !! " + r.problem : ""),
-      );
-    }
-    console.log(
-      rows.length +
-        " settings, " +
-        rows.filter((r) => r.problem).length +
-        " with a problem. Change one: rex-effort config set KEY VALUE (--global for every effort)",
-    );
-    return;
-  }
   if (cmd === "burst" && a.check) return burstCheck(cfg, a);
   if (cmd === "burst" && !explicitEffort && !cfg._path) {
     cfg = standing();
     scope(cfg);
   }
-  if (cmd === "profiles" && a.json) return json(profiles(cfg));
   const c = loadBurst(cfg);
-  if (cmd === "prompt") {
-    if (a.text !== undefined || a.unset) console.log(writePrompt(c, name!, a.unset ? null : a.text));
-    else {
-      const info = promptInfo(c, name!);
-      if (a.json) json(info);
-      else console.log(info.text);
-    }
-    return;
-  }
-  if (cmd === "profiles") {
-    for (const n of Object.keys(c.profiles)) {
-      const p = resolveProfile(c, n);
-      console.log(
-        (c.default === n ? "* " : "  ") +
-          n.padEnd(12) +
-          " until " +
-          p.until.padEnd(9) +
-          " " +
-          p.place.padEnd(9) +
-          " " +
-          shellJoin(command(c, p)) +
-          (p.skills.length ? "  skills: " + p.skills.join(", ") : ""),
-      );
-    }
-    console.log(
-      "harnesses: " +
-        Object.keys(c.agents).join(", ") +
-        "\nfinish modes: " +
-        Object.keys(c.finish).join(", ") +
-        "\nglobal: " +
-        join(effortHome, "burst.json"),
-    );
-    return;
-  }
   const context: BurstCreateContext = {
     requestId: a.request_id ?? randomUUID(),
     queueLaunch,

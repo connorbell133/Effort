@@ -35,6 +35,9 @@ on desktop and mobile. Activity never redirects either page. Direct effort and c
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
+When using the private SDK, choose global or effort scope explicitly and use the project operation for project overrides.
+If a note append loses its reply, recover on the same host with the same effort, request ID and exact text.
+Without that identity, inspect the notes first. A fresh CLI append can duplicate the note.
 The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
@@ -166,6 +169,9 @@ To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-
 `REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
 the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
 desktop. Stopping the gateway leaves the engine running.
+
+On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
+`rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
 
 The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
 saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge

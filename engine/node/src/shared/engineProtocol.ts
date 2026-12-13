@@ -1,5 +1,5 @@
 import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
-import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
+import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
@@ -7,6 +7,7 @@ import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdent
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
 import type { ProvisioningOperations } from "./provisioning.ts";
+export { scopedSettingEditable, scopedSettingSetEditable } from "./settingsPolicy.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -15,7 +16,8 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
     "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
-    "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "provisioning.lookup", "provisioning.resume",
+    "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
+    "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
 }
 
@@ -31,6 +33,9 @@ export type CheckoutChange = { path: string; how: string[]; committed: boolean }
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
 export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
+type SettingTarget = { scope: SettingsScope; key: string };
+type PromptTarget = { effort: string; name: string };
+export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
 type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
@@ -41,6 +46,13 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "settings.global": [Empty, SettingRow[]];
   "project.config": [Effort, ProjectConfig];
   notes: [Effort, Note[]];
+  "settings.set": [SettingTarget & { value: string }, SettingRow[]];
+  "settings.patch": [SettingTarget & { fields: Record<string, string> }, SettingRow[]];
+  "settings.unset": [SettingTarget, SettingRow[]];
+  "project.config.update": [{ effort: string; changes: Record<string, string | null> }, ProjectConfig];
+  "prompt.read": [PromptTarget, PromptFile];
+  "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
+  "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
   "checkout.action": [Effort & { action: CheckoutActionName; path: string; name?: string; expected?: CheckoutIdentity }, CheckoutResult];
@@ -68,7 +80,8 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "effort.create" | "effort.init" | "project.lead.open" | "provisioning.resume"
+  | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
+  | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
@@ -207,6 +220,18 @@ const upkeepFields = {
   exactBlock: (value: unknown) => value === undefined || typeof value === "boolean",
   block: (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 1024 && optionalText(value)),
 };
+const settingTarget = {
+  scope: (v: unknown) => engineRecord(v) && (v.kind === "global" ? matchesFields(v, { kind: k => k === "global" })
+    : matchesFields(v, { kind: k => k === "effort", effort: validEffort })),
+  key: (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(v),
+};
+const promptTarget = {
+  effort: validEffort,
+  name: (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.md$/.test(v),
+};
+const editFields = (v: unknown, unset: boolean) => engineRecord(v) && Object.keys(v).length > 0
+  && Object.values(v).every(value => (unset && value === null) || finishText(value));
+
 const validators: Validators = {
   ...signalValidators,
   ...terminalValidators,
@@ -233,6 +258,9 @@ const validators: Validators = {
     host: value => value === "local", requestId: validOperationId, expectedProject: nonempty,
     checkout: optional(exactPath), effort: optional(validEffort), agent: optional(nonempty),
   },
+  "project.provider": { host: value => value === "local", checkout: optional(exactPath), effort: optional(validEffort) },
+  "project.git": { host: value => value === "local", effort: validEffort, expectedProject: optional(nonempty) },
+  "project.lead.binding": { host: value => value === "local", effort: validEffort, block: validBlock, project: nonempty },
   "provisioning.lookup": { requestId: validOperationId },
   "provisioning.resume": { requestId: validOperationId },
   "burst.check": burstFields,
@@ -289,6 +317,13 @@ const validators: Validators = {
   "queue.start": queueFields,
   "queue.cancel": queueFields,
   "queue.move": { ...queueFields, position: validBytes, json: optionalBoolean },
+  "settings.set": { ...settingTarget, value: finishText },
+  "settings.patch": { ...settingTarget, fields: value => editFields(value, false) },
+  "settings.unset": settingTarget,
+  "project.config.update": { effort: validEffort, changes: value => editFields(value, true) },
+  "prompt.read": promptTarget,
+  "prompt.write": { ...promptTarget, text: value => value === null || finishText(value) },
+  "notes.append": { effort: validEffort, requestId: validOperationId, text: value => finishText(value) && value !== "" },
 };
 
 export const engineCapabilities = {
@@ -310,7 +345,7 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
     throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const fields: Record<string, Field> = validators[value.op as EngineOperation];
   const params = value.params;
-  const projectSelection = value.op === "project.inspect" || value.op === "project.lead.open";
+  const projectSelection = value.op === "project.inspect" || value.op === "project.provider" || value.op === "project.lead.open";
   if (!matchesFields(params, fields) || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;

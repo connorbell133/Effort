@@ -1,0 +1,39 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.git",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "expectedProject": "[\"local\",\"/tmp/project\"]"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "ready"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.git",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "path": "/tmp/project"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    "created"
+  ]
+}

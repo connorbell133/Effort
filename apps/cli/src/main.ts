@@ -14,6 +14,11 @@ const legacy = async (invocation: ShellInvocation) => (await import("../../../en
 });
 
 async function dispatch(invocation: ShellInvocation) {
+  if (invocation.command === "live") {
+    const options = invocation.options();
+    if (options) await (await import("./read.ts")).readMain(options.args as string[]);
+    return;
+  }
   if (!usesCheckout(invocation.command) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
@@ -30,8 +35,11 @@ async function dispatch(invocation: ShellInvocation) {
   }
   let enteredWorkflow = false;
   try {
-    return await engine.withCliEngine(async client => {
+    return await engine.withCliEngine(async (client, waitFor) => {
+      // An ambient Rex block makes caller resolution consult the live session and its blocks.
+      await waitFor("checkout.run");
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+      if (selected) await waitFor("checkout.run");
       enteredWorkflow = true;
       if (!selected) return legacy(invocation);
       return runCheckout(invocation, options, client, selected.effort, {

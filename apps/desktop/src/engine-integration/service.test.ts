@@ -293,7 +293,7 @@ function fakeRex(dir: string) {
         'else if(q.method==="emit_reopen") {fs.unlinkSync(dir+"/session-closed");send({event:"session_created",session:"session:1"});result={ok:true};}',
         "else result={};send({id:q.id,result});});}",
         'else if(a[0]==="do") {const args=JSON.parse(a.at(-1));send(args.sid?{view:{windows:[]},blocks}:{sid:"session:1",here:"session:1"});}',
-        'else if(a[0]==="session"&&a[1]==="list")send([{session_id:"session:1",label:"Fixture"}]);',
+        'else if(a[0]==="session"&&a[1]==="list")send({sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]});',
         'else if(a[0]==="window"&&a[1]==="new"&&fs.existsSync(dir+"/hold-create"))setTimeout(()=>send({block_ids:["block:created"]}),800);',
       ].join("\n"),
     { mode: 0o700 },
@@ -751,6 +751,9 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   }));
   mkdirSync(join(dir, "forks"));
   writeFileSync(join(dir, "checkout-root"), repo);
+  updateState({ state: join(dir, "fixture", "state.json") }, st => {
+    st.predecessors = { "block:b": "block:previous" };
+  });
   fakeRex(dir);
   const daemon = runner(env, "--daemon");
   t.after(async () => {
@@ -768,6 +771,10 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   });
   desktop.start();
   await until(desktop.up, daemon.errors);
+  assert.deepEqual(await desktop.requestEngine("caller.resolve", { effort: "fixture", block: "block:previous" }),
+    { effort: "fixture", block: "block:b" });
+  assert.deepEqual(await desktop.requestEngine("caller.resolve", { effort: "fixture", block: "block:unrelated" }),
+    { effort: "fixture" });
 
   const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
   const cli = async (cwd: string, ...args: string[]) => {
@@ -862,6 +869,17 @@ test("a writer can checkpoint while the hosted fork pool is full", { timeout: 20
   writeFileSync(join(path, "shared.txt"), "writer draft\n");
   writeFileSync(join(dir, "checkout-root"), path);
   writeFileSync(join(dir, "writer-working"), "");
+  // Stretch the metadata window and fail on overlap so the concurrency assertion does not depend on Git timing.
+  writeFileSync(join(dir, "git"), `#!/bin/sh
+if [ "$3" != worktree ] || [ "$4" != add ]; then
+  exec /usr/bin/git "$@"
+fi
+busy="$REX_EFFORT_HOME/worktree-add-active"
+mkdir "$busy" || exit 1
+trap 'rmdir "$busy"' EXIT
+sleep 1
+/usr/bin/git "$@"
+`, { mode: 0o700 });
   fakeRex(dir);
   const daemon = runner(env, "--daemon");
   const socket = join(dir, "serve.sock");

@@ -1,0 +1,43 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.provider",
+        "params": {
+          "host": "local",
+          "checkout": "/tmp/project"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "agent": "claude",
+          "existing": false
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.provider",
+        "params": {
+          "host": "remote",
+          "checkout": "/tmp/project"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "agent": 1,
+      "existing": false
+    }
+  ]
+}

@@ -69,6 +69,9 @@
             "effort.init",
             "project.inspect",
             "project.lead.open",
+            "project.provider",
+            "project.git",
+            "project.lead.binding",
             "provisioning.lookup",
             "provisioning.resume",
             "burst.check",
@@ -105,7 +108,14 @@
             "queue.defer",
             "queue.start",
             "queue.cancel",
-            "queue.move"
+            "queue.move",
+            "settings.set",
+            "settings.patch",
+            "settings.unset",
+            "project.config.update",
+            "prompt.read",
+            "prompt.write",
+            "notes.append"
           ]
         },
         "params": {

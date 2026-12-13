@@ -13,7 +13,18 @@ export async function assertServiceThroughOwner(t: TestContext, entry: string) {
   const requests: { op: string; params: Record<string, unknown> }[] = [];
   const server = createServer(socket => {
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
-    write({ link: "up", engine: "typescript", version: 1 });
+    let rexReady = false;
+    let reconnect: NodeJS.Timeout | undefined;
+    socket.once("close", () => clearTimeout(reconnect));
+    const reconnectRex = () => {
+      rexReady = false;
+      write({ link: "down", engine: "typescript", version: 1 });
+      reconnect = setTimeout(() => {
+        rexReady = true;
+        write({ link: "up", engine: "typescript", version: 1 });
+      }, 150);
+    };
+    reconnectRex();
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
@@ -21,9 +32,17 @@ export async function assertServiceThroughOwner(t: TestContext, entry: string) {
         return;
       }
       requests.push({ op, params });
-      const result = op === "caller.resolve" ? { effort: "Fixture", block: "block:caller" }
-        : { status: "done", value: { block: "block:service", name: "fixture", cwd: dir, port: 32001, label: "services/fixture" } };
-      write({ version: 1, id, result });
+      if (op === "caller.resolve") {
+        assert.equal(rexReady, true, "resolving an ambient block requires a live Rex session");
+        reconnectRex();
+        write({ version: 1, id, result: { effort: "Fixture", block: "block:caller" } });
+        return;
+      }
+      assert.equal(op, "service.start");
+      assert.equal(rexReady, true, "the Rex operation must wait until the link is ready");
+      write({ version: 1, id, result: { status: "done", value: {
+        block: "block:service", name: "fixture", cwd: dir, port: 32001, label: "services/fixture",
+      } } });
     });
   });
   server.listen(join(dir, "serve.sock"));

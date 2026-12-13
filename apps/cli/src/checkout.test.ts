@@ -54,7 +54,7 @@ test("a waiting hold does not retry a request whose reply was lost", async () =>
   assert.deepEqual(ops, ["checkout.tryHold"]);
 });
 
-test("the public CLI uses the existing owner for a service invocation", async t => {
+test("the public CLI waits for Rex before resolving a caller and before starting a service", async t => {
   const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
   await assertServiceThroughOwner(t, entry);
 });

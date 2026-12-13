@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
@@ -31,7 +35,7 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   assert.match(run("--help"), /usage: rex-effort/i);
   assert.match(run("service", "--help"), /the service block's name/);
   assert.equal(readFileSync(join(output, "src", "commands.json"), "utf8"), readFileSync(commands, "utf8"));
-  const { executable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
+  const { executable, readExecutable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
 
@@ -69,6 +73,29 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, "");
   assert.match(invalid.stderr, /unknown option: --unrecognized/);
+
+  const readEntry = join(output, readExecutable);
+  assert.match(execFileSync(process.execPath, [readEntry, "--help"], { cwd: workspace, encoding: "utf8" }), /rex-effort-read serve/);
+  const observerSocket = join(dir, "observer.sock");
+  const observer = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript-read"}\n');
+    createInterface({ input: socket }).once("line", line => {
+      const request = JSON.parse(line);
+      socket.end(JSON.stringify({ id: request.id, result: { op: request.op } }) + "\n");
+    });
+  });
+  observer.listen(observerSocket);
+  await once(observer, "listening");
+  try {
+    for (const args of [[readEntry, "ping"], [entry, "live", "ping"]]) {
+      const { stdout } = await promisify(execFile)(process.execPath, args, {
+        cwd: workspace, env: { ...env, REX_EFFORT_READ_SOCKET: observerSocket }, timeout: 10_000,
+      });
+      assert.deepEqual(JSON.parse(stdout), { op: "ping" });
+    }
+  } finally {
+    await new Promise(resolve => observer.close(resolve));
+  }
 
   await assertServiceThroughOwner(t, entry);
 });

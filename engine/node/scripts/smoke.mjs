@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { address } from "../src/engine/supervisor.ts";
+import { verifyOfflineInstall } from "./verify-offline.mjs";
 
 const externalPeer = process.argv.find(arg => arg.startsWith("--external-peer="))?.slice("--external-peer=".length);
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-engine-smoke-")));
@@ -39,17 +40,16 @@ try {
   assert.equal(manifest.executable, "bin/rex-effort-engine");
   for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
   const entry = join(artifact, manifest.executable);
+  const legacy = manifest.compatibilityExecutable ? join(artifact, manifest.compatibilityExecutable) : undefined;
   const env = { HOME: temp, PATH: bin + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: state,
     EFFORT_BURST_FIXTURE: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
   const run = (args, options = {}) => execFileSync(process.execPath, args, { cwd: temp, env, encoding: "utf8", ...options });
-  if (manifest.compatibilityExecutable) {
-    const legacy = join(artifact, manifest.compatibilityExecutable);
+  if (legacy) {
     assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
     const trace = join(temp, "trace.jsonl");
     run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
     const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
-    rmSync(legacy);
   } else {
     assert.ok(!existsSync(join(artifact, "bin", "rex-effort")), "the engine-only package omits the public CLI");
     assert.ok(!existsSync(join(artifact, "shell")), "the engine-only package omits the compatibility shell");
@@ -77,6 +77,8 @@ try {
   writeFileSync(join(temp, "events.jsonl"), "");
   const rex = readFileSync(new URL("./fixtures/smoke-rex.cjs", import.meta.url), "utf8");
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
+  await verifyOfflineInstall({ entry, legacy, temp, home, state, env });
+  if (legacy) rmSync(legacy);
   for (const name of ["Launch", "Failed"]) {
     const peer = createServer(socket => socket.once("data", data => {
       assert.equal(JSON.parse(data), "status");

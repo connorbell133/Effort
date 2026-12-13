@@ -1,8 +1,6 @@
-import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { connectReadEngine, readSocket } from "../../desktop/src/main/readConnection.ts";
-import { readEngine } from "../../desktop/src/main/readEngine.ts";
+import { connectReadEngine, serveReadEngine } from "./readConnection.ts";
 
 const usage = "rex-effort-read serve | sessions | blocks SESSION_ID | capture BLOCK_ID | watch | ping";
 
@@ -15,16 +13,8 @@ export async function readMain([cmd, id, ...extra]: string[]) {
     extra.length
   )
     throw new Error(usage);
-  if (cmd === "serve") {
-    process.umask(0o077);
-    const engine = readEngine(readSocket);
-    await once(engine.server, "listening");
-    console.error(`TypeScript read engine listening on ${readSocket}`);
-    process.once("SIGINT", engine.stop);
-    process.once("SIGTERM", engine.stop);
-    return;
-  }
-  const socket = await connectReadEngine(fileURLToPath(import.meta.url));
+  if (cmd === "serve") return serveReadEngine();
+  const socket = await connectReadEngine();
   const lines = createInterface({ input: socket });
   socket.setTimeout(20_000, () => socket.destroy(new Error("read engine timed out")));
   let grace: NodeJS.Timeout | undefined;
