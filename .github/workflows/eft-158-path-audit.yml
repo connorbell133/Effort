@@ -1,0 +1,20 @@
+name: EFT-158 client path audit
+on:
+  push:
+    branches: [codex/eft-155-migration-workbench]
+    paths: ['.github/workflows/eft-158-path-audit.yml']
+permissions:
+  contents: read
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8bac34ceeec3b6d1f6c07631d0e895d856ef7bce
+          persist-credentials: false
+      - name: Review the remaining checkout and bundle-relative references
+        run: |
+          git grep -n -e 'mac-app' -e '../bin/rex-effort' -e 'import.meta.dirname, "../.."' -- apps engine .github bin ':!*lock.yaml' ':!*.jsonl' ':!*.svg' || true
+          git grep -n -e '__dirname' -- apps/desktop/src/main apps/desktop/src/preload || true
