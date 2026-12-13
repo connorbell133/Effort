@@ -1,0 +1,59 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.request",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "pr": "https://example.invalid/demo/pull/7"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "requested",
+          "pr": "https://example.invalid/demo/pull/7",
+          "recorder": "recorder",
+          "message": "Requested recording"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.request",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "pr": "https://example.invalid/demo/pull/7",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.request",
+        "params": {"effort":"Fixture","block":"block:worker","pr":7}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "unknown",
+      "pr": "https://example.invalid/demo/pull/7",
+      "recorder": "recorder",
+      "message": "Requested recording"
+    }
+  ]
+}

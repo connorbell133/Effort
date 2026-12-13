@@ -1,0 +1,60 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "pr.open",
+        "params": {"effort":"Fixture","block":"block:worker","draft":true}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "created",
+          "branch": "child",
+          "pr": {"n":7,"url":"https://example.invalid/demo/pull/7"},
+          "uncommitted": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "pr.open",
+        "params": {"effort":"Fixture","block":"block:worker"}
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "status": "uncertain",
+          "message": "Host lost the acknowledgement.",
+          "push": {"branch":"child","status":"confirmed"}
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "pr.open",
+        "params": {"effort":"Fixture","block":"block:worker","draft":true,"extra":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "pr.open",
+        "params": {"effort":"Fixture","block":"block:worker","draft":1}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"status":"created","pr":{"n":7,"url":"https://example.invalid/demo/pull/7"}}]
+}

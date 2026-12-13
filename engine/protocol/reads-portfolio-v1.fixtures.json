@@ -1,0 +1,48 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "portfolio",
+        "params": {}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "name": "Example",
+            "session": "Example",
+            "effort": true,
+            "host": "local",
+            "live": true,
+            "problems": [],
+            "needs_you": 0,
+            "live_bursts": 0,
+            "merge_ready": 0,
+            "last_activity": null,
+            "orchestrator": null,
+            "archived": null
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "portfolio",
+        "params": {
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block.send",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture message"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "delivered",
+          "message": "Sent"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "block.send",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture message"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "status": "unknown",
+          "message": "Check the recipient"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block.send",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture message",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "block.send",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "text": "Fixture",
+          "binding": {
+            "effort": "Fixture",
+            "block": "block:fixture",
+            "kind": "claude",
+            "session": "fixture",
+            "project": "/fixture",
+            "terminal": true
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "resent",
+      "message": ""
+    }
+  ]
+}

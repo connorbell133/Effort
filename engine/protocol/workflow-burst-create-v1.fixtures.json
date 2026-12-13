@@ -1,0 +1,225 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "started",
+          "name": "builder",
+          "block": "block:fixture",
+          "label": "Fixture/builder",
+          "harness": "waiting"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "queued",
+          "name": "builder",
+          "queueId": "queue-1",
+          "after": "block:parent",
+          "afterName": "parent"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 3,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "starting",
+          "name": "builder",
+          "queueId": "queue-1",
+          "after": "block:parent",
+          "afterName": "parent"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 4,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "failed",
+          "message": "No worker capacity"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 5,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "in_progress",
+          "message": "Handling the request"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 6,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 6,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "uncertain",
+          "message": "Lost Rex acknowledgement",
+          "block": "block:fixture"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 20,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task",
+          "skills": [
+            "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+          ]
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 20,
+        "result": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "phase": "started",
+          "name": "builder",
+          "block": "block:fixture",
+          "label": "Fixture/builder",
+          "harness": "waiting"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "task": "Fixture task"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 21,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "launch-1",
+          "task": "Fixture task",
+          "without": [
+            "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+          ]
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "started",
+      "effort": "Fixture",
+      "requestId": "launch-1"
+    }
+  ]
+}

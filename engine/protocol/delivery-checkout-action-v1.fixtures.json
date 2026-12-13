@@ -1,0 +1,169 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.action",
+        "params": {
+          "effort": "Fixture",
+          "action": "fork",
+          "path": "/work/demo",
+          "name": "child",
+          "expected": {
+            "main": "/work/demo",
+            "branch": "main",
+            "head": "abc123",
+            "parent": null,
+            "baseCommit": null,
+            "fork": null
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "command": "fork",
+          "path": "/work/child",
+          "parent": "/work/demo",
+          "branch": "child",
+          "commit": "abc123",
+          "state": null,
+          "conflicts": [],
+          "output": {},
+          "text": "Created child",
+          "exitCode": 0
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.action",
+        "params": {
+          "effort": "Fixture",
+          "action": "fork",
+          "path": "/work/demo",
+          "name": "child",
+          "expected": {
+            "main": "/work/demo",
+            "branch": "main",
+            "head": "abc123",
+            "parent": null,
+            "baseCommit": null,
+            "fork": null
+          },
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.action",
+        "params": {
+          "effort": "Fixture",
+          "action": "fork",
+          "path": "child",
+          "name": "child",
+          "expected": {
+            "main": "/work/demo",
+            "branch": "main",
+            "head": "abc123",
+            "parent": null,
+            "baseCommit": null,
+            "fork": null
+          }
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.action",
+        "params": {
+          "effort": "Fixture",
+          "action": "fork",
+          "path": "/work/demo",
+          "name": "child",
+          "expected": {
+            "main": "/work/demo",
+            "branch": "main",
+            "head": "abc123",
+            "parent": "relative",
+            "baseCommit": null,
+            "fork": null
+          }
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.action",
+        "params": {
+          "effort": "Fixture",
+          "action": "checkpoint",
+          "path": "/work/demo",
+          "name": "child",
+          "expected": {
+            "main": "/work/demo",
+            "branch": "main",
+            "head": "abc123",
+            "parent": null,
+            "baseCommit": null,
+            "fork": null
+          }
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.action",
+        "params": {
+          "effort": "Fixture",
+          "action": "fork",
+          "path": "/work/demo",
+          "name": "child",
+          "expected": {
+            "main": "/work/demo",
+            "branch": "main",
+            "head": "abc123",
+            "parent": null,
+            "baseCommit": null,
+            "fork": null
+          },
+          "caller": {"cwd":"/work/demo","block":"block:worker"}
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "command": "fork",
+      "path": "/work/child",
+      "parent": "/work/demo",
+      "branch": "child",
+      "commit": "abc123",
+      "state": null,
+      "conflicts": [],
+      "output": {},
+      "text": "Created child",
+      "exitCode": 2
+    }
+  ]
+}
