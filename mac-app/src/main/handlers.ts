@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EngineError, checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
-import { ADVANCED_WORKFLOW_TIMEOUT_MS, type CheckoutIdentity } from "../shared/advancedWorkflow.ts";
+import { advancedWorkflowTimeout, type CheckoutIdentity } from "../shared/advancedWorkflow.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -440,15 +440,17 @@ export const handlers = {
   },
   switchCheck: async (effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck> => {
     const targets = await handlers.switchTargets(effort, blockId);
-    return rex.viaEngineMutation("switch.check", switchRequest(effort, blockId, agent, model, targets), async () =>
-      JSON.parse(await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, undefined, true))) as SkillCheck);
+    const fallback = async (): Promise<SkillCheck> =>
+      JSON.parse(await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, undefined, true)));
+    return rex.viaEngineMutation("switch.check", switchRequest(effort, blockId, agent, model, targets), fallback,
+      undefined, advancedWorkflowTimeout("switch.check"));
   },
   switchHarness: async (effort: string, blockId: string, agent: string, model: string, without?: string[]): Promise<string> => {
     const targets = await handlers.switchTargets(effort, blockId);
     const result = await rex.viaEngineMutation("switch.harness", switchRequest(effort, blockId, agent, model, targets, without), async () => {
       const text = await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, without));
       return text.trim().split("\n").at(-1)!;
-    }, undefined, { timeoutMs: ADVANCED_WORKFLOW_TIMEOUT_MS + 5000 });
+    }, undefined, advancedWorkflowTimeout("switch.harness"));
     rex.changed({ effort });
     if (typeof result !== "string") for (const warning of result.warnings ?? []) console.error(warning);
     return typeof result === "string" ? result : result.block;
@@ -561,7 +563,7 @@ export const handlers = {
       const home = await handlers.board(effort);
       const args = checkoutActionArgs(action, path, home.checkouts ?? [], available, name, expected);
       return (await cli("rex-effort", ...effortArgs(effort, ...args))).trim();
-    }, undefined, { timeoutMs: ADVANCED_WORKFLOW_TIMEOUT_MS + 5000 });
+    }, undefined, advancedWorkflowTimeout("checkout.action", choice.id));
     if (typeof result !== "string" && result.exitCode) throw new Error(result.text);
     rex.changed({ effort });
     return typeof result === "string" ? result : result.text;
