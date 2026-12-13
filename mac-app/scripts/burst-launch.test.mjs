@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { createConnection, createServer } from "node:net";
 import { arch, cpus, platform, release, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron, chromium } from "playwright-core";
@@ -387,6 +387,7 @@ async function observeSubmit(page, toast, description, row, name) {
 async function browserTests(browser) {
   return withFixture(async f => {
     // Own the daemon explicitly so fixture teardown can always stop it. The bridge still uses its real --connect relay.
+    const startupAt = performance.now();
     const daemon = f.start([entry, "serve", "--daemon"]);
     // Have the daemon report readiness through its public socket before the bridge can try auto-starting one.
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
@@ -395,8 +396,10 @@ async function browserTests(browser) {
       await delay(20);
     assert.ok(existsSync(socket), daemon.stderr());
     if (trace) await waitForFixtureBoard(socket, f.ids.Predecessor);
+    const bridgeAt = performance.now();
     const bridge = f.start([worker], true);
     const [port] = await once(bridge.child, "message", { signal: AbortSignal.timeout(10_000) });
+    const bridgeListenMs = performance.now() - bridgeAt;
     const url = "http://127.0.0.1:" + port;
     let board = await post(url, "board", effort);
     for (let tries = 0; board.status === 202 && tries < 100; tries++) {
@@ -423,6 +426,7 @@ async function browserTests(browser) {
     const invalid = await post(url, "burstCheck", "../fixture.json", { profile });
     assert.equal(invalid.status, 500);
     assert.match(invalid.body.error, /effort: a name, not a path/);
+    const startup = { daemonSocketMs: bridgeAt - startupAt, bridgeListenMs, boardAvailableMs: performance.now() - startupAt };
     const context = await browser.newContext({ reducedMotion: "reduce" });
     if (confirmation) await context.addInitScript(effortName => {
       const Source = window.EventSource;
@@ -674,7 +678,7 @@ async function browserTests(browser) {
           && (!wantsRow || window.burstTiming.rowMs !== undefined), Boolean(row));
         return { responseMs, ...await page.evaluate(() => window.burstTiming) };
       };
-      const measurements = {};
+      const measurements = { startup };
       for (const [key, name] of [["cold", "Cold"], ["warm", "Warm"]]) {
         await open(name);
         measurements[key] = await submit({ name, toast: "Burst started", description: label(name, f.ids[name]), phase: "started",
@@ -879,8 +883,10 @@ async function recoveryTests() {
 
 async function fileRecoveryTests(previousRoot) {
   assert.ok(previousRoot, "Supply the previous checkout with --file-recovery-from=/path/to/checkout");
-  const previous = join(resolve(previousRoot), "bin/rex-effort");
+  const previousCheckout = resolve(previousRoot);
+  const previous = join(previousCheckout, "bin/rex-effort");
   assert.ok(existsSync(previous) && realpathSync(previous) !== realpathSync(entry), "Use a separate previous Effort checkout");
+  const { serveLink: previousClient } = await import(pathToFileURL(join(previousCheckout, "mac-app/src/main/serve.ts")).href);
   return withFixture(async f => {
     const statePath = join(f.env.REX_EFFORT_STATE, "state.json");
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
@@ -909,21 +915,28 @@ async function fileRecoveryTests(previousRoot) {
     const lookup = (link, name) => link.requestEngine("operation.lookup", { effort, requestId: id(name) });
     const history = () => [rotatedAudit, audit].flatMap(path => existsSync(path)
       ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : []);
+    const activeFiles = [];
     const snapshot = () => new Map([
-      statePath, audit, rotatedAudit, config, transcript,
+      statePath, audit, rotatedAudit, config, transcript, ...activeFiles,
       ...readdirSync(receipts).filter(name => name.endsWith(".json")).map(name => join(receipts, name)),
       ...Object.values(f.state().spawned).flatMap(record => record.brief ? [record.brief] : []),
     ].map(path => [path, readFileSync(path)]));
     const queue = () => f.state().queue.map(({ name, request_id, after, status }) => [name, request_id, after, status]);
     const clients = [];
-    async function startEngine(exe) {
-      const daemon = f.start([exe, "serve", "--daemon"]);
-      const link = serveLink({ start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {}, retryMs: 50 });
+    async function connect(client, description) {
+      const link = client({ start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {}, retryMs: 50 });
       clients.push(link);
       link.start();
-      await eventual(link.up, "fixture engine socket from " + exe);
+      await eventual(link.up, description);
+      return link;
+    }
+    async function startEngine(exe) {
+      const daemon = f.start([exe, "serve", "--daemon"]);
+      const link = await connect(serveLink, "fixture engine socket from " + exe);
       return { link, stop: async () => { link.stop(); await stop(daemon); } };
     }
+    const creations = block => readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse)
+      .filter(event => event.event === "block_created" && (!block || event.block === block));
 
     try {
       const original = await startEngine(previous);
@@ -977,6 +990,23 @@ async function fileRecoveryTests(previousRoot) {
       assert.equal(warm.block, f.ids.Warm);
       const next = await launch(upgraded.link, "AfterUpgrade", { after: f.ids.Warm });
       assert.equal(next.phase, "queued");
+      const lost = await launch(upgraded.link, "Lost");
+      assert.equal(lost.phase, "uncertain");
+      const lostReceipt = await lookup(upgraded.link, "Lost");
+      const lostCheckout = join(f.trees, "repo-lost");
+      assert.equal(lostReceipt.result.phase, "uncertain");
+      assert.equal(lostReceipt.resources.checkout, lostCheckout);
+      assert.equal(f.blocks()[f.ids.Lost].process.foreground.cwd, lostCheckout);
+      assert.equal(creations(f.ids.Lost).length, 1);
+      for (const [name, cwd] of [["confirmed", join(f.trees, "repo-warm")], ["uncertain", lostCheckout]]) {
+        const path = join(cwd, "unsaved-work.txt");
+        writeFileSync(path, "Uncommitted work in the " + name + " fixture block.\n");
+        activeFiles.push(path);
+      }
+      const earlierClient = await connect(previousClient, "earlier client connected to the candidate engine");
+      assert.deepEqual((await lookup(earlierClient, "Warm")).result, warm);
+      assert.deepEqual((await lookup(earlierClient, "Lost")).resources, lostReceipt.resources);
+      earlierClient.stop();
       await upgraded.stop();
 
       const beforeRollback = snapshot();
@@ -984,6 +1014,10 @@ async function fileRecoveryTests(previousRoot) {
       const rollbackHistory = history();
       assert.deepEqual(rollbackHistory.slice(0, beforeHistory.length), beforeHistory);
       const restored = await startEngine(previous);
+      const restoredUncertain = await lookup(restored.link, "Lost");
+      assert.deepEqual(restoredUncertain.result, lostReceipt.result);
+      assert.deepEqual(restoredUncertain.resources, lostReceipt.resources);
+      assert.equal(creations(f.ids.Lost).length, 1, "rollback does not automatically replay an uncertain launch");
       assert.deepEqual((await lookup(restored.link, "Cold")).result, cold);
       assert.deepEqual((await lookup(restored.link, "Warm")).result, warm);
       assert.deepEqual((await lookup(restored.link, "AfterUpgrade")).result, next);
@@ -993,13 +1027,25 @@ async function fileRecoveryTests(previousRoot) {
       assert.deepEqual(queue(), rollbackQueue);
       assert.deepEqual(history(), rollbackHistory);
       assert.deepEqual(snapshot(), beforeRollback, "rollback kept the latest state and history bytes in place");
+      assert.deepEqual(await launch(restored.link, "Lost"), lostReceipt.result);
+      assert.equal(creations(f.ids.Lost).length, 1, "the same uncertain request does not create another block after rollback");
+      const afterRetry = snapshot();
+      const lostPath = join(receipts, id("Lost") + ".json");
+      const { updatedAt: beforeRetryAt, ...previousRecord } = JSON.parse(beforeRollback.get(lostPath));
+      const { updatedAt: afterRetryAt, ...retriedRecord } = JSON.parse(afterRetry.get(lostPath));
+      assert.ok(Date.parse(afterRetryAt) >= Date.parse(beforeRetryAt));
+      assert.deepEqual(retriedRecord, previousRecord);
+      for (const [path, bytes] of beforeRollback) {
+        if (path !== lostPath) assert.deepEqual(afterRetry.get(path), bytes);
+      }
       assert.deepEqual(f.state().work_rounds, state.work_rounds);
       assert.deepEqual(f.state().verdicts, state.verdicts);
       assert.deepEqual(f.state().archived, state.archived);
       assert.deepEqual(f.state().predecessors, state.predecessors);
       assert.deepEqual(f.state().transcripts, state.transcripts);
       assert.deepEqual(f.state().fixture_unknown, state.fixture_unknown);
-      assert.deepEqual(Object.keys(f.blocks()).sort(), [f.ids.Lead, f.ids.Predecessor, f.ids.Cold, f.ids.Warm].sort());
+      assert.deepEqual(Object.keys(f.blocks()).sort(), [f.ids.Lead, f.ids.Predecessor, f.ids.Cold, f.ids.Warm, f.ids.Lost].sort());
+      assert.equal(f.blocks()[f.ids.Lost].process.foreground.cwd, lostCheckout);
       const saved = f.state().spawned;
       for (const name of ["Cold", "Warm"]) {
         const worktree = join(f.trees, "repo-" + name.toLowerCase());
@@ -1014,16 +1060,17 @@ async function fileRecoveryTests(previousRoot) {
       assert.deepEqual(afterPreviousWrite.slice(0, -1), rollbackHistory);
       assert.equal(afterPreviousWrite.at(-1).action, "queue_move");
       const afterWriteFiles = snapshot();
-      for (const [path, bytes] of beforeRollback) {
+      for (const [path, bytes] of afterRetry) {
         if (path !== statePath && path !== audit) assert.deepEqual(afterWriteFiles.get(path), bytes);
       }
-      const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
-      assert.equal(events.filter(row => row.event === "block_created").length, 2);
+      assert.equal(creations().length, 3);
       return {
         previous: version(previous), resumed: version(entry), interruptedBeforeRename: true, duplicateBlocks: 0,
         rollbackMatchesLatestBytes: true, preservedFiles: beforeRollback.size, queueEntries: rollbackQueue.length,
         actionRecords: rollbackHistory.length, actionRecordsAfterPreviousWrite: afterPreviousWrite.length,
         receiptFiles: readdirSync(receipts).filter(name => name.endsWith(".json")).length,
+        crossVersionReceiptReads: 2, uncertainAfterRollback: restoredUncertain.result.phase,
+        uncertainCreationAttempts: creations(f.ids.Lost).length, uncommittedFilesPreserved: activeFiles.length,
       };
     } finally {
       for (const client of clients) client.stop();
