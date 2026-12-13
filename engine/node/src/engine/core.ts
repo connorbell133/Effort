@@ -44,6 +44,7 @@ function locateResources() {
   }
 }
 export const { engineResources, root } = locateResources();
+export const engineExecutable = join(engineResources, "bin", "rex-effort-engine");
 export const effortHome = homePath();
 export const stateDir = STATE_DIR;
 export const serveSocketPath = join(stateDir, "serve.sock");

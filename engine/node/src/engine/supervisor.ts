@@ -505,12 +505,17 @@ export async function supervise(argv: string[], effort?: string, hold?: Bag) {
     process.off("SIGHUP", exit).off("SIGTERM", exit);
   }
 }
+/** The executable and the original direct helper entry point share the private argv-file format. */
+export function supervisorMain(input: string[]) {
+  const args = [...input];
+  const effort = args[0] === "--effort" ? args.splice(0, 2)[1] : undefined;
+  const hold = args[0] === "--argv-file" ? readHold(args[1]!) : undefined;
+  return supervise(args[0] === "--argv-file" ? takeArgv(args[1]!) : args[0] === "--" ? args.slice(1) : args, effort, hold);
+}
+
 if (import.meta.main) {
   try {
-    const args = process.argv.slice(2);
-    const effort = args[0] === "--effort" ? args.splice(0, 2)[1] : undefined;
-    const hold = args[0] === "--argv-file" ? readHold(args[1]!) : undefined;
-    await supervise(args[0] === "--argv-file" ? takeArgv(args[1]!) : args[0] === "--" ? args.slice(1) : args, effort, hold);
+    await supervisorMain(process.argv.slice(2));
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;

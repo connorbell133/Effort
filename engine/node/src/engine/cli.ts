@@ -12,7 +12,6 @@ import {
   loadConfig,
   loadState,
   rawBlocks,
-  recordTranscript,
   scope,
   sessionId,
   sessionLabel,
@@ -103,31 +102,8 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
   if (!a) return;
   const text = (line: string) => write({ kind: "text", text: line });
   if (cmd === "scorecard") return write(await (await import("./scorecardCli.ts")).scorecardCommand(a, effort, stdin));
-  if (cmd === "transcript") {
-    try {
-      const bid = process.env.REX_BLOCK;
-      if (bid) {
-        const hook = JSON.parse(stdin());
-        const target = JSON.parse(process.env.REX_EFFORT_HOOK_TARGET || "null");
-        const bound = !effort && target?.block === bid && typeof target.effort === "string" && target.effort;
-        const cfg = loadConfig(bound || effort);
-        if ((cfg._path || bound) && hook.session_id)
-          recordTranscript(cfg, bid, hook, undefined, process.env.REX_EFFORT_GENERATION);
-      }
-    } catch {
-      /* A SessionStart hook must stay silent even outside Rex. */
-    }
-    return;
-  }
-  if (cmd === "touched") {
-    try {
-      const out = await (await import("./checkoutClient.ts")).touchCheckout(a, stdin(), effort);
-      if (out) text(out);
-    } catch {
-      /* A tool hook must never stop the harness. */
-    }
-    return;
-  }
+  if (cmd === "transcript") return (await import("./hookCommands.ts")).transcriptHook(effort, stdin);
+  if (cmd === "touched") return (await import("./hookCommands.ts")).touchHook(a, effort, stdin, text);
   if (cmd === "live") {
     if (!clients) throw Error("The live command requires the Effort CLI client");
     return clients.live(a.args);
