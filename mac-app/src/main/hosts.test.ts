@@ -341,6 +341,50 @@ test("the desktop gets reachable remote efforts while the local Rex portfolio is
   assert.deepEqual(await r.handlers.portfolio(), pending);
 });
 
+test("offline portfolio keeps local summary changes received during a stale read and preserves remote rows", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")] });
+  const original = { ...row("main"), live: true };
+  const updated = { ...original, live: false, needs_you: 2 };
+  const added = row("new-local-effort");
+  let read: () => Promise<unknown> = async () => [original];
+  const r = router(t, { portfolio: () => read() }, { studio: studio.url });
+  await r.up("studio");
+  const initial = await r.handlers.portfolio() as EffortSummary[];
+  const remote = initial[1]!;
+  assert.equal(remote.name, "main@studio");
+  let returnStale: ((value: EffortSummary[]) => void) | undefined;
+  read = () => new Promise((resolve) => { returnStale = resolve; });
+  const desktop = r.handlers.portfolio();
+  await until(() => returnStale, "the in-flight local snapshot");
+  r.emitLocal({ patch: { summary: updated } });
+  r.emitLocal({ patch: { summary: added } });
+  const newest = [updated, added, remote];
+  assert.deepEqual(r.offlineReads.portfolio(), newest);
+  returnStale!([original]);
+  assert.deepEqual(await desktop, newest);
+
+  read = async () => { throw new Error("local Rex is down"); };
+  assert.deepEqual(await r.handlers.portfolio(), newest);
+  assert.deepEqual(r.offlineReads.portfolio(), newest);
+});
+
+test("summary patches before the first local snapshot survive pending and seed the complete portfolio", async (t) => {
+  const early = { ...row("main"), needs_you: 2 };
+  const other = row("another");
+  let read: () => Promise<unknown> = async () => PENDING;
+  const r = router(t, { portfolio: () => read() }, {});
+  r.emitLocal({ patch: { summary: early } });
+  assert.deepEqual(await r.handlers.portfolio(), [early]);
+  assert.deepEqual(r.offlineReads.portfolio(), [early]);
+
+  read = async () => [row("main"), other];
+  assert.deepEqual(await r.handlers.portfolio(), [early, other]);
+
+  // A later complete snapshot can remove an effort when there is no intervening patch to preserve.
+  read = async () => [other];
+  assert.deepEqual(await r.handlers.portfolio(), [other]);
+});
+
 test("a problem in burst.json's hosts is listed, not thrown", async (t) => {
   const r = router(t, {}, { Bad: "https://x.ts.net" } as Record<string, string>);
   const [problem] = (await r.handlers.hosts()) as HostStatus[];
