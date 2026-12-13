@@ -1,3 +1,4 @@
+import { changePlacement } from "./terminalPlacement.ts";
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
 import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
@@ -161,16 +162,7 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
   const sid = sessionId(cfg.session);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
-  if (cmd === "place") {
-    const moved = [];
-    for (const b of bl.filter((b) => !b.placed)) {
-      const made = JSON.parse(rex("window", "new", b.name, "-s", sid, "--focus=false", "--json"));
-      api(sid, "session.move_block", { block_id: b.id, anchor_block_id: made.block_ids[0] });
-      rex("block", "close", made.block_ids[0]);
-      moved.push(b.name);
-    }
-    return moved.join("\n") || "nothing detached";
-  }
+  if (cmd === "place") return (await changePlacement(cfg, false)).join("\n") || "nothing detached";
   if (cmd === "service") {
     const r = await startService(cfg, a.name, a.command, a.dir ? resolve(a.dir) : process.cwd());
     return a.json ? JSON.stringify(r) : r.label + " " + r.block + " on port " + r.port;

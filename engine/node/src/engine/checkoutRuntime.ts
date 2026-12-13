@@ -275,24 +275,24 @@ export async function leasePort(cfg: Bag, blocks: Bag[], self: string, probe = b
 }
 
 /** `service start NAME -- CMD`: a block in the caller's checkout running CMD with a leased port in PORT. */
-export async function startService(cfg: Bag, name: string, words: string[], cwd = process.cwd()) {
+export async function startService(cfg: Bag, name: string, words: string[], cwd = process.cwd(), callerBlock = process.env.REX_BLOCK ?? null) {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   if (!words.length) throw Error("usage: rex-effort service start NAME -- CMD");
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
   // The lock bursts check their name under, so two starts of one name never both pass the check.
   const release = (await acquireLock(cfg.state + ".burst.lock"))!;
   try {
-    return await startLocked(cfg, name, words, cwd);
+    return await startLocked(cfg, name, words, cwd, callerBlock);
   } finally {
     release();
   }
 }
-async function startLocked(cfg: Bag, name: string, words: string[], cwd: string) {
+async function startLocked(cfg: Bag, name: string, words: string[], cwd: string, callerBlock: string | null) {
   const sid = sessionId(cfg.session),
     blocks = rawBlocks(sid, cfg);
   if (blocks.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
   const st = loadState(cfg),
-    caller = process.env.REX_BLOCK ? successor(st, process.env.REX_BLOCK) : "";
+    caller = callerBlock ? successor(st, callerBlock) : "";
   // CMD is one shell line: the words the caller's shell split are joined with spaces again.
   const cmd = words.join(" ");
   // The port is leased under a placeholder first, so no other caller takes it before the block exists.

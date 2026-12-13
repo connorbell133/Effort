@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
-import { loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
+import { acquireLock, loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
 import { bundle, harness, kind, loadBurst, resumeCommand } from "./burst.ts";
 import { move, selection, settle } from "./switch.ts";
 import { supervisorCommand } from "./supervisor.ts";
@@ -36,6 +36,15 @@ export function agentBlock(cfg: Bag, st: Bag, spec: string): string {
  * whose block is still running is left alone.
  */
 export async function reopen(cfg: Bag, spec: string) {
+  const release = (await acquireLock(cfg.state + ".reopen.lock"))!;
+  try {
+    return await reopenLocked(cfg, spec);
+  } finally {
+    release();
+  }
+}
+
+async function reopenLocked(cfg: Bag, spec: string) {
   const st = loadState(cfg),
     id = agentBlock(cfg, st, spec),
     agent = blockChain(st, id)[0]!;

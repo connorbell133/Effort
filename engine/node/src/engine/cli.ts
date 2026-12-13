@@ -169,19 +169,8 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
     return console.log(a.json ? JSON.stringify(r) : r.reopened ? `reopened ${a.agent} in ${r.block}` : `${a.agent} is still open in ${r.block}`);
   }
   if (cmd === "detach") {
-    const sid = sessionId(cfg.session),
-      { roles } = await import("./model.ts"),
-      { spawned } = loadState(cfg);
-    const moved = [];
-    for (const b of roles(cfg, rawBlocks(sid, cfg))) {
-      // Only blocks this effort started; a hand-started agent, server or shell stays in its window.
-      if (!b.placed || !spawned[b.id] || b.wlabel === "Block" || ["cockpit", "orchestrator"].includes(b.role)) continue;
-      const label = b.folder + "/" + b.name;
-      api(sid, "session.set_block_label", { block_id: b.id, label });
-      api(sid, "session.detach_block", { block_id: b.id });
-      moved.push(label);
-    }
-    return console.log(moved.join("\n") || "nothing to detach");
+    const { changePlacement } = await import("./terminalPlacement.ts");
+    return console.log((await changePlacement(cfg, true)).join("\n") || "nothing to detach");
   }
   if (["hold", "release", "holds", "capture", "place", "key", "port", "service"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));

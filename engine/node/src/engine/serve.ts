@@ -1126,6 +1126,17 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
           switch (request.op) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
+            case "terminal.capture":
+            case "terminal.history":
+            case "terminal.key":
+            case "terminal.place":
+            case "terminal.detach":
+            case "terminal.reopen":
+            case "port.lease":
+            case "service.start":
+              return runWorkflowInWorker(new URL("./terminalOperations.ts", import.meta.url), request.op, request.params, {
+                timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
+              });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
             case "profiles":
             case "settings":
