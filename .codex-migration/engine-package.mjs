@@ -20,6 +20,8 @@ import { fileURLToPath } from "node:url";
 
 const top = fileURLToPath(new URL("../src/", import.meta.url));
 const manifest = fileURLToPath(new URL("../package.json", import.meta.url));
+const defaults = fileURLToPath(new URL("../starter/", import.meta.url));
+const violations = [];
 for (const entry of readdirSync(top, { recursive: true })) {
   if (!entry.endsWith(".ts")) continue;
   const file = resolve(top, entry);
@@ -30,16 +32,17 @@ for (const entry of readdirSync(top, { recursive: true })) {
     const relative = specifier.startsWith(".");
     if (specifier === "electron" || specifier.startsWith("electron/") ||
         specifier.includes("mac-app/") || specifier.includes("apps/") ||
-        isAbsolute(specifier) || relative && destination !== manifest && !destination.startsWith(top)) {
-      throw Error(entry + " imports outside the standalone engine: " + specifier);
+        isAbsolute(specifier) || relative && destination !== manifest && !destination.startsWith(top) && !destination.startsWith(defaults)) {
+      violations.push(entry + " imports outside the standalone engine: " + specifier);
     }
   }
 }
+if (violations.length) throw Error(violations.join("\n"));
 console.log("Engine source boundary passed");
 `);
 
 write(base + "/scripts/build.mjs", String.raw`import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -49,15 +52,16 @@ const output = join(project, "dist");
 const stage = join(project, "dist-stage-" + process.pid);
 mkdirSync(stage, { recursive: false });
 try {
-  for (const path of ["src", "bin", "package.json", "pnpm-lock.yaml"]) {
+  for (const path of ["src", "bin", "starter", "rex_effort", "package.json", "pnpm-lock.yaml"]) {
     cpSync(join(project, path), join(stage, path), {
       recursive: true,
       filter: path => !basename(path).endsWith(".test.ts"),
     });
   }
-  for (const path of ["LICENSE", "starter", "rex", "rex_effort", "skills", ".claude-plugin", "hooks", "bin/rex-effort-guard"]) {
+  for (const path of ["LICENSE", "rex", "skills", ".claude-plugin", "hooks", "bin/rex-effort-guard"]) {
     cpSync(join(repo, path), join(stage, path), { recursive: true });
   }
+  writeFileSync(join(stage, ".effort-engine-artifact"), "\n");
   execFileSync("pnpm", ["install", "--prod", "--frozen-lockfile", "--offline", "--ignore-scripts"], { cwd: stage, stdio: "inherit" });
   rmSync(output, { recursive: true, force: true });
   renameSync(stage, output);
@@ -130,11 +134,18 @@ try {
 `);
 
 change("mac-app/electron-builder.yml", text => {
-  const keep = text.split("\n").filter(line => !/mac-app\/src\/(?:engine|node|shared)\//.test(line));
+  const keep = text.split("\n").filter(line => !/(mac-app\/src\/(?:engine|node|shared)\/|starter\/\*|rex_effort\/\*)/.test(line));
   const publish = keep.indexOf("publish:");
   if (publish === -1) throw Error("Desktop artifact configuration changed");
   keep.splice(publish, 0, "  - from: ../engine/node/dist", "    to: engine/node");
   return keep.join("\n");
 });
 change("mac-app/package.json", text => checkedEdit(text, '"package:mac": "pnpm build && ', '"package:mac": "pnpm --dir ../engine/node build && pnpm build && ', "desktop package script"));
-change("mac-app/scripts/verify-macos-dmg.sh", text => text.replaceAll("mac-app/src/node/", "engine/node/src/node/").replaceAll("mac-app/src/engine/", "engine/node/src/engine/"));
+change("mac-app/src/main/readEngine.ts", text => text
+  .replace("import { fileURLToPath } from \"node:url\";\n", "")
+  .replace("import { projectBlocks, type Bag }", "import { engineResources, projectBlocks, type Bag }")
+  .replace('fileURLToPath(new URL("../../../rex_effort/", import.meta.url))', 'join(engineResources, "rex_effort")'));
+change("mac-app/scripts/verify-macos-dmg.sh", text => text
+  .replace("starter/prompts/backend.md rex_effort/", "engine/node/starter/prompts/backend.md engine/node/rex_effort/")
+  .replaceAll("mac-app/src/node/", "engine/node/src/node/")
+  .replaceAll("mac-app/src/engine/", "engine/node/src/engine/"));

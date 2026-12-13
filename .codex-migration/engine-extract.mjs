@@ -1,3 +1,4 @@
+import { rmSync, symlinkSync } from "node:fs";
 import { join, posix } from "node:path";
 import { checkedEdit, fileMap } from "./moves.mjs";
 
@@ -56,7 +57,14 @@ for (const path of handlers) {
   if (!appTest) moves.set(test, mapEngine(test));
 }
 
+for (const asset of ["starter", "rex_effort"]) {
+  for (const path of tracked) if (path.startsWith(asset + "/")) moves.set(path, product + "/" + path);
+}
 files.apply(moves);
+for (const asset of ["starter", "rex_effort"]) {
+  rmSync(join(root, asset), { recursive: true });
+  symlinkSync(product + "/" + asset, join(root, asset), "dir");
+}
 const cli = product + "/src/engine/cli.ts";
 change(cli, text => {
   const main = "export async function main(argv: string[]) {";
@@ -83,7 +91,7 @@ write(product + "/bin/rex-effort", wrapper, 0o755);
 change("bin/rex-effort", text => checkedEdit(text, "../engine/node/src/engine/cli.ts", "../mac-app/src/main/cliEntry.ts", "bin/rex-effort"));
 
 const core = product + "/src/engine/core.ts";
-change(core, text => checkedEdit(text, 'export const root = fileURLToPath(new URL("../../../", import.meta.url));', 'const packageRoot = fileURLToPath(new URL("../../", import.meta.url));\nexport const root = existsSync(join(packageRoot, "starter/burst.json"))\n  ? packageRoot\n  : fileURLToPath(new URL("../../../../", import.meta.url));', core));
+change(core, text => checkedEdit(text, 'export const root = fileURLToPath(new URL("../../../", import.meta.url));', 'export const engineResources = fileURLToPath(new URL("../../", import.meta.url));\nexport const root = existsSync(join(engineResources, ".effort-engine-artifact"))\n  ? engineResources\n  : fileURLToPath(new URL("../../../../", import.meta.url));', core));
 const supervisor = product + "/src/engine/supervisor.ts";
 change(supervisor, text => checkedEdit(text, 'join(root, "mac-app/src/engine/supervisor.ts")', 'fileURLToPath(new URL("./supervisor.ts", import.meta.url))', supervisor).replace('import { homedir } from "node:os";', 'import { homedir } from "node:os";\nimport { fileURLToPath } from "node:url";'));
 const telemetry = product + "/src/node/telemetry.ts";
