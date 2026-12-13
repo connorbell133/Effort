@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withCommandDeadline } from "./commandDeadline.ts";
 
 // Machine-independent settings and state: the guard's wording comes from the starter, never ~/.rex-effort.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "shared-checkouts-test-")));
@@ -16,7 +17,7 @@ const { dueCheckoutNotices } = await import("./acting.ts");
 const { guardOf, installGuard } = await import("./ownership.ts");
 const { editHooks, starter } = await import("./burst.ts");
 const { actions, updateState, loadState } = await import("./core.ts");
-const { changedRows, editedFiles, keepCheckouts, readTouches, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
+const { changedRows, editedFiles, keepCheckouts, readTouches, runTouch, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
 
 test("the timeline puts a changed file down to the one block working there, never to a guess", () => {
   const at = new Date("2026-01-01T00:10:00Z");
@@ -45,6 +46,12 @@ test("changed: what a block touched and still has open, its area, and its commit
     changedRows({ ids: ["H"], owns: [], alone: true, checkout: "/c", dirty: ["q"], touches: [], commits: [] }).map((r) => r.how),
     [["checkout"]],
   );
+});
+
+test("an expired host edit check cannot interpret a timed-out Git lookup as permission to edit", () => {
+  const touch = { files: [join(scratch, "file")], block: "block:worker", tool: "edit", check: true, failed: false };
+  assert.throws(() => withCommandDeadline(Date.now() - 1, () =>
+    runTouch(touch, { guard: () => true, warn() {} })), /deadline expired/);
 });
 
 test("a shared checkout shows each writer's area, two blocks changing one file, and a change outside an area", () => {
