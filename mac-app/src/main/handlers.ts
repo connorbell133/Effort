@@ -508,6 +508,11 @@ export const handlers = {
     return rex.viaServe("burst.check", { effort: name, profile, repo, dir, base, name: burstName, parent, after, skills, without },
       async () => JSON.parse(await cli("rex-effort", ...burstCheckArgs(name, options))), "compatibility");
   },
+  operationLookup: async (effort: string, requestId: string) => {
+    const target = effortArg(effort);
+    if (!validOperationId(requestId)) throw Error("Invalid operation request ID.");
+    return rex.viaServe("operation.lookup", { effort: target, requestId }, async () => null, "compatibility");
+  },
   burst: async (effort: string, req: BurstRequest) => {
     const target = effortArg(effort);
     checkDependentPlacement(req);

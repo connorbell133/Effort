@@ -97,6 +97,11 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   const duplicate = first.link.requestEngine("burst.create", params);
   await waitFor(() => existsSync(gitStarted));
   const receipt = join(dir, "burst-receipts", "fixture-once.json");
+  const initial = await first.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: params.requestId });
+  assert.equal(initial?.result.phase, "in_progress");
+  assert.equal(initial?.operation, "burst.create");
+  assert.ok(initial?.host);
+  assert.equal(await first.link.requestEngine("operation.lookup", { effort: "Another", requestId: params.requestId }), null);
   assert.equal(JSON.parse(readFileSync(receipt, "utf8")).outcome.phase, "pending");
   assert.equal(JSON.parse(readFileSync(receipt, "utf8")).fingerprint, burstFingerprint(params));
   const reads = await Promise.race([
@@ -113,6 +118,9 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   await first.stop();
 
   const restarted = await connect();
+  const recovered = await restarted.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: params.requestId });
+  assert.equal(recovered?.result.phase, "uncertain");
+  assert.equal(recovered?.resources?.session, "session:fixture");
   assert.equal((await restarted.link.requestEngine("burst.create", params)).phase, "uncertain");
   assert.equal(readFileSync(creates, "utf8"), "created\n");
 });
@@ -139,4 +147,34 @@ test("a failed queued burst remains failed when its pending receipt is recovered
     cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir }, encoding: "utf8",
   });
   assert.deepEqual(JSON.parse(result), { phase: "failed", effort: "Fixture", requestId: "fixture-failed", message: "Harness exited" });
+});
+
+test("receipt lookup only reconciles an exact request identity", (t) => {
+  const dir = mkdtempSync("/tmp/effort-identity-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "burst-receipts"));
+  const state = join(dir, "state.json");
+  const file = join(dir, "burst-receipts/candidate.json");
+  writeFileSync(file, JSON.stringify({
+    version: 1, requestId: "candidate", effort: "Fixture", fingerprint: "fingerprint",
+    state: { path: state, effort: "Fixture" }, outcome: { phase: "pending" },
+  }));
+  writeFileSync(state, JSON.stringify({ spawned: { "block:old": { name: "Candidate", request_id: "another" } } }));
+  const program = `
+    import assert from "node:assert/strict";
+    import { writeFileSync } from "node:fs";
+    import { lookupBurstOperation } from ${JSON.stringify(new URL("./burstReceipts.ts", import.meta.url).href)};
+    const lookup = () => lookupBurstOperation("Fixture", "candidate");
+    assert.equal((await lookup()).result.phase, "uncertain");
+    writeFileSync(${JSON.stringify(state)}, JSON.stringify({ spawned: {
+      "block:old": { name: "Candidate", request_id: "another" },
+      "block:exact": { name: "Candidate", request_id: "candidate" },
+    } }));
+    const result = (await lookup()).result;
+    assert.equal(result.phase, "started");
+    assert.equal(result.block, "block:exact");
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+    cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_STATE: dir }, stdio: "pipe",
+  });
 });

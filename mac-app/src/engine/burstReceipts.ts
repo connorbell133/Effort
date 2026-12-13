@@ -1,36 +1,15 @@
-import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import type { BurstCreateReceipt } from "../shared/effort.ts";
+import type { BurstCreateReceipt, OperationReceipt } from "../shared/effort.ts";
 import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
-import { acquireLock, loadConfig, loadState, readJson, stateDir, writeJson, type Bag } from "./core.ts";
+import { loadConfig, loadState, type Bag } from "./core.ts";
+import { operationFingerprint, operationJournal, type OperationRecord } from "./operationJournal.ts";
 import { createBurst, type BurstCreateContext } from "./launch.ts";
 
 export type BurstSubmission = EngineParams<"burst.create">;
 type Pending = { phase: "pending"; step?: "creating" | "created" | "removed"; block?: string };
-type Receipt = {
-  version: 1;
-  fingerprint: string;
-  requestId: string;
-  effort: string;
-  outcome: Pending | BurstCreateReceipt;
-};
+type Receipt = OperationRecord<"burst.create", Pending | BurstCreateReceipt>;
+const journal = operationJournal<"burst.create", Receipt["outcome"]>("burst.create", "burst-receipts");
 
-export function burstFingerprint(params: BurstSubmission): string {
-  const fields = Object.entries(params).sort(([a], [b]) => a.localeCompare(b));
-  return createHash("sha256").update(JSON.stringify(Object.fromEntries(fields))).digest("hex");
-}
-
-function readReceipt(path: string): Receipt | null {
-  try {
-    const receipt = readJson(path) as Receipt;
-    if (receipt.version !== 1) throw Error("This burst receipt uses an unsupported format.");
-    return receipt;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
+export const burstFingerprint = operationFingerprint;
 
 function recover(cfg: Bag, receipt: Receipt): BurstCreateReceipt | null {
   const st = loadState(cfg);
@@ -69,37 +48,37 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
   checkDependentPlacement(params);
   const { requestId, effort, profile, repo, dir, base, name, parent, after, skills, without, task } = params;
   const fingerprint = burstFingerprint(params);
-  const directory = join(stateDir, "burst-receipts");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, requestId + ".json");
-  const release = await acquireLock(path + ".lock", true);
+  const release = await journal.lock(requestId);
   if (!release) {
-    const current = readReceipt(path);
+    const current = journal.read(requestId);
     if (current && current.fingerprint !== fingerprint)
       throw new EngineError("invalid_request", "This request ID was already used for different burst settings.");
     return { phase: "in_progress", effort, requestId, message: "The host is still handling this burst request." };
   }
   try {
-    const current = readReceipt(path);
+    const current = journal.read(requestId);
     if (current) {
       if (current.fingerprint !== fingerprint) throw new EngineError("invalid_request", "This request ID was already used for different burst settings.");
       if (!["pending", "uncertain"].includes(current.outcome.phase)) return current.outcome as BurstCreateReceipt;
       const outcome = recover(loadConfig(effort, { allowPath: false }), current) ?? uncertain(current);
-      writeJson(path, { ...current, outcome });
+      journal.save({ ...current, outcome });
       return outcome;
     }
 
-    const receipt: Receipt = { version: 1, fingerprint, requestId, effort, outcome: { phase: "pending" } };
-    writeJson(path, receipt);
+    const receipt = journal.create(requestId, effort, fingerprint, { phase: "pending" });
+    journal.save(receipt);
     const pending: Pending = { phase: "pending" };
-    const onBlockChange: NonNullable<BurstCreateContext["onBlockChange"]> = (step, block) => {
+    const onBlockChange: NonNullable<BurstCreateContext["onBlockChange"]> = (step, block, resources) => {
       Object.assign(pending, { step, block });
-      writeJson(path, { ...receipt, outcome: pending });
+      receipt.resources = { ...resources, ...(step === "created" && block ? { block } : {}) };
+      journal.save({ ...receipt, outcome: pending });
     };
     let outcome: BurstCreateReceipt;
     let cfg: Bag | undefined;
     try {
       cfg = loadConfig(effort, { allowPath: false });
+      receipt.state = { path: cfg.state, effort: cfg.name };
+      journal.save(receipt);
       outcome = await createBurst(cfg, {
         profile, repo, dir, base, name, parent, after, skill: skills, without_skill: without, prompt: task,
         approved: true, from_orchestrator: !after,
@@ -115,9 +94,35 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
         outcome = uncertain(interrupted);
       }
     }
-    writeJson(path, { ...receipt, outcome });
+    if ("queueId" in outcome) receipt.resources = { ...receipt.resources, queue: outcome.queueId };
+    journal.save({ ...receipt, outcome });
     return outcome;
   } finally {
     release();
   }
+}
+
+/** Read the current result without dispatching the operation. Only recorded identities prove a launch. */
+export async function lookupBurstOperation(effort: string, requestId: string): Promise<OperationReceipt | null> {
+  let record = journal.read(requestId);
+  if (!record || record.effort !== effort) return null;
+  let result: BurstCreateReceipt;
+  if (record.outcome.phase === "pending" || record.outcome.phase === "uncertain") {
+    const release = await journal.lock(requestId);
+    if (!release) {
+      result = { phase: "in_progress", effort, requestId, message: "The host is still handling this burst request." };
+    } else {
+      try {
+        record = journal.read(requestId);
+        if (!record || record.effort !== effort) return null;
+        if (record.outcome.phase !== "pending" && record.outcome.phase !== "uncertain") result = record.outcome;
+        else result = (record.state && recover({ state: record.state.path, name: record.state.effort }, record)) ?? uncertain(record);
+      } finally { release(); }
+    }
+  } else if (record.state && (record.outcome.phase === "queued" || record.outcome.phase === "starting")) {
+    result = recover({ state: record.state.path, name: record.state.effort }, record) ?? uncertain(record);
+  } else result = record.outcome;
+  const { operation, host, createdAt, updatedAt } = record;
+  const resources = { ...record.resources, ...("block" in result && result.block ? { block: result.block } : {}) };
+  return { operation, host, createdAt, updatedAt, resources, result };
 }

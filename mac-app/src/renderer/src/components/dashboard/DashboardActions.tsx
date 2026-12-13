@@ -4,7 +4,7 @@ import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, A
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { burstResultLine } from "../../../../shared/burstResult";
-import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
+import type { BurstCreateReceipt, EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
@@ -129,6 +129,36 @@ export function BurstDialog({
     }
     onOpenChange(o);
   };
+  const presentReceipt = (result: string | BurstCreateReceipt) => {
+    if (typeof result === "string") {
+      toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: result });
+    } else if ("message" in result) {
+      if (result.phase === "failed") {
+        setUnconfirmed(null);
+        toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
+      } else setUnconfirmed({ id: result.requestId, message: result.message });
+      return;
+    } else {
+      const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
+      toastManager.add({ type: "success", title: waiting ? "Burst starting" : result.phase === "queued" ? "Burst submitted" : "Burst started", description: burstResultLine(result) });
+    }
+    close(false);
+  };
+  const checkRequest = async () => {
+    if (!unconfirmed || !api.operationLookup || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const receipt = await api.operationLookup(home.name, unconfirmed.id);
+      if (receipt) presentReceipt(receipt.result);
+      else setUnconfirmed({ ...unconfirmed, message: "The host has no saved result for this request yet." });
+    } catch (error) {
+      setUnconfirmed({ ...unconfirmed, message: String(error) });
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
   const submit = async () => {
     if (!api.burst || !task.trim() || !ready || submitting.current || unconfirmed) return;
     submitting.current = true;
@@ -140,20 +170,7 @@ export function BurstDialog({
         task: task.trim(),
         ...(plan.without.length ? { without: plan.without } : {}),
       });
-      if (typeof result === "string") {
-        toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: result });
-      } else if ("message" in result) {
-        if (result.phase === "failed") {
-          toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
-        } else {
-          setUnconfirmed({ id: result.requestId, message: result.message });
-        }
-        return;
-      } else {
-        const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
-        toastManager.add({ type: "success", title: waiting ? "Burst starting" : after ? "Burst submitted" : "Burst started", description: burstResultLine(result) });
-      }
-      close(false);
+      presentReceipt(result);
     } catch (e) {
       setUnconfirmed({ id: requestId, message: String(e) });
     } finally {
@@ -274,6 +291,7 @@ export function BurstDialog({
           </DialogPanel>
           <DialogFooter>
             <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+            {unconfirmed && api.operationLookup && <Button type="button" variant="outline" disabled={busy} onClick={() => void checkRequest()}>Check request</Button>}
             <Button type="submit" disabled={!task.trim() || busy || !!unconfirmed || !api.burst || !ready}>
               <ZapIcon />
               {runLabel(after ? "Approve and queue" : layout?.policy === "ask" ? "Approve and start" : "Start burst", plan)}
