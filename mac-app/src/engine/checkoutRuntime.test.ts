@@ -262,6 +262,34 @@ test("a burst killed during setup ends the setup and removes its worktree and br
   }
 });
 
+test("cancelling a worker bootstrap kills setup and removes its worktree and branch", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bootstrap-abort-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runGit = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  runGit("init", "-qb", "main");
+  runGit("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "fixture");
+  const base = runGit("rev-parse", "HEAD");
+  const path = join(dir, "worker");
+  runGit("worktree", "add", "-qb", "worker", path);
+  const pid = join(dir, "setup.pid");
+  const { bootstrapNewWorktree } = await import("./checkoutRuntime.ts");
+  const { withCommandDeadline } = await import("./commandDeadline.ts");
+  const { setTimeout: wait } = await import("node:timers/promises");
+  const stop = new AbortController();
+  const result = withCommandDeadline(Date.now() + 700, () => bootstrapNewWorktree(dir, dir, path, "worker", base, {
+    setup: "echo $$ > " + JSON.stringify(pid) + "; sleep 300",
+  }, stop.signal));
+  const failed = assert.rejects(result, /checkout bootstrap failed.*interrupted/);
+  for (let i = 0; !existsSync(pid) && i < 50; i++) await wait(10);
+  const setup = Number(readFileSync(pid, "utf8"));
+  await wait(750);
+  stop.abort();
+  await failed;
+  assert.throws(() => process.kill(setup, 0), { code: "ESRCH" });
+  assert.equal(existsSync(path), false);
+  assert.equal(runGit("branch", "--list", "worker"), "");
+});
+
 test("service start leases a port, starts one block per name and cleans up; port, hold, release and retire act on it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "effort-service-"));
   try {

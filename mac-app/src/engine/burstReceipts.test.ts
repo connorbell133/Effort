@@ -116,3 +116,27 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   assert.equal((await restarted.link.requestEngine("burst.create", params)).phase, "uncertain");
   assert.equal(readFileSync(creates, "utf8"), "created\n");
 });
+
+test("a failed queued burst remains failed when its pending receipt is recovered", (t) => {
+  const dir = mkdtempSync("/tmp/effort-failed-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "efforts"));
+  mkdirSync(join(dir, "burst-receipts"));
+  writeFileSync(join(dir, "efforts/Fixture.json"), JSON.stringify({ session: "Fixture", state: join(dir, "state.json") }));
+  writeFileSync(join(dir, "state.json"), JSON.stringify({
+    queue: [{ name: "Dependent", request_id: "fixture-failed", status: "failed", error: "Harness exited" }],
+  }));
+  const params = { effort: "Fixture", requestId: "fixture-failed", task: "Do the work" };
+  writeFileSync(join(dir, "burst-receipts/fixture-failed.json"), JSON.stringify({
+    version: 1, fingerprint: burstFingerprint(params), requestId: params.requestId, effort: params.effort,
+    outcome: { phase: "pending" },
+  }));
+  const program = `
+    import { submitBurst } from ${JSON.stringify(new URL("./burstReceipts.ts", import.meta.url).href)};
+    console.log(JSON.stringify(await submitBurst(${JSON.stringify(params)})));
+  `;
+  const result = execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+    cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir }, encoding: "utf8",
+  });
+  assert.deepEqual(JSON.parse(result), { phase: "failed", effort: "Fixture", requestId: "fixture-failed", message: "Harness exited" });
+});

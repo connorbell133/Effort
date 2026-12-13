@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { BurstCreateReceipt, BurstCreateResult } from "../shared/effort.ts";
+import type { BurstCreateReceipt } from "../shared/effort.ts";
 import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
 import { acquireLock, loadConfig, loadState, readJson, stateDir, writeJson, type Bag } from "./core.ts";
 import { createBurst, type BurstCreateContext } from "./launch.ts";
@@ -32,7 +32,7 @@ function readReceipt(path: string): Receipt | null {
   }
 }
 
-function recover(cfg: Bag, receipt: Receipt): BurstCreateResult | null {
+function recover(cfg: Bag, receipt: Receipt): BurstCreateReceipt | null {
   const st = loadState(cfg);
   const candidates = Object.entries<Bag>(st.spawned).filter(([, item]) => item.request_id === receipt.requestId);
   if (candidates.length > 1) return null;
@@ -44,6 +44,10 @@ function recover(cfg: Bag, receipt: Receipt): BurstCreateResult | null {
     };
   }
   const queue = st.queue.find((item: Bag) => item.request_id === receipt.requestId);
+  if (queue?.status === "failed") return {
+    phase: "failed", effort: cfg.name, requestId: receipt.requestId,
+    message: queue.error || "The queued burst failed to start.",
+  };
   if (queue) return {
     phase: queue.status === "starting" ? "starting" : "queued",
     effort: cfg.name, requestId: receipt.requestId, name: queue.name, queueId: receipt.requestId,
@@ -61,7 +65,7 @@ function uncertain(receipt: Receipt): BurstCreateReceipt {
 }
 
 /** A receipt exists before any external work. The request lock works across engine restarts and workers. */
-export async function submitBurst(params: BurstSubmission): Promise<BurstCreateReceipt> {
+export async function submitBurst(params: BurstSubmission, signal?: AbortSignal): Promise<BurstCreateReceipt> {
   checkDependentPlacement(params);
   const { requestId, effort, profile, repo, dir, base, name, parent, after, skills, without, task } = params;
   const fingerprint = burstFingerprint(params);
@@ -99,7 +103,7 @@ export async function submitBurst(params: BurstSubmission): Promise<BurstCreateR
       outcome = await createBurst(cfg, {
         profile, repo, dir, base, name, parent, after, skill: skills, without_skill: without, prompt: task,
         approved: true, from_orchestrator: !after,
-      }, { requestId, cwd: process.cwd(), actor: "app", onBlockChange });
+      }, { requestId, cwd: process.cwd(), actor: "app", onBlockChange, signal });
     } catch (error) {
       const interrupted = { ...receipt, outcome: pending };
       try {

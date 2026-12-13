@@ -29,10 +29,8 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
       phase: "uncertain", effort, requestId,
       message: "The launch worker stopped before confirming the result. Check the Board and Rex before starting another burst.",
     });
-    const timer = setTimeout(() => {
-      uncertain();
-      void worker.terminate().catch(() => {});
-    }, timeoutMs + 1000);
+    // The worker owns cancellation and cleanup. Do not terminate it while setup may own a process group.
+    const timer = setTimeout(uncertain, timeoutMs + 1000);
     timer.unref();
     worker.once("message", (reply: Reply) => {
       if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
@@ -53,7 +51,8 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
 if (!isMainThread) {
   const { params, deadline }: Work = workerData;
   try {
-    const result = await withCommandDeadline(deadline, () => submitBurst(params));
+    const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+    const result = await withCommandDeadline(deadline, () => submitBurst(params, signal));
     parentPort!.postMessage({ result } satisfies Reply);
   } catch (err) {
     parentPort!.postMessage({

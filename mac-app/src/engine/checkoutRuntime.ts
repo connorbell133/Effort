@@ -1,3 +1,4 @@
+import { withCommandDeadline } from "./commandDeadline.ts";
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, globSync, mkdirSync, statSync } from "node:fs";
@@ -278,6 +279,7 @@ export function safePattern(p: unknown): p is string {
 /** Run setup under sh in a process group of its own, so a timeout or `stop` ends everything it started. */
 function runSetup(setup: string, cwd: string, timeout: number, stop?: AbortSignal) {
   return new Promise<{ code: number | null; out: string; error: string }>((done) => {
+    if (stop?.aborted) return done({ code: null, out: "", error: "interrupted" });
     const child = spawn("sh", ["-c", setup], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = "",
       error = "";
@@ -290,8 +292,13 @@ function runSetup(setup: string, cwd: string, timeout: number, stop?: AbortSigna
       }
     };
     const timer = setTimeout(() => kill("timed out after " + timeout / 1000 + " s"), timeout);
-    stop?.addEventListener("abort", () => kill("interrupted"));
-    const end = (code: number | null) => (clearTimeout(timer), done({ code, out, error }));
+    const abort = () => kill("interrupted");
+    stop?.addEventListener("abort", abort, { once: true });
+    const end = (code: number | null) => {
+      clearTimeout(timer);
+      stop?.removeEventListener("abort", abort);
+      done({ code, out, error });
+    };
     for (const pipe of [child.stdout, child.stderr]) pipe.on("data", (d) => (out = (out + d).slice(-65536)));
     child.on("error", (e) => ((error ||= e.message), end(null)));
     child.on("close", end);
@@ -344,7 +351,10 @@ export async function bootstrapCheckout(
  * fails (a file it can't copy) or the burst is killed, nothing else has touched the worktree yet: it and its branch are removed, so a
  * failed burst leaves no orphan. `pristine` is the worktree's status after the bootstrap, for later cleanup.
  */
-export async function bootstrapNewWorktree(main: string, source: string, path: string, branch: string, baseCommit: string, settings: Bootstrap | null | undefined) {
+export async function bootstrapNewWorktree(
+  main: string, source: string, path: string, branch: string, baseCommit: string, settings: Bootstrap | null | undefined,
+  cancel?: AbortSignal,
+) {
   dropInheritedGuard(path);
   // A burst killed during a long setup (Ctrl-C, a tool's timeout) ends the setup and takes the worktree with it.
   const stop = new AbortController();
@@ -353,12 +363,19 @@ export async function bootstrapNewWorktree(main: string, source: string, path: s
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const s of signals) process.once(s, onSignal);
   try {
-    const boot = await bootstrapCheckout(source, path, settings, undefined, stop.signal);
+    const signal = cancel ? AbortSignal.any([stop.signal, cancel]) : stop.signal;
+    signal.throwIfAborted();
+    const boot = await bootstrapCheckout(source, path, settings, undefined, signal);
+    signal.throwIfAborted();
     return { boot, pristine: boot ? run("git", "-C", path, "status", "--porcelain", "--ignored") : "" };
   } catch (e) {
     try {
-      run("git", "-C", main, "worktree", "remove", "--force", path);
-      run("git", "-C", main, "update-ref", "-d", "refs/heads/" + branch, baseCommit);
+      const cleanup = () => {
+        run("git", "-C", main, "worktree", "remove", "--force", path);
+        run("git", "-C", main, "update-ref", "-d", "refs/heads/" + branch, baseCommit);
+      };
+      if (cancel) withCommandDeadline(Date.now() + 10_000, cleanup);
+      else cleanup();
     } catch {
       /* Git keeps what it could not remove. */
     }
