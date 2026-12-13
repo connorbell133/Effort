@@ -161,10 +161,11 @@ function prId(repo: string, n: number): string {
 function prEvidence(pr: ObservedPr, at: string, source: WorkPrEvidence["source"], action?: WorkPrEvidence["action"]): WorkPrEvidence | null {
   if (!pr.repo || !Number.isSafeInteger(pr.n) || pr.n! <= 0) return null;
   const state = pr.state?.toLowerCase();
+  const head = validHead(pr.head) ? pr.head.toLowerCase() : null;
+  const acknowledged = source === "receipt" && head && (action === "created" || action === "updated") ? { head, at, action } : undefined;
   return {
-    id: prId(pr.repo, pr.n!), head: validHead(pr.head) ? pr.head.toLowerCase() : null,
-    state: ["open", "merged", "closed"].includes(state ?? "") ? state as PullState : null,
-    observedAt: at, attributedAt: at, source, ...(action ? { action } : {}),
+    id: prId(pr.repo, pr.n!), head, state: ["open", "merged", "closed"].includes(state ?? "") ? state as PullState : null,
+    observedAt: at, attributedAt: at, source, ...(action ? { action } : {}), ...(acknowledged ? { acknowledged } : {}),
   };
 }
 
@@ -180,7 +181,10 @@ function putPr(round: RoundEvidence, evidence: WorkPrEvidence) {
   if (evidence.attributedAt < current.attributedAt) current.attributedAt = evidence.attributedAt;
   if (evidence.source === "receipt") {
     current.source = "receipt";
-    if (current.action !== "created" && evidence.action) current.action = evidence.action;
+    if (!current.action || evidence.action === "created" || (current.action === "associated" && evidence.action === "updated"))
+      current.action = evidence.action;
+    if (evidence.acknowledged && (!current.acknowledged || evidence.acknowledged.at >= current.acknowledged.at))
+      current.acknowledged = evidence.acknowledged;
   }
 }
 
@@ -268,12 +272,23 @@ export function rememberCompletedWork(cfg: Bag, work: CurrentWork, text: string,
       || (current.round !== work.round + 1 && current.round !== work.round)) return;
     const done = workRound(state, current.block).done;
     if (done?.digest !== sha(text.trim())) return;
-    const round = roundEvidence(stored(state, current.block)!, current.round);
+    const launch = stored(state, current.block)!;
+    const round = roundEvidence(launch, current.round);
     putVerification(round, verify(current, observation));
-    if (observation.pr && exactPrMatch(current, observation.checkout, observation.pr)) {
-      const evidence = prEvidence(observation.pr, observation.at, "exact_head");
-      if (evidence) putPr(round, evidence);
-    }
+    if (!observation.pr || !exactPrMatch(current, observation.checkout, observation.pr)) return;
+    const evidence = prEvidence(observation.pr, observation.at, "exact_head");
+    if (!evidence) return;
+
+    const previous = current.round === work.round + 1 ? launch.rounds.find(row => row.round === work.round) : undefined;
+    const receipt = previous?.prs?.find(pr => pr.id === evidence.id && pr.head === evidence.head);
+    const acknowledged = receipt?.acknowledged;
+    if (previous?.prs && receipt && acknowledged && acknowledged.head === evidence.head && (!work.doneAt || acknowledged.at > work.doneAt)) {
+      // Move the matching receipt once. A prior creation remains in history when a later explicit update confirms a different head.
+      const sameAction = receipt.action === acknowledged.action;
+      if (sameAction) previous.prs = previous.prs.filter(pr => pr !== receipt);
+      putPr(round, { ...evidence, source: "receipt", action: acknowledged.action, acknowledged,
+        attributedAt: sameAction ? receipt.attributedAt : acknowledged.at });
+    } else putPr(round, evidence);
   });
 }
 

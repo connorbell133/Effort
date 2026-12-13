@@ -27,6 +27,8 @@ export interface WorkPrEvidence {
   observedAt: string;
   source: "receipt" | "exact_head";
   action?: "created" | "updated" | "associated";
+  /** An explicit write receipt keeps its own head when later polls refresh the PR. */
+  acknowledged?: { head: string; at: string; action: "created" | "updated" };
   /** The earliest observation that ties this PR to this work round. */
   attributedAt: string;
 }
