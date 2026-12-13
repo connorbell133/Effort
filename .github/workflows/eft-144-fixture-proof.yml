@@ -38,3 +38,21 @@ jobs:
           pnpm --dir mac-app build
           node mac-app/scripts/burst-launch.test.mjs --trace
           node mac-app/scripts/burst-launch.test.mjs --client-recovery
+
+  runtime-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bcd3ea0793f00f46756bec9ad7aa0e75a4ddf41d
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with:
+          version: '10.26.2'
+      - run: pnpm --dir mac-app install --frozen-lockfile
+      - name: Run the stalled suite with a diagnostic deadline
+        run: timeout --kill-after=10s 150s pnpm --dir mac-app test
