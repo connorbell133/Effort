@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { BridgeEvent, EffortSummary, NewEffort } from "../shared/effort.ts";
+import { patchSummaries, type BridgeEvent, type EffortSummary, type NewEffort } from "../shared/effort.ts";
 import {
   argsToHost, callHost, eventFromHost, hostOf, type HostStatus, resultFromHost, summaryFromHost, validHostName,
 } from "../shared/hostIds.ts";
@@ -379,6 +379,9 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   const names = () => [...connections.keys()];
   let problems: string[] = [];
   let localRows: EffortSummary[] | null = null;
+  let haveLocalSnapshot = false;
+  const localPatches = new Map<string, EffortSummary>();
+  let localRead: Promise<unknown> | null = null;
   const remoteRows = () => [...connections.values()].flatMap((c) => c.summaries);
   const offlinePortfolio = () => {
     const remote = remoteRows();
@@ -413,7 +416,13 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   }
 
   const offLocal = opts.subscribe((event) => {
-    if (!("patch" in event) && event.setup) sync(); // a `config set` anywhere on this host
+    if ("patch" in event) {
+      if ("summary" in event.patch) {
+        const { summary } = event.patch;
+        localRows = patchSummaries(localRows ?? [], summary);
+        if (!haveLocalSnapshot || localRead) localPatches.set(summary.name, summary);
+      }
+    } else if (event.setup) sync(); // a `config set` anywhere on this host
     emit(event);
   });
 
@@ -447,23 +456,34 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     addProject: (_host: unknown, path: unknown, agent?: unknown) => addProject("local", path, agent),
   };
 
-  const handlers = {
-    ...routed,
-    portfolio: async () => {
+  const portfolio = () => {
+    if (localRead) return localRead;
+    localRead = Promise.resolve().then(async () => {
       try {
         const mine = await local.portfolio!();
         if (!Array.isArray(mine)) {
           const retained = offlinePortfolio();
           return retained === PENDING ? mine : retained;
         }
-        localRows = mine as EffortSummary[];
+        // Patches can arrive before the first full snapshot or while this read is in flight.
+        localRows = Array.from(localPatches.values()).reduce(patchSummaries, mine as EffortSummary[]);
+        haveLocalSnapshot = true;
         return [...localRows, ...remoteRows()];
       } catch (error) {
         const retained = offlinePortfolio();
         if (retained !== PENDING) return retained;
         throw error;
       }
-    },
+    }).finally(() => {
+      if (haveLocalSnapshot) localPatches.clear();
+      localRead = null;
+    });
+    return localRead;
+  };
+
+  const handlers = {
+    ...routed,
+    portfolio,
     poll: async (effort?: unknown) => {
       if (typeof effort === "string") return route("poll")(effort);
       await Promise.all([local.poll!(), ...[...connections.values()].map((c) => (["down", "locked"].includes(c.status.state) ? null : c.call("poll", []).catch(() => null)))]);
