@@ -56,7 +56,7 @@ export class UpkeepPlan {
   private readonly remaining: Map<string, string>;
   private readonly scope: string;
   private readonly expected?: UpkeepSelection[];
-  private readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal;
 
   constructor(scope: string, expected?: UpkeepSelection[], signal?: AbortSignal) {
     this.scope = scope;

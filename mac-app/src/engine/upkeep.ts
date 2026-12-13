@@ -23,7 +23,8 @@ import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { canonicalCheckoutPath, claimCheckout } from "./checkoutRuntime.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
-import { readRegistry, removeGuard } from "./ownership.ts";
+import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
+import { guardPublicationLock } from "./sharedCheckouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
@@ -271,7 +272,11 @@ export async function closePlanned(
     const registry = readRegistry(dir);
     return registry && registry.state === cfg.state && registry.effort === cfg.name ? [{ dir, registry }] : [];
   });
-  const guardRecords = guards();
+  const policyGuards = (state: Bag): Array<[string, string]> => Object.keys(state.checkout_policy ?? {})
+    .sort().map(checkout => [guardDir(dirname(cfg.state), checkout), checkout]);
+  // A publisher can already own a lease before it creates its guard directory.
+  const guardRecords = new Map(policyGuards(st));
+  for (const { dir, registry } of guards()) guardRecords.set(dir, registry.checkout);
   const pending = (state: Bag) => queueOf(state).some(entry => entry.claim?.running || entry.claim?.dispatching);
   const checkoutStates = (state: Bag, blocks: Bag[]) => [...new Set([
     ...Object.values<Bag>(state.spawned).map(item => item.dir), ...blocks.map(b => b.cwd),
@@ -285,7 +290,8 @@ export async function closePlanned(
   const lines = closePreviewLines(cfg, d);
   if (plan.dry) plan.lines.push(...lines.filter(line => !st.closed || d.sid || !line.startsWith("would mark it archived")));
   const label = cfg.session + " effort";
-  const closed = !!st.closed && !d.sid;
+  let closedAt: string | undefined = st.closed;
+  const closed = !!closedAt && !d.sid;
   if (pending(st)) {
     plan.keep("close", label, "a queue launch is still active");
     return;
@@ -313,43 +319,48 @@ export async function closePlanned(
       });
       verify();
       if (d.sid) rex("session", "kill", d.sid);
-      updateState(cfg, state => {
+      closedAt = updateState(cfg, state => {
+        for (const [dir, checkout] of policyGuards(state)) guardRecords.set(dir, checkout);
         for (const b of archivedBlocks) delete state.holds[b.id];
         for (const id of Object.keys(st.spawned)) {
           if (ids.has(id) || !state.spawned[id]) continue;
           state.archived[id] ??= archiveEntry({ id }, state);
         }
+        delete state.checkout_policy;
         state.closed ??= new Date().toISOString();
+        return state.closed as string;
       });
       record(cfg, "archive", { session: cfg.session, closed: archivedBlocks.map(b => ({ block: b.id, name: b.name })), ...plan.attribution });
       return lines.filter(line => !line.startsWith("would put back the Git hooks")).map(line => line.replace(/^would /, ""));
     } finally { release(); }
   });
   if (!complete) return;
-  let restored = true;
-  for (const { dir, registry } of guardRecords) {
-    const applied = await plan.offer("guard:" + dir, registry.checkout, registry, null, async () => {
-      const release = await claimCheckout(registry.checkout);
+  for (const [dir, checkout] of guardRecords) {
+    await plan.offer("guard:" + dir, checkout, [checkout, st.closed, st.checkout_policy?.[checkout]], null, async () => {
+      const checkoutRelease = await claimCheckout(checkout);
       try {
-        readSession(cfg, null);
-        if (upkeepFingerprint(readRegistry(dir)) !== upkeepFingerprint(registry))
-          throw new StaleUpkeep("its checkout guard changed");
-        removeGuard(dir);
-        updateState(cfg, state => {
-          if (state.checkout_policy) {
-            delete state.checkout_policy[registry.checkout];
-            if (!Object.keys(state.checkout_policy).length) delete state.checkout_policy;
-          }
-        });
-        return "put back the Git hooks of " + registry.checkout + " (its checkout guard)";
-      } finally { release(); }
-    });
-    restored &&= applied;
-  }
-  if (!plan.dry && !closed && restored && !guards().length) {
-    readSession(cfg, null);
-    updateState(cfg, state => {
-      if (upkeepFingerprint(state.checkout_policy) === upkeepFingerprint(st.checkout_policy)) delete state.checkout_policy;
+        const release = await guardPublicationLock(cfg.state, dir, plan.signal);
+        try {
+          readSession(cfg, null);
+          const removed = updateState(cfg, state => {
+            if (!closedAt || state.closed !== closedAt) throw new StaleUpkeep("this effort was reopened");
+            const current = readRegistry(dir);
+            if (!current) {
+              if (existsSync(dir)) throw Error("its checkout guard registration could not be read");
+              return null;
+            }
+            if (current.state !== cfg.state || current.effort !== cfg.name || current.checkout !== checkout)
+              throw new StaleUpkeep("its checkout guard ownership changed");
+            const removed = removeGuard(dir);
+            if (state.checkout_policy) {
+              delete state.checkout_policy[checkout];
+              if (!Object.keys(state.checkout_policy).length) delete state.checkout_policy;
+            }
+            return removed;
+          });
+          return removed ? "put back the Git hooks of " + checkout + " (its checkout guard)" : null;
+        } finally { release?.(); }
+      } finally { checkoutRelease(); }
     });
   }
 }
