@@ -383,6 +383,13 @@ async function browserTests(browser) {
           waitForCall("operationLookup"), pending.getByRole("button", { name: "Check request" }).click(),
         ]);
         assert.deepEqual(closedLookup.request().postDataJSON(), [effort, ambiguous.requestId]);
+        const evidence = await closedLookup.json();
+        const checkout = join(f.trees, "repo-lost");
+        assert.equal(evidence.result.phase, "uncertain");
+        assert.equal(evidence.resources.block, undefined);
+        assert.equal(evidence.resources.checkout, checkout);
+        await pending.getByRole("status").getByText(`Checkout to inspect ${checkout}`, { exact: true }).waitFor();
+        assert.equal(await stored(), ambiguous.requestId, "only the request ID is persisted");
         await pending.getByRole("button", { name: "Dismiss after checking" }).click();
         await pending.waitFor({ state: "hidden" });
         assert.equal(await stored(), null);

@@ -14,7 +14,7 @@ export type OperationRecord<Kind extends string, Outcome> = {
   effort: string;
   createdAt: string;
   updatedAt: string;
-  resources?: { session?: string; block?: string; checkout?: string; queue?: string };
+  resources?: { session?: string; block?: string; checkout?: string; queue?: string; thread?: string };
   state?: { path: string; effort: string };
   outcome: Outcome;
 };

@@ -524,6 +524,13 @@ interface QueueLaunch {
   complete(st: Bag, block: string): void;
 }
 
+class UnconfirmedBurst extends Error {
+  constructor(cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super("Rex could not confirm the burst. Check the Board and checkout before retrying. " + detail, { cause });
+  }
+}
+
 export interface BurstCreateContext {
   requestId: string;
   signal?: AbortSignal;
@@ -534,6 +541,7 @@ export interface BurstCreateContext {
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
   queueLaunch?: QueueLaunch;
+  onResource?: (resource: { session?: string; checkout?: string; thread?: string }) => void;
   onBlockChange?: (
     event: "creating" | "created" | "removed", block?: string, resources?: { session: string; checkout: string },
   ) => void;
@@ -581,7 +589,10 @@ async function startBlock(
   const readBlocks = () => snapshot ??= roles(cfg, rawBlocks(sidOf(), cfg));
   let { source: src, useDir } = burstLocation(p, a, readBlocks, context.cwd);
   if (!src) throw Error("Choose a Repo or Directory for this burst.");
-  if (!a.dir && !a.repo && p.dir) mkdirSync(src, { recursive: true });
+  if (!a.dir && !a.repo && p.dir && !directory(src)) {
+    context.onResource?.({ checkout: canonicalCheckoutPath(src) });
+    mkdirSync(src, { recursive: true });
+  }
   const briefText = a.brief && a.brief !== "-" ? readFileSync(resolve(context.cwd, expand(a.brief)), "utf8") : a.ticketText;
   if (!a.brief && !briefText && !a.task) throw Error("give a prompt and/or --brief FILE");
   const text =
@@ -673,6 +684,7 @@ async function startBlock(
         );
     }
     role ??= "writer";
+    context.onResource?.({ session: sid, checkout: path });
     if (layout.pinned) {
       // Its own branch from the base, never the branch the last block left in the pinned checkout.
       [newBranch, baseCommit] = [layout.branch!, layout.base_commit!];
@@ -682,7 +694,7 @@ async function startBlock(
   } else {
     [main] = repoOf(src);
     if (!main) throw Error(src + " is not a git checkout");
-    path = join(expand(c.worktrees), basename(main) + "-" + slug);
+    path = canonicalCheckoutPath(join(expand(c.worktrees), basename(main) + "-" + slug));
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
     if (configuredPin(c, path)) {
       // A legacy burst could select the directory as a pin as soon as Git creates it. Never wait for this lock
@@ -709,6 +721,7 @@ async function startBlock(
       "--end-of-options",
       (layout.base || "HEAD") + "^{commit}",
     ).trim();
+    context.onResource?.({ session: sid, checkout: path });
     run("git", "-C", main, "worktree", "add", "-q", "-b", newBranch!, path, baseCommit);
     path = realpathSync(path);
     if (role === "helper") role = "writer"; // a new worktree has no one else to help
@@ -725,6 +738,7 @@ async function startBlock(
     report = join(state, "reports", name + ".md");
   let thread: Bag | null = null,
     turn: FirstTurn | null = null,
+    createAttempted = false,
     bid = "";
   try {
     // While the lock was free for the setup, another block may have taken this name or one of the holds.
@@ -777,13 +791,18 @@ async function startBlock(
     // A Codex thread's first turn waits until its block is recorded and in the checkout guard, so the guard knows
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
+    if (thread) context.onResource?.({ thread: thread.session_id });
     context.signal?.throwIfAborted();
     context.queueLaunch?.beforeCreate();
+    const supervisor = supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id));
     context.onBlockChange?.("creating", undefined, { session: sid, checkout: path });
+    createAttempted = true;
     const made = JSON.parse(
-      rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
+      rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisor),
     );
-    bid = made.block_ids[0];
+    const block = made?.block_ids?.[0];
+    if (typeof block !== "string" || !block) throw Error("Rex did not return the created block ID.");
+    bid = block;
     context.onBlockChange?.("created", bid, { session: sid, checkout: path });
     if (!(await settle(sid, bid, h.dialogs || {})))
       throw Error(
@@ -884,12 +903,18 @@ async function startBlock(
     return { label: saved.label, bid, saved, readiness };
   } catch (e) {
     turn?.drop();
-    if (thread) await interruptThread(thread.session_id);
+    // Rex may have created the block before its reply was lost. Without its exact ID, leave the checkout and thread in place.
+    if (createAttempted && !bid) throw new UnconfirmedBurst(e);
     if (bid) {
-      rex("block", "close", "-s", sid, bid);
+      try {
+        rex("block", "close", "-s", sid, bid);
+      } catch (error) {
+        throw new UnconfirmedBurst(error);
+      }
       context.onBlockChange?.("removed", bid, { session: sid, checkout: path });
       context.queueLaunch?.removed();
     }
+    if (thread) await interruptThread(thread.session_id);
     if (pinnedFrom) {
       // Put an untouched pinned checkout back where it was.
       try {
@@ -1166,7 +1191,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       ...(replacing && { dir: replacing.checkout, brief: undefined, replaces: replacing.replaces }),
     }, context, forked?.path);
   } catch (e) {
-    if (forked) forks!.undoFork(cfg, forked);
+    if (forked && !(e instanceof UnconfirmedBurst)) forks!.undoFork(cfg, forked);
     if (replacing?.stopped())
       // By id: a successor keeps the name, so a block replaced before has several archived blocks of that name.
       (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.replaces.id} brings it back.`;

@@ -211,7 +211,7 @@ test("burst: a dash branch is refused, a symlinked worktrees folder is recorded 
       let result={};
       if(args[0]==="do") result={blocks:[],view:{windows:[]}};
       else if(args[0]==="window") { if(process.env.NO_WINDOW) process.exit(1); result={block_ids:[${JSON.stringify(bid)}]}; }
-      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      else if(args.includes("process") && !process.env.NO_HARNESS) result={foreground:{name:"fake-harness"}};
       console.log(JSON.stringify(result));`,
       { mode: 0o700 },
     );
@@ -235,7 +235,7 @@ test("burst: a dash branch is refused, a symlinked worktrees folder is recorded 
     await assert.rejects(burst({ from_last_commit: true }), /go with --fork/);
     await assert.rejects(burst({ ask_writer: true }), /go with --fork/);
 
-    await assert.rejects(burst({ fork: true, name: "forky" }, { NO_WINDOW: "1" }));
+    await assert.rejects(burst({ fork: true, name: "forky" }, { NO_HARNESS: "1" }), /exited right after starting/);
     assert.equal(state().forks?.forky, undefined);
     assert.ok(!existsSync(join(dir, "real", "repo-forky")));
     assert.equal(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "tester\ntrunk");
@@ -245,6 +245,11 @@ test("burst: a dash branch is refused, a symlinked worktrees folder is recorded 
       sp = st.spawned[bid];
     assert.deepEqual([sp.fork, sp.base, sp.parent_checkout, sp.until, sp.dir], ["forky", "trunk", repo, "report", join(dir, "real", "repo-forky")]);
     assert.equal(st.forks.forky.block, bid);
+
+    await assert.rejects(burst({ fork: true, name: "lostfork" }, { NO_WINDOW: "1" }), /Rex could not confirm the burst/);
+    const retained = join(dir, "real", "repo-lostfork");
+    assert.equal(state().forks.lostfork.path, retained);
+    assert.ok(existsSync(join(retained, ".git")));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
@@ -277,7 +282,7 @@ test("a burst into a pinned checkout works on its own branch, and a failed start
       }),
     );
     mkdirSync(bin);
-    // The window is where the block would start: note the pin's branch there, then fail the start.
+    // Note the pin's branch where Rex receives the request. The harness then fails unless the window reply is lost first.
     writeFileSync(
       join(bin, "rex"),
       `#!${process.execPath}
@@ -285,24 +290,28 @@ test("a burst into a pinned checkout works on its own branch, and a failed start
       if(args[0]==="window"){
         const at=args[args.indexOf("-c")+1];
         require("node:fs").writeFileSync(${JSON.stringify(seen)},at+" "+require("node:child_process").execFileSync("git",["-C",at,"branch","--show-current"],{encoding:"utf8"}));
-        process.exit(1);
+        if (process.env.LOSE_REX_REPLY) process.exit(1);
+        console.log(JSON.stringify({ block_ids: ["block:pin-fixture"] }));
+        process.exit(0);
       }
-      console.log(JSON.stringify(args[0]==="do"?{blocks:[],view:{windows:[]}}:{sessions:[]}));`,
+      console.log(JSON.stringify(args[0]==="do"?{blocks:[],view:{windows:[]}}:args[0]==="session"?{sessions:[]}:{}));`,
     );
     chmodSync(join(bin, "rex"), 0o700);
     const launch = new URL("./launch.ts", import.meta.url).href,
       core = new URL("./core.ts", import.meta.url).href;
-    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Fix it",name:"Fix"},loadConfig(${JSON.stringify(config)}),true);`;
-    await assert.rejects(
-      promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+    const burst = (name: string, extraEnv: NodeJS.ProcessEnv = {}) => {
+      const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Fix it",name:${JSON.stringify(name)}},loadConfig(${JSON.stringify(config)}),true);`;
+      return promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
         cwd: repo,
-        env: { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
-      }),
-      /rex: exit 1/,
-    );
+        env: { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, ...extraEnv },
+      });
+    };
+    await assert.rejects(burst("Fix"), /exited right after starting/);
     assert.equal(readFileSync(seen, "utf8").trim(), pin + " fix");
     assert.equal(git(pin, "branch", "--show-current"), "left");
     assert.throws(() => git(repo, "show-ref", "-q", "--verify", "refs/heads/fix"));
+    await assert.rejects(burst("Lost", { LOSE_REX_REPLY: "1" }), /Rex could not confirm the burst.*rex: exit 1/);
+    assert.equal(git(pin, "branch", "--show-current"), "lost");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -184,6 +184,8 @@ Launches targeting the same checkout take turns preparing it. If another launch 
 
 Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
 
+If Rex could have created a block but its reply was lost, Effort keeps the launch checkout. **Check request** shows the recorded checkout when the host has one. Inspect it and the Board before starting another burst.
+
 ## Use it from your phone
 
 Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):

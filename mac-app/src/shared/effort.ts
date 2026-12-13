@@ -752,7 +752,8 @@ export interface OperationReceipt {
   host: string;
   createdAt: string;
   updatedAt: string;
-  resources?: { session?: string; block?: string; checkout?: string; queue?: string };
+  /** A checkout identifies the selected destination. Its presence does not establish ownership or a successful launch. */
+  resources?: { session?: string; block?: string; checkout?: string; queue?: string; thread?: string };
   evidence?: { rexBlock: "present" | "absent" | "unavailable" };
   result: BurstCreateReceipt;
 }
