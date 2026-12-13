@@ -562,6 +562,7 @@ export async function startQueued(
       });
       record(cfg, "queue_start", {
         name: e.name, block: (made as Bag | undefined)?.bid ?? null, after: id, dir: checkout,
+        request_id: e.request_id, queued_at: e.at, started_at: (made as Bag | undefined)?.saved?.at,
         ...(options.callerBlock || options.by ? { by: options.callerBlock || options.by } : {}),
       });
       return "started " + e.name + " after " + e.after_name + " in " + checkout;
@@ -751,6 +752,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   }
   record(cfg, "defer", {
     block: b.id, name: b.name, after: reserved.after, text: "queued after " + reserved.after_name,
+    request_id: reserved.request_id, queued_at: reserved.at,
     by: caller.callerBlock || caller.by || null,
   });
   return "closed " + b.name + " and queued it after " + reserved.after_name + (preserve ? "; preserved its checkout at " + dir
@@ -781,7 +783,7 @@ export async function queueCommand(cfg: Bag, a: Bag, options?: QueueCommandOptio
         if (entry) validateQueueExpectation(st, entry, { ...options, expectedQueueId: options?.expectedQueueId ?? (candidate && queueIdentity(candidate)) });
         return cancelQueued(st, name);
       });
-      record(cfg, "queue_cancel", { name: gone.name, by });
+      record(cfg, "queue_cancel", { name: gone.name, request_id: gone.request_id, queued_at: gone.at, by });
       return "cancelled " + gone.name;
     } finally { release?.(); }
   }

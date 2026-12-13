@@ -356,6 +356,25 @@ arguments, responses, terminal content, error messages and baggage. Each process
 SDK once when tracing is enabled. Export is local and best-effort. On orderly CLI exit, the SDK has up to
 250 ms to flush. Export failures leave command output and exit status intact.
 
+##### Local work timing
+
+The host records timing for bursts it observes in configured efforts. The per-effort `state.json.work-timing.json`
+file sits beside the existing state and is readable only by its owner. It stores observation times, normalized states,
+and opaque local identifiers. Writes are batched and flushed on orderly host shutdown. Closed history is retained for
+90 days. Timing comes from Rex and durable queue facts, independently of command tracing.
+
+An interval between timely observations uses the earlier Rex status. Working is Rex's working state. Waiting is
+an observed idle, blocked, or done state while the burst still has a live block. Missing status, a late snapshot,
+connection loss, a restart, and the time since the last observation all contribute unknown time. A complete snapshot
+can confirm that a block is gone. A status refresh for a different block cannot. A harness switch keeps one burst
+history. Two independent bursts can accumulate agent time simultaneously.
+
+Coverage is observed working and waiting time divided by total time in the reporting window. Working and waiting
+distributions use bursts with observed time, including ongoing bursts. They report the sample count, arithmetic
+mean, median, and nearest-rank p90. Queue delay runs from a known enqueue timestamp to a confirmed start. Ask-to-resume
+runs from a fresh waiting snapshot that shows a recorded `rex-effort ask` to a subsequent observed working state
+with continuous coverage. Pending or unconfirmed starts and resumes are excluded from completed durations.
+
 The host shares one live `rex do --all rex_effort/link.lua` connection for reads and event delivery. Clients use
 host operations for supported workflows, including send, burst creation and sweep. Terminal key input and opening
 in Rex can still run directly. If the host is unavailable before dispatch, clients may use their compatibility path.
