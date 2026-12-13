@@ -380,6 +380,10 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   let problems: string[] = [];
   let localRows: EffortSummary[] | null = null;
   const remoteRows = () => [...connections.values()].flatMap((c) => c.summaries);
+  const offlinePortfolio = () => {
+    const remote = remoteRows();
+    return localRows || remote.length ? [...(localRows ?? []), ...remote] : PENDING;
+  };
 
   /** The connections as burst.json has them now: new ones started, removed or moved ones stopped. */
   function sync() {
@@ -446,10 +450,19 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   const handlers = {
     ...routed,
     portfolio: async () => {
-      const mine = await local.portfolio!();
-      if (mine === PENDING || !Array.isArray(mine)) return mine;
-      localRows = mine as EffortSummary[];
-      return [...localRows, ...remoteRows()];
+      try {
+        const mine = await local.portfolio!();
+        if (!Array.isArray(mine)) {
+          const retained = offlinePortfolio();
+          return retained === PENDING ? mine : retained;
+        }
+        localRows = mine as EffortSummary[];
+        return [...localRows, ...remoteRows()];
+      } catch (error) {
+        const retained = offlinePortfolio();
+        if (retained !== PENDING) return retained;
+        throw error;
+      }
     },
     poll: async (effort?: unknown) => {
       if (typeof effort === "string") return route("poll")(effort);
@@ -511,10 +524,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     own: own as T & typeof own,
     /** The browser can keep using reachable hosts while this bridge's own engine is starting. */
     offlineReads: {
-      portfolio: () => {
-        const remote = remoteRows();
-        return localRows || remote.length ? [...(localRows ?? []), ...remote] : PENDING;
-      },
+      portfolio: offlinePortfolio,
       board: (effort: string) => hostOf(effort, names()) ? route("board")(effort) : PENDING,
     },
     subscribe: (cb: (event: BridgeEvent) => void) => {

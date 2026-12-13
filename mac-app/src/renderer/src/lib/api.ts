@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../../../shared/effort";
 import { everything, patchSummaries } from "../../../shared/effort";
-import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../../../shared/boardRevisions";
+import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "../../../shared/boardRevisions";
 import * as fixtures from "../../../shared/fixtures";
 import { serial } from "../../../shared/serial";
 import { favoriteKey } from "../../../shared/favorites";
@@ -163,11 +163,13 @@ export function useEffortHomes(efforts: readonly string[]): (EffortHome | null)[
 }
 
 /** The one store serve's patches apply to: a board shown, or the portfolio. A patch it can not apply loads again. */
-api.onPatch?.((p) =>
-  "summary" in p
-    ? portfolio.patch((l) => l && patchSummaries(l, p.summary)) // null: none over HTTP yet, load it
-    : boardOf.patch(p.effort, (h) => h && applyBoardPatch(h, p)),
-);
+api.onPatch?.((p) => {
+  if ("summary" in p) {
+    portfolio.patch((l) => l && patchSummaries(l, p.summary));
+    const revision = p.boardRevision;
+    if (revision) boardOf.patch(p.summary.name, (h) => h && checkBoardWatermark(h, revision));
+  } else boardOf.patch(p.effort, (h) => h && applyBoardPatch(h, p));
+});
 /** GitHub now: when the window comes back (a PR may have moved while away), as after a merge. */
 window.addEventListener("focus", () => void api.poll?.().catch(() => {}));
 

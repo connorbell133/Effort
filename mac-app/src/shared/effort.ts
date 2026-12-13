@@ -648,7 +648,7 @@ export type BoardPatch = (
   | { effort: string; fields: Partial<EffortHome> }
   | { effort: string; home: EffortHome }
 ) & { revision?: BoardRevision };
-export type Patch = BoardPatch | { summary: EffortSummary };
+export type Patch = BoardPatch | { summary: EffortSummary; boardRevision?: BoardRevision };
 
 /** An EffortHome with `p` applied; null when p is for a block it does not have (it is stale: load it again). */
 export function patchHome(home: EffortHome, p: Patch): EffortHome | null {

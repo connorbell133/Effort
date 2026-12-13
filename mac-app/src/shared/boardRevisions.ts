@@ -1,9 +1,16 @@
-import { patchHome, type EffortHome, type Patch } from "./effort.ts";
+import { patchHome, type BoardRevision, type EffortHome, type Patch } from "./effort.ts";
 
 export interface BoardObservation {
   home: EffortHome;
   retiredEpochs: readonly string[];
   fromLegacyReconnect?: boolean;
+}
+
+/** A closing summary marks the end of a stream that no longer has periodic observations. */
+export function checkBoardWatermark(current: BoardObservation, revision: BoardRevision): BoardObservation | null {
+  const old = current.home.revision;
+  if (revision.host !== current.home.host || current.retiredEpochs.includes(revision.epoch)) return current;
+  return old?.epoch === revision.epoch && old.sequence >= revision.sequence ? current : null;
 }
 
 /** The reply can be older than a patch that already arrived, or pending while the host reconnects. */

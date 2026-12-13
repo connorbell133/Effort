@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../shared/boardRevisions.ts";
+import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "../shared/boardRevisions.ts";
 import type { BridgeEvent, EffortHome, EffortSummary } from "../shared/effort.ts";
 import * as fixtures from "../shared/fixtures.ts";
 import type { HostStatus } from "../shared/hostIds.ts";
@@ -213,6 +213,20 @@ test("browser HTTP and SSE recover remote revisions and a downstream restart wit
   current = reconcileBoard(current, await read("studio"))!;
   assert.equal(current.home.revision?.epoch, "restarted");
   assert.deepEqual(await read("laptop"), healthy);
+
+  // A closed effort has no subsequent periodic deltas. Its closing summary announces the missing final Board.
+  snapshot = { ...board("restarted", 2), blocks: [], engine: null };
+  studio.emit({ patch: { summary: { ...row("Demo"), live: false }, boardRevision: snapshot.revision } });
+  const closingSummary = () => events.find((e) => "patch" in e && "summary" in e.patch);
+  await until(closingSummary, "scoped closing watermark");
+  const summary = closingSummary()!;
+  assert.ok("patch" in summary && "summary" in summary.patch && summary.patch.boardRevision);
+  assert.equal(summary.patch.summary.name, "Demo@studio");
+  assert.equal(summary.patch.boardRevision.host, "studio");
+  assert.strictEqual(checkBoardWatermark(healthy, summary.patch.boardRevision), healthy);
+  assert.equal(checkBoardWatermark(current, summary.patch.boardRevision), null);
+  current = reconcileBoard(current, await read("studio"))!;
+  assert.deepEqual(current.home.blocks, []);
 });
 
 test("a request from another Effort is answered for the host alone, so two hosts never answer in circles", async (t) => {
@@ -307,10 +321,24 @@ test("connections are added and removed in settings, and a settings change on th
 });
 
 test("this host's portfolio not loaded yet stays not loaded", async (t) => {
-  const studio = await host(t, { portfolio: async () => [row("main")] });
-  const r = router(t, { portfolio: async () => PENDING }, { studio: studio.url });
-  await r.up("studio");
+  const r = router(t, { portfolio: async () => PENDING }, {});
   assert.equal(await r.handlers.portfolio(), PENDING);
+  const offline = router(t, { portfolio: async () => { throw new Error("local Rex is down"); } }, {});
+  await assert.rejects(() => offline.handlers.portfolio(), /local Rex is down/);
+});
+
+test("the desktop gets reachable remote efforts while the local Rex portfolio is pending or fails", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")] });
+  let stopped = false;
+  const r = router(t, { portfolio: async () => {
+    if (stopped) throw new Error("local Rex is down");
+    return PENDING;
+  } }, { studio: studio.url });
+  await r.up("studio");
+  const pending = (await r.handlers.portfolio()) as EffortSummary[];
+  assert.deepEqual(pending.map((e) => e.name), ["main@studio"]);
+  stopped = true;
+  assert.deepEqual(await r.handlers.portfolio(), pending);
 });
 
 test("a problem in burst.json's hosts is listed, not thrown", async (t) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyBoardPatch, reconcileBoard, type BoardObservation } from "./boardRevisions.ts";
+import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "./boardRevisions.ts";
 import type { BoardPatch, BoardRevision } from "./effort.ts";
 import { board } from "./fixtures.ts";
 import { keyedLoad } from "./sharedLoad.ts";
@@ -91,7 +91,7 @@ test("keyed Board loading recovers a reordered gap and restart while another hos
   assert.equal(loads.get("Build@laptop"), 1);
 });
 
-test("late and pending snapshot responses retain newer live observations without a read loop", async (t) => {
+test("pending snapshots keep newer observations and give an in-flight gap one repair without a read loop", async (t) => {
   let calls = 0;
   let read = async (): Promise<BoardObservation | null> => snapshot(2);
   const stores = keyedLoad<BoardObservation | null>(async () => { calls++; return read(); }, () => () => {}, reconcileBoard);
@@ -105,15 +105,36 @@ test("late and pending snapshot responses retain newer live observations without
   await studio.refresh();
   assert.deepEqual(studio.get().value?.home, snapshot(3).home);
 
-  read = async () => null;
+  read = async () => {
+    if (calls === 4) push(delta(8)); // continuing pushes during the one repair cannot start a loop
+    return null;
+  };
   const waiting = studio.refresh();
   push(delta(4));
   push(delta(7));
   await waiting;
   assert.equal(studio.get().loading, false);
   assert.deepEqual(studio.get().value?.home, snapshot(4).home);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   read = async () => snapshot(7);
   await studio.refresh();
   assert.deepEqual(studio.get().value?.home, snapshot(7).home);
+});
+
+test("a single pending reply during a final Board change recovers without another event", async (t) => {
+  const final = snapshot(4);
+  final.home = { ...final.home, blocks: [], session: "Closed", engine: null };
+  let read = async (): Promise<BoardObservation | null> => snapshot(2);
+  const stores = keyedLoad<BoardObservation | null>(() => read(), () => () => {}, reconcileBoard);
+  const studio = stores("Build@studio");
+  t.after(studio.subscribe(() => {}));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  read = async () => { read = async () => final; return null; };
+  const repairing = studio.refresh();
+  // The close's full Board patch was lost. Its summary watermark detects the missing final observation.
+  studio.patch((h) => h && checkBoardWatermark(h, final.home.revision!));
+  assert.equal(studio.get().value?.home.revision?.sequence, 2);
+  await repairing;
+  assert.deepEqual(studio.get().value?.home, final.home);
+  assert.strictEqual(checkBoardWatermark(studio.get().value!, final.home.revision!), studio.get().value);
 });
