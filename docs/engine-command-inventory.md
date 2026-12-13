@@ -76,4 +76,6 @@ The private socket serves the owner of the Effort home on that machine. Electron
 
 The CLI retains argv parsing, stdin, text formatting, and exit codes. Distinct config paths remain local. The new client opens an existing socket and never starts the daemon as a side effect of a workflow. `serve --connect` remains the explicit startup path and reuses the daemon it starts. Bridge fallback subprocesses run directly and cannot recurse through the host client. A rejected negotiation can use the old path. An unanswered write after dispatch is reported as unknown and is never replayed as a local command.
 
+Hosted workflow workers use an allowlist for their environment. It preserves normal tool discovery, on-disk configuration, and the Effort state location. Standalone CLI commands keep the caller's environment. Set `REX_EFFORT_DIRECT_ENGINE=1` for a local invocation that needs custom environment variables in its checkout scripts.
+
 The migration keeps local lifecycle and repair commands useful with the daemon stopped. Several app handlers still run setup, settings, project provisioning, and local terminal operations directly. Their entries above identify the owning engine code or the local presentation exception.

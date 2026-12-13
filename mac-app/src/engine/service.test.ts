@@ -275,6 +275,7 @@ function fakeRex(dir: string) {
       "\n" +
       [
         'const fs=require("node:fs"), readline=require("node:readline");const a=process.argv.slice(2),dir=process.env.HOME;',
+        'if(a[0]==="window"&&a[1]==="new"&&process.env.EFFORT_TEST_HOST_CANARY)fs.writeFileSync(dir+"/launch-inherited-host-canary","");',
         'const save=x=>fs.appendFileSync(dir+"/calls",JSON.stringify(x)+"\\n");save(a);',
         "const send=x=>console.log(JSON.stringify(x));",
         'const checkout=fs.existsSync(dir+"/checkout-root")?fs.readFileSync(dir+"/checkout-root","utf8"):"";',
@@ -300,7 +301,8 @@ function fakeRex(dir: string) {
 }
 
 test("HTTP and CLI decide the same round once and queue starts recover safely across host restart", async (t) => {
-  const { dir, env } = fixture();
+  const { dir, env: fixtureEnv } = fixture();
+  const env = { ...fixtureEnv, EFFORT_TEST_HOST_CANARY: "daemon-only" };
   fakeRex(dir);
   const state = { state: join(dir, "Fixture", "state.json") };
   writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({
@@ -429,6 +431,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
     expectedAfter: "block:b", expectedCheckout: checkout });
   const launch = submit().catch(error => ({ status: 0, result: String(error) }));
   await until(() => creates().length === 1, () => stderr + daemon.errors() + JSON.stringify(loadState(state).queue));
+  assert.equal(existsSync(join(dir, "launch-inherited-host-canary")), false);
   const admitted = loadState(state).queue[0].claim;
   assert.equal(admitted.dispatching, true);
   assert.equal(admitted.resources.checkout, realpathSync(checkout));
