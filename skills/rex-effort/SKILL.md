@@ -167,9 +167,11 @@ To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-
 the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
 desktop. Stopping the gateway leaves the engine running.
 
-The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
-saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
-for chat history, review actions, file and attachment access, dictation and native setup.
+The standalone gateway serves the Board, burst receipt lookup, message sending, scoped history and saved
+scrollback. Use the effort and block IDs from that Board when asking its host to act. If a remote burst reply is
+lost, look up its original request ID on the same host before retrying. Ask `GET /bridge/info` which named routes
+are available after sign-in. Use the desktop bridge for terminal approvals and keys, review actions, file and
+attachment access, dictation and native setup.
 
 ## Switching harnesses
 

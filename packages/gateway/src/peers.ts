@@ -2,8 +2,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { BridgeEvent, EffortSummary } from "../../../engine/node/src/shared/effort.ts";
-import type { HostStatus } from "../../../engine/node/src/shared/hostIds.ts";
+import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
 import { effortHome } from "./paths.ts";
@@ -64,7 +63,7 @@ const SILENT_MS = 70_000; // the stream pings every 25 s
 const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
 
 export interface ConnectionOptions {
-  emit: (event: BridgeEvent) => void;
+  emit: (event: RoutedEvent) => void;
   version: string;
   stateDir?: string; // where the last portfolio is kept; none: not kept
   fetch?: typeof fetch;
@@ -92,7 +91,7 @@ export class HostConnection {
   private version: string | null = null;
   private error: string | null = null;
   private at: string | null = null;
-  private rows: EffortSummary[] | null = null; // named for this app
+  private rows: RoutedSummary[] | null = null; // named for this app
   private methods: Set<string> | null = null;
   private stopped = false;
   private attempt = 0;
@@ -120,7 +119,7 @@ export class HostConnection {
   }
 
   /** The host's portfolio as last read; while it is not reachable, the same rows with no session live. */
-  get summaries(): EffortSummary[] {
+  get summaries(): RoutedSummary[] {
     if (!this.rows) return [];
     return this.state === "up" || this.state === "outdated" ? this.rows : this.rows.map((row) => ({ ...row, live: false }));
   }
@@ -136,7 +135,7 @@ export class HostConnection {
     const file = this.snapshot;
     if (file) {
       try {
-        const saved = JSON.parse(await readFile(file, "utf8")) as { at?: string; summaries?: EffortSummary[] };
+        const saved = JSON.parse(await readFile(file, "utf8")) as { at?: string; summaries?: RoutedSummary[] };
         if (!this.rows && Array.isArray(saved.summaries)) {
           this.rows = saved.summaries.map((row) => summaryFromHost(row, this.name));
           this.at = saved.at ?? null;
@@ -229,7 +228,7 @@ export class HostConnection {
 
   private event(data: string) {
     if (this.stopped) return;
-    let event: BridgeEvent;
+    let event: RoutedEvent;
     try {
       event = JSON.parse(data);
     } catch {
@@ -263,7 +262,7 @@ export class HostConnection {
       do {
         this.again = false;
         try {
-          const raw = (await this.request("portfolio", [])) as EffortSummary[] | null;
+          const raw = (await this.request("portfolio", [])) as RoutedSummary[] | null;
           if (this.stopped) return;
           if (!Array.isArray(raw)) continue; // its engine is starting: its own change event follows
           this.rows = raw.map((row) => summaryFromHost(row, this.name));
