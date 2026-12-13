@@ -62,6 +62,7 @@ For the packaged app, download the arm64 DMG from [Releases](https://github.com/
 git clone https://github.com/connorbell133/Effort.git
 cd Effort
 pnpm --dir engine/node install --frozen-lockfile
+pnpm --dir packages/ui install --frozen-lockfile
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/desktop install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
@@ -155,7 +156,7 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ## How it works
 
-Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the renderer in the web package. [Engine development](engine/node/README.md)
+Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the React renderer in `packages/ui/`. [Engine development](engine/node/README.md)
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
@@ -251,7 +252,7 @@ This setup uses a macOS host and the desktop-hosted bridge.
 
 ### Run the gateway separately
 
-Install the gateway and SDK packages, start the engine, and supply a web build with `index.html`. A source checkout builds the web assets with `pnpm --dir apps/web build`. The gateway connects to the running engine and serves the assets on loopback. Use the same Effort home for its configuration and bridge password.
+Install the gateway and SDK packages, start the engine, and supply a web build with `index.html`. In a checkout, install dependencies in `packages/ui` and `apps/web` before running `pnpm --dir apps/web build`. The gateway connects to the running engine and serves the assets on loopback. Use the same Effort home for its configuration and bridge password.
 
 ```sh
 rex-effort-engine serve --daemon    # keep the engine running in a separate terminal
@@ -311,6 +312,6 @@ Useful contributions include reproducible setup fixes, harness compatibility, ac
 - [Full technical reference](docs/reference/README.md): CLI commands, settings, signals, recorders, and runtime details.
 - [Repository guidance](AGENTS.md).
 - [Rex](https://www.superlogical.com/rex) provides the terminal and process infrastructure.
-- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](apps/web/src/components/ui/LICENSE-t3code).
+- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](packages/ui/src/components/ui/LICENSE-t3code).
 
 Effort's own code and documentation are licensed under the [MIT License](LICENSE). Third-party material remains subject to its accompanying license notices.

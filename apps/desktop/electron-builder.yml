@@ -52,7 +52,7 @@ publish:
 dmg:
   writeUpdateInfo: false
 mac:
-  icon: ../web/public/icon-512.png
+  icon: ../../packages/ui/public/icon-512.png
   target:
     - target: zip
       arch: [arm64]
