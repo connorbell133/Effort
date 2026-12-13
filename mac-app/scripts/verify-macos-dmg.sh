@@ -52,13 +52,16 @@ for resource in engine/node/starter/prompts/backend.md engine/node/rex_effort/{l
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }
 done
+for alias in mac-app/src/{engine,node,shared} starter rex_effort; do
+  test -L "$res/$alias" && test -d "$res/$alias" || { echo "Missing compatibility path $alias" >&2; exit 1; }
+done
 (
   cd "$res/app"
   export HOME="$temp" REX_EFFORT_HOME="$temp/config" REX_EFFORT_STATE="$temp/state" ELECTRON_RUN_AS_NODE=1
   REX_EFFORT_TRACE_FILE="$temp/trace.jsonl" "$exe" "$res/bin/rex-effort" settings --global --json > "$temp/settings.json"
   jq -e 'length > 0' "$temp/settings.json" >/dev/null
   jq -e '.name == "effort.cli.settings" and (.traceId | length == 32)' "$temp/trace.jsonl" >/dev/null
-  jq -se 'length == 1 and .[0].command == "settings" and .[0].outcome == "succeeded"' \
+  jq -se --arg release "$version" 'length == 1 and .[0].release == $release and .[0].command == "settings" and .[0].outcome == "succeeded"' \
     "$temp/state/command-outcomes/"*.jsonl >/dev/null
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'

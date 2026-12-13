@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync,
+  appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
@@ -8,6 +8,7 @@ import { STATE_DIR } from "../adapters/effortPaths.ts";
 import { EngineError, engineRecord } from "../shared/engineProtocol.ts";
 import { UnknownDelivery } from "../shared/signalProtocol.ts";
 import { schema } from "./args.ts";
+import { engineResources } from "./core.ts";
 
 const outcomes = ["succeeded", "failed", "denied", "cancelled", "uncertain", "unknown"] as const;
 const origins = ["interactive", "automation", "unknown"] as const;
@@ -17,6 +18,17 @@ const maxBytes = 1024 * 1024;
 const retentionMs = 42 * 86_400_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const version = /^\d+\.\d+\.\d+(?:[-+][\da-z.+-]{1,64})?$/i;
+
+function packagedRelease(): string {
+  try {
+    const { desktopRelease } = JSON.parse(readFileSync(join(engineResources, "engine-artifact.json"), "utf8"));
+    if (typeof desktopRelease === "string" && version.test(desktopRelease)) return desktopRelease;
+  } catch {
+    // Source and standalone builds use the engine's own release.
+  }
+  return pkg.version;
+}
+const release = packagedRelease();
 
 export interface CommandOutcome {
   kind: "command";
@@ -89,7 +101,7 @@ export function recordCommandOutcome(command: string, at: number, outcome: Comma
       if (!status.isFile() || !privateOwner(status) || status.nlink !== 1) return;
       const observedAt = Math.max(Date.now(), at);
       const record: CommandOutcome = {
-        kind: "command", id: randomUUID(), at, observedAt, release: version.test(pkg.version) ? pkg.version : null,
+        kind: "command", id: randomUUID(), at, observedAt, release: version.test(release) ? release : null,
         origin: commandOrigin(), command, outcome,
       };
       // Prefix a line break so a torn last row cannot absorb this record. Use one append for the entire record.

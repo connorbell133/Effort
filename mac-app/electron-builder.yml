@@ -36,6 +36,7 @@ extraResources:
     to: engine/node/node_modules
     filter:
       - '**/*'
+afterPack: scripts/retain-engine-paths.cjs
 publish:
   provider: github
   owner: connorbell133
