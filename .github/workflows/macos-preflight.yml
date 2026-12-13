@@ -60,6 +60,12 @@ jobs:
         working-directory: .
       - run: pnpm --dir apps/web install --frozen-lockfile
         working-directory: .
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir packages/client-ts build
+        working-directory: .
+      - run: pnpm --dir apps/cli install --frozen-lockfile
+        working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm package:mac
