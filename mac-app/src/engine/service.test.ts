@@ -278,6 +278,7 @@ function fakeRex(dir: string) {
         'const save=x=>fs.appendFileSync(dir+"/calls",JSON.stringify(x)+"\\n");save(a);',
         "const send=x=>console.log(JSON.stringify(x));",
         'const checkout=fs.existsSync(dir+"/checkout-root")?fs.readFileSync(dir+"/checkout-root","utf8"):"";',
+        'if(checkout&&a[0]==="send")save({sendPid:process.ppid});',
         'const raw=(id,name,cwd)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd,name:"claude"}}});',
         'const blocks=[raw("block:c","Captain",checkout),raw("block:b","Worker","")];',
         'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
@@ -617,6 +618,19 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   assert.ok(!existsSync(child.path));
   const handoff = await desktop.requestEngine("handoff", { effort: "fixture" });
   assert.match(handoff.text, /Rex session `session:1`/);
+
+  // Ctrl+C while asking the checkout's writer must cancel the host's wait, not leave an unattended fork behind.
+  writeFileSync(join(repo, "shared.txt"), "writer draft\n");
+  const blocked = spawn(process.execPath, [entry, "-e", "fixture", "fork", "Cancelled", "--ask-writer"], { cwd: repo, env, stdio: "ignore" });
+  const stopped = once(blocked, "exit");
+  t.after(() => blocked.kill());
+  await until(() => readFileSync(join(dir, "calls"), "utf8").includes(`"sendPid":${daemon.child.pid}`), daemon.errors);
+  blocked.kill("SIGINT");
+  assert.deepEqual(await stopped, [null, "SIGINT"]);
+  git(repo, "add", "shared.txt");
+  git(repo, "commit", "-qm", "the writer's later checkpoint");
+  await delay(2300);
+  assert.equal(git(repo, "branch", "--list", "cancelled"), "");
 });
 
 test("the terminal Board runs in a PTY, applies the theme, handles keyboard and right-click copy, and restores the terminal", async (t) => {

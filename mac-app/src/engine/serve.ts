@@ -983,6 +983,10 @@ export async function serveCommand(args: string[]) {
     }
   }
   async function client(input: Readable, output: Writable, socket?: Socket) {
+    const disconnected = new AbortController();
+    const cancel = () => disconnected.abort();
+    input.once("end", cancel);
+    input.once("close", cancel);
     const write = (m: Bag) => {
       if (output.destroyed || output.writableEnded) return;
       if (output.writableLength > 16 * 1024 * 1024) {
@@ -1010,7 +1014,7 @@ export async function serveCommand(args: string[]) {
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
             : request.op === "checkout.run" || request.op === "checkout.action" || request.op === "switch.harness" || request.op === "switch.check"
               ? runWorkflowInWorker(new URL("./advancedOperations.ts", import.meta.url), request.op, request.params,
-                { timeoutMs: request.op === "switch.check" ? 25_000 : ADVANCED_WORKFLOW_TIMEOUT_MS })
+                { signal: disconnected.signal, timeoutMs: request.op === "switch.check" ? 25_000 : ADVANCED_WORKFLOW_TIMEOUT_MS })
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
@@ -1044,6 +1048,9 @@ export async function serveCommand(args: string[]) {
     } catch (e) {
       if (!socket?.destroyed) log(e);
     } finally {
+      cancel();
+      input.removeListener("end", cancel);
+      input.removeListener("close", cancel);
       writers.delete(write);
       socket?.end();
     }
