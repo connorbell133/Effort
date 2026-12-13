@@ -111,7 +111,7 @@ export function serveLink(opts: {
         clearTimeout(p.timer);
         if (p.versioned && (m.version !== ENGINE_PROTOCOL_VERSION || (!("error" in m) && !("result" in m))))
           p.reject(new EngineError("disconnected_after_dispatch", "Invalid engine response after dispatch"));
-        else if ("error" in m) p.reject(new EngineError(engineRejection(m.code), String(m.error)));
+        else if ("error" in m) p.reject(new EngineError(engineRejection(m.code), String(m.error), { afterDispatch: true }));
         else p.resolve(m.result ?? null);
       }
     });
@@ -151,9 +151,9 @@ export function serveLink(opts: {
       const operation = engineCapabilities.operations.includes(op) ? op : "unknown";
       return traceOperation("client", operation, async ({ traceparent }) => {
         if (signal?.aborted) throw cancelled();
-        // V1 fields are primitive. Take a copy before the asynchronous ping runs.
-        const payload = engineRecord(params) ? { ...params } : params;
-        validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params: payload });
+        validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params });
+        // Take a snapshot, including skill arrays, before the asynchronous ping runs.
+        const payload = structuredClone(params);
         if (!up || !writer()?.writable) throw unavailable();
         const probe = negotiation ??= dispatch<unknown>("ping").then(negotiate).catch(error => {
           if (negotiation === probe) negotiation = undefined;

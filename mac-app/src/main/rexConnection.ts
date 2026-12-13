@@ -1,4 +1,4 @@
-import type { EngineParams, EngineRead, EngineResult } from "../shared/engineProtocol.ts";
+import { EngineError, type EngineParams, type EngineRead, type EngineResult } from "../shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
@@ -47,14 +47,19 @@ const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
 /** op answered by serve, else (not up, or it failed) by the process path. */
 export async function viaServe<K extends EngineRead>(
-  op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>,
+  op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>, mode?: "compatibility",
 ): Promise<EngineResult<K>> {
   await serveStarted;
-  if (legacyOwner) throw new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
+  if (legacyOwner) {
+    if (mode === "compatibility") return fallback();
+    throw new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
+  }
   if (serve.up()) {
     try {
       return await serve.requestEngine(op, params);
     } catch (e) {
+      if (mode === "compatibility" && !(e instanceof EngineError && !e.afterDispatch
+        && ["unsupported_operation", "unsupported_version", "unavailable_before_dispatch"].includes(e.code))) throw e;
       console.error(`rex-effort serve ${op}: ${e}`);
     }
   }
