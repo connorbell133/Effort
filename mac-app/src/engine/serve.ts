@@ -9,6 +9,7 @@ import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
+import { hostDelivery } from "./hostDelivery.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -958,6 +959,8 @@ export async function serveCommand(args: string[]) {
       if (live.lease) void live.mark(false, false, undefined, true);
   }, log);
   model = new ServiceModel(link, broadcast, bursts.schedule);
+  const delivery = hostDelivery(link);
+  const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
     finish = resolve;
@@ -985,6 +988,10 @@ export async function serveCommand(args: string[]) {
     }
   }
   async function client(input: Readable, output: Writable, socket?: Socket) {
+    const disconnected = new AbortController();
+    const cancel = () => disconnected.abort();
+    input.once("end", cancel);
+    input.once("close", cancel);
     const write = (m: Bag) => {
       if (output.destroyed || output.writableEnded) return;
       if (output.writableLength > 16 * 1024 * 1024) {
@@ -1006,23 +1013,39 @@ export async function serveCommand(args: string[]) {
       const id = engineRequestId(q.id) ? q.id : null;
       try {
         const request = validateEngineRequest(q);
-        const result = await traceOperation("host", request.op, () =>
-          request.op === "burst.check" ? checkBurstInWorker(request.params)
-            : request.op === "burst.create" ? bursts.create(request.params)
-            : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
-            : request.op === "checkout.touched" ? runWorkflowInWorker(
-              new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params,
-              { pool: "hook", timeoutMs: 6000, onBusy: () => ({ status: "use-local" }) },
-            )
-            : checkoutOperation(request) ? runWorkflowInWorker(
-              new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params,
-            )
-            : request.op === "pr.open" || request.op === "pr.checks" || request.op === "proof.post"
-              || request.op === "recorder.request" || request.op === "recorder.answer"
-              ? runWorkflowInWorker(new URL("./finishOperations.ts", import.meta.url), request.op, request.params, {
+        const result = await traceOperation("host", request.op, (): Promise<unknown> => {
+          switch (request.op) {
+            case "burst.check": return checkBurstInWorker(request.params);
+            case "burst.create": return bursts.create(request.params);
+            case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "checkout.touched":
+              return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "hook", timeoutMs: 6000, onBusy: () => ({ status: "use-local" }),
+              });
+            case "pr.open":
+            case "pr.checks":
+            case "proof.post":
+            case "recorder.request":
+            case "recorder.answer":
+              return runWorkflowInWorker(new URL("./finishOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "delivery", timeoutMs: request.op === "pr.open" ? PR_OPEN_TIMEOUT_MS : FINISH_OPERATION_TIMEOUT_MS,
-              })
-            : model.query({ ...request.params, op: request.op }), request.traceparent);
+              });
+            case "block.send": return delivery.app(request.params, disconnected.signal);
+            case "block.sendLocal": return delivery.local(request.params, disconnected.signal);
+            case "signal.wait":
+              return runWorkflowInWorker(signalEntry, request.op, request.params, {
+                signal: disconnected.signal, pool: "wait",
+                timeoutMs: Math.min(2_147_480_000, Math.max(0, request.params.timeout) * 1000 + 7_000),
+              });
+            case "signal.ask":
+            case "signal.done":
+              return runWorkflowInWorker(signalEntry, request.op, request.params, { signal: disconnected.signal, timeoutMs: 120_000 });
+            default:
+              if (checkoutOperation(request))
+                return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params);
+              return model.query({ ...request.params, op: request.op });
+          }
+        }, request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
         write({
@@ -1055,6 +1078,9 @@ export async function serveCommand(args: string[]) {
     } catch (e) {
       if (!socket?.destroyed) log(e);
     } finally {
+      cancel();
+      input.removeListener("end", cancel);
+      input.removeListener("close", cancel);
       writers.delete(write);
       socket?.end();
     }
@@ -1101,7 +1127,7 @@ export async function serveCommand(args: string[]) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
-    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers()]);
+    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop()]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);

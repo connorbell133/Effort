@@ -1,5 +1,6 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
+import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -21,7 +22,7 @@ export type CheckoutChange = { path: string; how: string[]; committed: boolean }
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
 export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
-type Operations = FinishOperations & {
+type Operations = FinishOperations & SignalOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -44,7 +45,8 @@ type Operations = FinishOperations & {
 };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched" | Exclude<keyof FinishOperations, "pr.checks">>;
+  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks">>;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -127,6 +129,7 @@ const holdFields = {
   effort: validEffort, items: checkoutTexts(checkoutText), forBlock: optional(checkoutText), caller: optional(checkoutText),
 };
 const validators: Validators = {
+  ...signalValidators,
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },

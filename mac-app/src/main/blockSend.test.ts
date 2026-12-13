@@ -88,6 +88,29 @@ test("queued terminal input rechecks the registered lead after a replacement", a
   assert.deepEqual(commands, [["send", "-b", block, "--", "first"], ["send-key", "-b", block, "enter"]]);
 });
 
+test("a lead changed while waiting for the work lock is refused without advancing work", async () => {
+  let current = block, marked = false, released = false;
+  let waiting!: () => void, acquired!: () => void;
+  const requested = new Promise<void>(resolve => { waiting = resolve; });
+  const workLock = new Promise<void>(resolve => { acquired = resolve; });
+  const { send, commands } = fixture({
+    projectLead: async () => ({ config: { project_lead: "p" }, state: { project_lead: { block: current } } }),
+    lockWork: async () => {
+      waiting();
+      await workLock;
+      return { mark: async () => (marked = true), release: () => { released = true; } };
+    },
+  });
+  const pending = send(effort, block, "must stay here", target);
+  await requested;
+  current = "block:def";
+  acquired();
+  await assert.rejects(pending, /conversation changed/);
+  assert.deepEqual(commands, []);
+  assert.equal(marked, false);
+  assert.equal(released, true);
+});
+
 test("native Codex sends use the bound session and never type a fallback after a refusal", async (t) => {
   const binding = { ...target, session: "thread-a", kind: "codex" } as const;
   const { send, commands } = fixture({ leadBinding: async () => binding });

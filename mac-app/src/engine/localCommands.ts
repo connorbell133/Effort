@@ -5,7 +5,6 @@ import { dirname, join, resolve } from "node:path";
 import {
   api,
   effortHome,
-  configFiles,
   findBlock,
   loadConfig,
   loadState,
@@ -13,7 +12,6 @@ import {
   readJson,
   record,
   rex,
-  sendWork,
   sessionId,
   type scope,
   successor,
@@ -22,7 +20,7 @@ import {
   writeJson,
   type Bag,
 } from "./core.ts";
-import { keyArgs, readonlyRefusal, sendGuard } from "./blockControl.ts";
+import { keyArgs, readonlyRefusal } from "./blockControl.ts";
 import { fill, loadBurst, starter } from "./burst.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
@@ -109,11 +107,11 @@ export function note(cfg: Bag, a: Bag) {
 }
 
 /** The calling block's id and burst record: what it was started on. Null for a block no burst started. */
-export function callerBurst(cfg: Bag, texts: Bag, env = process.env.REX_BLOCK): { id: string; rec: Bag | null } {
-  if (!env) throw Error(texts.no_block);
+export function callerBurst(cfg: Bag, texts: Bag, block = process.env.REX_BLOCK): { id: string; rec: Bag | null } {
+  if (!block) throw Error(texts.no_block);
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   const st = loadState(cfg),
-    id = successor(st, env);
+    id = successor(st, block);
   return { id, rec: st.spawned[id] ?? null };
 }
 
@@ -127,17 +125,17 @@ export function finishTexts(cfg: Bag, path?: string): Bag {
 }
 
 /** The effort's block this command runs in ($REX_BLOCK, across switches and reopens): its id and name. */
-export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg), env = process.env.REX_BLOCK): { id: string; name: string; rec: Bag | null } {
-  if (!env) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
-  const { id, rec } = callerBurst(cfg, texts, env);
+export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg), block = process.env.REX_BLOCK): { id: string; name: string; rec: Bag | null } {
+  if (!block) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
+  const { id, rec } = callerBurst(cfg, texts, block);
   const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);
   return { id, name, rec };
 }
 
 /** `rex-effort done|ask TEXT`; `texts` is `texts.finish_commands`. */
-export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg)) {
-  const { id, name, rec } = callerBlock(cfg, kind, texts);
+export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finishTexts(cfg), block = process.env.REX_BLOCK) {
+  const { id, name, rec } = callerBlock(cfg, kind, texts, block);
   if (kind === "done" && rec?.readonly) {
     const refusal = readonlyRefusal(cfg, loadState(cfg), id, loadBurst(cfg).texts);
     if (refusal) throw Error(refusal);
@@ -149,6 +147,14 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
   if (cmd === "holds") return holdLines(holdsIn(cfg));
   if (cmd === "hold" || cmd === "release")
     return holdMessage(await changeHold(cfg, cmd, a.items, a.for_block, process.env.REX_BLOCK, a.wait));
+  if (cmd === "send") {
+    const { environmentCaller, sendFromCli } = await import("./signalDelivery.ts");
+    const result = await sendFromCli(cfg, {
+      target: a.name, text: a.text, queue: !!a.queue, force: !!a.force, timeout: a.timeout ?? 600, caller: environmentCaller(),
+    }, { origin: caller ?? undefined, by: process.env.REX_EFFORT_BY });
+    if (result.status !== "delivered") throw Object.assign(Error(result.message), { exitCode: result.status === "timeout" ? 124 : 1 });
+    return result.message;
+  }
   const sid = sessionId(cfg.session);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
@@ -183,41 +189,6 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     rex("send-key", "-b", b.id, ...keys);
     record(cfg, "key", { block: b.id, name: b.name, keys });
     return "pressed " + keys.join(" ") + " in " + b.name;
-  }
-  if (cmd === "send") {
-    await sendGuard(b, cfg.typing_marker, a);
-    sendWork(cfg, b.id, a.text, b.app);
-    let actor: { cfg: Bag; block: string } | undefined;
-    try {
-      if (caller) {
-        const source = loadConfig(caller.session);
-        if (source._path) actor = { cfg: source, block: caller.block };
-      } else if (process.env.REX_BLOCK && bl.some(row => row.id === process.env.REX_BLOCK)) {
-        actor = { cfg, block: process.env.REX_BLOCK };
-      } else if (!process.env.REX_BLOCK && !process.env.REX_EFFORT_BY && process.env.CODEX_THREAD_ID) {
-        // Daemon-backed Codex tools can run outside Rex. Only current, unique thread
-        // registrations identify their caller. Never search conversations or match a cwd.
-        const matches = configFiles().flatMap(path => {
-          const candidate = loadConfig(path);
-          return Object.entries(loadState(candidate).transcripts as Record<string, Bag>)
-            .filter(([, t]) => t.kind === "codex" && t.session_id === process.env.CODEX_THREAD_ID)
-            .map(([block]) => ({ cfg: candidate, block }));
-        });
-        if (matches.length === 1) actor = matches[0];
-      }
-    } catch { /* Missing provenance leaves the delivery unattributed. */ }
-    const source = actor && { host: "local", effort: actor.cfg.name, block: actor.block };
-    const fields = { effort: cfg.name, block: b.id, name: b.name, text: a.text, ...(source && { source }) };
-    const sameLog = actor && resolve(dirname(actor.cfg.state)) === resolve(dirname(cfg.state));
-    record(cfg, "send", { ...fields, ...(sameLog && { by: actor!.block }) }, true);
-    if (actor && !sameLog) {
-      try {
-        record(actor.cfg, "send", { ...fields, by: actor.block }, true);
-      } catch (error) {
-        console.warn("Message delivered. Could not record the sender's chat card:", String(error));
-      }
-    }
-    return "sent to " + b.name;
   }
   throw Error("unknown command: " + cmd);
 }

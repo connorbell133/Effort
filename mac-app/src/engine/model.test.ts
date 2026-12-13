@@ -14,7 +14,7 @@ delete process.env.LINEAR_API_KEY;
 // would be the real one (~/.local/state/rex-effort/.pr-cache).
 const { linearCredential } = await import("../node/linearCredential.ts");
 credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
-const { defaults, loadState, updateState, stateDir } = await import("./core.ts");
+const { actions, defaults, loadState, updateState, stateDir, workRound } = await import("./core.ts");
 assert.equal(stateDir, join(scratch, "state"));
 const { collect, doctor, folder, held, home, mergeReady, role, roles, patchBlocks, signals, triage, unmet, handoff, handoffText, inbox, summary } =
   await import("./model.ts");
@@ -323,6 +323,18 @@ test("a screen completion keeps its generation across read-only refreshes and re
   const next = report("Revised", true);
   assert.notEqual(next.generation, first.generation);
   assert.notEqual(report("Ready").generation, first.generation);
+});
+
+test("overlapping stale screen observations append one logical done and ask", () => {
+  const fixture = { ...cfg, state: join(scratch, "stale-marker/state.json") };
+  const snapshot = (): Bag => ({ ...blocks()[0], screen_done: "Complete", screen_ask: "Can I continue?" });
+  const first = snapshot(), second = snapshot();
+  const state = loadState(fixture);
+  signals(fixture, [first], state, true, []);
+  signals(fixture, [second], state, true, []);
+  assert.deepEqual(actions(fixture, null).map(row => row.action), ["done", "ask"]);
+  assert.equal(first.signal.at, second.signal.at);
+  assert.equal(workRound(loadState(fixture), first.id).number, 1);
 });
 
 test("notification generations follow question signals and PR revisions, with conservative legacy fallback", () => {

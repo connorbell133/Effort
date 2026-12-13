@@ -81,21 +81,12 @@ export const rex = (...args: string[]) => run("rex", ...args);
 export const api = (sid: string, method: string, args: Bag = {}): Bag =>
   JSON.parse(rex("api", "call", "-s", sid, method, JSON.stringify(args)) || "{}");
 export const sessions = (): Bag[] => JSON.parse(rex("session", "list", "--json")).sessions;
+export function snapshotArgs(query: Bag): string[] {
+  return ["do", ...(query.sid ? ["-s", query.sid] : []), join(root, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify(query)];
+}
 export function locate(name = ""): Bag {
   const block = name.startsWith("block:") ? name : process.env.REX_BLOCK || "";
-  return JSON.parse(
-    rex(
-      "do",
-      join(root, "rex_effort/snap.lua"),
-      "--json",
-      "--args",
-      JSON.stringify({
-        name,
-        block,
-        session: process.env.REX_SESSION || "",
-      }),
-    ),
-  );
+  return JSON.parse(rex(...snapshotArgs({ name, block, session: process.env.REX_SESSION || "" })));
 }
 export function sessionId(name = ""): string {
   if (name.startsWith("session:")) return name;
@@ -347,10 +338,16 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
     });
     return line;
   };
-  const worked = action === "send" ? fields.block : action === "done" ? item.by : null;
+  const worked = action === "send" ? fields.block : action === "done" || action === "ask" ? item.by : null;
   if (!worked || !cfg.state || workRecorded) return append();
   return withLock(workLockPath(cfg, worked), () => {
+    if (fields.via === "screen") {
+      const recorded = actions(cfg, null).filter(a => a.by === worked && a.action === action && typeof a.text === "string");
+      const previous = recorded.findLast(a => !a.via) ?? recorded.at(-1);
+      if (previous && (!previous.via || previous.text === item.text)) return JSON.stringify(previous);
+    }
     item.at = new Date().toISOString();
+    if (action === "ask") return append();
     const done = action === "done" ? String(item.text ?? "") : undefined;
     const fresh = updateState(cfg, (st) => advanceWork(st, worked, item.at, done));
     return fresh ? append() : JSON.stringify(item);
@@ -388,6 +385,9 @@ function advanceWork(st: Bag, block: string, at: string, done?: string): boolean
 /** The caller holds the work lock from invalidation through dispatch. */
 export function staleAcceptance(cfg: Bag, block: string, at = new Date().toISOString()) {
   updateState(cfg, (st) => advanceWork(st, block, at));
+}
+export function staleAcceptanceWhenUnlocked(cfg: Bag, block: string, signal?: AbortSignal) {
+  return updateStateWhenUnlocked(cfg, st => advanceWork(st, block, new Date().toISOString()), signal);
 }
 
 /** Invalidate before delivering a message that could start work. Engine nudges use sendText directly. */
@@ -589,7 +589,7 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
     });
 }
 export function rawBlocks(sid: string, cfg: Bag = defaults): Bag[] {
-  const snap = rex("do", "-s", sid, join(root, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify({ sid }));
+  const snap = rex(...snapshotArgs({ sid }));
   return projectBlocks(JSON.parse(snap), cfg);
 }
 

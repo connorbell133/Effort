@@ -2,10 +2,12 @@
 // profiles and the ticket list. The pure parts are exported for the tests; the Rex calls are thin around them.
 import { readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { actions, findBlock, loadState, rawBlocks, rex, run, sessionId, sessions, successor, type Bag } from "./core.ts";
 import { fill } from "./burst.ts";
+import type { Until } from "../shared/signalProtocol.ts";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export { untils, type Until } from "../shared/signalProtocol.ts";
 
 /** Whether the last prompt line of a VT capture holds typed text (a placeholder is styled, so it starts with ESC). */
 export function typingIn(vt: string, marker: string): boolean {
@@ -22,8 +24,6 @@ export function typing(id: string, marker: string): boolean {
   return typingIn(rex("block", "capture", "-b", id, "--format=vt", "--trim"), marker);
 }
 
-export const untils = ["idle", "done", "ask"] as const;
-export type Until = (typeof untils)[number];
 /** A send starts work a moment later: until then an idle block has not yet answered it. */
 export const SEND_GRACE_MS = 10_000;
 
@@ -43,15 +43,21 @@ export function reached(b: Bag, until: Until, seen: { working: boolean; sentAt?:
   return "idle" + (b.now ? ": " + String(b.now).slice(0, 160) : "");
 }
 
-export async function waitFor(cfg: Bag, spec: string, until: Until, timeoutS: number, intervalMs = 2000) {
+export async function waitFor(
+  cfg: Bag, spec: string, until: Until, timeoutS: number, intervalMs = 2000,
+  signal?: AbortSignal, snapshot?: () => Promise<Bag[]>,
+) {
   const { roles, signals } = await import("./model.ts");
-  const sid = sessionId(cfg.session);
+  const sid = snapshot ? undefined : sessionId(cfg.session);
+  const read = snapshot ?? (async () => rawBlocks(sid!, cfg));
   const deadline = Date.now() + timeoutS * 1000;
   let working = false,
     id = "";
   for (;;) {
+    signal?.throwIfAborted();
     const st = loadState(cfg);
-    const bl = roles(cfg, rawBlocks(sid, cfg), st);
+    const bl = roles(cfg, await read(), st);
+    signal?.throwIfAborted();
     let b: Bag | undefined;
     if (id) b = bl.find((x) => x.id === successor(st, id));
     else b = findBlock(bl, successor(st, spec));
@@ -70,7 +76,7 @@ export async function waitFor(cfg: Bag, spec: string, until: Until, timeoutS: nu
       throw Object.assign(Error(`timeout: ${b.name} is not ${until} after ${timeoutS}s (state ${b.state || "none"})`), {
         exitCode: 124,
       });
-    await sleep(Math.min(intervalMs, Math.max(0, deadline - Date.now())));
+    await delay(Math.min(intervalMs, Math.max(0, deadline - Date.now())), undefined, { signal });
   }
 }
 
@@ -90,19 +96,22 @@ export async function sendGuard(
   b: Bag,
   marker: string,
   opts: { force?: boolean; queue?: boolean; timeout?: number },
-  isTyping: (id: string) => boolean = (id) => typing(id, marker),
+  isTyping: (id: string) => boolean | Promise<boolean> = (id) => typing(id, marker),
   intervalMs = 2000,
+  signal?: AbortSignal,
 ) {
-  if (opts.force || !isTyping(b.id)) return;
+  signal?.throwIfAborted();
+  if (opts.force || !await isTyping(b.id)) return;
   if (!opts.queue)
     throw Error(
       `${b.name} has unsent text at its prompt (someone is typing there). --queue waits until it is sent or cleared; --force sends anyway.`,
     );
   const deadline = Date.now() + (opts.timeout ?? 600) * 1000;
-  while (isTyping(b.id)) {
+  while (await isTyping(b.id)) {
+    signal?.throwIfAborted();
     if (Date.now() >= deadline)
       throw Object.assign(Error(`timeout: ${b.name} still has unsent text at its prompt; nothing sent`), { exitCode: 124 });
-    await sleep(intervalMs);
+    await delay(intervalMs, undefined, { signal });
   }
 }
 

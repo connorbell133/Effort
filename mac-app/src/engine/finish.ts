@@ -334,9 +334,9 @@ export async function checksReport(
 }
 
 /** `rex-effort done` with no argument: the burst's report path to record, once nothing is left ("" for a block no burst briefed). */
-export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000): Promise<string> {
+export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000, block = process.env.REX_BLOCK): Promise<string> {
   const texts = conf.texts.finish_commands;
-  const { rec } = callerBurst(cfg, texts);
+  const { rec } = callerBurst(cfg, texts, block);
   if (!rec?.report) return "";
   // Only a check other than the report needs the PR: a report-only burst, or one in a checkout with no
   // GitHub origin (its PR checks are dropped and burstPr asks nothing), records without asking GitHub.
