@@ -91,7 +91,7 @@ async function execute(cmd: string, raw: string[], effort: string, clients?: Cli
   if (cmd === "send" || cmd === "ask" || cmd === "done" || cmd === "wait")
     return console.log(await (await import("./signalClient.ts")).signalCommand(cmd, a, cfg));
   if (cmd === "pr" || cmd === "proof" || cmd === "checks" || cmd === "record" || cmd === "recorded" || cmd === "record-blocked")
-    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a);
+    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a, effort);
   if (cmd === "note") return console.log(note(cfg, a));
   if (cmd === "kickoff") {
     if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
