@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Block, EffortSummary, InboxItem } from "../../../shared/effort";
+import type { Block, EffortSummary, InboxItem } from "../../../../../engine/node/src/shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
 import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, activeEfforts, effortActivity, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
 

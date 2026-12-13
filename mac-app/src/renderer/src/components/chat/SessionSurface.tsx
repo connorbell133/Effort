@@ -5,7 +5,7 @@
 import { CheckCircle2Icon, CircleHelpIcon, TriangleAlertIcon, XCircleIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
-import type { Block, BlockSession } from "../../../../shared/effort";
+import type { Block, BlockSession } from "../../../../../../engine/node/src/shared/effort";
 import { useBlockSessionState } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";

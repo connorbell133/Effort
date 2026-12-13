@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { MAX_PCM_BASE64, SAMPLE_RATE } from "../shared/dictation.ts";
+import { MAX_PCM_BASE64, SAMPLE_RATE } from "../../../engine/node/src/shared/dictation.ts";
 import { boardTerms, decodePcm, dictationState, glossary, MODEL, modelPath, queue, transcribe } from "./dictate.ts";
 import { ollamaModels } from "./ollamaDictation.ts";
 

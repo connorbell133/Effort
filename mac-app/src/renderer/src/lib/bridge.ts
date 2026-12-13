@@ -1,5 +1,5 @@
-import type { Bridge } from "../../../shared/effort";
-import { bridgeMethods } from "../../../shared/bridgeMethods";
+import type { Bridge } from "../../../../../engine/node/src/shared/effort";
+import { bridgeMethods } from "../../../../../engine/node/src/shared/bridgeMethods";
 import { httpBridge } from "./httpBridge";
 
 declare global {
@@ -35,7 +35,7 @@ function lateBridge(ready: Promise<Bridge>): Bridge {
 export let sampleData = false;
 export const api: Bridge = window.rexEffort ?? lateBridge(httpBridge().then(async bridge => {
   if (bridge) return bridge;
-  const { fixtureBridge } = await import("../../../shared/fixtureBridge");
+  const { fixtureBridge } = await import("../../../../../engine/node/src/shared/fixtureBridge");
   sampleData = true;
   document.title = `Sample data · ${document.title}`;
   return fixtureBridge;

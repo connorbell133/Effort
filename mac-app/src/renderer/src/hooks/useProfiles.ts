@@ -1,6 +1,6 @@
 import { useRef } from "react";
-import type { Profile } from "../../../shared/effort";
-import * as fixtures from "../../../shared/fixtures";
+import type { Profile } from "../../../../../engine/node/src/shared/effort";
+import * as fixtures from "../../../../../engine/node/src/shared/fixtures";
 import { api, useLive } from "~/lib/api";
 
 /**

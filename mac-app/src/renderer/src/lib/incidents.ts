@@ -3,7 +3,7 @@ import {
   addIncident, emptyIncidentPreview, INCIDENT_FILE_BYTES, INCIDENT_STORAGE_KEY,
   parseIncidentPreview, parseRendererIncident,
   type IncidentBridge, type IncidentCorrelation, type IncidentPreview, type RendererFailureCode, type RendererFrame, type RendererIncident,
-} from "../../../shared/incidents";
+} from "../../../../../engine/node/src/shared/incidents";
 
 declare global {
   interface Window { effortIncidents?: IncidentBridge }

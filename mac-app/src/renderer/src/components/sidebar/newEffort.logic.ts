@@ -1,4 +1,4 @@
-import { NEW_EFFORT_NAME, type EffortHome, type EffortSummary } from "../../../../shared/effort.ts";
+import { NEW_EFFORT_NAME, type EffortHome, type EffortSummary } from "../../../../../../engine/node/src/shared/effort.ts";
 
 /**
  * Where existing efforts work, most recent first: each orchestrator's folder, then its shells' and services'. Burst

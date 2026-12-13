@@ -5,7 +5,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArchiveIcon, MessageSquareIcon } from "lucide-react";
 
-import type { ArchivedBlock, EffortSummary } from "../../../../shared/effort";
+import type { ArchivedBlock, EffortSummary } from "../../../../../../engine/node/src/shared/effort";
 import { api, useEfforts, useLive } from "~/lib/api";
 import { effortIconColor } from "../../projectIconColors";
 import { ProjectMonogram } from "../ProjectMonogram";

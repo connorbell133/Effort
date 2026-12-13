@@ -4,7 +4,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { TriangleAlertIcon } from "lucide-react";
 
-import type { SettingRow } from "../../../../shared/effort";
+import type { SettingRow } from "../../../../../../engine/node/src/shared/effort";
 import { useEfforts, useSettingRows } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

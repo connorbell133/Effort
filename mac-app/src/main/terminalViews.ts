@@ -1,4 +1,4 @@
-import type { TerminalTarget } from "../shared/terminal.ts";
+import type { TerminalTarget } from "../../../engine/node/src/shared/terminal.ts";
 import type { RexTerminal } from "./rexTerminal.ts";
 
 export class TerminalViews {

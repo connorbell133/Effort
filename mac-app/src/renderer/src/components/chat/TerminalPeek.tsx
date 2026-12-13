@@ -3,7 +3,7 @@
 import { ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CornerDownLeftIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-import type { TerminalKey } from "../../../../shared/effort";
+import type { TerminalKey } from "../../../../../../engine/node/src/shared/effort";
 import { api, useScreenState } from "~/lib/api";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";

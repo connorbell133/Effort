@@ -2,7 +2,7 @@
 // by one through the bridge's closeBlock (`rex-effort retire BLOCK`), which keeps each in the effort's archive.
 import { useState } from "react";
 
-import type { Block } from "../../../../shared/effort";
+import type { Block } from "../../../../../../engine/node/src/shared/effort";
 import { api } from "~/lib/api";
 import { clearSelection } from "~/lib/blockSelection";
 import { closeVerb } from "../Sidebar.logic";

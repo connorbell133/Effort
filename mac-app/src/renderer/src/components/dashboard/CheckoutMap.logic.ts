@@ -1,9 +1,9 @@
 // The checkout map's layout on the dashboard: which efforts it reads, each row's tree lines, and how an agent's dot
 // looks. The lanes and rows themselves come from shared/checkoutMap.ts, the same model `rex-effort board` prints.
 // Pure, so it is tested without a DOM.
-import type { EffortHome, EffortSummary } from "../../../../shared/effort";
-import type { AgentState, MapAgent, MapRow, MapSource } from "../../../../shared/checkoutMap";
-import { inboxFlags } from "../../../../shared/blockStatus.ts";
+import type { EffortHome, EffortSummary } from "../../../../../../engine/node/src/shared/effort";
+import type { AgentState, MapAgent, MapRow, MapSource } from "../../../../../../engine/node/src/shared/checkoutMap";
+import { inboxFlags } from "../../../../../../engine/node/src/shared/blockStatus.ts";
 
 /** One effort's board as a map source: its checkouts, blocks, PRs (for checks), and the blocks Needs you names or that reported done. */
 export function homeSource(home: EffortHome): MapSource {

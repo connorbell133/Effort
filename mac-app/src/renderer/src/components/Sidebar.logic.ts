@@ -1,9 +1,9 @@
 // Ported from t3code apps/web/src/components/Sidebar.logic.ts: only the tree order, filter and sort rex-effort needs.
-import type { ActivityBlock, Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../shared/effort";
+import type { ActivityBlock, Block, EffortHome, EffortSummary, InboxItem, NewEffort } from "../../../../../engine/node/src/shared/effort";
 
 import { doneReport, unreadCompletion, type CompletionVisit } from "../lib/blockSeen.logic.ts";
 import { effortAttentionSummary } from "../lib/notifications.logic.ts";
-import { doneStatus, inboxFlags, statusIn, type BlockStatus } from "../../../shared/blockStatus.ts";
+import { doneStatus, inboxFlags, statusIn, type BlockStatus } from "../../../../../engine/node/src/shared/blockStatus.ts";
 import { blockHierarchy, blockTitle, finished, hasChat, isBurst } from "../lib/blocks.ts";
 
 export type GroupKey = "services" | "shells" | "recorders";

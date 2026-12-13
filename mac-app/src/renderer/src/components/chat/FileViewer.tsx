@@ -5,7 +5,7 @@
 import { CheckIcon, CodeIcon, CopyIcon, EyeIcon } from "lucide-react";
 import { useState } from "react";
 
-import { baseName, dirOf, fenced, isMarkdownPath, languageOf } from "../../../../shared/fileLinks";
+import { baseName, dirOf, fenced, isMarkdownPath, languageOf } from "../../../../../../engine/node/src/shared/fileLinks";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { api, useLiveState } from "~/lib/api";
 import { HtmlArtifact } from "./HtmlArtifact";

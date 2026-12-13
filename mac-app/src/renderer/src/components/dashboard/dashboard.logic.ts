@@ -1,8 +1,8 @@
 // What the effort dashboard counts and orders, from `board --json`. Pure, so it is tested without a DOM.
-import type { Block, EffortHome, InboxItem } from "../../../../shared/effort";
+import type { Block, EffortHome, InboxItem } from "../../../../../../engine/node/src/shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
 import { actionable } from "../../lib/notifications.logic.ts";
-import { doneStatus, liveStatus, statusIn } from "../../../../shared/blockStatus.ts";
+import { doneStatus, liveStatus, statusIn } from "../../../../../../engine/node/src/shared/blockStatus.ts";
 
 /**
  * The Board's KPIs, from each block's one status (shared/blockStatus): blocks working, everything Needs you lists (the

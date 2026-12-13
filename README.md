@@ -61,6 +61,7 @@ For the packaged app, download the arm64 DMG from [Releases](https://github.com/
 ```sh
 git clone https://github.com/connorbell133/Effort.git
 cd Effort
+pnpm --dir engine/node install --frozen-lockfile
 pnpm --dir mac-app install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
 rex-effort settings --global --problems
@@ -152,6 +153,8 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 > Help me run my first Effort on this Mac. Start with read-only checks. Ask which local project and harness I want to use and whether I want a local report, GitHub PR tracking, or Linear. Tell me what works, what is missing, and the next command. Before installing anything, editing configuration, opening a service, or starting an agent, show me the action and wait for my approval. Direct me to the tool’s own sign-in flow for credentials. If a matching effort already exists, offer to resume it. Finish by showing me the named worker and a report I can open from its Inbox.
 
 ## How it works
+
+Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. [Engine development](engine/node/README.md)
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 

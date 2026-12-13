@@ -1,1 +1,1 @@
-export { canUseLegacyPath, serveLink, type RexEvent } from "../node/engineClient.ts";
+export { canUseLegacyPath, serveLink, type RexEvent } from "../../../engine/node/src/node/engineClient.ts";

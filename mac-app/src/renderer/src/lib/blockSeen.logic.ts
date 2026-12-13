@@ -1,7 +1,7 @@
 // Pure rules for a block row's status beside Rex's state: a send shows Working at once, and Done means "finished
 // since you last looked" (t3code's unread), so a finished chat you have read shows nothing.
 
-import type { Block, EffortHome, InboxItem } from "../../../shared/effort.ts";
+import type { Block, EffortHome, InboxItem } from "../../../../../engine/node/src/shared/effort.ts";
 
 export const doneReport = (inbox: readonly InboxItem[], id: string) =>
   inbox.find((item) => item.kind === "done" && item.block === id);

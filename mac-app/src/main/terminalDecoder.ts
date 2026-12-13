@@ -1,4 +1,4 @@
-import type { TerminalPacket } from "../shared/terminal.ts";
+import type { TerminalPacket } from "../../../engine/node/src/shared/terminal.ts";
 
 export const terminalLimit = 16 << 20;
 

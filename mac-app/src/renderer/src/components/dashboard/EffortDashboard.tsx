@@ -24,7 +24,7 @@ import { useLayoutEffect, useRef, useState, type ComponentType, type CSSProperti
 
 import { usePageTitle } from "~/hooks/usePageTitle";
 
-import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../../../shared/effort";
+import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../../../../../engine/node/src/shared/effort";
 import { api, useEffortHomeState, useEfforts } from "~/lib/api";
 import { burstConfirmationRow, watchBurstDashboard } from "~/lib/burstConfirmation";
 import { actionable, staleLabel } from "~/lib/notifications.logic";
@@ -64,7 +64,7 @@ import { BoardObservationAge } from "./BoardObservationAge";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
 import { agentRows, effortKpis, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
-import { STATUS_LABEL, statusIn, statusLine } from "../../../../shared/blockStatus";
+import { STATUS_LABEL, statusIn, statusLine } from "../../../../../../engine/node/src/shared/blockStatus";
 import { needsYou as needsYouIn } from "../Sidebar.logic";
 import { rowPr } from "~/lib/blocks";
 import { type Stage, type WorkParent, workTree } from "~/lib/effortWork";

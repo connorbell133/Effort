@@ -1,4 +1,4 @@
-import type { EffortHome, PR, Ticket } from "../../../shared/effort";
+import type { EffortHome, PR, Ticket } from "../../../../../engine/node/src/shared/effort";
 
 export function workPrs(home: EffortHome) {
   const prsByUrl = new Map(home.prs.map((p) => [p.url, p]));

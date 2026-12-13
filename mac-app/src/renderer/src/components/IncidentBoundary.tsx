@@ -1,5 +1,5 @@
 import { Component, useEffect, useState, type ReactNode } from "react";
-import type { IncidentPreview } from "../../../shared/incidents";
+import type { IncidentPreview } from "../../../../../engine/node/src/shared/incidents";
 import { captureRendererFailure, previewIncidents } from "../lib/incidents";
 import { Button } from "./ui/button";
 

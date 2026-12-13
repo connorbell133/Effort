@@ -1,6 +1,6 @@
 // The composer's slash menu, without React: when it opens, what it lists, and what picking an entry does.
 // After t3code's composerSlashCommandSearch.ts, with its ranking reduced to name and description matches.
-import type { SlashCommand } from "../../../../shared/effort";
+import type { SlashCommand } from "../../../../../../engine/node/src/shared/effort";
 
 /**
  * The text typed after a leading "/" (or "$", a Codex skill's sigil) up to the caret, or null: the menu is open only

@@ -2,10 +2,10 @@
 // that carry only what changed, and its sends not yet in the transcript. A chat left keeps its tail, so coming back
 // shows it at once while the update since then loads.
 import { FirstExchange, type OpenTrace } from "./projectOpening";
-import { sameBinding, type LeadBinding } from "../../../shared/projectOpen";
+import { sameBinding, type LeadBinding } from "../../../../../engine/node/src/shared/projectOpen";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { type ChatMessage, TRANSCRIPT_PAGE } from "../../../shared/effort";
-import { serial } from "../../../shared/serial";
+import { type ChatMessage, TRANSCRIPT_PAGE } from "../../../../../engine/node/src/shared/effort";
+import { serial } from "../../../../../engine/node/src/shared/serial";
 import { api, everything } from "./api";
 import { markSent, unmarkSent } from "./blockSeen";
 import { applySlice, type Chat, type PendingSend, tailOf, unrecorded } from "./chat.logic";

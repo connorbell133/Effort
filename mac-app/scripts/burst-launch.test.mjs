@@ -11,12 +11,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron, chromium } from "playwright-core";
-import { address } from "../src/engine/supervisor.ts";
+import { address } from "../../engine/node/src/engine/supervisor.ts";
 import { serveLink } from "../src/main/serve.ts";
-import { burstResultLine } from "../src/shared/burstResult.ts";
-import { burstArgs, burstCheckArgs } from "../src/main/args.ts";
+import { burstResultLine } from "../../engine/node/src/shared/burstResult.ts";
+import { burstArgs, burstCheckArgs } from "../../engine/node/src/adapters/args.ts";
 import { burstRequestKey } from "../src/renderer/src/lib/burstRecovery.ts";
-import { INCIDENT_STORAGE_KEY } from "../src/shared/incidents.ts";
+import { INCIDENT_STORAGE_KEY } from "../../engine/node/src/shared/incidents.ts";
 import { BURST_CONFIRMATION_PREFIX } from "../src/renderer/src/lib/burstConfirmationMetrics.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));

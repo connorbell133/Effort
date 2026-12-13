@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { fixtureBridge } from "../src/shared/fixtureBridge.ts";
+import { fixtureBridge } from "../../engine/node/src/shared/fixtureBridge.ts";
 
 // The checkout map and block chips against the built renderer, over two efforts of one project. Run with CHROMIUM_PATH
 // pointing to an installed Chromium; MAP_EVIDENCE_DIR saves screenshots.

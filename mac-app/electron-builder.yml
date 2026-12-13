@@ -18,26 +18,25 @@ extraResources:
       - LICENSE
       - bin/rex-effort*
       - bin/rex-effort-guard/git
-      - rex_effort/*.lua
       - rex/*.lua
-      - starter/**/*
       - skills/**/*
       - .claude-plugin/*.json
       - hooks/hooks.json
       - hooks/codex.json
       - mac-app/package.json
-      - mac-app/src/engine/*.{ts,json}
       # `rex-effort live` and `serve --http` run the main process's handlers by Node, with no Electron.
       - mac-app/src/main/**/*.ts
-      - mac-app/src/shared/*.ts
-      - mac-app/src/node/engineClient.ts
-      - mac-app/src/node/linearCredential.ts
-      - mac-app/src/node/telemetry.ts
-      - mac-app/src/node/telemetryConsent.ts
-      - mac-app/src/node/telemetryTraces.ts
-      - mac-app/src/node/telemetryExport.ts
-      - mac-app/src/node/telemetryIdentity.ts
       - '!**/*.test.ts'
+  - from: ../engine/node/dist
+    to: engine/node
+    filter:
+      - '**/*'
+      - '!node_modules/**/*'
+  - from: ../engine/node/dist/node_modules
+    to: engine/node/node_modules
+    filter:
+      - '**/*'
+afterPack: scripts/retain-engine-paths.cjs
 publish:
   provider: github
   owner: connorbell133

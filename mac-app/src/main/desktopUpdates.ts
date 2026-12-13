@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { MacUpdater } from "electron-updater/out/MacUpdater.js";
-import { updateAction, updateMessage } from "../shared/appUpdate";
+import { updateAction, updateMessage } from "../../../engine/node/src/shared/appUpdate";
 import { createUpdateController } from "./appUpdates";
 import { trustedCredentialFrame } from "./setupBoundary";
 

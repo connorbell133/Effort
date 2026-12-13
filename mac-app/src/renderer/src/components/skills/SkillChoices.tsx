@@ -3,7 +3,7 @@
 // a run-only "add" from the skills the harness would find. Nothing here edits a profile or a skill folder.
 import { RefreshCwIcon } from "lucide-react";
 
-import type { SkillCheck } from "../../../../shared/effort";
+import type { SkillCheck } from "../../../../../../engine/node/src/shared/effort";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

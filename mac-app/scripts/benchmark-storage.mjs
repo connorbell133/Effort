@@ -118,8 +118,8 @@ async function work([backend, dir, command, total, writer, prototype]) {
     } });
   }
   // Both candidates pay for the same engine imports and serialize the same action and receipt fields.
-  const core = await import("../src/engine/core.ts");
-  const { operationJournal } = await import("../src/engine/operationJournal.ts");
+  const core = await import("../../engine/node/src/engine/core.ts");
+  const { operationJournal } = await import("../../engine/node/src/engine/operationJournal.ts");
   const receipts = operationJournal("benchmark", "receipts");
   const store = backend === "wal" ? await sqlite(dir, receipts) : await files(dir, backend, prototype, core, receipts);
   if (command === "seed") {

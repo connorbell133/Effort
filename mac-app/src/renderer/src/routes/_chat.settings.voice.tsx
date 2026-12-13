@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 
-import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX, type DictationModels } from "../../../shared/dictation";
+import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX, type DictationModels } from "../../../../../engine/node/src/shared/dictation";
 import { Button } from "~/components/ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { STATE_DIR } from "./effortPaths.ts";
+import { STATE_DIR } from "../../../engine/node/src/adapters/effortPaths.ts";
 
 export const readSocket = process.env.REX_EFFORT_READ_SOCKET || join(STATE_DIR, "read-engine", "serve.sock");
 

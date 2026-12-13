@@ -6,14 +6,14 @@ import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Agent } from "undici";
-import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
-import { patchSummaries, type BridgeEvent, type EffortSummary, type NewEffort } from "../shared/effort.ts";
+import { advancedWorkflowTimeout } from "../../../engine/node/src/shared/advancedWorkflow.ts";
+import { patchSummaries, type BridgeEvent, type EffortSummary, type NewEffort } from "../../../engine/node/src/shared/effort.ts";
 import {
   argsToHost, callHost, eventFromHost, hostOf, type HostStatus, resultFromHost, summaryFromHost, validHostName,
-} from "../shared/hostIds.ts";
+} from "../../../engine/node/src/shared/hostIds.ts";
 import { allowedHost, type Handlers, PENDING } from "./http.ts";
 import type { GlossarySource } from "./handlers.ts";
-import { effortHome } from "./effortPaths.ts";
+import { effortHome } from "../../../engine/node/src/adapters/effortPaths.ts";
 
 /** Marks a request as another Effort's, not a browser's: the bridge answers it for its own host only (no chains, no loops). */
 export const VIA_HEADER = "x-effort-via";

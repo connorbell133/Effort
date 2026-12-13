@@ -1,9 +1,9 @@
-import { assertSkillList, effortArgs, listedModel, readyTarget, skillFlags } from "./args.ts";
-import type { SwitchOperation } from "../shared/advancedWorkflow.ts";
-import type { Block, Found, SettingRow, SwitchTarget } from "../shared/effort.ts";
-import { agentsFrom, executable, takesProfileModel } from "../shared/harnessSettings.ts";
-import { checkEffort } from "./effortPaths.ts";
-import { harnessFor } from "./harness/index.ts";
+import { assertSkillList, effortArgs, listedModel, readyTarget, skillFlags } from "../../../engine/node/src/adapters/args.ts";
+import type { SwitchOperation } from "../../../engine/node/src/shared/advancedWorkflow.ts";
+import type { Block, Found, SettingRow, SwitchTarget } from "../../../engine/node/src/shared/effort.ts";
+import { agentsFrom, executable, takesProfileModel } from "../../../engine/node/src/shared/harnessSettings.ts";
+import { checkEffort } from "../../../engine/node/src/adapters/effortPaths.ts";
+import { harnessFor } from "../../../engine/node/src/adapters/harness/index.ts";
 
 type AgentBlock = Pick<Block, "id" | "role" | "harness" | "cwd">;
 const BLOCK_ID = /^block:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;

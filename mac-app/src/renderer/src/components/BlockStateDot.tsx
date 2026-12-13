@@ -1,5 +1,5 @@
 import { cn } from "~/lib/utils";
-import { STATUS_LABEL, type BlockStatus } from "../../../shared/blockStatus";
+import { STATUS_LABEL, type BlockStatus } from "../../../../../engine/node/src/shared/blockStatus";
 
 /** Rex block state → dot colour (the sidebar folder dots' tones). */
 export function StateDot({ state, className }: { state: string; className?: string }) {

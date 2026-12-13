@@ -4,8 +4,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { connect, frame, ownSocket, session, type Transport, unframe } from "./appserver.ts";
-import { createCodexLive } from "./codexLive.ts";
+import { connect, frame, ownSocket, session, type Transport, unframe } from "../../../../engine/node/src/adapters/harness/appserver.ts";
+import { createCodexLive } from "../../../../engine/node/src/adapters/harness/codexLive.ts";
 
 /** Synthetic JSON-RPC responses for the in-memory daemon. */
 const REC = JSON.parse(readFileSync(join(import.meta.dirname, "../fixtures/codex-appserver.json"), "utf8"));

@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { ArchiveIcon, ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { EffortHome, EffortSummary } from "../../../../shared/effort";
+import type { EffortHome, EffortSummary } from "../../../../../../engine/node/src/shared/effort";
 import { useArchived } from "~/lib/api";
 import { EFFORT_STATE_LABEL, effortState, goneReason } from "~/lib/effortState.logic";
 import { isElectron } from "../../env";

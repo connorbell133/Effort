@@ -5,7 +5,7 @@
 import { CheckIcon, CopyIcon, FileIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { PromptFile } from "../../../../shared/effort";
+import type { PromptFile } from "../../../../../../engine/node/src/shared/effort";
 import { api, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";

@@ -2,7 +2,7 @@
 // screen as text, following the end while the reader is at the end; its state, ports and folder above it.
 import { useLayoutEffect, useRef } from "react";
 
-import type { Block } from "../../../../shared/effort";
+import type { Block } from "../../../../../../engine/node/src/shared/effort";
 import { useScreenState } from "~/lib/api";
 import { StateDot } from "../BlockStateDot";
 import { LoadError } from "../LoadError";

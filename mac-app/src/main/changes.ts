@@ -1,4 +1,4 @@
-import { everything, type Change, type EffortSummary } from "../shared/effort.ts";
+import { everything, type Change, type EffortSummary } from "../../../engine/node/src/shared/effort.ts";
 
 /** The effort a Rex session belongs to: the portfolio's entry for its label, else the label itself (a plain session). */
 export function effortOf(label: string, portfolio: EffortSummary[] | undefined): string {

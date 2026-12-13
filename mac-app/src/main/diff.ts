@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { checkoutOf } from "../engine/gitinfo.ts";
+import { checkoutOf } from "../../../engine/node/src/engine/gitinfo.ts";
 import { promisify } from "node:util";
-import type { BlockDiff, DiffFile } from "../shared/effort.ts";
+import type { BlockDiff, DiffFile } from "../../../engine/node/src/shared/effort.ts";
 
 const run = promisify(execFile);
 

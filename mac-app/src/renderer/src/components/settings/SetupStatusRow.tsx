@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CircleCheckIcon, CircleIcon, TerminalIcon } from "lucide-react";
-import { setupPresentation, type SetupItem } from "../../../../shared/setup";
+import { setupPresentation, type SetupItem } from "../../../../../../engine/node/src/shared/setup";
 import { api } from "../../lib/api";
 import { Button } from "../ui/button";
 

@@ -17,7 +17,7 @@ import {
   rms,
   SAMPLE_RATE,
   Segmenter,
-} from "../../../../shared/dictation";
+} from "../../../../../../engine/node/src/shared/dictation";
 import { api } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";

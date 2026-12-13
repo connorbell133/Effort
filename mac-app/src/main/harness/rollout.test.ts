@@ -3,8 +3,8 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readTranscript, sliceOf } from "../transcript.ts";
-import { parseRollout, readRolloutImage, rolloutModel, rolloutParser } from "./rollout.ts";
+import { readTranscript, sliceOf } from "../../../../engine/node/src/adapters/transcript.ts";
+import { parseRollout, readRolloutImage, rolloutModel, rolloutParser } from "../../../../engine/node/src/adapters/harness/rollout.ts";
 
 // Synthetic chat, command, image and interruption events.
 const FIXTURE = join(import.meta.dirname, "../fixtures/codex-rollout.jsonl");

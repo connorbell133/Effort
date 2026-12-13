@@ -1,7 +1,7 @@
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import type { LeadRoute } from "../../../shared/projectOpen";
-import { readLeadFailure, type RecoveryAgent } from "../../../shared/leadRecovery";
+import type { LeadRoute } from "../../../../../engine/node/src/shared/projectOpen";
+import { readLeadFailure, type RecoveryAgent } from "../../../../../engine/node/src/shared/leadRecovery";
 import { api, useEffortsState } from "~/lib/api";
 import { loadEarlier, sendMessage, useChat, useLeadDelivery } from "~/lib/chat";
 import { bindDraft, draftKey } from "~/lib/projectOpening";

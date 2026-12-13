@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { EffortHome, SwitchTarget } from "../../../../shared/effort";
+import type { EffortHome, SwitchTarget } from "../../../../../../engine/node/src/shared/effort";
 import { api, refreshEfforts, useEfforts, useLive } from "~/lib/api";
 import { ModelList } from "../chat/ModelList";
 import { effortLabel } from "../chat/ModelPicker.logic";

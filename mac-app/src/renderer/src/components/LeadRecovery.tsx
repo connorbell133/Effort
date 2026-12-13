@@ -1,7 +1,7 @@
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ProjectSelection, LeadRoute } from "../../../shared/projectOpen";
-import { canChooseRecoveryAgent, readLeadFailure, type LeadFailure, type RecoveryAgent } from "../../../shared/leadRecovery";
+import type { ProjectSelection, LeadRoute } from "../../../../../engine/node/src/shared/projectOpen";
+import { canChooseRecoveryAgent, readLeadFailure, type LeadFailure, type RecoveryAgent } from "../../../../../engine/node/src/shared/leadRecovery";
 import { api, refreshEffortHome, refreshEfforts } from "../lib/api";
 import { OpenTrace, ProjectIntents } from "../lib/projectOpening";
 import { openPickerProject, projectPath } from "./ProjectPicker.logic";

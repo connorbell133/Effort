@@ -1,4 +1,4 @@
-import type { NativeTerminal } from "../../../../shared/terminal";
+import type { NativeTerminal } from "../../../../../../engine/node/src/shared/terminal";
 import type { TerminalInputEvent } from "@gespenst/core";
 
 export function terminalInput(focused: () => boolean, write: (data: string | Uint8Array, source: TerminalInputEvent["source"]) => Promise<void>, notice: (message: string) => void, hasFocus = focused) {

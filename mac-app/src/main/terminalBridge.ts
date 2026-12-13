@@ -1,8 +1,8 @@
 import { app, ipcMain } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { EffortHome } from "../shared/effort";
-import type { NativeTerminal } from "../shared/terminal";
+import type { EffortHome } from "../../../engine/node/src/shared/effort";
+import type { NativeTerminal } from "../../../engine/node/src/shared/terminal";
 import { cli } from "./cli";
 import { trustedCredentialFrame } from "./setupBoundary";
 import { RexTerminal } from "./rexTerminal";

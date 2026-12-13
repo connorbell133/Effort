@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../../../shared/effort";
+import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../../../../../engine/node/src/shared/effort";
 import { agentRows, editText, effortKpis, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 

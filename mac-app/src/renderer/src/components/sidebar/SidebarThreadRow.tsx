@@ -14,10 +14,10 @@ import {
 } from "lucide-react";
 import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 
-import type { ActivityBlock, Block, InboxItem } from "../../../../shared/effort";
+import type { ActivityBlock, Block, InboxItem } from "../../../../../../engine/node/src/shared/effort";
 import { isBurst, rowPr } from "~/lib/blocks";
-import { blockStatus } from "../../../../shared/blockStatus";
-import { blockChip } from "../../../../shared/checkoutMap";
+import { blockStatus } from "../../../../../../engine/node/src/shared/blockStatus";
+import { blockChip } from "../../../../../../engine/node/src/shared/checkoutMap";
 import { sentAt, useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import { sentPending, unreadCompletion } from "~/lib/blockSeen.logic";
 import { useGT } from "~/lib/i18n";

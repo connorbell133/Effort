@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
-import type { HostStatus } from "../../../shared/hostIds";
-import { sharedLoad } from "../../../shared/sharedLoad";
+import type { HostStatus } from "../../../../../engine/node/src/shared/hostIds";
+import { sharedLoad } from "../../../../../engine/node/src/shared/sharedLoad";
 import { api, everything } from "../lib/api";
 
 /** The connections to other hosts and their state: one list for every screen, read again when a connection changes. */

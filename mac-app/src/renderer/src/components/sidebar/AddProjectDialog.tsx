@@ -2,7 +2,7 @@
 // host's own folders.
 import { useEffect, useState } from "react";
 import { ChevronRightIcon, CornerLeftUpIcon, FolderGit2Icon, FolderIcon, HomeIcon } from "lucide-react";
-import type { FolderList } from "../../../../shared/effort";
+import type { FolderList } from "../../../../../../engine/node/src/shared/effort";
 import { useHosts } from "../../hooks/useHosts";
 import { api } from "../../lib/api";
 import { cn } from "../../lib/utils";

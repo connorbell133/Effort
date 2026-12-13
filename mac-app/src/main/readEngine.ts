@@ -1,14 +1,13 @@
-import { fileURLToPath } from "node:url";
 import { lstatSync, mkdirSync } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { projectBlocks, type Bag } from "../engine/core.ts";
+import { engineResources, projectBlocks, type Bag } from "../../../engine/node/src/engine/core.ts";
 import { serveLink } from "./serve.ts";
 
-const lua = fileURLToPath(new URL("../../../rex_effort/", import.meta.url));
+const lua = join(engineResources, "rex_effort");
 const run = promisify(execFile);
 // Rex's Lua JSON encoder can represent an empty array as an empty table.
 function rows<T>(value: T[] | undefined): T[] {

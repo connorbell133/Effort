@@ -1,5 +1,5 @@
 import http from "node:http";
-import { SAMPLE_RATE, type OllamaDictationModels } from "../shared/dictation.ts";
+import { SAMPLE_RATE, type OllamaDictationModels } from "../../../engine/node/src/shared/dictation.ts";
 
 const BASE_URL = "http://127.0.0.1:11434";
 const LOCAL_TAG = /^(?:[\w.-]+(?::\d+)?\/)?(?:[\w.-]+\/)?[\w.-]+:(?!cloud$|.*-cloud$)[\w.-]+$/i;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BlockModels } from "../../../../shared/effort";
+import type { BlockModels } from "../../../../../../engine/node/src/shared/effort";
 import { bareCommand, currentModel, jumpIndex, pickCommand, searchModels, shown, triggerText } from "./ModelPicker.logic.ts";
 
 const claude: BlockModels = {

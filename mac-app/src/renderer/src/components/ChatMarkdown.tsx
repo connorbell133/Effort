@@ -6,7 +6,7 @@ import { memo, useEffect, useState, type ReactElement, type ReactNode } from "re
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { appPath, codePath, isLocalHref, linkFilePaths, type MdNode, resolveHref } from "../../../shared/fileLinks";
+import { appPath, codePath, isLocalHref, linkFilePaths, type MdNode, resolveHref } from "../../../../../engine/node/src/shared/fileLinks";
 import { FileLinkChip, useFileLinks } from "~/lib/fileLinks";
 import { cn } from "~/lib/utils";
 import { useRunCommand } from "./chat/runCommand";

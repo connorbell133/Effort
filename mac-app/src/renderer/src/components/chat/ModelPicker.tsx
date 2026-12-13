@@ -2,7 +2,7 @@
 import { CheckIcon, ZapIcon } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
-import type { BlockModels, SwitchTarget } from "../../../../shared/effort";
+import type { BlockModels, SwitchTarget } from "../../../../../../engine/node/src/shared/effort";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { SkillChoices } from "../skills/SkillChoices";

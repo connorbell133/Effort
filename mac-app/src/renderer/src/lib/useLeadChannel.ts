@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { leadUnreachable } from "../../../shared/leadUnreachable";
-import type { LeadRoute } from "../../../shared/projectOpen";
+import { leadUnreachable } from "../../../../../engine/node/src/shared/leadUnreachable";
+import type { LeadRoute } from "../../../../../engine/node/src/shared/projectOpen";
 import { api, everything, useLiveState } from "./api";
 import { refreshChat, type ChatState } from "./chat";
 import type { OpenTrace } from "./projectOpening";

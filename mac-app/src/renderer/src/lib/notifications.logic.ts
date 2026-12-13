@@ -1,5 +1,5 @@
 // Which inbox items become system notifications: pure, so the rules are tested (notifications.ts shows them).
-import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
+import type { EffortSummary, InboxItem } from "../../../../../engine/node/src/shared/effort.ts";
 import { unreadReports, type CompletionVisit } from "./blockSeen.logic.ts";
 import { ago } from "../components/chat/SessionSurface.logic.ts";
 

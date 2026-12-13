@@ -3,12 +3,12 @@ import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import type { OperationReceipt } from "../shared/effort.ts";
+import type { OperationReceipt } from "../../../engine/node/src/shared/effort.ts";
 
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
 // make a host need the desktop app again.
@@ -30,8 +30,9 @@ test("the bridge's handlers load with no Electron", async () => {
 
 test("checkout actions: only the commands this CLI's commands.json has, refused before Rex is asked", async () => {
   const { handlers } = await import("./handlers.ts");
-  const commands = Object.keys((await import("../engine/commands.json", { with: { type: "json" } })).default);
+  const commands = Object.keys((await import("../../../engine/node/src/engine/commands.json", { with: { type: "json" } })).default);
   const offered = await handlers.checkoutActions("fixture");
+  assert.ok(offered.includes("fork"));
   for (const id of offered) assert.ok(commands.includes(id), id);
   await assert.rejects(() => handlers.checkoutAction("fixture", "sweep", "/r"), /not a checkout command/);
   await assert.rejects(() => handlers.checkoutActions("-e"), /a name, not a path/);
@@ -78,9 +79,10 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
 });
 
 test("the app path and version are read without Electron", async () => {
-  const { appPath, appVersion, setAppPath } = await import("./appPath.ts");
+  const { appPath, appVersion, effortRoot, setAppPath } = await import("./appPath.ts");
   assert.match(appPath(), /mac-app$/);
   assert.match(appVersion(), /^\d+\.\d+\.\d+/);
+  assert.equal(effortRoot(), resolve(appPath(), ".."));
   setAppPath("/nowhere");
   assert.equal(appVersion(), "unknown");
   setAppPath(undefined);

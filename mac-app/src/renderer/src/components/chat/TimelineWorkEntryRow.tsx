@@ -3,7 +3,7 @@
 // dropped. A tool call is one WorkLogRow: icon, name and input, expanding to its input and output.
 import { useState, type KeyboardEvent } from "react";
 
-import type { ChatMessage } from "../../../../shared/effort";
+import type { ChatMessage } from "../../../../../../engine/node/src/shared/effort";
 import { cn } from "~/lib/utils";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import { ToolActivityIconView } from "./TimelineToolActivityIcon";

@@ -3,7 +3,7 @@
 // own config over the global ~/.rex-effort/burst.json over the built-in starter; the row's source wins.
 import { CheckIcon, LayersIcon } from "lucide-react";
 
-import type { SettingRow } from "../../../../shared/effort";
+import type { SettingRow } from "../../../../../../engine/node/src/shared/effort";
 import { useGT } from "~/lib/i18n";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";

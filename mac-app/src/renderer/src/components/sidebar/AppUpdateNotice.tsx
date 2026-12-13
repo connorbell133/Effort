@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowDownToLineIcon } from "lucide-react";
-import { updateAction, updateMessage, type AppUpdate } from "../../../../shared/appUpdate";
+import { updateAction, updateMessage, type AppUpdate } from "../../../../../../engine/node/src/shared/appUpdate";
 import { Button } from "../ui/button";
 
 export function AppUpdateNotice() {

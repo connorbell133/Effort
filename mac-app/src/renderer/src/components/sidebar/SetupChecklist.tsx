@@ -2,7 +2,7 @@ import { CircleCheckIcon, CircleAlertIcon } from "lucide-react";
 import { SetupStatusRow } from "../settings/SetupStatusRow";
 import { Link } from "@tanstack/react-router";
 import { useSetup } from "../../hooks/useSetup";
-import { setupMissing, setupIssues, setupProgress, setupGuideNeedsAttention } from "../../../../shared/setup";
+import { setupMissing, setupIssues, setupProgress, setupGuideNeedsAttention } from "../../../../../../engine/node/src/shared/setup";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popover";
 import { isSetupReminderDismissed, setSetupReminderDismissed } from "../../lib/setupReminders.store";
 import { Button } from "../ui/button";

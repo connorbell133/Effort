@@ -1,7 +1,7 @@
-import { EngineError, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../shared/engineProtocol.ts";
+import { EngineError, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../../../engine/node/src/shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
+import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "../../../engine/node/src/shared/effort.ts";
 import { appPath } from "./appPath.ts";
 import { cli, effortProcess, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";

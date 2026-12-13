@@ -6,7 +6,7 @@ import { FolderIcon, PackageIcon, UserRoundIcon, type LucideIcon } from "lucide-
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import type { SlashCommand } from "../../../../shared/effort";
+import type { SlashCommand } from "../../../../../../engine/node/src/shared/effort";
 import { useGT } from "~/lib/i18n";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";

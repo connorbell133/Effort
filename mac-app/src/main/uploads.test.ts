@@ -3,7 +3,7 @@ import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
+import { MAX_UPLOAD_BYTES } from "../../../engine/node/src/shared/attachments.ts";
 import { isUploadPath, readUpload, safeName, saveUpload, uploadDir } from "./uploads.ts";
 
 test("names are one safe path segment: no separators, no dotfiles, no spaces", () => {

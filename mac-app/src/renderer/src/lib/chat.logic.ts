@@ -1,6 +1,6 @@
 // A chat as the renderer holds it: a window of the transcript (its tail, plus earlier pages scrolled back to), kept up
 // to date by slices that carry only what changed, and the messages sent from here that the transcript has not recorded.
-import type { ChatMessage, TranscriptContinuity, TranscriptSlice } from "../../../shared/effort";
+import type { ChatMessage, TranscriptContinuity, TranscriptSlice } from "../../../../../engine/node/src/shared/effort";
 
 export interface Chat {
   binding?: TranscriptSlice["binding"];
@@ -55,7 +55,7 @@ export interface PendingSend {
   at: number; // Date.now() when sent
   state: "sending" | "sent" | "failed" | "checking";
   error?: string;
-  binding?: import("../../../shared/projectOpen").LeadBinding;
+  binding?: import("../../../../../engine/node/src/shared/projectOpen").LeadBinding;
 }
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();

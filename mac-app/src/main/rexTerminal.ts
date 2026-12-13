@@ -1,6 +1,6 @@
 import { Client, WebSocket } from "undici";
 import { TerminalDecoder, terminalLimit } from "./terminalDecoder.ts";
-import type { NativeTerminal, TerminalPacket } from "../shared/terminal.ts";
+import type { NativeTerminal, TerminalPacket } from "../../../engine/node/src/shared/terminal.ts";
 
 type Reply = { resolve(value: any): void; reject(error: Error): void; timer: NodeJS.Timeout };
 const protocol = "rex.data.terminal.v1";

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { fixtureBridge } from "../src/shared/fixtureBridge.ts";
+import { fixtureBridge } from "../../engine/node/src/shared/fixtureBridge.ts";
 
 const out = fileURLToPath(new URL("../out/renderer/", import.meta.url));
 const origin = "https://recipient-fixture.invalid";

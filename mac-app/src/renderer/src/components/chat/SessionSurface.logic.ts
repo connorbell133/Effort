@@ -1,5 +1,5 @@
 // The Session tab's arithmetic: token counts, durations, and what a reported limit means now. Pure, for the tests.
-import type { BlockSession } from "../../../../shared/effort";
+import type { BlockSession } from "../../../../../../engine/node/src/shared/effort";
 
 /** t3code's formatContextWindowTokens (lib/contextWindow.ts), with millions: 940, 9.4k, 94k, 9.4M. */
 export function formatTokens(n: number): string {

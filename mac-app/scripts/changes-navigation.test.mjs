@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { checkoutDiff } from "../src/main/diff.ts";
 import { serveBridge } from "../src/main/http.ts";
-import { fixtureBridge } from "../src/shared/fixtureBridge.ts";
+import { fixtureBridge } from "../../engine/node/src/shared/fixtureBridge.ts";
 
 test("keyboard navigation in the built Changes panel", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "changes-navigation-"));

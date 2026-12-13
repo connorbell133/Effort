@@ -4,12 +4,12 @@
 import { ActivityIcon, BoxesIcon, FileDiffIcon, FileTextIcon, InboxIcon, ListTodoIcon, ZapIcon } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 
-import type { Block, EffortHome } from "../../../../shared/effort";
+import type { Block, EffortHome } from "../../../../../../engine/node/src/shared/effort";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useDiffState } from "~/lib/api";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs } from "../RightPanelTabs";
-import { baseName } from "../../../../shared/fileLinks";
+import { baseName } from "../../../../../../engine/node/src/shared/fileLinks";
 import { FileViewer } from "./FileViewer";
 import { isAgent, hasChat } from "~/lib/blocks";
 import { RightPanelSurfaceContent } from "./RightPanelSurfaceContent";

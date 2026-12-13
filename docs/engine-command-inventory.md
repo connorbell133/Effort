@@ -1,6 +1,6 @@
 # Effort command ownership
 
-This inventory covers every entry in [`commands.json`](../mac-app/src/engine/commands.json). A family ticket in the host path column identifies the Milestone 5 migration. The engine negotiates each operation individually. An old host can take a compatible local path before dispatch.
+This inventory covers every entry in [`commands.json`](../engine/node/src/engine/commands.json). A family ticket in the host path column identifies the Milestone 5 migration. The engine negotiates each operation individually. An old host can take a compatible local path before dispatch.
 
 ## Host operation and local entry points
 

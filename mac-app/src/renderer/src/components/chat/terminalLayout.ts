@@ -1,5 +1,5 @@
 import type { GespenstTerminal } from "@gespenst/core";
-import type { NativeTerminal } from "../../../../shared/terminal";
+import type { NativeTerminal } from "../../../../../../engine/node/src/shared/terminal";
 import { focusedFit } from "./terminalInteraction.ts";
 
 type Grid = { columns: number; rows: number };

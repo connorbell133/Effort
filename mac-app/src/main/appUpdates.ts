@@ -1,4 +1,4 @@
-import type { AppUpdate } from "../shared/appUpdate.ts";
+import type { AppUpdate } from "../../../engine/node/src/shared/appUpdate.ts";
 
 interface UpdateDriver {
   checkForUpdates(): Promise<{ isUpdateAvailable: boolean; updateInfo: { version: string; files?: { url: string; sha512: string }[] } } | null>;

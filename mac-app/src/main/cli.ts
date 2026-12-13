@@ -1,13 +1,13 @@
-import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
-import { leadFailureMessage } from "../shared/leadRecovery.ts";
+import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../../../engine/node/src/shared/engineProtocol.ts";
+import { leadFailureMessage } from "../../../engine/node/src/shared/leadRecovery.ts";
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { appPath } from "./appPath.ts";
+import { appPath, effortRoot } from "./appPath.ts";
 
-const effortEntry = (appPath: string) => join(appPath, "../bin/rex-effort");
+const effortEntry = (appPath: string) => join(effortRoot(appPath), "bin/rex-effort");
 const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 
 export function effortProcess(appPath: string, args: string[]) {

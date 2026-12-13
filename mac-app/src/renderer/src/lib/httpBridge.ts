@@ -1,4 +1,4 @@
-import type { Bridge, Patch } from "../../../shared/effort.ts";
+import type { Bridge, Patch } from "../../../../../engine/node/src/shared/effort.ts";
 
 /**
  * In a browser with no preload (another device, through `tailscale serve` and the dev server's /bridge proxy): the

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BoardRevision } from "../../../../shared/effort";
+import type { BoardRevision } from "../../../../../../engine/node/src/shared/effort";
 import { ago } from "../chat/SessionSurface.logic";
 
 /** The age continues to grow while this host is unavailable and its last Board stays visible. */

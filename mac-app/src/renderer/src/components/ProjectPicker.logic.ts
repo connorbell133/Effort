@@ -1,4 +1,4 @@
-import type { Bridge, EffortSummary } from "../../../shared/effort.ts";
+import type { Bridge, EffortSummary } from "../../../../../engine/node/src/shared/effort.ts";
 import { projectGroups, projectLeadRoute, type SidebarProject } from "./Sidebar.logic.ts";
 
 export function pickerProjects(efforts: readonly EffortSummary[], query: string) {

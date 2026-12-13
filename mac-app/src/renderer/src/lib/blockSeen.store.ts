@@ -1,6 +1,6 @@
 // When you last looked at a block (localStorage) and when you last sent to it (this page), for the row status rules in
 // blockSeen.logic.ts, plus independent per-generation notification preferences. One store notifies every row.
-import type { EffortHome, InboxItem } from "../../../shared/effort.ts";
+import type { EffortHome, InboxItem } from "../../../../../engine/node/src/shared/effort.ts";
 import { notificationKey, unreadCompletion, type CompletionVisit } from "./blockSeen.logic.ts";
 
 const VISITED = "rex-effort:visited:";

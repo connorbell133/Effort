@@ -4,7 +4,7 @@
 import { useGT } from "~/lib/i18n";
 import { ShieldQuestionIcon } from "lucide-react";
 import { useState } from "react";
-import type { Approval, Channel } from "../../../../shared/effort";
+import type { Approval, Channel } from "../../../../../../engine/node/src/shared/effort";
 import { api, useBlockLive } from "~/lib/api";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";

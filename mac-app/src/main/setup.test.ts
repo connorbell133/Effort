@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubAuthenticated, githubItems, toolItem, harnessItems, type RunProbe } from "./setup.ts";
-import { setupMissing, publicHandlers } from "../shared/setup.ts";
+import { setupMissing, publicHandlers } from "../../../engine/node/src/shared/setup.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 
 test("GitHub exit zero with active-account error is not authenticated", async () => {
