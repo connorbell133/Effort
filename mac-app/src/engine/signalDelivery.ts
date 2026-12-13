@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { UnknownDelivery, type DeliveryResult, type LocalCaller, type SignalOperations } from "../shared/signalProtocol.ts";
 import { sendGuard, typingIn } from "./blockControl.ts";
 import {
-  acquireLock, configFiles, findBlock, loadConfig, loadState, projectBlocks, rawBlocks, rex, record,
+  acquireLock, configFiles, findBlock, loadConfig, loadState, rawBlocks, rex, record,
   sessionId, snapshotArgs, staleAcceptanceWhenUnlocked, successor, workLockPath, type Bag,
 } from "./core.ts";
 
@@ -46,9 +46,7 @@ async function sender(cfg: Bag, live: Bag[], shell: Shell, caller?: LocalCaller,
       const sessions = JSON.parse(await shell("session", "list", "--json")).sessions as Bag[];
       const label = sessions.find(row => row.session_id === sourceId)?.label;
       const source = configFiles().map(path => loadConfig(path)).find(candidate => [sourceId, label].includes(candidate.session));
-      if (!source) return;
-      const members = await shell(...snapshotArgs({ sid: sourceId, only: id }));
-      if (projectBlocks(JSON.parse(members), source).some(row => row.id === id)) return { cfg: source, block: id };
+      if (source) return { cfg: source, block: id };
     } else if (caller?.codexThread) {
       // Only current, unique Codex registrations can identify a caller outside Rex.
       const matches = configFiles().flatMap(path => {
