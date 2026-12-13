@@ -801,6 +801,7 @@ async function startBlock(
     context.signal?.throwIfAborted();
     // Validation has passed. Retire the old block before the daemon starts its successor's turn.
     a.replaces?.stop?.();
+    const launchedAt = new Date().toISOString();
     // A Codex thread's first turn waits until its block is recorded and in the checkout guard, so the guard knows
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
@@ -829,7 +830,7 @@ async function startBlock(
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
-    const launchedAt = new Date().toISOString();
+    const settledAt = new Date().toISOString();
     const saved = {
       name,
       request_id: context.requestId,
@@ -875,7 +876,7 @@ async function startBlock(
       ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
       ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
       ...(a.follows ? { after: a.follows.after } : {}),
-      at: launchedAt,
+      at: settledAt,
     };
     const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
     const policy = updateState(cfg, (s) => {
