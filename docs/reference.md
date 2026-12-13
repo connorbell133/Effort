@@ -324,6 +324,10 @@ the client writes the request reports `timeout_after_dispatch` or `disconnected_
 The operation may already have run. The client negotiates compatibility before sending the operation and never
 replays it on a timeout, a rejection or a new connection. Callers can still use the existing read fallback.
 
+Desktop and browser preflight use the `burst.check` query when the selected host advertises it. The host runs
+the read-only check in a worker, leaving the service free to answer other requests. Hosts without support use
+the existing CLI preflight. An error from a supported host is shown by the client.
+
 ##### Local command traces
 
 Set `REX_EFFORT_TRACE_FILE` to an absolute path for newline-delimited trace output. Tracing is off by default.

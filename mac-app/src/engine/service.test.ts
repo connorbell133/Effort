@@ -368,6 +368,13 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
     assert.equal(ping.protocol.version, 1);
     assert.equal(ping.protocol.traceContext, "w3c");
     assert.ok(ping.protocol.operations.includes("board"));
+    assert.ok(ping.protocol.operations.includes("burst.check"));
+    send(6, "burst.check", { version: 1, params: { effort: "fixture", dir } });
+    const check = await answer(6);
+    assert.equal(check.version, 1);
+    assert.equal(check.result?.agent, "claude", JSON.stringify(check));
+    send(7, "burst.check", { effort: "fixture" });
+    assert.match((await answer(7)).error, /unknown op/);
     assert.ok((await answer(3)).error);
     assert.ok(relay.messages().some((m) => m.engine === "typescript" && m.link && m.version === 1));
     send(5, "board", { version: 1, params: { effort: "fixture" } });
@@ -377,6 +384,9 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
     for (const [i, [op, version, params, code]] of [
       ["board", 2, { effort: "fixture" }, "unsupported_version"],
       ["burst.create", 1, {}, "unsupported_operation"],
+      ["burst.check", 1, { effort: "/etc/private.json" }, "invalid_request"],
+      ["burst.check", 1, { effort: "fixture", skills: ["", 5] }, "invalid_request"],
+      ["burst.check", 1, { effort: "fixture", approved: true }, "invalid_request"],
       ["board", 1, { effort: ["fixture"] }, "invalid_request"],
       ["board", 1, { effort: "/etc/fixture.json" }, "invalid_request"],
       ["board", 1, { effort: "fixture", approved: true }, "invalid_request"],

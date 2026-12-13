@@ -1,6 +1,6 @@
 // Characterize the current CLI and built browser path against disposable Git, Rex and supervisor fixtures.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { address } from "../src/engine/supervisor.ts";
-import { burstArgs } from "../src/main/args.ts";
+import { burstArgs, burstCheckArgs } from "../src/main/args.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const entry = join(root, "bin/rex-effort");
@@ -184,7 +184,7 @@ function bridgeProcesses(dir) {
   const preflightCli = bursts.filter(({ args }) => args.includes(', "--check"]')).length;
   const mutationCli = bursts.length - preflightCli;
   assert.equal(mutationCli, 5); // four form submits and one deliberately forced refusal
-  assert.ok(preflightCli >= 5);
+  assert.equal(preflightCli, 0, "a connected engine serves preflight without an intermediary CLI");
   return { mutationCli, preflightCli, otherCli: cli.length - bursts.length };
 }
 
@@ -278,6 +278,24 @@ async function browserTests(browser) {
     }
     assert.equal(board.status, 200, JSON.stringify(board.body));
     assert.ok(board.body.blocks.some(block => block.id === f.ids.Predecessor), JSON.stringify(board.body.blocks));
+    for (const options of [{ profile, repo: f.repo }, { profile, after: f.ids.Predecessor },
+      { profile, repo: f.repo, skills: ["./missing-fixture-skill"] }]) {
+      const expected = spawnSync(process.execPath, [entry, ...burstCheckArgs(effort, options)], {
+        cwd: f.repo, env: f.env, encoding: "utf8", timeout: 5000,
+      });
+      assert.ifError(expected.error);
+      const response = await post(url, "burstCheck", effort, options);
+      if (expected.status === 0) {
+        assert.equal(response.status, 200, JSON.stringify(response.body));
+        assert.deepEqual(response.body, JSON.parse(expected.stdout));
+      } else {
+        assert.equal(response.status, 500);
+        assert.equal(response.body.error, expected.stderr.trim());
+      }
+    }
+    const invalid = await post(url, "burstCheck", "../fixture.json", { profile });
+    assert.equal(invalid.status, 500);
+    assert.match(invalid.body.error, /effort: a name, not a path/);
     const context = await browser.newContext({ reducedMotion: "reduce" });
     await context.route("**/*", route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
     try {

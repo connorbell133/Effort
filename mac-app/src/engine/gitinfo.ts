@@ -1,3 +1,4 @@
+import { commandTimeout } from "./commandDeadline.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ const now = () => Date.now() / 1000;
 const options = { encoding: "utf8" as const, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 };
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], { ...options, stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
+  return execFileSync("git", ["-C", cwd, ...args], { ...options, ...commandTimeout(options.timeout), stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
 }
 
 export function checkoutOf(cwd?: string): [string | null, string | null] {
