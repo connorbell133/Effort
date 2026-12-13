@@ -1,8 +1,10 @@
 {
+  "apps/cli/src/commandMetadata.ts | outside package | ../../../engine/node/src/engine/commands.json": 1,
   "apps/cli/src/main.ts | outside package | ../../../engine/node/src/engine/cli.ts": 1,
   "apps/cli/src/main.ts | outside package | ../../web/server/headless.ts": 2,
   "apps/cli/src/read.ts | outside package | ../../desktop/src/main/readConnection.ts": 1,
   "apps/cli/src/read.ts | outside package | ../../desktop/src/main/readEngine.ts": 1,
+  "apps/cli/src/shell/run.test.ts | outside package | ../../../../engine/node/src/engine/args.ts": 1,
   "apps/desktop/electron.vite.config.ts | outside package | ../web/vite.config.ts": 1,
   "apps/desktop/scripts/benchmark-storage.mjs | computed import | <computed>": 1,
   "apps/desktop/scripts/benchmark-storage.mjs | outside package | ../../../engine/node/src/engine/core.ts": 1,
