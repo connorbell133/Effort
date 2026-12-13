@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../../../shared/effort";
-import { everything, patchHome, patchSummaries } from "../../../shared/effort";
+import { everything, patchSummaries } from "../../../shared/effort";
+import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../../../shared/boardRevisions";
 import * as fixtures from "../../../shared/fixtures";
 import { serial } from "../../../shared/serial";
 import { favoriteKey } from "../../../shared/favorites";
@@ -76,7 +77,7 @@ export function useLive<T>(...args: Parameters<typeof useLiveState<T>>): T | nul
  * The portfolio, one value shared by every screen: loaded from serve's model when first shown, and on a change that
  * names it or a resync ({}); in between, serve's {summary} patches keep it current.
  */
-const portfolio = sharedLoad(() => api.portfolio(), 0);
+const portfolio = sharedLoad(() => api.portfolio(), 0, undefined, (current, incoming) => incoming ?? current);
 api.onChange((c) => void ((c.portfolio || everything(c)) && portfolio.refresh()));
 /** The shared portfolio outside React (notifications): subscribing keeps it loading, as a screen showing it does. */
 export const effortsStore = { subscribe: portfolio.subscribe, get: portfolio.get };
@@ -104,9 +105,32 @@ export const useEfforts = () => useEffortsState().value;
  * One board per effort, shared by every screen showing it (sidebar row, dashboard, chat): one load, and one reload on
  * each change of that effort. A transcript write ({block}) or another effort's change does not reload it.
  */
-const boardOf = keyedLoad(
-  (effort) => api.board(effort),
-  (effort, reload) => api.onChange((c) => void ((c.effort === effort || everything(c)) && reload())),
+const legacyBoards = new Map<string, symbol>();
+const boardOf = keyedLoad<BoardObservation | null>(
+  async (effort) => {
+    const reconnect = legacyBoards.get(effort);
+    const home = await api.board(effort);
+    if (!home) return null;
+    const fromLegacyReconnect = !!reconnect && legacyBoards.get(effort) === reconnect;
+    if (fromLegacyReconnect) legacyBoards.delete(effort);
+    return { home, retiredEpochs: [], fromLegacyReconnect };
+  },
+  (effort, reload) => {
+    const off = api.onChange((c) => {
+      if (c.host) {
+        const host = boardOf(effort).get().value?.home.host ?? remoteHost(effort);
+        if (host ? host !== c.host : c.host !== "local" && !effort.endsWith(`@${c.host}`)) return;
+        if (c.legacyBoards) legacyBoards.set(effort, Symbol());
+        else if (c.legacyBoards === false) legacyBoards.delete(effort);
+        reload();
+      } else if (c.effort === effort || everything(c)) reload();
+    });
+    return () => {
+      legacyBoards.delete(effort);
+      off();
+    };
+  },
+  reconcileBoard,
 );
 export const refreshEffortHome = (effort: string) => boardOf(effort).refresh();
 const NO_BOARD = { value: null, error: null, loading: false };
@@ -114,7 +138,7 @@ const noBoard = { subscribe: () => () => {}, get: () => NO_BOARD, refresh: async
 export function useEffortHomeState(effort: string | null): Live<EffortHome> {
   const store = effort === null ? noBoard : boardOf(effort);
   const s = useSyncExternalStore(store.subscribe, store.get);
-  return { ...s, retry: () => void store.refresh() };
+  return { ...s, value: s.value?.home ?? null, retry: () => void store.refresh() };
 }
 export const useEffortHome = (effort: string | null) => useEffortHomeState(effort).value;
 
@@ -131,7 +155,7 @@ export function useEffortHomes(efforts: readonly string[]): (EffortHome | null)[
     return () => offs.forEach((off) => off());
   }, [stores]);
   const get = useCallback(() => {
-    const now = stores.map((s) => s.get().value);
+    const now = stores.map((s) => s.get().value?.home ?? null);
     if (now.length !== last.current.length || now.some((v, i) => v !== last.current[i])) last.current = now;
     return last.current;
   }, [stores]);
@@ -142,7 +166,7 @@ export function useEffortHomes(efforts: readonly string[]): (EffortHome | null)[
 api.onPatch?.((p) =>
   "summary" in p
     ? portfolio.patch((l) => l && patchSummaries(l, p.summary)) // null: none over HTTP yet, load it
-    : boardOf.patch(p.effort, (h) => h && patchHome(h, p)),
+    : boardOf.patch(p.effort, (h) => h && applyBoardPatch(h, p)),
 );
 /** GitHub now: when the window comes back (a PR may have moved while away), as after a merge. */
 window.addEventListener("focus", () => void api.poll?.().catch(() => {}));
@@ -222,9 +246,9 @@ const archives = keyedLoad(
   (effort) => api.archived ? api.archived(effort) : Promise.resolve([]),
   (effort, reload) => {
     const board = boardOf(effort);
-    let previous = board.get().value?.blocks;
+    let previous = board.get().value?.home.blocks;
     const off = board.subscribe(() => {
-      const blocks = board.get().value?.blocks;
+      const blocks = board.get().value?.home.blocks;
       if (!blocks || blocks === previous) return;
       const kept = new Set(blocks.map(b => b.id));
       if (previous?.some(b => !kept.has(b.id))) reload();

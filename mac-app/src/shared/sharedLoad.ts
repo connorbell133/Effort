@@ -6,6 +6,8 @@ export interface Loaded<T> {
   error: string | null; // the last load's error, null once one succeeds
 }
 
+type Reconcile<T> = (current: T | null, incoming: T | null) => T | null;
+
 /**
  * One load shared by every screen that shows it: it runs when the first subscriber arrives (unless the value is
  * younger than `everyMs`), every `everyMs` while anyone subscribes, and on `refresh()`; never twice at once.
@@ -14,9 +16,10 @@ export interface Loaded<T> {
  * `everyMs` 0: no timer, and each first subscriber loads again (unless a load is running).
  * `patch(fn)` applies a pushed replacement to the current value and any snapshot in flight. The function must
  * be safe to apply to a snapshot that already includes it. Returning null requests a fresh snapshot.
+ * With `reconcile`, a null load is pending and keeps the last value. The next change can trigger a fresh load.
  * Shaped for React's useSyncExternalStore (subscribe, get).
  */
-export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () => Date.now()) {
+export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () => Date.now(), reconcile?: Reconcile<T>) {
   let state: Loaded<T> = { value: null, error: null, loading: false };
   let loadedAt = -Infinity;
   const subs = new Set<() => void>();
@@ -28,7 +31,11 @@ export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () 
     state = { ...state, loading: true };
     for (const s of subs) s();
     try {
-      let value: T | null = await load();
+      const incoming = await load();
+      // HTTP 202 is waiting for a snapshot. Buffered patches have already had a chance to update the saved value.
+      // A new observation or connection event will retry; polling a pending reply here can loop on its own patches.
+      if (reconcile && incoming === null) return;
+      let value: T | null = reconcile ? reconcile(state.value, incoming) : incoming;
       for (const apply of duringLoad) {
         value = value === null ? null : apply(value);
         if (value === null) {
@@ -83,12 +90,12 @@ export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () 
  * unsubscribe. A key nobody subscribes to is dropped (a tick later, so StrictMode's leave-and-return keeps it):
  * its next subscriber loads it afresh.
  */
-export function keyedLoad<T>(load: (key: string) => Promise<T>, listen: (key: string, reload: () => void) => () => void) {
+export function keyedLoad<T>(load: (key: string) => Promise<T>, listen: (key: string, reload: () => void) => () => void, reconcile?: Reconcile<T>) {
   const stores = new Map<string, Pick<ReturnType<typeof sharedLoad<T>>, "get" | "refresh" | "subscribe" | "patch">>();
   const of = (key: string) => {
     let s = stores.get(key);
     if (s) return s;
-    const inner = sharedLoad(() => load(key), 0);
+    const inner = sharedLoad(() => load(key), 0, undefined, reconcile);
     let subs = 0;
     let off = () => {};
     s = {

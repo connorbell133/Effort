@@ -16,6 +16,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { HandoffSection } from "./HandoffSection";
 import { UpkeepDialog } from "./DashboardActions";
 import { EffortBurstRecovery } from "./BurstRecovery";
+import { BoardObservationAge } from "./BoardObservationAge";
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -76,6 +77,7 @@ export function ClosedEffortPage({ host, effort, label, home, summary }: {
               </div>
             ) : null}
           </SettingsSection>
+          <BoardObservationAge revision={home?.revision} />
           <SettingsSection title="Chats" description="Read only. The orchestrator first, then every block it ran.">
             {ordered.map((a) => (
               <SettingsRow

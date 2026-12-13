@@ -226,6 +226,14 @@ export interface Ticket {
 
 export type WorkSource = "ready" | "unconfigured" | "disconnected" | "loading" | "unavailable" | "stale";
 
+/** A revision belongs to this host's service run and this effort's Board stream. */
+export interface BoardRevision {
+  host: Host;
+  epoch: string;
+  sequence: number;
+  observedAt: string;
+}
+
 /** `rex-effort -e NAME board --json`: everything the effort home shows. */
 export interface EffortHome {
   name: string;
@@ -243,6 +251,7 @@ export interface EffortHome {
   tickets: Ticket[];
   workSources?: { github: WorkSource; linear: WorkSource };
   at: string; // ISO time collected
+  revision?: BoardRevision; // present on a persistent service snapshot
   /** How the engine types a signal into the orchestrator (burst.json texts.notice_done / notice_ask, with {name} and
    * {what}): the chat shows that line as the signal's card; absent for a closed effort. */
   notices?: { done: string; ask: string };
@@ -501,7 +510,11 @@ export interface SettingRow {
 }
 
 /** hosts: a connection to another host opened, closed or was edited (with portfolio: its rows changed with it). */
-export type Change = { effort?: string; block?: string; portfolio?: boolean; setup?: boolean; dictation?: boolean; hosts?: boolean };
+export type Change = {
+  effort?: string; block?: string; host?: Host; portfolio?: boolean; setup?: boolean; dictation?: boolean; hosts?: boolean;
+  /** On reconnect, whether this host's bridge predates Board revisions. */
+  legacyBoards?: boolean;
+};
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
@@ -629,12 +642,13 @@ export interface Bridge extends EffortActions {
 }
 
 /** One change to serve's model, as it pushes it (README, "serve"). */
-export type Patch =
+export type BoardPatch = (
   | { effort: string; block: string; fields: Partial<Block> }
   | { effort: string; prs: PR[] }
   | { effort: string; fields: Partial<EffortHome> }
   | { effort: string; home: EffortHome }
-  | { summary: EffortSummary };
+) & { revision?: BoardRevision };
+export type Patch = BoardPatch | { summary: EffortSummary };
 
 /** An EffortHome with `p` applied; null when p is for a block it does not have (it is stale: load it again). */
 export function patchHome(home: EffortHome, p: Patch): EffortHome | null {

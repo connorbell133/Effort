@@ -4,8 +4,11 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { fileURLToPath } from "node:url";
 import { serveLink } from "../main/serve.ts";
 import { flushTelemetry, initializeTelemetry, traceOperation } from "../node/telemetry.ts";
+import { applyBoardPatch, type BoardObservation } from "../shared/boardRevisions.ts";
+import type { EngineUpdate } from "../shared/engineProtocol.ts";
+import { board } from "../shared/fixtures.ts";
 import { test } from "node:test";
-import { patches, plist } from "./serve.ts";
+import { Link, patches, plist, ServiceModel } from "./serve.ts";
 import { dueDetach, dueNotices, dueNudges } from "./acting.ts";
 import { history, recorderCell, recorderConf, requestProof } from "./recorder.ts";
 
@@ -17,6 +20,40 @@ test("board patches identify the changed block, suppress time-only updates, repl
   ]);
   const next = { ...home, blocks: [] };
   assert.deepEqual(patches("E", home, next), [{ effort: "E", home: next }]);
+});
+
+test("Board publication versions each delta, quiet observation, close, and reopen within one service run", () => {
+  const events: EngineUpdate[] = [];
+  const link = new Link(() => {}, () => {});
+  const model = new ServiceModel(link, (event) => events.push(event));
+  const live = { ...board("Demo"), at: "2026-01-01T00:00:00Z", queue: [] };
+  const first = model.publishBoard(live);
+  assert.equal(first.revision?.sequence, 1);
+  assert.deepEqual(events.shift(), { patch: { effort: "Demo", home: first, revision: first.revision } });
+  let observed: BoardObservation = { home: first, retiredEpochs: [] };
+
+  const next = { ...live, at: "2026-01-01T00:00:01Z", blocks: [{ ...live.blocks[0]!, task: "Investigate" }], prs: [] };
+  const updated = model.publishBoard(next);
+  assert.deepEqual(events.map((e) => "patch" in e && "effort" in e.patch && e.patch.revision?.sequence), [2, 3, 4]);
+  for (const e of events.splice(0)) if ("patch" in e) observed = applyBoardPatch(observed, e.patch)!;
+  assert.deepEqual(observed.home, updated);
+
+  const quiet = model.publishBoard({ ...next, at: "2026-01-01T00:00:02Z" });
+  assert.deepEqual(events.shift(), { patch: { effort: "Demo", fields: { at: quiet.at }, revision: quiet.revision } });
+  model.publishBoard({ ...next, at: quiet.at });
+  assert.deepEqual(events, []);
+
+  const { queue: _queue, ...closedHome } = next;
+  const closed = model.publishBoard({ ...closedHome, orchestrator: null, blocks: [], at: "2026-01-01T00:00:03Z" });
+  assert.deepEqual(events.shift(), { patch: { effort: "Demo", home: closed, revision: closed.revision } });
+  const reopened = model.publishBoard({ ...live, at: "2026-01-01T00:00:04Z" });
+  assert.equal(reopened.revision?.sequence, 7);
+  assert.equal(reopened.revision?.epoch, first.revision?.epoch);
+  assert.equal(reopened.revision?.host, "local");
+  const newModel = new ServiceModel(link, () => {});
+  const restart = newModel.publishBoard(live);
+  assert.equal(restart.revision?.sequence, 1);
+  assert.notEqual(restart.revision?.epoch, first.revision?.epoch);
 });
 
 test("serve plist preserves executable and path arguments containing spaces and XML characters", () => {

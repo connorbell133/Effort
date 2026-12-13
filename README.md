@@ -226,6 +226,8 @@ One Effort can show projects from several machines. Each host runs Rex, its own 
 
 The host’s projects, efforts, and sessions join the sidebar under its name, with their inbox and notifications. To start a project there, open the sidebar’s project dropdown, choose **Add project…**, pick the host, then pick the checkout from that host’s folders.
 
+On current hosts, the effort dashboard shows when that host last observed its Board. Desktop and browser clients keep the last Board they received while its host reconnects and reload that Board when they miss an update. Other hosts’ Boards stay available. Older hosts continue to work and do not display a Board observation time.
+
 | Setting | What it does |
 | --- | --- |
 | `hosts` | Connections to other hosts, name → bridge URL, in `~/.rex-effort/burst.json`: `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. Starter: none. [Reference](docs/reference.md#remote-hosts) |

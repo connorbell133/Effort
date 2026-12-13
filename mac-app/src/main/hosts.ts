@@ -201,8 +201,12 @@ export class HostConnection {
     try {
       const headers = this.headers;
       const info = await this.fetch(`${this.url}/bridge/info`, { headers, signal: AbortSignal.any([stream.signal, AbortSignal.timeout(QUICK_MS)]) });
+      let legacyBoards = true;
       if (info.ok) {
-        const { version, methods, auth } = (await info.json()) as { version?: string; methods?: string[]; auth?: boolean };
+        const { version, methods, auth, boardRevisions } = (await info.json()) as {
+          version?: string; methods?: string[]; auth?: boolean; boardRevisions?: boolean;
+        };
+        legacyBoards = boardRevisions !== true;
         this.version = typeof version === "string" ? version : null;
         // A host that asks for a password lists no methods until the request carries the right one.
         if (auth && Array.isArray(methods) && methods.length === 0)
@@ -216,11 +220,13 @@ export class HostConnection {
         this.version = null;
       }
       const res = await this.fetch(`${this.url}/bridge/events`, { headers: { ...headers, accept: "text/event-stream" }, signal: stream.signal });
+      if (this.stopped) return;
       if (res.status === 401) throw new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
       if (!res.ok || !res.body) throw new Error(`its event stream answered HTTP ${res.status}`);
       this.attempt = 0;
       this.set(this.version === this.opts.version ? "up" : "outdated", this.version === this.opts.version ? null
         : `It runs Effort ${this.version ?? "from before 0.2"}; this is ${this.opts.version}. Update the older one: some actions may fail.`);
+      this.opts.emit({ host: this.name, portfolio: true, legacyBoards });
       void this.refresh();
       const quiet = () => {
         clearTimeout(silent);
@@ -254,6 +260,7 @@ export class HostConnection {
   }
 
   private event(data: string) {
+    if (this.stopped) return;
     let event: BridgeEvent;
     try {
       event = JSON.parse(data);
@@ -265,6 +272,7 @@ export class HostConnection {
       if (event.dictation) return; // its own speech model: not this machine's
       const { setup: _setup, dictation: _dictation, hosts: _hosts, ...change } = event; // its own, not this machine's
       if (change.portfolio || (!change.effort && !change.block)) void this.refresh();
+      if (!change.effort && !change.block && !change.portfolio) change.host = "local";
       this.opts.emit(eventFromHost(change, this.name));
       return;
     }
@@ -288,6 +296,7 @@ export class HostConnection {
         this.again = false;
         try {
           const raw = (await this.request("portfolio", [])) as EffortSummary[] | null;
+          if (this.stopped) return;
           if (!Array.isArray(raw)) continue; // its engine is starting: its own change event follows
           this.rows = raw.map((row) => summaryFromHost(row, this.name));
           this.at = new Date().toISOString();
@@ -369,6 +378,8 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   const emit = (event: BridgeEvent) => subscribers.forEach((cb) => cb(event));
   const names = () => [...connections.keys()];
   let problems: string[] = [];
+  let localRows: EffortSummary[] | null = null;
+  const remoteRows = () => [...connections.values()].flatMap((c) => c.summaries);
 
   /** The connections as burst.json has them now: new ones started, removed or moved ones stopped. */
   function sync() {
@@ -409,7 +420,11 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   };
   const route = (method: string) => async (...args: unknown[]) => {
     const host = callHost(method, args, names());
-    return host === "local" ? local[method]!(...args) : on(host).call(method, args);
+    if (host === "local") return local[method]!(...args);
+    const connection = on(host);
+    const value = await connection.call(method, args);
+    if (method === "board" && connections.get(host) !== connection) return null;
+    return value;
   };
   const routed = Object.fromEntries(Object.keys(local).map((method) => [method, route(method)])) as Handlers;
 
@@ -433,7 +448,8 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     portfolio: async () => {
       const mine = await local.portfolio!();
       if (mine === PENDING || !Array.isArray(mine)) return mine;
-      return [...(mine as EffortSummary[]), ...[...connections.values()].flatMap((c) => c.summaries)];
+      localRows = mine as EffortSummary[];
+      return [...localRows, ...remoteRows()];
     },
     poll: async (effort?: unknown) => {
       if (typeof effort === "string") return route("poll")(effort);
@@ -493,6 +509,14 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   return {
     handlers: handlers as T & typeof handlers,
     own: own as T & typeof own,
+    /** The browser can keep using reachable hosts while this bridge's own engine is starting. */
+    offlineReads: {
+      portfolio: () => {
+        const remote = remoteRows();
+        return localRows || remote.length ? [...(localRows ?? []), ...remote] : PENDING;
+      },
+      board: (effort: string) => hostOf(effort, names()) ? route("board")(effort) : PENDING,
+    },
     subscribe: (cb: (event: BridgeEvent) => void) => {
       subscribers.add(cb);
       return () => subscribers.delete(cb);

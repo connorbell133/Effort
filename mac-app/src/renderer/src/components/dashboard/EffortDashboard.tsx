@@ -59,6 +59,7 @@ import { useProfiles } from "~/hooks/useProfiles";
 import { DashboardSetup } from "./DashboardSetup";
 import { HandoffSection } from "./HandoffSection";
 import { ClosedEffortPage } from "./ClosedEffortPage";
+import { BoardObservationAge } from "./BoardObservationAge";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
 import { agentRows, effortKpis, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
@@ -667,6 +668,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
               {orchestrator?.task && <p className="whitespace-pre-wrap px-3 py-3 text-sm sm:px-4">{orchestrator.task}</p>}
             </SettingsSection>
             <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} />
+            <BoardObservationAge revision={home.revision} />
             <InboxSection home={home} />
             <InboxSection home={home} reports />
             <BlocksSection home={home} />
