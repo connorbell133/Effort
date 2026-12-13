@@ -10,7 +10,7 @@ import type { EngineResult } from "../../../../engine/node/src/shared/engineProt
 import { recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig, terminalPrompt } from "../../../../engine/node/src/engine/core.ts";
+import { engineResources, loadConfig, terminalPrompt } from "../../../../engine/node/src/engine/core.ts";
 import { lockDeliveryWork } from "../../../../engine/node/src/engine/signalDelivery.ts";
 import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
 import { loadBurst } from "../../../../engine/node/src/engine/burst.ts";
@@ -21,8 +21,8 @@ import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { appPath } from "./appPath.ts";
+import { join } from "node:path";
+import { effortRoot } from "./appPath.ts";
 import { availableActions, checkoutActionArgs, CHECKOUT_ACTIONS } from "../../../../engine/node/src/shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
 import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "../../../../engine/node/src/adapters/args.ts";
@@ -283,7 +283,7 @@ function screenTail(blockId: string): Promise<string> {
 /** The checkout commands the CLI these handlers run has: its own commands.json, read on each ask (a newer CLI may add one). */
 async function cliCheckoutActions(): Promise<string[]> {
   try {
-    return availableActions(Object.keys(JSON.parse(await readFile(join(appPath(), "src/engine/commands.json"), "utf8"))));
+    return availableActions(Object.keys(JSON.parse(await readFile(join(engineResources, "src/engine/commands.json"), "utf8"))));
   } catch {
     return [];
   }
@@ -363,7 +363,7 @@ export const handlers = {
     const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
     const selected = harness.kind || profile.agent || "claude";
     const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
-    await openSetupTerminal(setupAction(id,kind,dirname(appPath()),effortHome(),process.env.GH_HOST || "github.com"),file => open(file));
+    await openSetupTerminal(setupAction(id,kind,effortRoot(),effortHome(),process.env.GH_HOST || "github.com"),file => open(file));
   },
   saveLinearKey: (key: string) => changeLinearKey(key, false),
   removeLinearKey: () => changeLinearKey(undefined, true),

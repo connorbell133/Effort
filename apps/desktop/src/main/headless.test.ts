@@ -3,7 +3,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -32,6 +32,7 @@ test("checkout actions: only the commands this CLI's commands.json has, refused 
   const { handlers } = await import("./handlers.ts");
   const commands = Object.keys((await import("../../../../engine/node/src/engine/commands.json", { with: { type: "json" } })).default);
   const offered = await handlers.checkoutActions("fixture");
+  assert.ok(offered.includes("fork"));
   for (const id of offered) assert.ok(commands.includes(id), id);
   await assert.rejects(() => handlers.checkoutAction("fixture", "sweep", "/r"), /not a checkout command/);
   await assert.rejects(() => handlers.checkoutActions("-e"), /a name, not a path/);
@@ -78,9 +79,10 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
 });
 
 test("the app path and version are read without Electron", async () => {
-  const { appPath, appVersion, setAppPath } = await import("./appPath.ts");
+  const { appPath, appVersion, effortRoot, setAppPath } = await import("./appPath.ts");
   assert.match(appPath(), /apps\/desktop$/);
   assert.match(appVersion(), /^\d+\.\d+\.\d+/);
+  assert.equal(effortRoot(), resolve(appPath(), "../.."));
   setAppPath("/nowhere");
   assert.equal(appVersion(), "unknown");
   setAppPath(undefined);
