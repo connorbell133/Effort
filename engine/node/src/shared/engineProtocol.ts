@@ -1,3 +1,4 @@
+import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
@@ -11,7 +12,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move",
   ].includes(operation);
 }
@@ -28,7 +29,7 @@ export type CheckoutChange = { path: string; how: string[]; committed: boolean }
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
 export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
-type Operations = FinishOperations & SignalOperations & {
+type Operations = FinishOperations & SignalOperations & TerminalOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -54,6 +55,7 @@ type Operations = FinishOperations & SignalOperations & {
   "checkout.changed": [Effort & { block: string }, CheckoutChanges];
   "checkout.list": [Effort, Checkout[]];
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
+  "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -63,7 +65,8 @@ type Operations = FinishOperations & SignalOperations & {
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply">;
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
+  | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -201,6 +204,7 @@ const upkeepFields = {
 };
 const validators: Validators = {
   ...signalValidators,
+  ...terminalValidators,
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },
@@ -245,6 +249,7 @@ const validators: Validators = {
   "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
   "switch.check": switchFields,
   "switch.harness": switchFields,
+  "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },

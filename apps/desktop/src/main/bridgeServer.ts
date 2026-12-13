@@ -26,7 +26,7 @@ const names = (() => {
 export const bridgePort = () => Number(process.env.REX_EFFORT_HTTP_PORT) || 5199;
 
 /** Starts the engine link and the connections to other hosts. `handlers` answer for every host; `subscribe` too. */
-export function startBridge() {
+export function startBridge(sdk?: rex.SdkRelay) {
   const router = routeHosts(handlers, {
     subscribe: rex.subscribe,
     hosts: () => loadBurst({}).hosts,
@@ -41,7 +41,7 @@ export function startBridge() {
     passwords: hostPasswords(),
   });
   router.subscribe(noteEvent);
-  rex.start();
+  rex.start(sdk);
   return {
     handlers: router.handlers,
     subscribe: router.subscribe,

@@ -1,0 +1,45 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.place",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "status": "done",
+          "value": {
+            "moved": [
+              "agent"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.place",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

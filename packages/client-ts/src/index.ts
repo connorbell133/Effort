@@ -3,6 +3,7 @@ import {
   type EngineOperation, type EngineParams, type EngineResult, type Patch, type RexEvent, type WireObject,
 } from "./protocol.js";
 export * from "./protocol.js";
+export * from "./board.js";
 
 export interface Transport {
   write(line: string): void;
@@ -20,6 +21,13 @@ export interface ClientOptions {
   retryMs?: number;
   timeoutMs?: number;
 }
+export type ConnectionState = "disconnected" | "rex-down" | "ready";
+export interface Subscription {
+  onEvent?(event: RexEvent): void;
+  onPatch?(patch: Patch): void;
+  onConnectionState?(state: ConnectionState): void;
+}
+
 export interface RequestOptions {
   timeoutMs?: number;
   traceparent?: string;
@@ -28,6 +36,8 @@ export interface Client {
   start(): void;
   stop(): void;
   up(): boolean;
+  connectionState(): ConnectionState;
+  subscribe(listener: Subscription): () => void;
   ready(op: EngineOperation): boolean;
   requestEngine<K extends EngineOperation>(
     op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
@@ -95,10 +105,17 @@ export function createClient(opts: ClientOptions): Client {
     timer: ReturnType<typeof setTimeout>;
   }>();
   const ready = (op: EngineOperation) => engineOperationNeedsRex(op) ? up : identified;
+  const subscribers = new Set<Subscription>();
+  let state: ConnectionState = "disconnected";
   const setUp = (v: boolean) => {
-    if (v === up) return;
+    const changed = v !== up;
     up = v;
-    opts.onState?.(v);
+    const nextState = !identified ? "disconnected" : up ? "ready" : "rex-down";
+    if (nextState !== state) {
+      state = nextState;
+      for (const listener of subscribers) listener.onConnectionState?.(state);
+    }
+    if (changed) opts.onState?.(v);
   };
   const failPending = (why: string, onlyRex = false) => {
     negotiation.rex = undefined;
@@ -123,9 +140,13 @@ export function createClient(opts: ClientOptions): Client {
     } else if (up && engineRecord(m.event) && typeof m.event.event === "string"
       && (m.event.session === undefined || typeof m.event.session === "string")
       && (m.event.block === undefined || typeof m.event.block === "string")) {
-      opts.onEvent?.(m.event as RexEvent);
+      const event = m.event as RexEvent;
+      opts.onEvent?.(event);
+      for (const listener of subscribers) listener.onEvent?.(event);
     } else if (up && engineRecord(m.patch)) {
-      opts.onPatch?.(m.patch as Patch);
+      const patch = m.patch as Patch;
+      opts.onPatch?.(patch);
+      for (const listener of subscribers) listener.onPatch?.(patch);
     } else if (typeof m.id === "number" && Number.isSafeInteger(m.id) && m.id > 0) {
       const p = pending.get(m.id);
       if (!p) return;
@@ -190,6 +211,12 @@ export function createClient(opts: ClientOptions): Client {
   return {
     start: launch,
     up: () => up,
+    connectionState: () => state,
+    subscribe(listener: Subscription) {
+      const entry = { ...listener };
+      if (!stopped) subscribers.add(entry);
+      return () => { subscribers.delete(entry); };
+    },
     ready,
     async requestEngine<K extends EngineOperation>(
       op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
@@ -228,6 +255,7 @@ export function createClient(opts: ClientOptions): Client {
       identified = false;
       failPending("Client stopped");
       setUp(false);
+      subscribers.clear();
       previous?.close();
     },
   };

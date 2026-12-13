@@ -159,6 +159,8 @@ Effort Core runs as a persistent Node service. Its package under `engine/node/` 
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
+For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. The standard build also packages the compatibility shell for older desktop and CLI installations.
+
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
 The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference/engine.md#local-work-timing)
@@ -199,7 +201,7 @@ After the host confirms a burst, the dashboard looks for its queue entry under *
 
 Effort stores bounded launch timing observations and incident history in the desktop’s local state or in the browser’s storage. The records use times, outcome categories, and randomly generated identifiers. Recent incidents are available under **Settings → Setup → Local incident history**. [Verify visibility incidents](docs/burst-launch-baseline.md#verify-visibility-incidents)
 
-If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text.
+If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text. The desktop app can check the saved request while Rex is disconnected, as long as the Effort engine is running.
 
 | Setting | What it does |
 | --- | --- |
@@ -213,6 +215,8 @@ Launches targeting the same checkout take turns preparing it. If another launch 
 Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
 
 If Rex could have created a block but its reply was lost, Effort keeps the launch checkout. **Check request** shows the recorded checkout when the host has one. Inspect it and the Board before starting another burst.
+
+Effort Core provides scoped terminal reads and service operations over its local client protocol. The [engine reference](docs/reference/engine.md#terminal-and-service-operations) describes capture and recovery behavior.
 
 ## Use it from your phone
 
@@ -243,7 +247,23 @@ rex-effort serve --password off     # back to no password
 
 A browser then gets a sign-in page first, and a connection from another Effort carries the password. It takes effect at once, with no restart. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
 
-This setup uses a macOS host.
+This setup uses a macOS host and the desktop-hosted bridge.
+
+### Run the gateway separately
+
+Install the gateway and SDK packages, start the engine, and supply a web build with `index.html`. A source checkout builds the web assets with `pnpm --dir apps/web build`. The gateway connects to the running engine and serves the assets on loopback. Use the same Effort home for its configuration and bridge password.
+
+```sh
+rex-effort-engine serve --daemon    # keep the engine running in a separate terminal
+export REX_EFFORT_GATEWAY_ENTRY=/path/to/gateway/node_modules/@effort/gateway/bin/rex-effort-gateway.mjs
+export REX_EFFORT_WEB_ROOT=/path/to/web/dist
+rex-effort serve --password show
+rex-effort serve --http
+```
+
+Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway serves the HTTP API and event stream. Stop the gateway independently of the engine.
+
+This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
 
 ## Remote hosts
 
