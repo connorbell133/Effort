@@ -37,6 +37,7 @@ jobs:
           path: ${{ runner.temp }}/recipient-proof/
           if-no-files-found: error
       - run: pnpm --dir apps/desktop test
+      - run: pnpm --dir apps/cli test
       - run: pnpm --dir apps/web typecheck
       - run: pnpm --dir apps/web test
   standalone-engine:

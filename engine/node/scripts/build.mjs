@@ -22,13 +22,24 @@ try {
   for (const path of integrationFiles) {
     cpSync(join(repo, path), join(stage, path), { recursive: true });
   }
+  const shell = join(stage, "shell");
+  mkdirSync(shell);
+  for (const file of ["arguments.ts", "run.ts"])
+    cpSync(join(repo, "apps/cli/src/shell", file), join(shell, file));
+  writeFileSync(join(shell, "main.ts"), [
+    'import commands from "../src/engine/commands.json" with { type: "json" };',
+    'import { runShell } from "./run.ts";',
+    'export const main = (argv: string[]) => runShell(argv, commands, async request =>',
+    '  (await import("../src/engine/cli.ts")).runEngineCommand(request));',
+    '',
+  ].join("\n"));
   const manifest = {
     format: 1,
     desktopRelease,
     node: ">=24",
     executable: "bin/rex-effort-engine",
     compatibilityExecutable: "bin/rex-effort",
-    resources: [...packageFiles, ...integrationFiles, "node_modules"],
+    resources: [...packageFiles, ...integrationFiles, "shell", "node_modules"],
   };
   writeFileSync(join(stage, "engine-artifact.json"), JSON.stringify(manifest, null, 2) + "\n");
   execFileSync("pnpm", ["install", "--prod", "--frozen-lockfile", "--offline", "--ignore-scripts", "--config.node-linker=hoisted"], { cwd: stage, stdio: "inherit" });
