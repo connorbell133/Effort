@@ -149,7 +149,10 @@ try {
     await menu.getByRole("menuitem", { name: "Merge back" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Merge back" }).click();
     await page.getByText("merged payment-alt into payment-form").waitFor();
-    assert.deepEqual(calls.find(([n]) => n === "checkoutAction"), ["checkoutAction", "Checkout", "merge-back", "/w/payment-alt", undefined]);
+    assert.deepEqual(calls.find(([n]) => n === "checkoutAction"), [
+      "checkoutAction", "Checkout", "merge-back", "/w/payment-alt", undefined,
+      { main: "/r/app", branch: "payment-alt", head: "0123abcd", parent: "/w/payment-form", baseCommit: null, fork: "payment-alt" },
+    ]);
 
     // A dot opens its agent's chat, in its own effort.
     await map.locator('[data-agent="block:inv"]').click();
