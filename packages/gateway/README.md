@@ -20,6 +20,8 @@ Supply the engine socket and a web build from any directory. Without an asset pa
 
 Set `REX_EFFORT_GATEWAY_ENTRY` to the installed `bin/rex-effort-gateway.mjs` to route `rex-effort serve --http` and `rex-effort serve --password` to the artifact. Configure its paths through `REX_EFFORT_ENGINE_SOCKET` and `REX_EFFORT_WEB_ROOT`. Without this setting the installed desktop continues to provide its existing bridge.
 
+Peer discovery reports the Effort host release baked into the build. The gateway package has its own npm version, also shown in discovery as `artifactVersion`.
+
 The independent gateway advertises the engine-backed operations it implements. Desktop-native operations such as dictation, local attachment access, and desktop setup retain the desktop bridge. Unknown routes return HTTP 404 and do not dispatch an engine operation.
 
 To verify with genuinely separate installation directories, build `engine/node` and `apps/web`, install the SDK build dependencies, then run `CHROMIUM_PATH=/path/to/chromium node --test packages/gateway/test/installed.test.mjs`. The fixture exercises the real engine binary, scripted Rex replies, and the built browser renderer.

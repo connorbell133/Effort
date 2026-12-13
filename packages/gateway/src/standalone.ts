@@ -63,7 +63,18 @@ function namedHandlers(client: Client) {
     notes: read("notes"),
     settings: (effort: string, global?: boolean) => global
       ? client.requestEngine("settings.global", {}) : client.requestEngine("settings", { effort }),
-    capture: (block: string) => client.requestEngine("screen", { block }),
+    capture: async (block: string) => {
+      if (client.ready("archived.screen")) {
+        try {
+          const saved = await client.requestEngine("archived.screen", { block });
+          if (saved !== null) return saved;
+        } catch (error) {
+          if (!canUseLegacyPath(error)) throw error;
+        }
+      }
+      const live = await client.requestEngine("screen", { block });
+      return live.split("\n").slice(-400).join("\n");
+    },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
     operationLookup: (effort: string, id: string) => client.requestEngine("operation.lookup", { effort, requestId: requestId(id) }),
     burstCheck: (effort: string, options?: Partial<BurstRequest>) => client.requestEngine("burst.check", burstOptions(effort, options)),
@@ -94,7 +105,7 @@ function namedHandlers(client: Client) {
   };
 }
 
-function httpSurface(router: ReturnType<typeof routeHosts>, ready: () => boolean, forwarded: boolean): Handlers {
+function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof namedHandlers>>>, ready: () => boolean, forwarded: boolean): Handlers {
   const all = forwarded ? router.own : router.handlers;
   const methods = publicHandlers(all) as Handlers;
   // The executable advertises only its implemented capabilities. The desktop's own bridge keeps these native actions.
@@ -106,9 +117,7 @@ function httpSurface(router: ReturnType<typeof routeHosts>, ready: () => boolean
   };
 }
 
-const version = packageInfo.version;
-
-export async function main(args: string[]) {
+export async function main(args: string[], version: string) {
   const { values } = parseArgs({ args, options: {
     help: { type: "boolean", short: "h" }, password: { type: "string" },
     port: { type: "string" }, socket: { type: "string" }, "web-root": { type: "string" },
@@ -162,7 +171,7 @@ export async function main(args: string[]) {
   });
   client.start();
   const server = serveBridge(httpSurface(router, client.up, false), router.subscribe, undefined, assets && resolve(assets), {
-    info: { version, boardRevisions: true },
+    info: { version, artifactVersion: packageInfo.version, boardRevisions: true },
     own: { handlers: httpSurface(router, client.up, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });

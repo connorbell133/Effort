@@ -4,6 +4,7 @@ import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
+import { archivedScreen } from "../adapters/transcriptHistory.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
@@ -1127,6 +1128,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "profiles":
             case "settings":
             case "settings.global":

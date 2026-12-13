@@ -43,6 +43,8 @@ test("installed gateway serves a browser Board, rejects private operations, and 
   const home = join(temp, "home"), state = join(temp, "state"), worktrees = join(temp, "worktrees");
   const socket = join(state, "serve.sock");
   const effort = "Baseline", lead = "block:lead", predecessor = "block:predecessor", sid = "session:fixture";
+  const archived = "block:retired", archivedText = "Saved terminal line.";
+  const archivedFile = join(state, effort, "retired.scrollback");
   const env = {
     ...process.env,
     PATH: bin + delimiter + process.env.PATH, HOME: home, TMPDIR: temp, SHELL: "/bin/sh",
@@ -84,9 +86,10 @@ test("installed gateway serves a browser Board, rejects private operations, and 
         profiles: { fixture: { agent: "fixture", place: "worktree", until: "report", skills: [] } } },
     }));
     mkdirSync(join(state, effort));
+    writeFileSync(archivedFile, "Older line.\n".repeat(401) + archivedText);
     writeFileSync(join(state, effort, "state.json"), JSON.stringify({ spawned: {
       [predecessor]: { name: "Predecessor", dir: join(worktrees, "predecessor"), kind: "opencode" },
-    } }));
+    }, archived: { [archived]: { screen: archivedFile } } }));
     writeFileSync(join(temp, "rex.json"), JSON.stringify({ sid, ids: { Lead: lead, Predecessor: predecessor } }));
     writeFileSync(join(temp, "blocks.json"), JSON.stringify(Object.fromEntries([
       [lead, "Lead", repo], [predecessor, "Predecessor", join(worktrees, "predecessor")],
@@ -120,6 +123,8 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
     assert.ok(info.methods.includes("operationLookup"));
+    assert.equal(info.version, JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version);
+    assert.equal(info.artifactVersion, JSON.parse(readFileSync(join(root, "packages/gateway/package.json"), "utf8")).version);
     for (const name of ["requestEngine", "linear-credential-changed", "saveLinearKey", "dictate", "file"]) {
       assert.equal(info.methods.includes(name), false);
       assert.equal((await fetch(url + "/bridge/" + name, data([]))).status, 404);
@@ -139,6 +144,14 @@ test("installed gateway serves a browser Board, rejects private operations, and 
       assert.equal(board.host, "studio");
       return true;
     }, "authenticated Board from the named peer");
+    for (const block of [archived, archived + "@studio"]) {
+      const capture = await fetch(url + "/bridge/capture", data([block]));
+      assert.equal(capture.status, 200);
+      const lines = (await capture.json()).split("\n");
+      assert.equal(lines.length, 400);
+      assert.equal(lines.at(-1), archivedText);
+    }
+    assert.equal((await fetch(url + "/bridge/capture", data([archivedFile]))).status, 500);
 
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
     const context = await browser.newContext();

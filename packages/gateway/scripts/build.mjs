@@ -15,3 +15,6 @@ for (const name of readdirSync(source)) {
     throw new Error(name + " retained a dependency on application or engine source");
   writeFileSync(join(output, name.replace(/\.ts$/, ".js")), code);
 }
+
+const release = JSON.parse(readFileSync(new URL("../../../apps/desktop/package.json", import.meta.url), "utf8"));
+writeFileSync(join(output, "host-release.json"), JSON.stringify({ version: release.version }) + "\n");
