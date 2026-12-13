@@ -221,6 +221,11 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   `~/.claude/skills`) stops the burst or switch with the fix; `burst --check` / `switch --check` show it without starting anything.
   Never link or copy a skill into a harness folder to get past it: ask the human.
   The Mac burst dialog checks skills in the selected location. With Repo and Directory blank, it resolves the profile’s place and directory from the selected effort’s orchestrator checkout. Enter an absolute location if that checkout is unavailable.
+  After the host confirms a launch, look for its queue entry in **Checkouts** or its agent block in **Blocks**. If
+  the row is missing in the focused dashboard, Effort can record a display incident and refresh that Board once for
+  the same launch. Effort records late confirmation when the matching row appears. It keeps bounded local timing and
+  incident summaries on the desktop or in the browser, using times, outcome categories, and generated identifiers.
+  See **Settings → Setup → Local incident history** for recent incidents.
   If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or the Rex session is gone. Dismiss the notice only after checking the Board or Rex.
   In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides. For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
