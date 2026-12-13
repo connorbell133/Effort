@@ -3,7 +3,7 @@ import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type FinishOperations 
 import { executeCallerOperation, type CallerExecutionContext } from "./callerExecution.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { loadConfig, type Bag } from "./core.ts";
-import { checkBurstPr, finishFailure, observeBurstPr, openBurstPr, postBurstProof } from "./finish.ts";
+import { checkBurstPr, finishFailure, formatPrChecks, formatPrOpen, formatProofPost, observeBurstPr, openBurstPr, postBurstProof } from "./finish.ts";
 import { topLevel } from "./gitinfo.ts";
 import { callerBlock, callerBurst, finishTexts } from "./localCommands.ts";
 import { collect } from "./model.ts";
@@ -13,13 +13,28 @@ import { findPr, recorderAnswerOutcome, RecordingRefusal, requestRecordingOutcom
 type Operation = keyof FinishOperations;
 type Params<K extends Operation> = FinishOperations[K][0];
 type Result<K extends Operation> = FinishOperations[K][1];
-type Options = { signal?: AbortSignal; onWait?: (text: string) => void };
+type Options = { signal?: AbortSignal; onWait?: (text: string) => void; hosted?: boolean };
 
 const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Options) => Result<K> | Promise<Result<K>> } = {
-  "pr.open": (cfg, params) => openBurstPr(cfg, params, loadBurst(cfg)),
-  "pr.checks": (cfg, params, options) => checkBurstPr(cfg, params, loadBurst(cfg), options),
+  "pr.open": (cfg, params) => {
+    const conf = loadBurst(cfg);
+    const result = openBurstPr(cfg, params, conf);
+    return params.format && "branch" in result ? { ...result, display: formatPrOpen(result, conf.texts.finish_commands) } : result;
+  },
+  "pr.checks": async (cfg, params, options) => {
+    const conf = loadBurst(cfg);
+    const result = await checkBurstPr(cfg, params, conf, options);
+    return params.format && result.status === "checked"
+      ? { ...result, display: formatPrChecks(result, params.format === "json", conf.texts.finish_commands).text } : result;
+  },
   "pr.status": (cfg, params) => observeBurstPr(cfg, params, loadBurst(cfg)),
-  "proof.post": (cfg, params, options) => postBurstProof(cfg, params, loadBurst(cfg), options.signal),
+  "proof.post": async (cfg, params, options) => {
+    const cwd = options.hosted ? hostedProofPath(cfg, params) : params.cwd;
+    if (!cwd) return { status: "refused", message: "This proof is outside the calling block's recorded Git checkout. Check the project before trying again." };
+    const conf = loadBurst(cfg);
+    const result = await postBurstProof(cfg, { ...params, cwd }, conf, options.signal);
+    return params.format && "head" in result ? { ...result, display: formatProofPost(result, conf.texts.finish_commands) } : result;
+  },
   "proof.scope": (cfg, params) => ({ mode: hostedFinish(cfg, params) ? "hosted" : "caller" }),
   "recorder.request": async (cfg, params) => {
     const board = await collect(cfg, { forcePoll: true });
@@ -45,19 +60,22 @@ export async function runFinishOperation<K extends Operation>(cfg: Bag, op: K, p
   }
 }
 
-function hostedFinish(cfg: Bag, params: FinishOperations[Operation][0]) {
-  if (params.block && !/^block:[\w-]{1,64}$/.test(params.block)) return false;
-  if ("wait" in params && params.wait) return false;
-  if (!("cwd" in params)) return true;
-  // File targets and other working directories must use the caller's own filesystem and tools.
-  if (!params.block || !cfg._path || !/^https?:\/\//.test(params.target)) return false;
+function hostedProofPath(cfg: Bag, params: Params<"proof.post">): string | null {
+  if (!params.block || !cfg._path || !/^https?:\/\//.test(params.target)) return null;
   try {
     const checkout = topLevel(params.cwd);
     const { rec } = callerBurst(cfg, {}, params.block);
-    return !!checkout && !!rec?.dir && realpathSync(checkout) === realpathSync(rec.dir);
+    if (checkout && rec?.dir && realpathSync(checkout) === realpathSync(rec.dir)) return realpathSync(checkout);
   } catch {
-    return false;
+    // This invocation retains its own files and account.
   }
+  return null;
+}
+
+function hostedFinish(cfg: Bag, params: FinishOperations[Operation][0]) {
+  if (params.block && !/^block:[\w-]{1,64}$/.test(params.block)) return false;
+  if ("wait" in params && params.wait) return false;
+  return !("cwd" in params) || !!hostedProofPath(cfg, params);
 }
 
 export function runCallerFinishOperation<K extends Operation>(
@@ -70,5 +88,5 @@ export function runCallerFinishOperation<K extends Operation>(
 }
 
 export function runWorkflowOperation<K extends Operation>(op: K, params: Params<K>, signal?: AbortSignal): Promise<Result<K>> {
-  return withProjectResolution(() => runFinishOperation(loadConfig(params.effort, { allowPath: false }), op, params, { signal }));
+  return withProjectResolution(() => runFinishOperation(loadConfig(params.effort, { allowPath: false }), op, params, { signal, hosted: true }));
 }

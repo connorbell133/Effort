@@ -1219,6 +1219,12 @@
         "body": {
           "type": "string",
           "pattern": "^[^\\u0000]*$"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ]
         }
       },
       "required": [
@@ -1237,6 +1243,12 @@
         },
         "wait": {
           "const": false
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ]
         }
       },
       "required": [
@@ -1263,6 +1275,12 @@
         },
         "pr": {
           "$ref": "wire-v1.schema.json#/$defs/requestId"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ]
         }
       },
       "required": [
@@ -1407,6 +1425,9 @@
             "uncommitted": {
               "type": "integer",
               "minimum": 0
+            },
+            "display": {
+              "type": "string"
             }
           },
           "required": [
@@ -1437,6 +1458,9 @@
               "$ref": "#/$defs/pr"
             },
             "head": {
+              "type": "string"
+            },
+            "display": {
               "type": "string"
             }
           },
@@ -1661,6 +1685,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "display": {
+              "type": "string"
             }
           },
           "required": [
@@ -1770,6 +1797,9 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "message": {
+              "type": "string"
             }
           },
           "required": [

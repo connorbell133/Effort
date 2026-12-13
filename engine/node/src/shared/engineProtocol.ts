@@ -134,6 +134,7 @@ const checkoutTexts = (field: (value: unknown) => boolean) => (value: unknown) =
   Array.isArray(value) && value.length <= 1024 && value.every(field);
 const optional = (field: (value: unknown) => boolean) => (value: unknown) => value === undefined || field(value);
 const boolean = (value: unknown) => typeof value === "boolean";
+const finishFormat = (value: unknown) => value === undefined || value === "text" || value === "json";
 const finishCaller = { effort: validEffort, block: (value: unknown) => value === undefined || validBlock(value) };
 const finishText = (value: unknown) => typeof value === "string" && optionalText(value);
 const finishFlag = (value: unknown) => value === undefined || typeof value === "boolean";
@@ -245,15 +246,15 @@ const validators: Validators = {
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },
-  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText },
-  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false },
+  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText, format: finishFormat },
+  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false, format: finishFormat },
   "pr.status": finishCaller,
   "proof.post": {
-    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
     pr: value => value === undefined || validBytes(value),
   },
   "proof.scope": {
-    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
     pr: value => value === undefined || validBytes(value),
   },
   "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText },

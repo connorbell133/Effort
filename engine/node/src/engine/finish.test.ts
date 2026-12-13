@@ -201,6 +201,9 @@ test("typed finish calls distinguish missing, pending, created, merged and local
   assert.equal(pending.status === "checked" && pending.pr?.ci, "PENDING");
   assert.equal(pending.status === "checked" && pending.checks[0]?.bucket, "pending");
   assert.equal(pending.status === "checked" && pending.finish.find(check => check.name === "green")?.ok, false);
+  const formatted = await runFinishOperation(f.cfg, "pr.checks", { ...args, format: "json" });
+  assert.equal(formatted.status, "checked");
+  if (formatted.status === "checked") assert.equal(JSON.parse(formatted.display!).pr.ci, "PENDING");
   assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "updated");
 
   f.setWorld({ pr: { ...currentPr, state: "MERGED" } });
@@ -643,8 +646,12 @@ test("status polling and proof scope use the caller's recorded Git checkout with
   const f = fixture(t);
   f.setWorld({ pr: currentPr, head: f.git(f.dir, "rev-parse", "HEAD"), ci: "PENDING" });
   const before = readFileSync(f.cfg.state, "utf8");
-  assert.deepEqual(await runFinishOperation(f.cfg, "pr.status", typedCaller),
-    { status: "observed", pr: { n: 7, state: "OPEN", ci: "PENDING" } });
+  const observed = await runFinishOperation(f.cfg, "pr.status", typedCaller);
+  assert.equal(observed.status, "observed");
+  if (observed.status === "observed") {
+    assert.deepEqual(observed.pr, { n: 7, state: "OPEN", ci: "PENDING" });
+    assert.match(observed.message ?? "", /pending/i);
+  }
   assert.equal(readFileSync(f.cfg.state, "utf8"), before);
   assert.ok(f.calls().some(args => args[1] === "graphql"));
   assert.ok(!f.calls().some(args => args[0] === "pr" && args[1] === "checks"));
@@ -653,6 +660,10 @@ test("status polling and proof scope use the caller's recorded Git checkout with
   assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", url), { mode: "hosted" });
   assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, cwd: f.root }), { mode: "caller" });
   assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, target: "proof.md" }), { mode: "caller" });
+  const calls = f.calls().length;
+  const refused = await runFinishOperation(f.cfg, "proof.post", { ...url, cwd: f.root }, { hosted: true });
+  assert.equal(refused.status, "refused");
+  assert.equal(f.calls().length, calls);
 });
 
 test("checks --wait right after a push waits for CI to start, but not forever in a repository with none", async (t) => {

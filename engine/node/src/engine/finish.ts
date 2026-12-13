@@ -11,8 +11,6 @@ import type { CheckRow, FinishFailure, PrChecksParams, PrChecksResult, PrStatusR
 import { acquireLock, type Bag } from "./core.ts";
 import { branch, changedSince, jjOnly, proofOf, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { fill, loadBurst } from "./burst.ts";
-import { formatPrChecks, formatPrOpen, formatProofPost } from "../shared/finishFormat.ts";
-export { formatPrChecks, formatPrOpen, formatProofPost } from "../shared/finishFormat.ts";
 import { recorderConf } from "./recorder.ts";
 import { finishChecks, noRemote, PR_CHECKS, runCheck, unmet } from "./model.ts";
 import { callerBurst } from "./localCommands.ts";
@@ -282,6 +280,12 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
   }
 }
 
+export function formatPrOpen(result: PrOpenResult, texts: Bag): string {
+  if (!("branch" in result)) throw Error(result.message);
+  const after = result.uncommitted ? "\n" + fill(texts.pr_uncommitted, { n: result.uncommitted }) : "";
+  return fill(result.status === "created" ? texts.pr_opened : texts.pr_updated, { branch: result.branch, ...result.pr }) + after;
+}
+
 export function openPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf = loadBurst(cfg), pushTimeout?: number): string {
   return formatPrOpen(openBurstPr(cfg, { block: process.env.REX_BLOCK, ...a }, conf, pushTimeout), conf.texts.finish_commands);
 }
@@ -314,7 +318,8 @@ export function observeBurstPr(cfg: Bag, params: PrChecksParams, conf: Bag): PrS
     const texts = conf.texts.finish_commands;
     const { rec } = requireBurst(cfg, texts, params.block ?? "");
     const pr = burstPr(cfg, rec, texts);
-    return { status: "observed", pr: pr && { n: pr.n, state: pr.state, ci: pr.ci } };
+    return { status: "observed", pr: pr && { n: pr.n, state: pr.state, ci: pr.ci },
+      ...(pr && { message: fill(texts.checks_waiting, { n: pr.n, ci: pr.ci.toLowerCase() || "not started" }) }) };
   } catch (error) {
     return finishFailure(error);
   }
@@ -357,6 +362,28 @@ export async function checkBurstPr(
   } catch (error) {
     return finishFailure(error);
   }
+}
+
+export function formatPrChecks(result: PrChecksResult, json: boolean, texts: Bag): { text: string; left: number } {
+  if (result.status !== "checked") throw Error(result.message);
+  const { pr, checks, finish, merge_gates, left, availability, name, dir } = result;
+  if (json) {
+    const legacyPr = pr && { n: pr.n, url: pr.url, state: pr.state, ci: pr.ci, head: pr.head, proof: pr.proof, proof_ok: pr.proof_ok };
+    return { text: JSON.stringify({ pr: legacyPr, checks, finish, merge_gates, left }), left: left.length };
+  }
+  const out: string[] = [
+    pr ? `#${pr.n} ${pr.state.toLowerCase()}${pr.draft ? " draft" : ""}, checks ${pr.ci.toLowerCase() || "none"}: ${pr.url}`
+    : availability === "local_only" ? fill(texts.no_remote, { name, dir })
+    : availability === "missing" ? texts.no_pr : fill(texts.no_branch, { name }),
+  ];
+  for (const r of checks) {
+    out.push(`  ${r.bucket.padEnd(8)} ${r.workflow ? r.workflow + " / " : ""}${r.name}${r.link ? "  " + r.link : ""}`);
+    if (r.log) out.push(...r.log.split("\n").map((line) => "      " + line));
+  }
+  for (const f of finish) out.push(`${f.ok ? "✓" : "✗"} ${f.name}${f.left ? ": " + f.left : ""}`);
+  for (const g of merge_gates) out.push(`${g.ok ? "✓" : "✗"} ${g.name} (merge gate)${g.output ? ": " + g.output : ""}`);
+  out.push(left.length ? fill(texts.left_summary, { left: left.join("; ") }) : texts.nothing_left);
+  return { text: out.join("\n"), left: left.length };
 }
 
 export async function checksReport(
@@ -442,6 +469,11 @@ export async function postBurstProof(
   } catch (error) {
     return finishFailure(error);
   }
+}
+
+export function formatProofPost(result: ProofPostResult, texts: Bag): string {
+  if (!("head" in result)) throw Error(result.message);
+  return fill(texts.proof_posted, { ...result.pr, head: result.head.slice(0, 7) });
 }
 
 export async function postProof(cfg: Bag, a: Partial<Omit<ProofPostParams, "effort">>, conf = loadBurst(cfg)): Promise<string> {

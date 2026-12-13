@@ -23,10 +23,8 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
     process.env.REX_EFFORT_DIRECT_ENGINE === "1";
   const fileProof = invocation.command === "proof" && !/^https?:\/\//.test(String(options.target));
   if (explicit || fileProof) return legacy(invocation, !cleanup);
-  if (!cleanup || invocation.command === "sweep") {
-    const { hasCallerGitEnvironment } = await import("../../../engine/node/src/engine/workflowEnvironment.ts");
-    if (hasCallerGitEnvironment()) return legacy(invocation, !cleanup);
-  }
+  const callerGitEnvironment = Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
+  if (callerGitEnvironment && (!cleanup || invocation.command === "sweep")) return legacy(invocation, !cleanup);
 
   const engine = await import("./localEngine.ts");
   return engine.withCliEngine(async client => {
