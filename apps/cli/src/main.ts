@@ -27,12 +27,12 @@ export const main = (args: string[]) => runShell(args, commandMetadata, async in
         error instanceof Error && error.message.includes("'@effort/client-ts'")) return legacy(invocation);
     throw error;
   }
-  let dispatched = false;
+  let enteredWorkflow = false;
   try {
     return await engine.withCliEngine(async client => {
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+      enteredWorkflow = true;
       if (!selected) return legacy(invocation);
-      dispatched = true;
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,
       });
@@ -40,7 +40,7 @@ export const main = (args: string[]) => runShell(args, commandMetadata, async in
   } catch (error) {
     // Only capability discovery and local startup can precede a compatible dispatch.
     const code = (error as NodeJS.ErrnoException).code;
-    if (!dispatched && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
+    if (!enteredWorkflow && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
       return legacy(invocation);
     }
     throw error;

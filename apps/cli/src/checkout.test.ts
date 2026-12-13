@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -62,7 +61,7 @@ test("a waiting hold does not retry a request whose reply was lost", async () =>
 });
 
 test("the public CLI uses the existing owner for a service invocation", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "effort-cli-owner-"));
+  const dir = mkdtempSync("/tmp/effort-cli-owner-");
   const requests: { op: string; params: Record<string, unknown> }[] = [];
   const server = createServer(socket => {
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");

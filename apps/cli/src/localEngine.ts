@@ -60,7 +60,7 @@ export async function withCliEngine<T>(work: (client: Client) => Promise<T>): Pr
     return await work(client);
   } finally {
     client.stop();
-    launcher?.stdin?.end();
+    launcher?.stdin?.destroy();
     launcher?.kill();
   }
 }
