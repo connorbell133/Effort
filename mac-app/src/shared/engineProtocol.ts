@@ -1,5 +1,6 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, Patch, SkillCheck } from "./effort.ts";
 
+export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export const ENGINE_PROTOCOL_VERSION = 1;
