@@ -1,24 +1,26 @@
 // Accept and reject: the orchestrator's verdict on a block's work, recorded in state and the action log. The judgement
 // is the orchestrator's; these commands only record it, deliver a rejection to the block, and let queued bursts start.
 import {
+  acquireLock,
   actions,
+  advanceWork,
   findBlock,
   loadState,
   rawBlocks,
   record,
   sendText,
   sessionId,
-  staleAcceptance,
   successor,
   updateState,
-  withLock,
   workLockPath,
   workRound,
   type Bag,
 } from "./core.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { roles } from "./model.ts";
-import { startStandaloneQueueWhenReady } from "./queue.ts";
+import { startStandaloneQueueWhenReady, type QueueScheduler } from "./queue.ts";
+import type { ReviewCaller, VerdictExpectation } from "../shared/reviewActions.ts";
+import { validateWorkExpectation, workCheckout } from "./workExpectation.ts";
 
 export type VerdictKind = "accepted" | "rejected";
 export interface Verdict {
@@ -29,6 +31,7 @@ export interface Verdict {
   stale_at?: string;
   done: string | null; // the DONE it judged (its signal time), when there was one
   by: string | null;
+  delivery?: "sending" | "not_sent" | "unknown" | "sent";
 }
 
 /** The latest DONE signal a block recorded, from the action log. */
@@ -74,38 +77,135 @@ function target(cfg: Bag, st: Bag, spec: string, live: boolean): Bag {
     );
     if (records.length !== 1) throw e;
     const [rid, r] = records[0]!;
-    return { id: rid, name: r.name, role: r.role || "agent", app: "", gone: true };
+    return { id: rid, name: r.name, role: r.role || "agent", app: "", cwd: r.dir ?? r.cwd, gone: true };
   }
 }
 
-export async function verdictCommand(cfg: Bag, cmd: "accept" | "reject", spec: string, text: string) {
+export function localReviewCaller(): ReviewCaller {
+  const callerBlock = process.env.REX_BLOCK;
+  return { callerBlock, by: callerBlock || process.env.REX_EFFORT_BY };
+}
+
+export function verdictExpectation(cfg: Bag, cmd: "accept" | "reject", spec: string, text: string) {
+  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  if (cmd === "reject" && !text.trim()) throw Error('say what is missing: rex-effort reject BLOCK "what is missing"');
+  const st = loadState(cfg);
+  const b = target(cfg, st, spec, cmd === "reject");
+  return {
+    block: b.id as string,
+    expectedRound: workRound(st, b.id).number,
+    expectedCheckout: workCheckout(b.cwd || st.spawned[b.id]?.dir || st.archived[b.id]?.cwd),
+  };
+}
+
+function retryableRejection(st: Bag, id: string, kind: VerdictKind, text: string, expected: VerdictExpectation) {
+  const previous = st.verdicts?.[id] as Verdict | undefined;
+  const round = workRound(st, id).number;
+  return kind === "rejected" && previous?.verdict === kind && previous.text === text && previous.delivery === "not_sent"
+    && round === previous.round + 1 && (expected.expectedDone === undefined || expected.expectedDone === previous.done) ? previous : null;
+}
+
+function setDelivery(cfg: Bag, id: string, verdict: Verdict, delivery: Verdict["delivery"]) {
+  updateState(cfg, st => {
+    const current = st.verdicts[successor(st, id)] as Verdict | undefined;
+    if (current?.verdict === "rejected" && current.at === verdict.at && current.round === verdict.round
+      && current.delivery === "sending") current.delivery = delivery;
+  });
+}
+
+function sendRejection(cfg: Bag, b: Bag, verdict: Verdict, message: string, signal?: AbortSignal) {
+  let attempted = false;
+  let typed = false;
+  try {
+    signal?.throwIfAborted();
+    attempted = true;
+    sendText(b.id, message, b.app, () => { typed = true; });
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException;
+    const beforeDelivery = !attempted || (!typed && failure?.syscall === "spawnSync rex"
+      && ["ENOENT", "EACCES", "ENOTDIR"].includes(failure.code ?? ""));
+    setDelivery(cfg, b.id, verdict, beforeDelivery ? "not_sent" : "unknown");
+    throw Error(beforeDelivery
+      ? "The rejection was recorded but never sent. Retry the same rejection after Rex is available."
+      : "Rex did not confirm the rejection. Check the block before sending further instructions.", { cause: error });
+  }
+  setDelivery(cfg, b.id, verdict, "sent");
+}
+
+export async function verdictCommand(
+  cfg: Bag, cmd: "accept" | "reject", spec: string, text: string,
+  caller: ReviewCaller = localReviewCaller(), expected: VerdictExpectation = {},
+  schedule: QueueScheduler = startStandaloneQueueWhenReady, signal?: AbortSignal,
+) {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   text = text.trim();
   if (cmd === "reject" && !text) throw Error('say what is missing: rex-effort reject BLOCK "what is missing"');
   const st = loadState(cfg);
   const b = target(cfg, st, spec, cmd === "reject");
-  if (["orchestrator", "cockpit"].includes(b.role)) throw Error(b.name + " is the " + b.role + ": only an agent block's work is accepted or rejected");
-  const me = process.env.REX_BLOCK ? successor(st, process.env.REX_BLOCK) : "";
-  if (me && me === b.id) throw Error("a block does not judge its own work: the orchestrator runs rex-effort " + cmd);
+  if (expected.expectedRound !== undefined && spec.startsWith("block:") && b.id !== spec)
+    throw Error(b.name + " was replaced. Check the Board and try again.");
+  const checkout = workCheckout(b.cwd || st.spawned[b.id]?.dir || st.archived[b.id]?.cwd);
   const kind: VerdictKind = cmd === "accept" ? "accepted" : "rejected";
-  const by = process.env.REX_BLOCK || process.env.REX_EFFORT_BY || null;
-  withLock(workLockPath(cfg, b.id), () => {
-    const current = loadState(cfg);
-    const id = successor(current, b.id);
-    if (id !== b.id && cmd === "reject") throw Error(b.name + " was replaced. Check the Board and try again.");
-    const round = workRound(current, id);
-    if (round.number !== workRound(st, b.id).number) throw Error(b.name + " has new work. Review the current round first.");
-    const done = round.number ? round.done ?? null : lastDone(actions(cfg, null), id);
-    updateState(cfg, (s) => putVerdict(s, id, kind, text, done, by));
-    if (cmd === "reject") {
-      staleAcceptance(cfg, id);
-      const texts = loadBurst(cfg).texts;
-      sendText(b.id, fill(texts.rejected, { name: b.name, missing: text, done: cfg.done_marker }), b.app);
-    }
-    record(cfg, cmd, { block: id, name: b.name, text, ...(done?.at ? { done: done.at } : {}) });
+  const observedRound = workRound(st, b.id).number;
+  const retrying = retryableRejection(st, b.id, kind, text, expected);
+  validateWorkExpectation(st, b, checkout, {
+    ...expected,
+    expectedRound: retrying && expected.expectedRound === retrying.round ? observedRound : expected.expectedRound,
   });
-  // The host owns this transition when present. A standalone Board's pass can overlap this verdict.
-  const started = cmd === "accept" ? await startStandaloneQueueWhenReady(cfg) : [];
+  const by = caller.callerBlock || caller.by || null;
+  const release = (await acquireLock(workLockPath(cfg, b.id), false, signal))!;
+  try {
+    const current = loadState(cfg);
+    const active = target(cfg, current, b.id, cmd === "reject");
+    if (b.id !== active.id) throw Error(b.name + " was replaced. Check the Board and try again.");
+    if (["orchestrator", "cockpit"].includes(active.role))
+      throw Error(active.name + " is the " + active.role + ": only an agent block's work is accepted or rejected");
+    if (caller.callerBlock && successor(current, caller.callerBlock) === active.id)
+      throw Error("a block does not judge its own work: the orchestrator runs rex-effort " + cmd);
+    const currentCheckout = workCheckout(active.cwd || current.spawned[active.id]?.dir || current.archived[active.id]?.cwd);
+    validateWorkExpectation(current, active, currentCheckout, { expectedRound: observedRound, expectedCheckout: checkout });
+    const id = active.id as string;
+    const message = cmd === "reject"
+      ? fill(loadBurst(cfg).texts.rejected, { name: active.name, missing: text, done: cfg.done_marker }) : undefined;
+    signal?.throwIfAborted();
+    const recorded = updateState(cfg, (s) => {
+      if (successor(s, id) !== id) throw Error(b.name + " was replaced. Check the Board and try again.");
+      const round = workRound(s, id);
+      if (round.number !== observedRound) throw Error(b.name + " has new work. Review the current round first.");
+      const retry = retryableRejection(s, id, kind, text, expected);
+      if (retry) {
+        retry.delivery = "sending";
+        return retry;
+      }
+      const done = round.number ? round.done ?? null : lastDone(actions(cfg, null), id);
+      if (expected.expectedDone !== undefined && expected.expectedDone !== done?.at)
+        throw Error(b.name + "'s report changed. Review the current report first.");
+      const previous = s.verdicts?.[id] as Verdict | undefined;
+      if (previous && previous.round === round.number && !previous.stale_at) {
+        // Identical acceptance can still ask the engine to look at the queue.
+        if (kind === "accepted" && previous.verdict === kind && previous.text === text) return null;
+        throw Error(b.name + " already has a verdict for this work round.");
+      }
+      if (kind === "rejected" && previous?.verdict === "rejected" && previous.round === round.number - 1) {
+        if (previous.delivery === "unknown" || previous.delivery === "sending")
+          throw Error("Rex did not confirm the previous rejection. Check the block before sending further instructions.");
+        throw Error(b.name + " already has a rejection. Review its next work before rejecting again.");
+      }
+      const verdict = putVerdict(s, id, kind, text, done, by);
+      if (cmd === "reject") {
+        verdict.delivery = "sending";
+        advanceWork(s, id, verdict.at);
+      }
+      return verdict;
+    });
+    if (recorded) {
+      if (message !== undefined) sendRejection(cfg, active, recorded, message, signal);
+      record(cfg, cmd, { block: id, name: active.name, text, by: recorded.by, ...(recorded.done ? { done: recorded.done } : {}) });
+    }
+  } finally {
+    release();
+  }
+  const started = cmd === "accept" ? await schedule(cfg) : [];
   return kind + " " + b.name + (text ? ": " + text : "") + (cmd === "reject" ? " (sent to the block)" : "") +
     (started.length ? "; starting " + started.join(", ") : "");
 }

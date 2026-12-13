@@ -4,6 +4,7 @@
 
 import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
+import type { ReviewAction } from "./reviewActions.ts";
 
 /**
  * "local" for this machine, otherwise the name of a connection to another host's Effort (burst.json `hosts`). An effort
@@ -81,6 +82,8 @@ export interface Verdict {
   at: string; // ISO time recorded
   done: string | null; // the DONE it judged (its signal time), when there was one
   by: string | null; // block id of whoever recorded it
+  round?: number;
+  delivery?: "sending" | "not_sent" | "unknown" | "sent";
   /** An acceptance ends when the block gets new work (a send, its next DONE): when that happened. */
   stale_at?: string | null;
 }
@@ -97,10 +100,13 @@ export interface QueuedBurst {
   profile: string | null;
   checkout: string | null; // where it will start: the checkout of the block it waits for
   at: string;
+  /** The exact queued entry, present in engine Board snapshots. */
+  identity?: string;
 }
 
 export interface Block {
   id: string; // Rex block id
+  work_round?: number; // The observed round used when applying a verdict or deferring the block.
   predecessor?: string; // the direct-command block this agent replaced
   /** The agent's stable id, the first Rex block it ran in; set once it has moved (a harness switch or a reopen). */
   agent?: string;
@@ -865,6 +871,7 @@ export const NEW_EFFORT_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
 
 /** Session-level actions and setup. Optional until the main process has them; the renderer then uses fixtures. */
 export interface EffortActions {
+  reviewAction?(effort: string, action: ReviewAction): Promise<string>;
   projectConfig?(effort: string, host?: Host): Promise<ProjectConfig>;
   /** Dotted config keys; JSON/plain string values, null removes an override. Atomic and project scoped. */
   projectConfigUpdate?(effort: string, changes: Record<string, string | null>, host?: Host): Promise<ProjectConfig>;

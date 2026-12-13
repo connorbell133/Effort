@@ -119,6 +119,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
   }
   if (["hold", "release", "holds", "checkouts"].includes(cmd)
     && await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
+  if (cmd === "accept" || cmd === "reject")
+    return console.log(await (await import("./reviewClient.ts")).cliVerdict(cfg, cmd, a.block, a.text.join(" ")));
+  if (cmd === "queue") return console.log(await (await import("./reviewClient.ts")).cliQueue(cfg, a));
   if (cmd === "burst" && a.check) {
     const { burstCheck } = await import("./burstCheck.ts");
     return console.log(JSON.stringify(await burstCheck(cfg, a)));
@@ -155,9 +158,6 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
     return console.log(moved.join("\n") || "nothing to detach");
   }
-  if (cmd === "accept" || cmd === "reject")
-    return console.log(await (await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
-  if (cmd === "queue") return console.log(await (await import("./queue.ts")).queueCommand(cfg, a));
   if (["hold", "release", "holds", "capture", "place", "key", "port", "service"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);

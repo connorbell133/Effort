@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { promisify } from "node:util";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,7 +15,7 @@ const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { actions, defaults, loadConfig, loadState, record, root, serveLockPath, serveSocketPath, stateDir, successor, tryAcquireLock, updateState, workRound } = await import("./core.ts");
-const { putVerdict } = await import("./verdicts.ts");
+const { putVerdict, verdictCommand } = await import("./verdicts.ts");
 const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, finishHostQueueClaim, moveQueued, queueBurst, queueLines, queueRows, recoverHostQueue, resolveAfter, startQueued, startStandaloneQueueWhenReady } = await import("./queue.ts");
 const { autoAct, detachMemo } = await import("./acting.ts");
 const { address } = await import("./supervisor.ts");
@@ -331,8 +331,21 @@ function fakeRex(bin: string, live: string, calls: string) {
   writeFileSync(join(bin, "rex"), `#!${process.execPath}
     const fs = require("node:fs"), args = process.argv.slice(2);
     fs.appendFileSync(${JSON.stringify(calls)}, args.join(" ") + "\\n");
-    if (args[0] === "do") console.log(JSON.stringify({ blocks: JSON.parse(fs.readFileSync(${JSON.stringify(live)}, "utf8")) }));
-    else if (args[0] === "capture") console.log("screen");`);
+    const file = ${JSON.stringify(live)};
+    if (args[0] === "do") console.log(JSON.stringify({ blocks: JSON.parse(fs.readFileSync(file, "utf8")) }));
+    else if (args[0] === "session" && args[1] === "list") console.log('{"sessions":[]}');
+    else if (args[0] === "capture") console.log("screen");
+    else if (args[0] === "block" && args[1] === "close") {
+      const blocks = JSON.parse(fs.readFileSync(file, "utf8")).filter(block => block.block.block_id !== args.at(-1));
+      const mutation = file + ".on-close";
+      if (fs.existsSync(mutation)) {
+        const effect = JSON.parse(fs.readFileSync(mutation, "utf8"));
+        if (effect.file) fs.writeFileSync(effect.file, effect.text);
+        if (effect.block) blocks.push(effect.block);
+        fs.unlinkSync(mutation);
+      }
+      fs.writeFileSync(file, JSON.stringify(blocks));
+    }`);
   chmodSync(join(bin, "rex"), 0o700);
   process.env.PATH = bin + ":" + process.env.PATH;
 }
@@ -340,6 +353,44 @@ const block = (id: string, name: string, cwd: string, state = "idle") => ({
   block: { block_id: id, creator_name: "com.superlogical.terminal", label: "q/" + name, placement: "detached" },
   status: { records: [{ app: "claude", state }] },
   process: { foreground: { cwd, name: "claude" } },
+});
+
+test("a rejected round retries only when Rex demonstrably never began delivery", async () => {
+  const dir = join(scratch, "verdict-delivery");
+  const bin = join(dir, "bin"), rex = join(bin, "rex"), saved = rex + ".off";
+  const snapshots = join(dir, "snapshots"), sent = join(dir, "sent"), fail = join(dir, "fail");
+  const cfg: Bag = { ...defaults, name: "delivery", session: "session:delivery", _path: join(dir, "delivery.json"), state: join(dir, "state.json") };
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(rex, `#!${process.execPath}
+    const fs=require("node:fs"), args = process.argv.slice(2);
+    if (args[0] === "do") {
+      fs.appendFileSync(${JSON.stringify(snapshots)}, "read\\n");
+      if (fs.readFileSync(${JSON.stringify(snapshots)}, "utf8") === "read\\nread\\n") fs.renameSync(${JSON.stringify(rex)}, ${JSON.stringify(saved)});
+      console.log(JSON.stringify({blocks:${JSON.stringify([block("block:a", "A", ""), block("block:b", "B", "")])}}));
+    } else if (args[0] === "send") {
+      fs.appendFileSync(${JSON.stringify(sent)}, args[2] + "\\n");
+      if (fs.existsSync(${JSON.stringify(fail)})) { console.error("Rex lost its reply"); process.exit(1); }
+    }`, { mode: 0o700 });
+  const originalPath = process.env.PATH;
+  process.env.PATH = bin + ":/usr/bin:/bin";
+  try {
+    const reject = (id: string, expectedRound: number) => verdictCommand(cfg, "reject", id, "what is missing", {}, { expectedRound });
+    await assert.rejects(reject("block:a", 0), /recorded but never sent/);
+    assert.equal(loadState(cfg).verdicts["block:a"].delivery, "not_sent");
+    assert.equal(workRound(loadState(cfg), "block:a").number, 1);
+    assert.equal(existsSync(sent), false);
+    renameSync(saved, rex);
+    assert.match(await reject("block:a", 0), /^rejected A: what is missing \(sent to the block\)$/);
+    assert.equal(loadState(cfg).verdicts["block:a"].delivery, "sent");
+    assert.equal(workRound(loadState(cfg), "block:a").number, 1);
+    assert.equal(actions(cfg).filter(row => row.action === "reject").length, 1);
+    await assert.rejects(reject("block:a", 1), /already has a rejection/);
+    writeFileSync(fail, "");
+    await assert.rejects(reject("block:b", 0), /did not confirm the rejection/);
+    assert.equal(loadState(cfg).verdicts["block:b"].delivery, "unknown");
+    await assert.rejects(reject("block:b", 1), /did not confirm the previous rejection/);
+    assert.equal(readFileSync(sent, "utf8"), "block:a\nblock:b\n");
+  } finally { process.env.PATH = originalPath; }
 });
 
 test("an acceptance stops counting once the block is sent new work or says DONE again, past any log rotation", () => {
@@ -619,6 +670,34 @@ test("queue defer closes only an untouched burst, keeps what git would lose, and
   assert.equal(readFileSync(join(wt, "notes"), "utf8"), "mine");
   assert.equal(branchGone("x3"), false);
 
+  wt = setup("ignored-before-capture");
+  const shim = join(bin, "git");
+  const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(shim, `#!${process.execPath}
+    const fs = require("node:fs"), args = process.argv.slice(2);
+    const file = ${JSON.stringify(join(wt, "notes"))};
+    if (args[args.indexOf("-C") + 1] === ${JSON.stringify(wt)} && args.includes("ls-files") && args.includes("--ignored") && !fs.existsSync(file))
+      fs.writeFileSync(file, "work saved just before the snapshot");
+    const child = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+    process.exit(child.status ?? 1);`, { mode: 0o700 });
+  try {
+    assert.match(await deferBurst(cfg, "ignored-before-capture", "W"), /kept its worktree.*it has ignored files/);
+    assert.equal(readFileSync(join(wt, "notes"), "utf8"), "work saved just before the snapshot");
+    assert.equal(branchGone("ignored-before-capture"), false);
+  } finally { rmSync(shim); }
+
+  wt = setup("racing-ignored");
+  writeFileSync(live + ".on-close", JSON.stringify({ file: join(wt, "notes"), text: "new ignored work" }));
+  assert.match(await deferBurst(cfg, "racing-ignored", "W"), /kept its worktree.*files changed during defer/);
+  assert.equal(readFileSync(join(wt, "notes"), "utf8"), "new ignored work");
+  assert.equal(branchGone("racing-ignored"), false);
+
+  wt = setup("racing-block");
+  writeFileSync(live + ".on-close", JSON.stringify({ block: block("block:new", "New user", wt, "working") }));
+  assert.match(await deferBurst(cfg, "racing-block", "W"), /kept its worktree.*New user still works in it/);
+  assert.equal(existsSync(wt), true);
+  assert.equal(branchGone("racing-block"), false);
+
   // Another block works in its worktree (a --shared helper, or OTHER itself): the worktree stays.
   wt = setup("x4");
   writeFileSync(live, JSON.stringify([block("block:x4", "x4", wt), block("block:h", "H", wt, "working"), block("block:w", "W", repo)]));
@@ -722,4 +801,15 @@ test("queue defer removes a worktree that holds only its bootstrap's copies, and
   assert.equal(existsSync(join(wt, ".env")), true);
   assert.equal(git(wt, "branch", "--show-current"), "");
   assert.equal(git(repo, "branch", "--list", "p1"), "");
+
+  // The pinned checkout's base can begin tracking an existing ignored file.
+  wt = setup("p2", { pinned: true });
+  writeFileSync(join(repo, ".env"), "tracked config\n");
+  git(repo, "add", "-f", ".env");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "track config");
+  git(repo, "remote", "add", "origin", repo);
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.match(await deferBurst(cfg, "p2", "W"), /kept its worktree.*overwritten/);
+  assert.equal(readFileSync(join(wt, ".env"), "utf8"), "KEY=1\n");
+  assert.equal(git(wt, "branch", "--show-current"), "p2");
 });

@@ -8,6 +8,7 @@ import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { ThreadDetailsMeta } from "./chat/ThreadDetailsSection";
 import { Button } from "./ui/button";
 import { cn } from "~/lib/utils";
+import { WorkReviewActions } from "./WorkReviewActions";
 
 export function InboxNotificationActions({ home, item }: { home: EffortHome; item: InboxItem }) {
   const read = notificationRead(home, item);
@@ -37,6 +38,7 @@ export function InboxCompletion({ home, item }: { home: EffortHome; item: InboxI
   const fileLinks = useFileLinks();
   useSeenVersion();
   const id = item.block;
+  const block = home.blocks.find((candidate) => candidate.id === id);
   const known = useKnownFiles(home.name, id, [item.text]);
   const file = known.values().next().value;
   const read = notificationRead(home, item);
@@ -81,6 +83,7 @@ export function InboxCompletion({ home, item }: { home: EffortHome; item: InboxI
         </span>
       </ThreadDetailsMeta>
       <InboxNotificationActions home={home} item={item} />
+      {block ? <WorkReviewActions key={JSON.stringify([block.work_round, item.at])} effort={home.name} block={block} reportAt={item.at} /> : null}
     </div>
   );
 }

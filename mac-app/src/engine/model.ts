@@ -23,6 +23,7 @@ import {
   sessionId,
   stateDir,
   updateState,
+  workRound,
   type Bag,
   type DeliveryWatermark,
 } from "./core.ts";
@@ -87,6 +88,7 @@ function annotateState(bl: Bag[], st: Bag) {
     b.conversation = st.transcripts[b.id]?.session_id ?? null;
     b.holds = st.holds[b.id] || [];
     b.verdict = st.verdicts?.[b.id] ?? null;
+    b.work_round = workRound(st, b.id).number;
   }
 }
 export function seen(value: unknown, sig?: Bag | null): boolean {
@@ -483,7 +485,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   const checkoutRows = await checkoutsOf(bl, allprs, { forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
   if (opts.writeSignals) await keepCheckouts(cfg, checkoutRows, bl, dirty);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
-  const queue = queueRows(st, bl);
+  const queue = queueRows(st, bl, true);
   attachQueued(checkoutRows, queue);
   for (const b of bl)
     b.shared =
@@ -543,7 +545,7 @@ export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), wr
     b.top = b.cwd === o?.cwd ? o?.top : topLevel(b.cwd);
   }
   annotateState(bl, st);
-  d.queue = queueRows(st, bl);
+  d.queue = queueRows(st, bl, true);
   if (d.checkouts) attachQueued(d.checkouts, d.queue);
   for (const p of d.prs) if (p.block) p.block = byid.get(p.block.id) || null;
   d.blocks = bl;
@@ -741,6 +743,7 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
   return {
     ...(b.predecessor ? { predecessor: b.predecessor } : {}),
     id: b.id,
+    work_round: b.work_round,
     ...(b.chain?.length > 1 ? { agent: b.chain[0], previous: b.chain.slice(0, -1) } : {}),
     ...(b.conversation ? { conversation: b.conversation } : {}),
     name: b.name,

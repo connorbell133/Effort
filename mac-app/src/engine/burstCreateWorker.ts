@@ -3,16 +3,19 @@ import { realpathSync } from "node:fs";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
 import { BURST_WORKER_TIMEOUT_MS, EngineError, engineRejection } from "../shared/engineProtocol.ts";
+import type { ReviewParams } from "../shared/reviewActions.ts";
 import { burstFingerprint, receiptBeforeAdmissionFailure, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
-import { stateDir, type Bag } from "./core.ts";
-import { autoQueue, finishHostQueueClaim, recoverHostQueue, startQueued } from "./queue.ts";
+import { loadConfig, stateDir, type Bag } from "./core.ts";
+import { autoQueue, checkQueueStart, finishHostQueueClaim, recoverHostQueue, startQueued, type QueueOwner } from "./queue.ts";
+import { workflowEnvironment } from "./workflowEnvironment.ts";
 
 type Work = (
   | { kind: "burst"; params: BurstSubmission }
   | { kind: "queue"; cfg: Bag; name: string; token: string }
+  | { kind: "manualQueue"; cfg: Bag; params: ReviewParams<"queue.start">; owner: QueueOwner; token: string }
 ) & { deadline: number };
-type Reply = { result: BurstCreateReceipt } | { error: string; code?: string } | { schedule: Bag };
+type Reply = { result: BurstCreateReceipt | string } | { error: string; code?: string } | { schedule: Bag };
 type Command = "stop" | { starting: string[] };
 type RunningWorker = { stopped: Promise<void>; cancel: () => void };
 
@@ -60,6 +63,45 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
 
   const schedule = (cfg: Bag, working?: string[]) => stopping ? [] : autoQueue(cfg, startQueue, working, owner, slots());
 
+  /** Manual dispatch shares the automatic queue's capacity, ownership and restart rules. */
+  function manualQueue(params: ReviewParams<"queue.start">): Promise<string> {
+    const cfg = loadConfig(params.effort, { allowPath: false });
+    if (!cfg._path) return Promise.reject(Error(cfg.session + " is not a configured effort"));
+    checkQueueStart(cfg, params.name, undefined, params);
+    if (stopping || slots() < 1) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
+    const token = randomUUID();
+    const job: Work = { kind: "manualQueue", cfg, params, owner, token, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: job, execArgv: [], stdout: true, stderr: true, env: workflowEnvironment(),
+    });
+    worker.stdout.resume();
+    worker.stderr.resume();
+    const tracked = track(worker);
+    return new Promise<string>((resolve, reject) => {
+      let reply: string | Error | undefined;
+      worker.once("message", (message: Reply) => {
+        if ("result" in message && typeof message.result === "string") reply = message.result;
+        else if ("error" in message) reply = new EngineError(engineRejection(message.code), message.error);
+      });
+      worker.once("error", error => { reply = error instanceof Error ? error : Error(String(error)); });
+      const settled = tracked.stopped.then(async () => {
+        const uncertainty = "The engine did not confirm the queue start. Check the queue and Rex before retrying.";
+        try {
+          await finishHostQueueClaim(cfg, params.name, token, stopping || reply === undefined,
+            reply instanceof Error ? reply.message : uncertainty, settlement.signal);
+        } catch (error) {
+          if (!settlement.signal.aborted) log(error);
+        } finally {
+          launched.delete(token);
+          available();
+        }
+        if (typeof reply === "string") resolve(reply);
+        else reject(reply ?? Error(uncertainty));
+      });
+      launched.set(token, { ...tracked, stopped: settled });
+    });
+  }
+
   /** A connection can disappear while its worker is running. The receipt belongs to the host. */
   function create(params: BurstSubmission): Promise<BurstCreateReceipt> {
     const { requestId, effort } = params;
@@ -94,7 +136,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
           try { starting = schedule(reply.schedule); } catch (error) { log(error); }
           worker.postMessage({ starting } satisfies Command);
         } else if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
-        else resolve(reply.result);
+        else if (typeof reply.result !== "string") resolve(reply.result);
       });
       worker.once("error", uncertain);
       worker.once("exit", () => {
@@ -132,7 +174,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
       if (!startupRecovery.signal.aborted) log(error);
     });
   }
-  return { create, schedule, recover, stop };
+  return { create, schedule, manualQueue, recover, stop };
 }
 
 if (!isMainThread) {
@@ -158,6 +200,10 @@ if (!isMainThread) {
   try {
     await withCommandDeadline(work.deadline, async () => {
       if (work.kind === "queue") await startQueued(work.cfg, work.name, work.token, signal);
+      else if (work.kind === "manualQueue") {
+        const result = await startQueued(work.cfg, work.params.name, undefined, signal, { ...work.params, owner: work.owner, claimToken: work.token });
+        port.postMessage({ result } satisfies Reply);
+      }
       else port.postMessage({ result: await submitBurst(work.params, signal, scheduleQueue) } satisfies Reply);
     });
   } catch (err) {

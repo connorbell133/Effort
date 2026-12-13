@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { EngineError, checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
+import { reviewAction } from "./reviewAction.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -519,6 +520,7 @@ export const handlers = {
     if (!validOperationId(requestId)) throw Error("Invalid operation request ID.");
     return rex.viaServe("operation.lookup", { effort: target, requestId }, async () => null, "compatibility");
   },
+  reviewAction,
   burst: async (effort: string, req: BurstRequest) => {
     const target = effortArg(effort);
     checkDependentPlacement(req);
