@@ -41,7 +41,7 @@ async function closeEffort(cfg: Bag, d: Bag, dry = true) {
   await closePlanned(cfg, d, confirmed, () => d.blocks);
   return confirmed.finish().lines;
 }
-const { effortKpis } = await import("../../../web/src/components/dashboard/dashboard.logic.ts");
+const { effortKpis } = await import("@effort/ui/dashboard");
 const cfg: Bag = {
   ...defaults,
   name: "fixture",

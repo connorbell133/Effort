@@ -15,9 +15,9 @@ import { address } from "../../../engine/node/src/engine/supervisor.ts";
 import { serveLink } from "../src/main/serve.ts";
 import { burstResultLine } from "../../../engine/node/src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../../../engine/node/src/adapters/args.ts";
-import { burstRequestKey } from "../../web/src/lib/burstRecovery.ts";
+import { burstRequestKey } from "@effort/ui/burst-recovery";
 import { INCIDENT_STORAGE_KEY } from "../../../engine/node/src/shared/incidents.ts";
-import { BURST_CONFIRMATION_PREFIX } from "../../web/src/lib/burstConfirmationMetrics.ts";
+import { BURST_CONFIRMATION_PREFIX } from "@effort/ui/burst-metrics";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const entry = process.env.EFFORT_BURST_ENGINE_ENTRY
