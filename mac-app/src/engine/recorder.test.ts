@@ -55,7 +55,7 @@ const home = (setup: string) => ({
 test("typed recorder outcomes preserve the PR key and act on the supplied block", async (t) => {
   const f = fixture();
   t.after(f.done);
-  const requested = requestRecordingOutcome(f.cfg, home("orchestrator"), pr, { direct: true });
+  const requested = requestRecordingOutcome(f.cfg, home("orchestrator"), pr, { direct: true, by: "block:caller" });
   assert.deepEqual(requested, { status: "requested", pr: "a/b#12", recorder: "recorder", message: "sent to recorder: RECORD #12 /wt/12 AB-1" });
   updateState(f.cfg, st => { st.spawned[recorder.id] = { name: recorder.name }; });
   const params = { effort: f.cfg.name, pr: "12", kind: "recorded" as const, text: "https://proof" };
@@ -65,6 +65,7 @@ test("typed recorder outcomes preserve the PR key and act on the supplied block"
   assert.deepEqual(answered, { status: "recorded", pr: "a/b#12", recorder: "recorder", message: "recorded a/b#12 by recorder" });
   assert.equal(loadState(f.cfg).requested["a/b#12"].detail, "https://proof");
   assert.deepEqual(loadState(f.cfg).holds, {});
+  assert.equal(actions(f.cfg, null).find(action => action.action === "record")?.by, "block:caller");
 });
 
 test("record sends the request, notes it in state and the action log; the answer closes it", () => {

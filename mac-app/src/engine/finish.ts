@@ -12,11 +12,12 @@ import { fill, loadBurst } from "./burst.ts";
 import { recorderConf } from "./recorder.ts";
 import { finishChecks, noRemote, PR_CHECKS, runCheck, unmet } from "./model.ts";
 import { callerBurst } from "./localCommands.ts";
+import { commandTimeout } from "./commandDeadline.ts";
 
 const options = { encoding: "utf8" as const, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 };
 function run(cmd: string, args: string[], input?: string, keep = false, timeout = options.timeout): string {
   try {
-    return execFileSync(cmd, args, { ...options, timeout, input, stdio: ["pipe", "pipe", "pipe"] }).trimEnd();
+    return execFileSync(cmd, args, { ...options, ...commandTimeout(timeout), input, stdio: ["pipe", "pipe", "pipe"] }).trimEnd();
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; message: string; code?: string };
     if (keep && err.stdout) return err.stdout.trimEnd();

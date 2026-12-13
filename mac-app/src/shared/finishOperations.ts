@@ -1,10 +1,14 @@
 type Effort = { effort: string };
 type BurstCaller = Effort & { block?: string };
 
+// Each GitHub subprocess has a two-minute limit. Allow those calls around the 15-minute push budget.
+export const PR_OPEN_TIMEOUT_MS = 25 * 60_000 + 10_000;
+export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
+
 export type PrOpenParams = BurstCaller & { draft?: boolean; force?: boolean; title?: string; body?: string };
 export type PrChecksParams = BurstCaller & { wait?: boolean };
 export type ProofPostParams = BurstCaller & { cwd: string; target: string; pr?: number };
-export type RecordingRequestParams = Effort & { pr: string; recorder?: string };
+export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string };
 export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string };
 
 export type FinishFailure = { status: "refused" | "unavailable" | "uncertain"; message: string; pr?: PullRequestIdentity };

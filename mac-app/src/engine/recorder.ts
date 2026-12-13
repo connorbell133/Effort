@@ -94,13 +94,14 @@ export function requestProof(
   dry = false,
   texts: Bag = starter.texts,
   cfg: Bag | null = null,
+  by?: string | null,
 ): string {
   let msg = requestLine(rc, pr);
   if (pr.rec) msg += fill(texts.record_retake, { since: pr.rec.sha.slice(0, 10), head: pr.head.slice(0, 10) });
   if (!dry) {
     sendText(r.id, msg, r.app);
     st.requested[prKey(pr)] = { sha: pr.head, at: new Date().toISOString(), recorder: r.name, block: r.id };
-    if (cfg?._path) record(cfg, "record", { block: r.id, name: r.name, pr: prKey(pr), head: pr.head, text: msg });
+    if (cfg?._path) record(cfg, "record", { block: r.id, name: r.name, pr: prKey(pr), head: pr.head, text: msg, ...(by !== undefined ? { by } : {}) });
   }
   return msg;
 }
@@ -121,7 +122,7 @@ export function findPr(prs: Bag[], spec: string): Bag {
  * then run `rex-effort record`, which comes back here direct. A direct request on a shared dev server holds the
  * recorder (`proof:owner/repo#n`) until it answers, and refuses one that already holds another PR's proof.
  */
-export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean }): RecordingSuccess {
+export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean; by?: string | null }): RecordingSuccess {
   const rc = d.recorder;
   if (!rc) throw new RecordingRefusal("No recorder configured for this effort (config recorder)");
   if (!covers(rc, p)) throw new RecordingRefusal(prKey(p) + " is not in recorder.repos");
@@ -159,7 +160,7 @@ export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { record
       const answered = (h: string) => h.startsWith("proof:") && printedAnswer(rc, r, h);
       st.holds[r.id] = [...new Set([...mine.filter((h) => !answered(h)), proofHold(prKey(p))])];
     }
-    const line = requestProof(rc, p, r, st, false, texts, cfg);
+    const line = requestProof(rc, p, r, st, false, texts, cfg, opts.by);
     return { status: "requested", pr: prKey(p), recorder: r.name, message: "sent to " + r.name + ": " + line };
   });
 }

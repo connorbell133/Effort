@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { defaults } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
@@ -41,11 +45,13 @@ if (args[0] === "api" && args[1] === "graphql") {
   console.log(JSON.stringify({ data: { repository } }));
 } else if (args[0] === "pr" && args[1] === "create") {
   const get = (f) => args[args.indexOf(f) + 1];
+  world.publisher = process.env.FIXTURE_PUBLISHER;
   world.pr = { title: get("--title"), branch: get("--head"), base: args.includes("--base") ? get("--base") : "main", state: "OPEN", draft: args.includes("--draft"), body: get("--body") };
   save();
   if (world.createAckLost) { console.error("connection reset after create"); process.exit(1); }
   console.log("https://github.com/owner/r/pull/7");
 } else if (args[0] === "pr" && args[1] === "edit") {
+  world.publisher = process.env.FIXTURE_PUBLISHER;
   world.pr.title = args[args.indexOf("--title") + 1];
   save();
   if (world.editAckLost) { console.error("connection reset after edit"); process.exit(1); }
@@ -200,6 +206,49 @@ test("lost GitHub create, edit and proof acknowledgments reconcile against the r
   assert.equal((await runFinishOperation(f.cfg, "proof.post", params)).status, "already_posted");
   assert.deepEqual(f.world().comments, [proofComment(head, target)]);
   assert.equal(f.calls().filter(([, action]) => action === "comment").length, 1);
+});
+
+test("the CLI routes authorized delivery through the host and keeps credential overrides local", { timeout: 15_000 }, async (t) => {
+  let stop = async () => {};
+  t.after(() => stop());
+  const f = fixture(t);
+  const bin = join(f.root, "bin");
+  mkdirSync(join(f.root, "efforts"));
+  writeFileSync(join(f.root, "efforts", "e.json"), JSON.stringify({ session: "S", state: f.cfg.state }));
+  writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const env = { HOME: f.root, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root, PATH: process.env.PATH };
+  const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], {
+    env: { ...env, FIXTURE_PUBLISHER: "daemon" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
+  });
+  const exited = once(daemon, "exit");
+  let stderr = "";
+  daemon.stderr?.on("data", chunk => { stderr += chunk; });
+  stop = async () => {
+    daemon.kill("SIGTERM");
+    await exited;
+  };
+  const socket = join(f.root, "serve.sock");
+  for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
+  assert.ok(existsSync(socket), stderr);
+  const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli, "-e", "e", ...args], {
+    env: { ...env, REX_BLOCK: "block:me", FIXTURE_PUBLISHER: "CLI" }, cwd: f.dir, timeout: 5000,
+  });
+  const created = await run("pr");
+  assert.match(created.stdout, /^pushed dev-42; opened https:\/\/github.com\/owner\/r\/pull\/7\n$/);
+  assert.equal(f.world().publisher, "daemon", "the daemon received the exact caller block even while Rex was down");
+  await assert.rejects(run("checks", "--json"), error => {
+    const { code, stdout } = error as { code?: number; stdout?: string };
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(stdout ?? "{}").pr?.n, 7);
+    return true;
+  });
+  const override = await promisify(execFile)(process.execPath, [cli, "-e", "e", "pr", "--title", "With override"], {
+    env: { ...env, REX_BLOCK: "block:me", FIXTURE_PUBLISHER: "CLI", GH_CONFIG_DIR: join(f.root, "gh") }, cwd: f.dir, timeout: 5000,
+  });
+  assert.match(override.stdout, /^pushed dev-42; #7 updated/);
+  assert.equal(f.world().publisher, "CLI");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
 });
 
 test("pr pushes the burst's own branch and opens its PR on the recorded base, and refuses helpers and the wrong branch", (t) => {

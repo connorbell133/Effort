@@ -18,7 +18,7 @@ const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Opt
   "proof.post": (cfg, params) => postBurstProof(cfg, params, loadBurst(cfg)),
   "recorder.request": async (cfg, params) => {
     const board = await collect(cfg, { forcePoll: true });
-    return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), { recorder: params.recorder, direct: true });
+    return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), { recorder: params.recorder, direct: true, by: params.block ?? null });
   },
   "recorder.answer": (cfg, params) => {
     const cmd = params.kind === "recorded" ? "recorded" : "record-blocked";
