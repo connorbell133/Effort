@@ -16,5 +16,122 @@
     "params": "operations-v1.schema.json#/$defs/lookupParams",
     "result": "operations-v1.schema.json#/$defs/lookup",
     "fixtures": "lookup-v1.fixtures.json"
+  },
+  "portfolio": {
+    "version": 1,
+    "advertise": "portfolio",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "reads-v1.schema.json#/$defs/portfolio",
+    "fixtures": "reads-portfolio-v1.fixtures.json"
+  },
+  "archived": {
+    "version": 1,
+    "advertise": "archived",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/archived",
+    "fixtures": "reads-archived-v1.fixtures.json"
+  },
+  "handoff": {
+    "version": 1,
+    "advertise": "handoff",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/handoff",
+    "fixtures": "reads-handoff-v1.fixtures.json"
+  },
+  "profiles": {
+    "version": 1,
+    "advertise": "profiles",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/profiles",
+    "fixtures": "reads-profiles-v1.fixtures.json"
+  },
+  "settings": {
+    "version": 1,
+    "advertise": "settings",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "reads-settings-v1.fixtures.json"
+  },
+  "settings.global": {
+    "version": 1,
+    "advertise": "settings.global",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "reads-settings-global-v1.fixtures.json"
+  },
+  "project.config": {
+    "version": 1,
+    "advertise": "project.config",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/projectConfig",
+    "fixtures": "reads-project-config-v1.fixtures.json"
+  },
+  "notes": {
+    "version": 1,
+    "advertise": "notes",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/notes",
+    "fixtures": "reads-notes-v1.fixtures.json"
+  },
+  "call": {
+    "version": 1,
+    "advertise": "call",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/callParams",
+    "result": "reads-v1.schema.json#/$defs/sessionList",
+    "fixtures": "reads-call-v1.fixtures.json"
+  },
+  "block": {
+    "version": 1,
+    "advertise": "block",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/blockParams",
+    "result": "reads-v1.schema.json#/$defs/blockProcess",
+    "fixtures": "reads-block-v1.fixtures.json"
+  },
+  "screen": {
+    "version": 1,
+    "advertise": "screen",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/screenParams",
+    "result": "reads-v1.schema.json#/$defs/screen",
+    "fixtures": "reads-screen-v1.fixtures.json"
+  },
+  "poll": {
+    "version": 1,
+    "advertise": "poll",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effortOptional",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "reads-poll-v1.fixtures.json"
+  },
+  "linear-credential-changed": {
+    "version": 1,
+    "advertise": "linear-credential-changed",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "reads-linear-credential-changed-v1.fixtures.json"
   }
 }

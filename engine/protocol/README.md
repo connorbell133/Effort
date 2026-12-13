@@ -84,3 +84,11 @@ checkout, signals and reviews, still need their own examples. Board row
 contents, timestamp formats, full patch/event schemas, timing, durable state
 and cancellation races need separate coverage. The examples cannot certify
 live transport behavior or replace mixed-version and recovery tests.
+
+## Read and Board publication contracts
+
+[Read schemas](reads-v1.schema.json) cover portfolio, archive, handoff, profiles, settings, project configuration, notes and the restricted Rex reads. The manifest includes the status-returning poll and local Linear credential notification. A client may display arbitrary settings values, so it treats JSON in those fields as opaque. Optional fields can be absent in a version 1 reply. The operation inventory does not change the gateway's caller policy. For example, socket credential notifications remain local and the typed Rex call only supports session listing.
+
+[Stream fixtures](board-stream-v1.fixtures.json) show snapshots without revisions for old hosts, two independent hosts with the same effort name, dropped and replayed patches, epoch changes, replacement snapshots and the Rex link going down and up. Revision ordering is scoped to host, effort and daemon epoch. A patch for the last applied sequence can be ignored. A later partial patch with a gap or changed epoch requires a scoped snapshot. A fresh Board response can establish a new epoch and retire its previous epoch. Every streamed patch, including one containing a full Board, still uses the ordinary patch ordering rules. Preserve the latest available view for unrelated hosts.
+
+Observation times represent when the host saw the data. A stale GitHub result cannot prove a PR is absent, and a disconnected Rex link does not imply that recovery lookups are unavailable. Preserve the independent capability and time information instead of converting missing data into empty evidence.
