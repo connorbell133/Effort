@@ -1,0 +1,125 @@
+name: EFT-199 installed rehearsal
+on:
+  push:
+    branches: [codex/eft-199-installed-rehearsal]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      EFT_DESKTOP_REV: 32283482b313ad5a7329cb1eac6c370ed7d2175e
+      EFT_GATEWAY_REV: 58bf64f8fdaab03d5d758458c4a977f292c3d3bd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af6772625
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - name: Validate the artifact manifest
+        run: node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs
+      - name: Stage pinned rehearsal sources
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/eft-native" "$EFT_DESKTOP_REV"
+          git worktree add --detach "$RUNNER_TEMP/eft-gateway" "$EFT_GATEWAY_REV"
+          cp "$RUNNER_TEMP/eft-native/apps/desktop/scripts/fixtures/burst-rex.cjs" apps/desktop/scripts/fixtures/burst-rex.cjs
+          pnpm --dir apps/desktop install --frozen-lockfile
+          pnpm --dir engine/node install --frozen-lockfile
+      - name: Build the desktop used in the previous native proof
+        run: |
+          native="$RUNNER_TEMP/eft-native"
+          pnpm --dir "$native/engine/node" install --frozen-lockfile
+          pnpm --dir "$native/apps/web" install --frozen-lockfile
+          pnpm --dir "$native/apps/desktop" install --frozen-lockfile
+          pnpm --dir "$native/apps/desktop" build:engine
+          pnpm --dir "$native/apps/desktop" build
+          pnpm --dir "$native/apps/desktop" exec electron-builder --linux dir --publish never
+      - name: Build and install the engine, SDK, gateway and web
+        run: |
+          gateway="$RUNNER_TEMP/eft-gateway"
+          native="$RUNNER_TEMP/eft-native"
+          stage="$RUNNER_TEMP/eft-rehearsal"
+          mkdir -p "$stage"/{desktop,cli,engine,gateway,web,archives,tarballs}
+          pnpm --dir "$gateway/engine/node" install --frozen-lockfile
+          pnpm --dir "$gateway/engine/node" build
+          pnpm --dir "$gateway/packages/client-ts" install --frozen-lockfile
+          pnpm --dir "$gateway/apps/web" install --frozen-lockfile
+          pnpm --dir "$gateway/apps/web" build
+          (cd "$gateway/packages/client-ts" && npm pack --pack-destination "$stage/tarballs")
+          (cd "$gateway/packages/gateway" && npm pack --pack-destination "$stage/tarballs")
+          npm install --prefix "$stage/gateway" --ignore-scripts --no-audit --no-fund \
+            "$stage"/tarballs/*client-ts*.tgz "$stage"/tarballs/*gateway*.tgz
+          cp -a "$native/apps/desktop/dist/linux-unpacked/." "$stage/desktop/"
+          cp -a "$native/apps/desktop/dist/linux-unpacked/resources/." "$stage/cli/"
+          cp -a "$gateway/engine/node/dist/." "$stage/engine/"
+          cp -a "$gateway/apps/web/dist/." "$stage/web/"
+          for package in desktop cli engine gateway web; do
+            tar -czf "$stage/archives/$package.tgz" -C "$stage/$package" .
+          done
+          cd "$stage"
+          node --input-type=module <<'MANIFEST'
+          import { execFileSync } from "node:child_process";
+          import { writeFileSync } from "node:fs";
+          const project = { desktop:"rex-effort-mac", cli:"bin/rex-effort", engine:"bin/rex-effort-engine",
+            gateway:"node_modules/@effort/gateway/bin/rex-effort-gateway.mjs", web:"index.html" };
+          const artifacts = Object.fromEntries(Object.entries(project).map(([root, entry]) => {
+            const archive = "archives/" + root + ".tgz";
+            const sha256 = execFileSync("sha256sum", [archive], { encoding: "utf8" }).split(" ")[0];
+            const revision = ["desktop", "cli"].includes(root) ? process.env.EFT_DESKTOP_REV : process.env.EFT_GATEWAY_REV;
+            return [root, { root, entry, archive, revision, sha256 }];
+          }));
+          writeFileSync("artifacts.json", JSON.stringify({ version: 1, mode: "isolated", artifacts }));
+          MANIFEST
+      - name: Stage the installed Milestone 8 end point
+        run: |
+          revision=a994ca5bb717c9481df67f7d15ec6cd0f13cd87c
+          source="$RUNNER_TEMP/eft-m8"
+          stage="$RUNNER_TEMP/eft-rehearsal-m8"
+          git worktree add --detach "$source" "$revision"
+          pnpm --dir "$source/engine/node" install --frozen-lockfile
+          pnpm --dir "$source/apps/web" install --frozen-lockfile
+          pnpm --dir "$source/apps/desktop" install --frozen-lockfile
+          pnpm --dir "$source/apps/desktop" build:engine
+          pnpm --dir "$source/apps/desktop" build
+          pnpm --dir "$source/apps/desktop" exec electron-builder --linux dir --publish never
+          mkdir -p "$stage/install"
+          cp -a "$source/apps/desktop/dist/linux-unpacked/." "$stage/install/"
+          # Apply only the EFT-159 dependency aliases to the old installed layout.
+          resources="$stage/install/resources"
+          mkdir -p "$resources/node_modules"
+          ln -s ../app/node_modules/undici "$resources/node_modules/undici"
+          ln -s ../app/node_modules/transcribe-cpp "$resources/node_modules/transcribe-cpp"
+          tar -czf "$stage/desktop.tgz" -C "$stage/install" .
+          cd "$stage"
+          export EFT_M8_REVISION="$revision"
+          node --input-type=module <<'MANIFEST'
+          import { execFileSync } from "node:child_process";
+          import { writeFileSync } from "node:fs";
+          const project = {
+            desktop: "rex-effort-mac",
+            cli: "resources/bin/rex-effort",
+            engine: "resources/engine/node/bin/rex-effort",
+            gateway: "resources/bin/rex-effort",
+            web: "resources/app/out/renderer/index.html",
+          };
+          const archive = "desktop.tgz";
+          const sha256 = execFileSync("sha256sum", [archive], { encoding: "utf8" }).split(" ")[0];
+          const artifacts = Object.fromEntries(Object.entries(project).map(([name, entry]) => [
+            name, { root: "install", entry, archive, revision: process.env.EFT_M8_REVISION, sha256 },
+          ]));
+          writeFileSync("artifacts.json", JSON.stringify({ version: 1, mode: "milestone-8", artifacts }));
+          MANIFEST
+      - name: Compare matched connected process counts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y strace xvfb xauth
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
+            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-baseline="$RUNNER_TEMP/eft-rehearsal-m8/artifacts.json" --trace
+      - name: Verify recovery and the connected process trace
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
+            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-recovery --trace
