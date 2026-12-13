@@ -9,7 +9,8 @@ const deliveryKeys = [
 ] as const;
 
 const workerKeys = [...deliveryKeys, "SHELL", "TERM", "TZ", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-  "XDG_RUNTIME_DIR", "CODEX_HOME", "ELECTRON_RUN_AS_NODE", "REX_EFFORT_NODE"] as const;
+  "XDG_RUNTIME_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "OPENCODE_DISABLE_CLAUDE_CODE",
+  "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS", "ELECTRON_RUN_AS_NODE", "REX_EFFORT_NODE"] as const;
 
 function select(keys: readonly string[]): NodeJS.ProcessEnv {
   return Object.fromEntries(keys.flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
