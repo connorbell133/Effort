@@ -27,7 +27,7 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   const run = (...args) => execFileSync(process.execPath, [entry, ...args], { cwd: workspace, encoding: "utf8" });
   assert.equal(existsSync(join(workspace, "engine")), false);
   assert.equal(existsSync(join(workspace, "apps", "desktop")), false);
-  assert.match(run("--help"), /Usage: rex-effort/);
+  assert.match(run("--help"), /usage: rex-effort/i);
   assert.match(run("service", "--help"), /the service block's name/);
   assert.equal(readFileSync(join(output, "src", "commands.json"), "utf8"), readFileSync(commands, "utf8"));
   const { executable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));

@@ -1,5 +1,5 @@
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -10,6 +10,11 @@ if (!values.commands || !values.sdk) throw Error("Supply --commands with a CLI c
 const commands = realpathSync(values.commands);
 const sdk = realpathSync(values.sdk);
 const target = resolve(values.output ?? join(cli, "dist"));
+for (const input of [join(cli, "bin"), join(cli, "src"), sdk]) {
+  const difference = relative(input, target);
+  if (difference !== ".." && !difference.startsWith(".." + sep) && !isAbsolute(difference))
+    throw Error("Choose an output path outside the CLI source and SDK inputs.");
+}
 const sdkPackage = JSON.parse(readFileSync(join(sdk, "package.json"), "utf8"));
 const cliPackage = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
 const schema = JSON.parse(readFileSync(commands, "utf8"));
@@ -21,7 +26,8 @@ if (sdkPackage.name !== "@effort/client-ts" || !lstatSync(join(sdk, "dist", "ind
   throw Error("Supply a built @effort/client-ts package with its standard and Node entries.");
 
 const manifestPath = join(target, "cli-artifact.json");
-if (lstatSync(target, { throwIfNoEntry: false }) && !lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile())
+const existing = lstatSync(target, { throwIfNoEntry: false });
+if (existing && (!existing.isDirectory() || (readdirSync(target).length && !lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile())))
   throw Error("Choose an empty output path or an existing Effort CLI artifact directory.");
 mkdirSync(dirname(target), { recursive: true });
 const workspace = mkdtempSync(join(dirname(target), ".cli-artifact-"));
@@ -38,7 +44,14 @@ try {
   writeFileSync(join(output, "src", "commandMetadata.ts"), 'export { default as commandMetadata } from "./commands.json" with { type: "json" };\n');
   const bundledSdk = join(output, "node_modules", "@effort", "client-ts");
   mkdirSync(bundledSdk, { recursive: true });
-  cpSync(join(sdk, "dist"), join(bundledSdk, "dist"), { recursive: true, verbatimSymlinks: true });
+  cpSync(join(sdk, "dist"), join(bundledSdk, "dist"), {
+    recursive: true,
+    filter: path => {
+      const entry = lstatSync(path);
+      if (!entry.isDirectory() && !entry.isFile()) throw Error("The compiled SDK contains a non-portable resource: " + path);
+      return true;
+    },
+  });
   cpSync(join(sdk, "package.json"), join(bundledSdk, "package.json"));
   // A development link is local to the checkout. The installed artifact already has the public SDK.
   writeFileSync(join(output, "package.json"), JSON.stringify({ ...cliPackage, scripts: undefined, dependencies: undefined }, null, 2) + "\n");
