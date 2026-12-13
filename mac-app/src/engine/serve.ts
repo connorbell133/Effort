@@ -6,7 +6,8 @@ import {
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
-import { stopWorkflowWorkers } from "./workflowWorker.ts";
+import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { UPKEEP_TIMEOUT_MS } from "./upkeepOperation.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1008,6 +1009,8 @@ export async function serveCommand(args: string[]) {
           request.op === "burst.check" ? checkBurstInWorker(request.params)
             : request.op === "burst.create" ? bursts.create(request.params)
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
+            : request.op === "upkeep.preview" || request.op === "upkeep.apply"
+              ? runWorkflowInWorker(new URL("./upkeepOperation.ts", import.meta.url), request.op, request.params, { timeoutMs: UPKEEP_TIMEOUT_MS })
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {

@@ -1,3 +1,4 @@
+import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
@@ -21,6 +22,8 @@ type Operations = {
   handoff: [Effort, Handoff];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
+  "upkeep.preview": [UpkeepRequest, UpkeepPreview];
+  "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
@@ -29,7 +32,7 @@ type Operations = {
   "linear-credential-changed": [Empty, { ok: true }];
 };
 export type EngineOperation = keyof Operations;
-export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create">;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create" | "upkeep.apply">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -98,12 +101,21 @@ const burstFields = {
   effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
   parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
 };
+const upkeepFields = {
+  effort: validEffort, action: validUpkeepAction, skip: validUpkeepSkip,
+  block: (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 1024 && optionalText(value)),
+};
 const validators: Validators = {
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
   "burst.check": burstFields,
+  "upkeep.preview": upkeepFields,
+  "upkeep.apply": {
+    ...upkeepFields, expected: value => value === undefined || validUpkeepSelection(value),
+    actor: value => value === null || (optionalText(value) && (typeof value !== "string" || value.length <= 128)),
+  },
   "operation.lookup": { effort: validEffort, requestId: validOperationId },
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),

@@ -3,6 +3,7 @@
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../../../shared/upkeep";
 import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { burstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
@@ -283,7 +284,7 @@ function BurstDialogForEffort({
 
 // ---------- Doctor, sweep, retire ----------
 
-export type Upkeep = "doctor" | "sweep" | "retire" | "close";
+export type Upkeep = "doctor" | UpkeepAction;
 
 const UPKEEP: Record<Upkeep, { title: string; description: string; run?: string; empty: string; destructive?: boolean }> = {
   doctor: { title: "Doctor", description: "What is broken in this effort.", empty: "Nothing is broken." },
@@ -304,11 +305,10 @@ const UPKEEP: Record<Upkeep, { title: string; description: string; run?: string;
   },
 };
 
-function upkeepCall(kind: Upkeep, effort: string, dry: boolean, skip: string[] = []) {
-  if (kind === "doctor") return api.doctor!(effort);
-  if (kind === "close") return api.closeEffort!(effort, dry);
-  if (kind === "sweep") return api.sweep!(effort, dry, skip);
-  return api[kind]!(effort, dry);
+async function upkeepPreview(kind: Upkeep, effort: string): Promise<UpkeepPreview> {
+  if (kind === "doctor") return { lines: await api.doctor!(effort), resources: [] };
+  if (!api.upkeepPreview) throw Error("Update Effort to preview and confirm cleanup.");
+  return api.upkeepPreview(effort, kind);
 }
 
 const planned = (kind: Upkeep) => kind === "sweep" || kind === "retire";
@@ -360,7 +360,9 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
 /** A dry run's lines, then the real one on confirm (doctor: the problems only). */
 export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: string; onClose: () => void }) {
   const u = UPKEEP[kind];
-  const preview = useLive<string[] | Error>(`${kind}:${effort}`, () => upkeepCall(kind, effort, true).catch((e: unknown) => new Error(String(e))), {});
+  const [revision, setRevision] = useState(0);
+  const [outcomes, setOutcomes] = useState<UpkeepOutcome[]>([]);
+  const preview = useLiveState<UpkeepPreview>(`${kind}:${effort}:${revision}`, () => upkeepPreview(kind, effort), {});
   const [busy, setBusy] = useState(false);
   const [skip, setSkip] = useState<ReadonlySet<string>>(new Set());
   const pick = kind === "sweep";
@@ -372,10 +374,21 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
       return next;
     });
   const run = async () => {
+    if (!preview.value || kind === "doctor" || !api.upkeepApply) return;
+    const resources = preview.value.resources;
+    const expected: UpkeepSelection[] = resources.filter(item => !item.skipKey || !skip.has(item.skipKey)).map(({ id, fingerprint }) => ({ id, fingerprint }));
     setBusy(true);
     try {
-      const done = await upkeepCall(kind, effort, false, [...skip]);
-      const summary = planned(kind) ? upkeepPlan(done).filter((s) => s.key !== "kept").map((s) => `${s.label}: ${s.items.length}`).join(" · ") : done.join("\n");
+      const done = await api.upkeepApply(effort, kind, expected, [...skip]);
+      const issues = done.resources.filter(resource => resource.status === "failed" || resource.status === "stale")
+        .map(resource => ({ ...resource, label: resources.find(item => item.id === resource.id)?.label ?? resource.label }));
+      if (issues.length) {
+        const completed = done.resources.filter(resource => resource.status === "applied");
+        setOutcomes([...completed, ...issues]);
+        setRevision(revision + 1);
+        return;
+      }
+      const summary = planned(kind) ? upkeepPlan(done.lines).filter((s) => s.key !== "kept").map((s) => `${s.label}: ${s.items.length}`).join(" · ") : done.lines.join("\n");
       toastManager.add({ type: "success", title: `${u.title} done`, description: summary || u.empty });
       onClose();
     } catch (e) {
@@ -384,7 +397,7 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
       setBusy(false);
     }
   };
-  const lines = Array.isArray(preview) ? preview : [];
+  const lines = preview.value?.lines ?? [];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogPopup>
@@ -393,10 +406,19 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
           <DialogDescription>{u.description}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {preview === null ? (
+          {outcomes.length > 0 ? (
+            <ul className="mb-4 space-y-1 text-sm" aria-label="Cleanup results">
+              {outcomes.map(item => (
+                <li key={item.id} className={cn(item.reason && "text-warning-foreground")}>
+                  {item.label} · {item.reason ?? "Applied"}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {preview.error ? (
+            <p className="text-sm text-destructive-foreground">{preview.error}</p>
+          ) : preview.value === null ? (
             <p className="text-sm text-muted-foreground">{kind === "doctor" ? "Checking…" : "Looking for what it would do…"}</p>
-          ) : preview instanceof Error ? (
-            <p className="text-sm text-destructive-foreground">{preview.message}</p>
           ) : lines.length === 0 ? (
             <p className="text-sm text-muted-foreground">{u.empty}</p>
           ) : planned(kind) ? (
@@ -415,7 +437,7 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
         <DialogFooter>
           <DialogClose render={<Button variant="ghost" />}>{u.run ? "Cancel" : "Close"}</DialogClose>
           {u.run ? (
-            <Button variant={u.destructive ? "destructive" : "default"} onClick={() => void run()} disabled={busy || lines.length === 0 || (planned(kind) && !picked(lines, skip))}>
+            <Button variant={u.destructive ? "destructive" : "default"} onClick={() => void run()} disabled={busy || !preview.value?.resources.length || (planned(kind) && !picked(lines, skip))}>
               {u.run}
               {pick && picked(lines, skip) ? ` ${picked(lines, skip)}` : ""}
             </Button>

@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import type { UpkeepPreview, UpkeepResult } from "../shared/upkeep.ts";
+
+const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+const execute = promisify(execFile);
+const select = (preview: UpkeepPreview) => preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint }));
+
+for (const mode of ["engine", "compatibility"]) {
+  test(`confirmed upkeep revalidates files and Rex identities through the ${mode} adapter`, { timeout: 100_000 }, async (t) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-upkeep-")));
+    const repo = join(dir, "repo");
+    const tree = (name: string) => join(dir, name);
+    const state = join(dir, "state.json");
+    const blocks = join(dir, "blocks.json");
+    const inventory = join(dir, "inventory");
+    const env = {
+      PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh",
+    };
+    const gitPath = execFileSync("/bin/sh", ["-c", "command -v git"], { env, encoding: "utf8" }).trim();
+    const git = (...args: string[]) => execFileSync(gitPath, args, { env, encoding: "utf8" }).trim();
+    const ref = (...args: string[]) => git("-C", repo, ...args);
+    const port = await new Promise<number>(resolve => {
+      const server = createServer().listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        assert.ok(address && typeof address !== "string");
+        server.close(() => resolve(address.port));
+      });
+    });
+    let bridge: ReturnType<typeof spawn> | undefined;
+    let exit: Promise<unknown> | undefined;
+    t.after(async () => {
+      bridge?.kill("SIGTERM");
+      await exit;
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    mkdirSync(join(dir, "efforts"));
+    git("init", "-qb", "main", repo);
+    writeFileSync(join(repo, ".gitignore"), "cache/\n");
+    writeFileSync(join(repo, "work.txt"), "committed");
+    ref("add", "-A");
+    ref("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base");
+    ref("remote", "add", "origin", "https://github.com/fixture/upkeep.git");
+    const head = ref("rev-parse", "HEAD");
+    const names = ["ignored path", "dirty", "locked", "untouched"];
+    names.forEach((name, i) => ref("worktree", "add", "-qb", "topic-" + i, tree(name)));
+    mkdirSync(join(tree("ignored path"), "cache"));
+    writeFileSync(join(tree("ignored path"), "cache", "credentials"), "old");
+    const lead = { id: "block:lead", name: "Lead", dir: repo };
+    writeFileSync(blocks, JSON.stringify([lead]));
+    writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({
+      session: "Fixture", state, orchestrator: "Lead", auto_detach: false, notify_orchestrator: false, nudge_max: 0,
+    }));
+    writeFileSync(state, JSON.stringify({
+      spawned: Object.fromEntries(names.map((name, i) => ["block:old" + i, { name, dir: tree(name) }])),
+    }));
+    writeFileSync(join(dir, "git"), `#!${process.execPath}
+      const args = process.argv.slice(2);
+      if (args.includes("fetch") || args.includes("pull")) process.exit(0);
+      process.exit(require("node:child_process").spawnSync(${JSON.stringify(gitPath)}, args, { stdio: "inherit" }).status ?? 1);
+    `, { mode: 0o700 });
+    const prs = names.map((_, i) => ({
+      number: i + 1, url: "https://github.com/fixture/upkeep/pull/" + (i + 1), title: "Topic " + i,
+      headRefName: "topic-" + i, state: "MERGED", isDraft: false, closedAt: null, updatedAt: "2026-12-12T00:00:00Z",
+      headRefOid: head, repository: { nameWithOwner: "fixture/upkeep" },
+    }));
+    writeFileSync(join(dir, "gh"), `#!${process.execPath}
+      const open = process.argv.some(a => a.startsWith("query=") && a.includes("reviewDecision"));
+      console.log(JSON.stringify([{ data: { search: { nodes: open ? [] : ${JSON.stringify(prs)} } } }]));
+    `, { mode: 0o700 });
+    writeFileSync(join(dir, "rex"), `#!${process.execPath}
+      const fs = require("node:fs"), args = process.argv.slice(2), blocks = ${JSON.stringify(blocks)};
+      const existing = () => fs.existsSync(blocks) ? JSON.parse(fs.readFileSync(blocks)) : [];
+      const session = "session:fixture";
+      const sessions = () => ({ sessions: fs.existsSync(blocks) ? [{ session_id: session, label: "Fixture" }] : [] });
+      const snap = () => ({ sid: fs.existsSync(blocks) ? session : null, blocks: existing().map(b => ({
+        block: { block_id: b.id, creator_name: "com.superlogical.terminal", label: b.name, placement: "detached" },
+        status: { records: [{ app: "opencode", state: "idle" }] },
+        process: { foreground: { cwd: b.dir, name: "fake-harness" } },
+      })), view: { windows: [] } });
+      if (args.includes("--all")) {
+        if (${mode === "compatibility"}) process.exit(1);
+        const { fifo } = JSON.parse(args.at(-1));
+        require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
+          const q = JSON.parse(line);
+          console.log(JSON.stringify({ id: q.id, result: q.method === "session.list" ? sessions() : snap() }));
+        });
+      } else if (args[0] === "session" && args[1] === "list") {
+        fs.appendFileSync(${JSON.stringify(inventory)}, String(process.ppid) + String.fromCharCode(10));
+        console.log(JSON.stringify(sessions()));
+      }
+      else if (args[0] === "session" && args[1] === "kill") fs.unlinkSync(blocks);
+      else if (args[0] === "block" && args[1] === "close")
+        fs.writeFileSync(blocks, JSON.stringify(existing().filter(b => !args.includes(b.id))));
+      else if (args[0] === "capture") console.log("Saved conversation");
+      else if (args[0] === "do") console.log(JSON.stringify(snap()));
+      else console.log("{}");
+    `, { mode: 0o700 });
+
+    bridge = spawn(process.execPath, [cli, "serve", "--http"], {
+      env: { ...env, REX_EFFORT_HTTP_PORT: String(port) }, cwd: dir, stdio: ["ignore", "ignore", "pipe"],
+    });
+    exit = once(bridge, "exit");
+    let stderr = "";
+    bridge.stderr?.on("data", chunk => { stderr += chunk; });
+    for (let tries = 0; !stderr.includes("Effort bridge on"); tries++) {
+      assert.ok(tries < 200 && bridge.exitCode === null, stderr);
+      await delay(25);
+    }
+    const url = `http://127.0.0.1:${port}/bridge/`;
+    const ask = async <T,>(method: string, ...args: unknown[]): Promise<T> => {
+      const response = await fetch(url + method, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+      });
+      const value = await response.json();
+      if (!response.ok) throw Error(value.error || "Bridge request failed");
+      return value as T;
+    };
+    const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args], { env, cwd: dir });
+    const cliLines = async (...args: string[]) => JSON.parse((await run(...args, "--json")).stdout);
+
+    const preview = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "sweep");
+    const caller = Number(readFileSync(inventory, "utf8").trim().split("\n").at(-1));
+    assert.equal(caller === bridge.pid, mode === "compatibility", "the request ran in the intended host or fallback process");
+    assert.deepEqual(await cliLines("sweep"), preview.lines);
+    assert.deepEqual(await ask("sweep", "Fixture", true), preview.lines);
+    for (const path of names.map(tree)) assert.ok(preview.resources.some(item => item.label === path), JSON.stringify(preview));
+    assert.ok(preview.lines.some(line => line.includes("ignored files go with it")));
+
+    writeFileSync(join(tree("ignored path"), "cache", "credentials"), "new");
+    writeFileSync(join(tree("dirty"), "work.txt"), "uncommitted");
+    ref("worktree", "lock", tree("locked"));
+    await assert.rejects(ask("sweep", "Fixture", false), /confirm a new cleanup preview/);
+    const applied = await ask<UpkeepResult>("upkeepApply", "Fixture", "sweep", select(preview));
+    const status = (name: string) => applied.resources.find(result => result.label === tree(name))?.status;
+    assert.equal(status("ignored path"), "stale");
+    assert.equal(status("dirty"), "stale");
+    assert.equal(status("locked"), "failed");
+    assert.equal(status("untouched"), "applied");
+    assert.equal(readFileSync(join(tree("ignored path"), "cache", "credentials"), "utf8"), "new");
+    assert.equal(readFileSync(join(tree("dirty"), "work.txt"), "utf8"), "uncommitted");
+    assert.ok(!existsSync(tree("untouched")));
+    assert.throws(() => ref("show-ref", "--quiet", "--verify", "refs/heads/topic-3"));
+
+    ref("worktree", "unlock", tree("locked"));
+    const skips = [tree("ignored path"), tree("dirty")];
+    const retry = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "sweep", skips);
+    const retried = await ask<UpkeepResult>("upkeepApply", "Fixture", "sweep", select(retry), skips);
+    assert.equal(retried.resources.find(result => result.label === tree("locked"))?.status, "applied");
+    assert.ok(!existsSync(tree("locked")));
+    assert.equal(readFileSync(join(tree("ignored path"), "cache", "credentials"), "utf8"), "new");
+    assert.equal(readFileSync(join(tree("dirty"), "work.txt"), "utf8"), "uncommitted");
+
+    const closing = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "close");
+    assert.deepEqual(await cliLines("archive"), closing.lines);
+    assert.deepEqual(await cliLines("close"), closing.lines);
+    const service = { id: "block:later", name: "Later", dir: repo };
+    writeFileSync(blocks, JSON.stringify([lead, service]));
+    const stale = await ask<UpkeepResult>("upkeepApply", "Fixture", "close", select(closing));
+    assert.ok(stale.resources.some(resource => resource.status === "stale"));
+    assert.ok(existsSync(blocks));
+    await assert.rejects(run("retire", "Lead"), /is the orchestrator/);
+    assert.match((await cliLines("retire", "Later"))[0], /^retired Later/);
+    assert.equal(JSON.parse(readFileSync(state, "utf8")).archived[service.id].name, "Later");
+    assert.ok((await cliLines("archive", "--yes")).includes("kill the Rex session Fixture"));
+    assert.ok(!existsSync(blocks));
+    assert.ok(JSON.parse(readFileSync(state, "utf8")).closed);
+  });
+}

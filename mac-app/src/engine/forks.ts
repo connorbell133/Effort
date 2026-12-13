@@ -5,15 +5,17 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { expand, fill, loadBurst } from "./burst.ts";
-import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
+import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, claimCheckout, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
 import { loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
-import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+import { branch, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
+
+import { cleanupFiles, gitCleanupState, StaleUpkeep, upkeepFingerprint, upkeepMessage, type UpkeepPlan } from "./upkeepPlan.ts";
 
 const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const short = (sha: string) => (sha || "").slice(0, 9);
@@ -87,7 +89,11 @@ export function dropFork(f: Bag, into: string, dry = false): string | null {
   const rm = tryGit(f.main, "worktree", "remove", f.path);
   if (rm.status !== 0) return keptBecause(rm.err, f.name);
   // With its old value, so a branch that moved meanwhile is kept.
-  if (tip.status === 0) tryGit(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip.out);
+  if (tip.status === 0) {
+    if (worktrees(f.main)[f.branch]) return "its worktree was removed; another checkout now uses its branch";
+    const deleted = tryGit(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip.out);
+    if (deleted.status !== 0) return "its worktree was removed; its branch was retained: " + deleted.err.split("\n")[0];
+  }
   return null;
 }
 /** Why Git kept a worktree. One with submodules only goes with --force, which deletes what lives only inside them. */
@@ -867,14 +873,14 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
 }
 
 /** `sweep` for forks: remove merged-back forks' worktrees and branches left behind once nothing would be lost. */
-export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string>, got: Bag): string[] {
+export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string>, got: Bag, only?: string): string[] {
   const st = loadState(cfg),
     out: string[] = [],
     did = dry ? "would " : "";
   let pins: string[] | undefined;
   got.forks = [];
   for (const f of Object.values<Bag>(st.forks ?? {})) {
-    if (!f.merged || f.removed || f.abandoned || skip.has(f.name) || skip.has(f.path)) continue;
+    if ((only !== undefined && f.name !== only) || !f.merged || f.removed || f.abandoned || skip.has(f.name) || skip.has(f.path)) continue;
     if (!isDir(f.path)) continue;
     const users = live.filter((b) => inside(f.path, b.cwd)).map((b) => b.name);
     if (f.backend === "jj") {
@@ -943,6 +949,52 @@ export function sweepForks(cfg: Bag, live: Bag[], dry: boolean, skip: Set<string
     got.forks.push({ name: f.name, path: f.path, branch: f.branch });
   }
   return out;
+}
+
+/** Keep the existing fork cleanup rules, with a confirmation and a checkout lease around each actual deletion. */
+export async function sweepPlannedForks(
+  cfg: Bag, live: Bag[], skip: Set<string>, got: Bag, plan: UpkeepPlan,
+  liveUsers: (path: string) => string[], checkoutPolicy: (path: string) => string,
+) {
+  got.forks = [];
+  for (const f of Object.values<Bag>(loadState(cfg).forks ?? {})) {
+    if (!f.merged || f.removed || f.abandoned || skip.has(f.name) || skip.has(f.path) || !isDir(f.path)) continue;
+    const key = "fork:" + f.name, label = `fork ${f.name} (${f.path})`;
+    try {
+      const snapshot = (current: Bag) => {
+        const path = realpathSync(current.path);
+        const policy = checkoutPolicy(path);
+        if (policy !== "ordinary") throw new StaleUpkeep("it is an effort's " + policy + " checkout");
+        if (path === realpathSync(current.main) || repoOf(path)[0] !== realpathSync(current.main))
+          throw new StaleUpkeep("its checkout identity changed");
+        const tree = current.backend === "jj" ? [workspaceName(path), cleanupFiles(path)] : gitCleanupState(path).fingerprint;
+        return upkeepFingerprint([current, path, tree]);
+      };
+      const next: Bag = {};
+      const lines = sweepForks(cfg, live, true, skip, next, f.name);
+      if (!next.forks.length) {
+        if (lines.length) plan.keep(key, label, lines[0]!.split(": ").slice(1).join(": ") || lines[0]!, lines[0]);
+        continue;
+      }
+      const expected = snapshot(f);
+      await plan.offer(key, label, expected, lines[0]!, async () => {
+        const release = await claimCheckout(f.path);
+        try {
+          const current = loadState(cfg).forks?.[f.name];
+          const users = liveUsers(f.path);
+          if (!current || users.length || snapshot(current) !== expected)
+            throw new StaleUpkeep(users.length ? users.join(", ") + " still works in it" : "its fork, uncommitted or ignored files changed");
+          const saved: Bag = {};
+          const result = sweepForks(cfg, [], false, skip, saved, f.name);
+          if (!saved.forks.length) throw Error(result[0] ?? "its fork is no longer eligible");
+          got.forks.push(...saved.forks);
+          return result;
+        } finally { release(); }
+      }, f.name);
+    } catch (error) {
+      plan.keep(key, label, upkeepMessage(error));
+    }
+  }
 }
 
 /** What `fork` (and `burst --fork`) prints: where the fork is, what it started from, what it left out. */
