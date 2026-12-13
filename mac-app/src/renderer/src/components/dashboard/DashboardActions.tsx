@@ -1,11 +1,12 @@
 // The dashboard's session actions: the header buttons (burst, doctor, sweep, retire) and the burst form. Each runs
 // through the bridge's EffortActions; a method the bridge does not have yet leaves its button disabled.
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { burstResultLine } from "../../../../shared/burstResult";
 import type { BurstCreateReceipt, EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
+import { burstRequests, subscribeBurstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepPlan, type PlanSection } from "./dashboard.logic";
@@ -83,7 +84,10 @@ export function BurstDialog({
   const [blockName, setBlockName] = useState("");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const [unconfirmed, setUnconfirmed] = useState<{ id: string; message: string } | null>(null);
+  const pendingRequest = useSyncExternalStore(subscribeBurstRequests, () => burstRequests.get(home.name));
+  const [recoveryMessage, setRecoveryMessage] = useState<{ id: string; message: string } | null>(null);
+  const pendingMessage = recoveryMessage?.id === pendingRequest ? recoveryMessage.message : "The host has not confirmed this burst.";
+  const showRecovery = (id: string, message: string) => setRecoveryMessage({ id, message });
   // Run-only: skills left out (names) and added (paths). The profile is never edited from here.
   const [omitted, setOmitted] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
@@ -125,18 +129,24 @@ export function BurstDialog({
       setPath("");
       setAfter("");
       setBlockName("");
-      setUnconfirmed(null);
     }
     onOpenChange(o);
   };
-  const presentReceipt = (result: string | BurstCreateReceipt) => {
+  const presentReceipt = (requestId: string, result: string | BurstCreateReceipt) => {
+    if (burstRequests.get(home.name) !== requestId) return;
+    if (typeof result !== "string" && result.requestId !== requestId) {
+      showRecovery(requestId, "The host replied with a different request ID.");
+      return;
+    }
+    if (typeof result !== "string" && "message" in result && result.phase !== "failed") {
+      showRecovery(requestId, result.message);
+      return;
+    }
+    burstRequests.clear(home.name, requestId);
     if (typeof result === "string") {
       toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: result });
     } else if ("message" in result) {
-      if (result.phase === "failed") {
-        setUnconfirmed(null);
-        toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
-      } else setUnconfirmed({ id: result.requestId, message: result.message });
+      toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
       return;
     } else {
       const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
@@ -145,36 +155,50 @@ export function BurstDialog({
     close(false);
   };
   const checkRequest = async () => {
-    if (!unconfirmed || !api.operationLookup || submitting.current) return;
+    if (!pendingRequest || !api.operationLookup || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     try {
-      const receipt = await api.operationLookup(home.name, unconfirmed.id);
+      const receipt = await api.operationLookup(home.name, pendingRequest);
       if (receipt?.result.phase === "uncertain" && receipt.evidence?.rexBlock === "present") {
-        setUnconfirmed({ id: unconfirmed.id, message: "Rex still shows the block from this request. Its launch did not finish confirming." });
-      } else if (receipt) presentReceipt(receipt.result);
-      else setUnconfirmed({ ...unconfirmed, message: "The host has no saved result for this request yet." });
+        showRecovery(pendingRequest, "Rex still shows the block from this request. Its launch did not finish confirming.");
+      } else if (receipt) presentReceipt(pendingRequest, receipt.result);
+      else showRecovery(pendingRequest, "The host has no saved result for this request yet.");
     } catch (error) {
-      setUnconfirmed({ ...unconfirmed, message: String(error) });
+      showRecovery(pendingRequest, String(error));
     } finally {
       submitting.current = false;
       setBusy(false);
     }
   };
+  const dismissRequest = async () => {
+    if (!pendingRequest || submitting.current) return;
+    try {
+      const dismissed = await withBurstRequestLock(home.name, () => burstRequests.clear(home.name, pendingRequest));
+      if (!dismissed) showRecovery(pendingRequest, "Another app window is still waiting for this request.");
+    } catch (error) {
+      showRecovery(pendingRequest, String(error));
+    }
+  };
   const submit = async () => {
-    if (!api.burst || !task.trim() || !ready || submitting.current || unconfirmed) return;
+    const launch = api.burst;
+    if (!launch || !task.trim() || !ready || submitting.current || pendingRequest) return;
     submitting.current = true;
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
     setBusy(true);
     try {
-      const result = await api.burst(home.name, {
-        ...where, requestId,
-        task: task.trim(),
-        ...(plan.without.length ? { without: plan.without } : {}),
+      await withBurstRequestLock(home.name, async () => {
+        if (!burstRequests.reserve(home.name, requestId)) return;
+        const result = await launch(home.name, {
+          ...where, requestId,
+          task: task.trim(),
+          ...(plan.without.length ? { without: plan.without } : {}),
+        });
+        presentReceipt(requestId, result);
       });
-      presentReceipt(result);
     } catch (e) {
-      setUnconfirmed({ id: requestId, message: String(e) });
+      if (burstRequests.get(home.name) === requestId) showRecovery(requestId, String(e));
+      else toastManager.add({ type: "error", title: "Could not start the burst", description: String(e) });
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -287,14 +311,17 @@ export function BurstDialog({
                 onAdd={(path) => setAdded((a) => [...a, path])}
               />
             ) : null}
-            {unconfirmed && <p role="alert" className="text-xs text-destructive-foreground">
-              {unconfirmed.message} Check the Board or Rex for the burst. Request {unconfirmed.id}.
-            </p>}
+            {pendingRequest && <div className="space-y-2">
+              <p role="status" className="text-xs text-muted-foreground">
+                {pendingMessage} Check the Board or Rex for the burst. Request {pendingRequest}.
+              </p>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void dismissRequest()}>Dismiss after checking</Button>
+            </div>}
           </DialogPanel>
           <DialogFooter>
             <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
-            {unconfirmed && api.operationLookup && <Button type="button" variant="outline" disabled={busy} onClick={() => void checkRequest()}>Check request</Button>}
-            <Button type="submit" disabled={!task.trim() || busy || !!unconfirmed || !api.burst || !ready}>
+            {pendingRequest && api.operationLookup && <Button type="button" variant="outline" disabled={busy} onClick={() => void checkRequest()}>Check request</Button>}
+            <Button type="submit" disabled={!task.trim() || busy || !!pendingRequest || !api.burst || !ready}>
               <ZapIcon />
               {runLabel(after ? "Approve and queue" : layout?.policy === "ask" ? "Approve and start" : "Start burst", plan)}
             </Button>

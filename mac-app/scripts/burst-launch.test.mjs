@@ -14,6 +14,7 @@ import { address } from "../src/engine/supervisor.ts";
 import { serveLink } from "../src/main/serve.ts";
 import { burstResultLine } from "../src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../src/main/args.ts";
+import { burstRequestKey } from "../src/renderer/src/lib/burstRecovery.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const entry = join(root, "bin/rex-effort");
@@ -25,6 +26,7 @@ const task = "- preserve this literal task";
 const denied = /Checkout policy .* refuses this burst: .* is protected/;
 const failed = /Failed exited right after starting/;
 const recovery = process.argv.includes("--recovery");
+const clientRecovery = process.argv.includes("--client-recovery");
 const cliOnly = recovery || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
@@ -320,6 +322,56 @@ async function browserTests(browser) {
       };
       const waitForCall = method => page.waitForResponse(r =>
         r.url() === url + "/bridge/" + method && r.request().method() === "POST");
+      if (clientRecovery) {
+        const launchUrl = url + "/bridge/burst";
+        const showDialog = () => page.getByRole("button", { name: "Burst", exact: true }).click();
+        const submit = () => dialog.getByRole("button", { name: "Start burst", exact: true }).click();
+        const stored = () => page.evaluate(key => localStorage.getItem(key), burstRequestKey(effort));
+        // Send the first launch to the real fixture host and drop the browser's acknowledgement.
+        await page.route(launchUrl, async route => {
+          try { await route.fetch(); } finally { await route.abort().catch(() => {}); }
+        });
+        await open("Cold");
+        const [sent] = await Promise.all([page.waitForRequest(launchUrl), submit()]);
+        const requestId = sent.postDataJSON()[1].requestId;
+        assert.equal(await stored(), requestId);
+        await page.reload();
+        await showDialog();
+        await dialog.getByRole("status").filter({ hasText: requestId }).waitFor();
+        await dialog.getByLabel("Task", { exact: true }).fill(task);
+        assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());
+        assert.equal(await stored(), requestId);
+
+        let recovered;
+        for (let i = 0; i < 100; i++) {
+          recovered = (await post(url, "operationLookup", effort, requestId)).body?.result;
+          if (recovered?.phase === "started") break;
+          await delay(80);
+        }
+        assert.equal(recovered?.block, f.ids.Cold);
+        const [lookedUp] = await Promise.all([
+          waitForCall("operationLookup"), dialog.getByRole("button", { name: "Check request" }).click(),
+        ]);
+        assert.deepEqual(lookedUp.request().postDataJSON(), [effort, requestId]);
+        await dialog.waitFor({ state: "hidden" });
+        assert.equal(await stored(), null);
+
+        await page.unroute(launchUrl);
+        await open("Lost");
+        const [lost] = await Promise.all([waitForCall("burst"), submit()]);
+        const ambiguous = await lost.json();
+        assert.equal(ambiguous.phase, "uncertain");
+        await dialog.getByRole("status").filter({ hasText: ambiguous.requestId }).waitFor();
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+        await showDialog();
+        assert.equal(await stored(), ambiguous.requestId);
+        await dialog.getByRole("button", { name: "Dismiss after checking" }).click();
+        await dialog.getByRole("button", { name: "Check request" }).waitFor({ state: "hidden" });
+        assert.equal(await stored(), null);
+        assert.deepEqual(submitted.map(req => req.requestId), [requestId, ambiguous.requestId]);
+        assert.deepEqual(errors, []);
+        return { rendererReload: recovered.phase, acknowledgedWithoutRetry: true, explicitDismissal: true };
+      }
       const submit = async ({ name, button = "Start burst", toast, description, row, phase }) => {
         await observeSubmit(page, toast, description, row, name);
         const [response] = await Promise.all([
@@ -486,6 +538,10 @@ async function recoveryTests() {
 
 if (recovery) {
   console.log(JSON.stringify(await recoveryTests(), null, 2));
+} else if (clientRecovery) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
+  try { console.log(JSON.stringify(await browserTests(browser), null, 2)); }
+  finally { await browser.close(); }
 } else {
   const cli = await cliTests();
   const browser = cliOnly ? null : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
