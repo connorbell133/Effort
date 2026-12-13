@@ -1,4 +1,5 @@
 // Weekly aggregates over durable product observations. A trace is diagnostic evidence, never a product subject.
+import commands from "./commands.json" with { type: "json" };
 export const SCORECARD_DAY_MS = 86_400_000;
 const weekMs = 7 * SCORECARD_DAY_MS;
 const kinds = ["launch", "ask", "queue", "completion", "prConversion", "recovery", "uiFailure", "command"] as const;
@@ -51,7 +52,6 @@ export interface ScorecardWindow {
 const validTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
 const validId = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 256 && !value.includes("\0");
-const safeLabel = (value: unknown): value is string => typeof value === "string" && /^[a-z\d][a-z\d._-]{0,63}$/i.test(value);
 const validRelease = (value: unknown): value is string => typeof value === "string" && /^[a-z\d][a-z\d._+-]{0,63}$/i.test(value);
 const validDuration = (value: unknown) => value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 8.64e15);
 const oneOf = (value: unknown, options: readonly string[]) => typeof value === "string" && options.includes(value);
@@ -83,7 +83,7 @@ function validObservation(value: unknown): value is ScorecardObservation {
     case "uiFailure":
       return oneOf(value.category, uiCategories) && typeof value.count === "number" && Number.isSafeInteger(value.count) && value.count > 0;
     case "command":
-      return safeLabel(value.command) && oneOf(value.outcome, commandOutcomes);
+      return typeof value.command === "string" && Object.hasOwn(commands, value.command) && oneOf(value.outcome, commandOutcomes);
     default:
       return false;
   }
@@ -272,6 +272,7 @@ export function buildScorecard(input: ScorecardInput, window: ScorecardWindow) {
       rate24h: ratio(converted, known),
     },
     recovery: {
+      scope: input.scope === "device" ? "desktop-display" : "supplied",
       cohort: recoveries.length, missing: recovery.pending + recovery.unknown, outcomes: recovery,
       rate: ratio(recovery.recovered, recovery.recovered + recovery.unresolved),
       duration: durationStats(recoveries.flatMap(row => row.outcome === "recovered" && row.durationMs !== null ? [row.durationMs] : [])),
@@ -294,6 +295,7 @@ type Scorecard = ReturnType<typeof buildScorecard>;
 
 export function scorecardText(report: Scorecard): string {
   const day = (value: number) => new Date(value).toISOString().slice(0, 10);
+  const subjects = (count: number) => count + (count === 1 ? " subject" : " subjects");
   const stats = ({ n, meanMs, medianMs, p90Ms }: ReturnType<typeof durationStats>) =>
     n ? `n=${n}, mean ${meanMs!.toFixed(1)} ms, median ${medianMs!.toFixed(1)} ms, p90 ${p90Ms!.toFixed(1)} ms` : "no measured durations";
   const rate = ({ numerator, denominator, value }: ReturnType<typeof ratio>) =>
@@ -301,7 +303,7 @@ export function scorecardText(report: Scorecard): string {
   const source = (kind: ScorecardKind) => {
     const { state, cohort, unallocated, unknownRelease } = report.coverage[kind];
     const excluded = report.window.release && unknownRelease ? `, ${unknownRelease} excluded with unknown release` : "";
-    return `${state} source, ${cohort} subjects${excluded}${unallocated ? ", " + unallocated + " records outside the measurable cohort" : ""}`;
+    return `${state} source, ${subjects(cohort)}${excluded}${unallocated ? ", " + unallocated + " records outside the measurable cohort" : ""}`;
   };
   const timingLine = (label: string, kind: ScorecardKind, data: ReturnType<typeof timing>) =>
     `${label} · ${source(kind)} · ${stats(data.duration)} · ${data.missing} missing, ${data.outcomes.excluded} excluded`;
@@ -320,7 +322,7 @@ export function scorecardText(report: Scorecard): string {
     `Verified completion · ${source("completion")} · ${rate(verifiedCompletion.rate)} · ${verifiedCompletion.missing} pending or unknown`,
     `PR conversion within 24h · ${source("prConversion")} · ${rate(prConversion.rate24h)} · ${prConversion.matured} matured, ${prConversion.missingMatured} unknown among matured`,
     `  ${prConversion.distinctPrs} distinct PRs · ${prConversion.notYetMatured} not yet mature · ${prConversion.intent["local-only"]} local-only, ${prConversion.intent.unknown} unknown intent`,
-    `Recovery · ${source("recovery")} · ${rate(recovery.rate)} · ${recovery.missing} pending or unknown · submission to recovery · ${stats(recovery.duration)}`,
+    `${recovery.scope === "desktop-display" ? "Desktop display recovery" : "Recovery"} · ${source("recovery")} · ${rate(recovery.rate)} · ${recovery.missing} pending or unknown · submission to recovery · ${stats(recovery.duration)}`,
     `UI failures · ${source("uiFailure")} · ${uiFailures.incidents} observed incidents`,
     ...Object.entries(uiFailures.categories).flatMap(([category, count]) => count ? [`  ${category} · ${count}`] : []),
     `CLI commands · ${source("command")} · ${rate(commandOutcomes.successRate)} · ${commandOutcomes.missing} uncertain or unknown`,
@@ -328,7 +330,7 @@ export function scorecardText(report: Scorecard): string {
   for (const key of origins) {
     const group = commandOutcomes.byOrigin[key];
     const counts = Object.entries(group.outcomes).filter(([, count]) => count > 0).map(([outcome, count]) => `${count} ${outcome}`);
-    lines.push(`  ${key} · ${group.cohort} subjects${counts.length ? " · " + counts.join(", ") : ""}`);
+    lines.push(`  ${key} · ${subjects(group.cohort)}${counts.length ? " · " + counts.join(", ") : ""}`);
   }
   for (const command of commandOutcomes.commands) {
     const counts = Object.entries(command.outcomes).flatMap(([outcome, count]) => count ? [`${count} ${outcome}`] : []);

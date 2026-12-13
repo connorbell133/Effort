@@ -66,6 +66,10 @@ test("sampled traces cannot add timings, incidents or denominators even when a s
   assert.match(scorecardText(tracesOnly), /UI failures · missing source/);
   assert.throws(() => parseScorecardInput({ version: 1, observations: [{ kind: "command", evidence: "durable" }] }),
     /Invalid durable scorecard observation at row 1/);
+  const labeledCommand = durable.find((row: { kind: string }) => row.kind === "command");
+  assert.throws(() => parseScorecardInput({ version: 1, observations: [{ ...labeledCommand, command: "unexpected_content" }] }),
+    /^Error: Invalid durable scorecard observation at row 1\.$/);
+  assert.throws(() => parseScorecardInput({ version: 1, observations: [], unallocated: { recovery: -1 } }), /Invalid unallocated scorecard count/);
 });
 
 test("weekly scorecard uses the last completed UTC week by default and reproducible intervals", () => {
@@ -140,6 +144,7 @@ test("local scorecard reads producers without Rex or rewriting their records", t
   assert.equal(existsSync(marker), false);
   assert.equal(report.scope, "device");
   assert.equal(report.launchToVisible.duration.medianMs, 240);
+  assert.equal(report.recovery.scope, "desktop-display");
   assert.equal(report.recovery.outcomes.recovered, 1);
   assert.equal(report.uiFailures.incidents, 1);
   assert.equal(report.queueAge.duration.medianMs, 55);
