@@ -40,6 +40,11 @@ test("the engine owner and state writers use the legacy kernel locks and preserv
       writeFileSync(path, "serve 12\n");
       assert.equal(engineOf(cfg), "serve");
       assert.equal(await acquireLock(path, true), null);
+      const cancel = new AbortController();
+      const waiting = acquireLock(path, false, cancel.signal);
+      cancel.abort();
+      await assert.rejects(waiting, { name: "AbortError" });
+      assert.equal(await acquireLock(path, true), null);
     } finally {
       release();
     }

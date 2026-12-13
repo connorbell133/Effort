@@ -5,7 +5,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, claimCheckout, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -34,6 +34,7 @@ import {
   run,
   scope,
   sendText,
+  sendWork,
   sessionId,
   sessions,
   stateDir,
@@ -517,6 +518,12 @@ export interface BurstCreateOptions extends BurstCheckOptions {
   follows?: { after: string; checkout: string; branch: string; report: string };
 }
 
+interface QueueLaunch {
+  beforeCreate(): void;
+  removed(): void;
+  complete(st: Bag, block: string): void;
+}
+
 export interface BurstCreateContext {
   requestId: string;
   signal?: AbortSignal;
@@ -526,6 +533,7 @@ export interface BurstCreateContext {
   readStdin?: () => string;
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
+  queueLaunch?: QueueLaunch;
   onBlockChange?: (
     event: "creating" | "created" | "removed", block?: string, resources?: { session: string; checkout: string },
   ) => void;
@@ -535,17 +543,21 @@ async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreate
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
   // Pinned checkouts are shared by every effort: one burst at a time may claim one.
-  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock")) : null;
-  const lock = { release: await acquireLock(cfg.state + ".burst.lock") };
+  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock"), false, context.signal) : null;
+  const lock: LaunchLocks = { release: null, checkout: null };
   try {
+    lock.release = await acquireLock(cfg.state + ".burst.lock", false, context.signal);
     return await startBlock(cfg, c, p, a, lock, context);
   } finally {
+    lock.checkout?.();
     lock.release?.();
     pins?.();
   }
 }
+type LaunchLocks = { release: (() => void) | null; checkout: (() => void) | null };
+
 async function startBlock(
-  cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }, context: BurstCreateContext,
+  cfg: Bag, c: Bag, p: Bag, a: Bag, lock: LaunchLocks, context: BurstCreateContext,
 ) {
   context.signal?.throwIfAborted();
   let { name } = a;
@@ -620,6 +632,8 @@ async function startBlock(
     path = realpathSync(src);
     const top = topLevel(path);
     key = top || path;
+    lock.checkout = await claimCheckout(key);
+    context.signal?.throwIfAborted();
     owns = parseOwns(a.owns, key);
     if (!owns.length && a.replaces?.owns?.length && role !== "helper") owns = a.replaces.owns;
     here = blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top);
@@ -655,6 +669,8 @@ async function startBlock(
     if (!main) throw Error(src + " is not a git checkout");
     path = join(expand(c.worktrees), basename(main) + "-" + slug);
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
+    lock.checkout = await claimCheckout(path);
+    context.signal?.throwIfAborted();
     if (existsSync(path)) throw Error(path + " exists");
     owns = parseOwns(a.owns, path); // before anything is made
     newBranch = a.branch || slug;
@@ -679,7 +695,6 @@ async function startBlock(
     lock.release = null;
     ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main), context.signal));
     if (boot) context.report?.("diagnostic", bootstrapLine(boot));
-    lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + (a.replaces?.movedFrom ? `.move-${Date.now()}-${process.pid}` : "") + ".md"),
@@ -690,6 +705,8 @@ async function startBlock(
   try {
     // While the lock was free for the setup, another block may have taken this name or one of the holds.
     if (main) {
+      lock.release = await acquireLock(cfg.state + ".burst.lock", false, context.signal);
+      context.signal?.throwIfAborted();
       const now = rawBlocks(sid, cfg);
       if (now.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
       refuseHeld(now, loadState(cfg).holds);
@@ -737,6 +754,7 @@ async function startBlock(
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
     context.signal?.throwIfAborted();
+    context.queueLaunch?.beforeCreate();
     context.onBlockChange?.("creating", undefined, { session: sid, checkout: path });
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
@@ -810,6 +828,7 @@ async function startBlock(
       // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
       if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
+      context.queueLaunch?.complete(s, bid);
       for (const id of a.takeover ?? [])
         if (s.spawned[id]) Object.assign(s.spawned[id], { handed_to: name, shared: true, checkout_role: "helper", owns: [] });
       if (!useDir && !owns.length) return null;
@@ -845,6 +864,7 @@ async function startBlock(
     if (bid) {
       rex("block", "close", "-s", sid, bid);
       context.onBlockChange?.("removed", bid, { session: sid, checkout: path });
+      context.queueLaunch?.removed();
     }
     if (pinnedFrom) {
       // Put an untouched pinned checkout back where it was.
@@ -895,7 +915,7 @@ async function ticketText(cfg: Bag, id: string) {
   if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
-export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false) {
+export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false, queueLaunch?: QueueLaunch) {
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
   if (cmd === "new") return newEffort(name!, a);
@@ -997,6 +1017,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   }
   const context: BurstCreateContext = {
     requestId: a.request_id ?? randomUUID(),
+    queueLaunch,
     cwd: process.cwd(),
     callerBlock: process.env.REX_BLOCK,
     actor: process.env.REX_EFFORT_BY,
@@ -1186,8 +1207,8 @@ async function replaced(cfg: Bag, c: Bag, a: BurstCreateOptions, context: BurstC
         if (b.id === old.id || !b.cwd || ![from, to].includes(topLevel(b.cwd) || b.cwd)) continue;
         try {
           await sendGuard(b, cfg.typing_marker, {});
-          sendText(b.id, text, b.app);
-          record(cfg, "send", { block: b.id, name: b.name, text });
+          sendWork(cfg, b.id, text, b.app);
+          record(cfg, "send", { block: b.id, name: b.name, text }, true);
         } catch (error) {
           context.report?.("diagnostic", "Could not notify " + b.name + ": " + (error as Error).message);
         }

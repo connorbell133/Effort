@@ -1,9 +1,10 @@
 import { withCommandDeadline } from "./commandDeadline.ts";
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, globSync, mkdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, globSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, isAbsolute, join, normalize } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
@@ -23,6 +24,28 @@ import {
 } from "./core.ts";
 import { folder } from "./model.ts";
 import { dropInheritedGuard } from "./ownership.ts";
+
+/** Claim an existing checkout root or a prospective worktree path across local efforts. */
+export async function claimCheckout(path: string): Promise<() => void> {
+  let parent = resolve(path);
+  const suffix: string[] = [];
+  let canonical: string;
+  for (;;) {
+    try {
+      canonical = join(realpathSync(parent), ...suffix);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      suffix.unshift(basename(parent));
+      parent = dirname(parent);
+    }
+  }
+  const key = createHash("sha256").update(canonical).digest("hex");
+  // Do not wait while holding an effort lock. The owner can still need that lock after bootstrap.
+  const release = await acquireLock(join(stateDir, "checkout-locks", key + ".lock"), true);
+  if (!release) throw Error("Another launch is preparing " + canonical + ". Retry once it finishes.");
+  return release;
+}
 
 export const portItem = (n: number) => "port:" + n;
 const portOf = (item: string) => {

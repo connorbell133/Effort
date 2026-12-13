@@ -186,10 +186,10 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   The command only records the verdict; deciding is yours. Never merge a PR.
 - Work that must build on another block's result: `rex-effort burst "task" --after BLOCK` queues it. It starts once you
   `accept` BLOCK, in BLOCK's checkout and on its branch (BLOCK hands that checkout over and becomes a helper there).
-  Sent BLOCK more work after accepting it? Accept it again once it is done; until then nothing starts after it.
+  Sent BLOCK more work after accepting it? Review and accept the new round once it is done. This also applies when delivery is uncertain.
   Nothing starts while BLOCK is still working either: the burst stays queued and the engine starts it once BLOCK stops.
   Several bursts after one block start one after another, each once the previous is accepted. `rex-effort queue` lists
-  the queue; `queue move NAME N`, `queue cancel NAME`, `queue start NAME` (now). Changed your mind about a burst that has
+  the queue; `queue move NAME N`, `queue cancel NAME`, `queue start NAME` (now). If a start may have reached Rex, check the Board and Rex before cancelling. Changed your mind about a burst that has
   not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the
   same burst (brief, profile, skills, level, holds). The engine starts queued bursts; with no engine, `accept` starts them itself.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
@@ -236,6 +236,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   `blocks --json` gives each block's `checkout` and `checkout_role` (`writer` or `helper`). `rex-effort board` ends with
   the same checkouts as a map (a fork under its parent, the rest under the main checkout; ● working, ▲ needs you,
   ! unfinished, ○ idle, ✓ done or accepted, a helper in parentheses), which the human also sees on the dashboard and the terminal Board's page 3. Holds are exclusive: `rex-effort hold ITEM…` claims a thing (`db:x`, a file) for your own block (`$REX_BLOCK`; `hold BLOCK ITEM…` or `--for` for another) and is refused while another block holds it (`--wait` waits); `burst --holds db:x` claims at start. Need a server? `rex-effort port` leases a free port (held as `port:N`), and `rex-effort service start NAME -- CMD` runs CMD in a service block in your checkout with that port in `$PORT` (CMD is one shell line: quote it whole, `-- 'npm start --port $PORT'`); `rex-effort retire NAME` stops it and frees the port. A block's holds are released when it is retired. A new worktree (`burst --repo`, a fork, a new effort's own checkout) gets the project's checkout bootstrap (`bootstrap.copy` files such as `.env`, then `bootstrap.setup`); `burst` and the brief say what was copied and whether setup passed.
+- If a launch reports that another launch is preparing the checkout, wait for that launch to finish before retrying. Independent worktree destinations can prepare concurrently.
 - Checkouts change only through rex-effort, so it knows each one's parent and base. **Never run `git worktree add` /
   `remove`, or switch branches (`git checkout BRANCH`, `git switch`) in a checkout yourself.** A checkout made outside
   Effort still shows in `checkouts`, marked `not made by Effort`, but has no parent or base to merge back to.
