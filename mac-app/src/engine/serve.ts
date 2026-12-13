@@ -63,6 +63,7 @@ import {
   handoffText,
   home,
   patchBlocks,
+  persistHostScreenSignals,
   roles,
   summary,
 } from "./model.ts";
@@ -295,6 +296,7 @@ class Live {
   stateStamp: string;
   actionsStamp: string;
   private detach = detachMemo();
+  private readonly markerWrites = new AbortController();
   constructor(model: ServiceModel, cfg: Bag, sid: string) {
     this.model = model;
     this.cfg = cfg;
@@ -304,6 +306,7 @@ class Live {
   }
   stop() {
     this.retired = true;
+    this.markerWrites.abort();
     this.lease?.();
     this.lease = null;
   }
@@ -412,6 +415,9 @@ class Live {
     }
     if (this.retired) return;
     projectIdentity(cfg, bl);
+    if (acts) await persistHostScreenSignals(cfg, bl, this.markerWrites.signal);
+    if (this.retired) return;
+    const screenSignals = acts ? "recorded" : "observe";
     const retryWork = this.retryWork;
     if (full || !this.d) this.retryWork = false;
     const d =
@@ -420,10 +426,10 @@ class Live {
             sid: this.sid,
             blocks: bl,
             prs: this.cached, retryWork,
-            writeSignals: acts,
+            writeSignals: acts, screenSignals,
             engine: acts ? "serve" : engineOf(cfg),
           })
-        : patchBlocks(cfg, this.d, bl, loadState(cfg), acts);
+        : patchBlocks(cfg, this.d, bl, loadState(cfg), acts, screenSignals);
     if (this.retired) return;
     if (fromLog) d.at = prevAt;
     if (acts) {
