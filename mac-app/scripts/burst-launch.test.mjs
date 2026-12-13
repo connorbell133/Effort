@@ -408,6 +408,7 @@ async function browserTests(browser) {
     }
     assert.equal(board.status, 200, JSON.stringify(board.body));
     assert.ok(board.body.blocks.some(block => block.id === f.ids.Predecessor), JSON.stringify(board.body.blocks));
+    const startup = { daemonSocketMs: bridgeAt - startupAt, bridgeListenMs, boardAvailableMs: performance.now() - startupAt };
     for (const options of [{ profile, repo: f.repo }, { profile, after: f.ids.Predecessor },
       { profile, repo: f.repo, skills: ["./missing-fixture-skill"] }]) {
       const expected = spawnSync(process.execPath, [entry, ...burstCheckArgs(effort, options)], {
@@ -426,7 +427,6 @@ async function browserTests(browser) {
     const invalid = await post(url, "burstCheck", "../fixture.json", { profile });
     assert.equal(invalid.status, 500);
     assert.match(invalid.body.error, /effort: a name, not a path/);
-    const startup = { daemonSocketMs: bridgeAt - startupAt, bridgeListenMs, boardAvailableMs: performance.now() - startupAt };
     const context = await browser.newContext({ reducedMotion: "reduce" });
     if (confirmation) await context.addInitScript(effortName => {
       const Source = window.EventSource;
