@@ -11,7 +11,7 @@ import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
 import { isReviewOperation, type ReviewRequest } from "../shared/reviewActions.ts";
-import { ADVANCED_WORKFLOW_TIMEOUT_MS } from "../shared/advancedWorkflow.ts";
+import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
 import { UPKEEP_TIMEOUT_MS } from "./upkeepOperation.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
@@ -1057,7 +1057,9 @@ export async function serveCommand(args: string[]) {
             case "switch.check":
             case "switch.harness":
               return runWorkflowInWorker(new URL("./advancedOperations.ts", import.meta.url), request.op, request.params, {
-                timeoutMs: request.op === "switch.check" ? 25_000 : ADVANCED_WORKFLOW_TIMEOUT_MS,
+                timeoutMs: advancedWorkflowTimeout(request.op,
+                  request.op === "checkout.run" ? request.params.request.command
+                    : request.op === "checkout.action" ? request.params.action : undefined).workerMs,
                 signal: disconnected.signal,
               });
             default:

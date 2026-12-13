@@ -431,7 +431,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   await until(() => creates().length === 1, () => stderr + daemon.errors() + JSON.stringify(loadState(state).queue));
   const admitted = loadState(state).queue[0].claim;
   assert.equal(admitted.dispatching, true);
-  assert.equal(admitted.resources.checkout, checkout);
+  assert.equal(admitted.resources.checkout, realpathSync(checkout));
   assert.equal(admitted.owner?.scope, dir);
   daemon.child.kill("SIGKILL");
   assert.deepEqual(await daemon.exited, [null, "SIGKILL"]);
