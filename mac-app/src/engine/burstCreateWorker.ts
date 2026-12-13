@@ -7,7 +7,7 @@ import type { ReviewParams } from "../shared/reviewActions.ts";
 import { burstFingerprint, receiptBeforeAdmissionFailure, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig, stateDir, type Bag } from "./core.ts";
-import { autoQueue, finishHostQueueClaim, recoverHostQueue, startQueued, type QueueOwner } from "./queue.ts";
+import { autoQueue, checkQueueStart, finishHostQueueClaim, recoverHostQueue, startQueued, type QueueOwner } from "./queue.ts";
 
 type Work = (
   | { kind: "burst"; params: BurstSubmission }
@@ -64,9 +64,10 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
 
   /** Manual dispatch shares the automatic queue's capacity, ownership and restart rules. */
   function manualQueue(params: ReviewParams<"queue.start">): Promise<string> {
-    if (stopping || slots() < 1) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
     const cfg = loadConfig(params.effort, { allowPath: false });
     if (!cfg._path) return Promise.reject(Error(cfg.session + " is not a configured effort"));
+    checkQueueStart(cfg, params.name, undefined, params);
+    if (stopping || slots() < 1) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
     const token = randomUUID();
     const job: Work = { kind: "manualQueue", cfg, params, owner, token, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
     const worker = new Worker(new URL(import.meta.url), { workerData: job, execArgv: [], stdout: true, stderr: true });

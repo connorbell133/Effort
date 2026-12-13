@@ -425,15 +425,11 @@ function takenClaim(st: Bag, name: string, token: string) {
   return entry.claim;
 }
 
-/** Manual queue start still overrides acceptance. A detached automatic worker must prove its exact claim. */
-export async function startQueued(
-  cfg: Bag, name: string, automaticToken?: string, signal?: AbortSignal,
-  options: QueueExpectation & ReviewCaller & { owner?: QueueOwner; claimToken?: string } = {},
-): Promise<string> {
+export function checkQueueStart(cfg: Bag, name: string, automaticToken?: string, expected: QueueExpectation = {}) {
   const initial = loadState(cfg);
   const candidate = findQueued(initial, name);
   if (!candidate) throw Error("no queued burst named " + name);
-  validateQueueExpectation(initial, candidate, options);
+  validateQueueExpectation(initial, candidate, expected);
   if (!automaticToken && candidate.status === "starting" && !stuck(candidate))
     throw Error(candidate.name + " is starting (since " + candidate.started_at + ")");
   if (mayHaveStarted(candidate)) throw Error(candidate.name + " may have started in Rex. Check the Board and Rex before cancelling its queue entry.");
@@ -443,6 +439,15 @@ export async function startQueued(
   if (waitingFor) throw Error(candidate.name + " waits for " + waitingFor.name + ", which has not started yet");
   const predecessor = afterId(initial, candidate.after);
   if (!predecessor) throw Error("no block " + candidate.after_name + " to start after");
+  return { candidate, predecessor };
+}
+
+/** Manual queue start still overrides acceptance. A detached automatic worker must prove its exact claim. */
+export async function startQueued(
+  cfg: Bag, name: string, automaticToken?: string, signal?: AbortSignal,
+  options: QueueExpectation & ReviewCaller & { owner?: QueueOwner; claimToken?: string } = {},
+): Promise<string> {
+  const { candidate, predecessor } = checkQueueStart(cfg, name, automaticToken, options);
   const release = (await acquireLock(workLockPath(cfg, predecessor), false, signal))!;
   const token = automaticToken ?? options.claimToken ?? randomUUID();
   const owned = (st: Bag) => takenClaim(st, candidate.name, token);
