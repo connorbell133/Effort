@@ -139,7 +139,7 @@ test("pr then done keeps a confirmed receipt only for the completed work", async
     const initial = f.git(f.dir, "rev-parse", "HEAD~1");
     const checks = ["pr", "green", "report"];
     const context = { ...freezeFinishContract(checks, {}, f.dir, "dev-42"), initialHead: initial };
-    const launchedAt = new Date().toISOString();
+    const launchedAt = new Date(Date.now() - 1000).toISOString();
     f.setRec({ outcome_id: block, finish_contract: context.finish, at: launchedAt });
     updateState(f.cfg, state => rememberWorkLaunch(state, block, launchedAt, context));
     f.setWorld({
