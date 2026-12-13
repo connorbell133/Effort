@@ -993,7 +993,7 @@ test("the terminal Board runs in a PTY, applies the theme, handles keyboard and 
         ].join("\n"),
       ]
     : ["-q", "-e", "-c", launch, "/dev/null"];
-  const p = spawn(mac ? "expect" : "script", argv, { env, cwd: dir });
+  const p = spawn(mac ? "expect" : "script", argv, { env: { ...env, REX_EFFORT_DIRECT_ENGINE: "1" }, cwd: dir });
   let out = "";
   p.stdout.on("data", (b) => {
     out += b.toString();
