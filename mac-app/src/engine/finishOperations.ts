@@ -1,5 +1,5 @@
 import type { FinishOperations } from "../shared/finishOperations.ts";
-import { loadBurst } from "./burst.ts";
+import { fill, loadBurst } from "./burst.ts";
 import { loadConfig, type Bag } from "./core.ts";
 import { checkBurstPr, finishFailure, openBurstPr, postBurstProof } from "./finish.ts";
 import { callerBlock, finishTexts } from "./localCommands.ts";
@@ -24,7 +24,7 @@ const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Opt
     const cmd = params.kind === "recorded" ? "recorded" : "record-blocked";
     const texts = finishTexts(cfg);
     if (!params.block || !cfg._path)
-      return { status: "refused", message: params.block ? cfg.session + " is not a configured effort" : texts.no_block };
+      return { status: "refused", message: params.block ? fill(texts.not_configured, { session: cfg.session }) : texts.no_block };
     const caller = callerBlock(cfg, cmd, texts, params.block);
     return recorderAnswerOutcome(cfg, params.kind, params.pr, params.text, caller);
   },
