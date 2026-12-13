@@ -241,6 +241,8 @@ export interface ForkOptions {
   askWriter?: boolean;
   pollMs?: number;
   caller?: ForkCaller;
+  /** A burst owns the destination claim from preparation through launch and cleanup. */
+  claimDestination?: (path: string) => Promise<void>;
   /** The checkout bootstrap to run in the fork; default the project's own (projectConfig bootstrapSettings). */
   bootstrap?: Bootstrap | null;
 }
@@ -261,6 +263,7 @@ async function makeJjFork(
   if (o.branch || o.askWriter) throw Error("Jujutsu forks create workspaces. Drop --branch and --ask-writer, or use a Git checkout.");
   const main = repoOf(source)[0]!;
   const path = join(expand(ctx.conf.worktrees || "~/worktrees"), basename(main) + "-" + slug);
+  await o.claimDestination?.(path);
   if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
   const base = o.base ?? (o.fromLastCommit ? "@-" : "@");
   const base_commit = revision(source, base);
@@ -387,6 +390,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
   const path = join(expand(ctx.conf.worktrees || "~/worktrees"), basename(main) + "-" + slug),
     br = o.branch || slug;
   if (br.startsWith("-")) throw Error("a branch name can't start with '-': " + br);
+  await o.claimDestination?.(path);
   if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
   if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
     throw Error("branch " + br + " exists: give --branch for another");

@@ -25,21 +25,24 @@ import {
 import { folder } from "./model.ts";
 import { dropInheritedGuard } from "./ownership.ts";
 
-/** Claim an existing checkout root or a prospective worktree path across local efforts. */
-export async function claimCheckout(path: string): Promise<() => void> {
+/** Resolve aliases to an existing checkout or the closest existing parent of a future worktree. */
+export function canonicalCheckoutPath(path: string): string {
   let parent = resolve(path);
   const suffix: string[] = [];
-  let canonical: string;
   for (;;) {
     try {
-      canonical = join(realpathSync(parent), ...suffix);
-      break;
+      return join(realpathSync(parent), ...suffix);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       suffix.unshift(basename(parent));
       parent = dirname(parent);
     }
   }
+}
+
+/** Claim an existing checkout root or a prospective worktree path across local efforts. */
+export async function claimCheckout(path: string): Promise<() => void> {
+  const canonical = canonicalCheckoutPath(path);
   const key = createHash("sha256").update(canonical).digest("hex");
   // Do not wait while holding an effort lock. The owner can still need that lock after bootstrap.
   const release = await acquireLock(join(stateDir, "checkout-locks", key + ".lock"), true);

@@ -5,7 +5,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, claimCheckout, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -539,22 +539,33 @@ export interface BurstCreateContext {
   ) => void;
 }
 
-async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreateContext) {
+async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreateContext, claimedCheckout?: string) {
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
-  // Pinned checkouts are shared by every effort: one burst at a time may claim one.
-  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock"), false, context.signal) : null;
-  const lock: LaunchLocks = { release: null, checkout: null };
+  // An explicit --repo always makes a new worktree. A fork already owns its destination locks.
+  const lock: LaunchLocks = { release: null, checkout: null, pins: null, claimedCheckout };
   try {
+    if (!a.repo && !claimedCheckout && policyOf(c).pinned.length)
+      lock.pins = await acquireLock(join(effortHome, "pinned.lock"), false, context.signal);
     lock.release = await acquireLock(cfg.state + ".burst.lock", false, context.signal);
     return await startBlock(cfg, c, p, a, lock, context);
   } finally {
     lock.checkout?.();
     lock.release?.();
-    pins?.();
+    lock.pins?.();
   }
 }
-type LaunchLocks = { release: (() => void) | null; checkout: (() => void) | null };
+type LaunchLocks = { release: (() => void) | null; checkout: (() => void) | null; pins: (() => void) | null; claimedCheckout?: string };
+
+function configuredPin(c: Bag, destination: string): boolean {
+  const pins = policyOf(c).pinned;
+  if (!pins.length) return false;
+  const canonical = canonicalCheckoutPath(destination);
+  return pins.some((pin) => {
+    try { return canonicalCheckoutPath(pin) === canonical; }
+    catch { return false; }
+  });
+}
 
 async function startBlock(
   cfg: Bag, c: Bag, p: Bag, a: Bag, lock: LaunchLocks, context: BurstCreateContext,
@@ -632,7 +643,7 @@ async function startBlock(
     path = realpathSync(src);
     const top = topLevel(path);
     key = top || path;
-    lock.checkout = await claimCheckout(key);
+    if (lock.claimedCheckout !== key) lock.checkout = await claimCheckout(key);
     context.signal?.throwIfAborted();
     owns = parseOwns(a.owns, key);
     if (!owns.length && a.replaces?.owns?.length && role !== "helper") owns = a.replaces.owns;
@@ -669,6 +680,15 @@ async function startBlock(
     if (!main) throw Error(src + " is not a git checkout");
     path = join(expand(c.worktrees), basename(main) + "-" + slug);
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
+    if (configuredPin(c, path)) {
+      // A legacy burst could select the directory as a pin as soon as Git creates it. Never wait for this lock
+      // while holding the effort lock: a legacy caller can already hold it while waiting for this effort.
+      lock.pins ??= await acquireLock(join(effortHome, "pinned.lock"), true, context.signal);
+      if (!lock.pins) throw Error("Another launch is preparing a pinned checkout. Retry once it finishes.");
+    } else {
+      lock.pins?.();
+      lock.pins = null;
+    }
     lock.checkout = await claimCheckout(path);
     context.signal?.throwIfAborted();
     if (existsSync(path)) throw Error(path + " exists");
@@ -1089,29 +1109,36 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
   }
   if (forks && (a.base ?? "HEAD") !== "HEAD") throw Error("--base does not go with --fork: a fork starts from its parent checkout's last commit");
   if (!forks && (a.from_last_commit || a.ask_writer)) throw Error("--from-last-commit and --ask-writer go with --fork");
-  if (forks) {
-    // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
-    const live = roles(cfg, rawBlocks(sessionId(cfg.session), cfg)),
-      names = live.map((b) => b.name);
-    blockName ||= updateState(cfg, (s) => nextName(s, names));
-    if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");
-    // The fork is this burst's checkout: the Checkout policy's cap is judged before it is made.
-    const refused = forkRefusal(c, live, loadState(cfg).spawned, blockName, join(expand(c.worktrees), blockName));
-    if (refused) throw Error(refused);
-    forked = await forks.makeFork(cfg, {
-      name: blockName,
-      from: typeof a.fork === "string" ? a.fork : undefined,
-      branch: a.branch,
-      fromLastCommit: a.from_last_commit,
-      askWriter: a.ask_writer,
-      caller: { cwd: context.cwd, block: context.callerBlock, actor: context.actor },
-    });
-    if (!a.until) p.until = "report";
-    for (const line of forks.forkLines(forked)) context.report?.("progress", line);
-  }
   if (replacing) text = [replacing.brief, text].filter(Boolean).join("\n\n");
+  const forkClaim: { release?: () => void; pins?: () => void } = {};
   let started;
   try {
+    if (forks) {
+      // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
+      const live = roles(cfg, rawBlocks(sessionId(cfg.session), cfg)),
+        names = live.map((b) => b.name);
+      blockName ||= updateState(cfg, (s) => nextName(s, names));
+      if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");
+      // The fork is this burst's checkout: the Checkout policy's cap is judged before it is made.
+      const refused = forkRefusal(c, live, loadState(cfg).spawned, blockName, join(expand(c.worktrees), blockName));
+      if (refused) throw Error(refused);
+      forked = await forks.makeFork(cfg, {
+        name: blockName,
+        from: typeof a.fork === "string" ? a.fork : undefined,
+        branch: a.branch,
+        fromLastCommit: a.from_last_commit,
+        askWriter: a.ask_writer,
+        caller: { cwd: context.cwd, block: context.callerBlock, actor: context.actor },
+        claimDestination: async (path) => {
+          context.signal?.throwIfAborted();
+          if (configuredPin(c, path))
+            forkClaim.pins = (await acquireLock(join(effortHome, "pinned.lock"), false, context.signal))!;
+          forkClaim.release = await claimCheckout(path);
+        },
+      });
+      if (!a.until) p.until = "report";
+      for (const line of forks.forkLines(forked)) context.report?.("progress", line);
+    }
     started = await spawnBlock(cfg, c, p, {
       ...a,
       model: modelOverride,
@@ -1132,13 +1159,16 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       task,
       ticketText: text,
       ...(replacing && { dir: replacing.checkout, brief: undefined, replaces: replacing.replaces }),
-    }, context);
+    }, context, forked?.path);
   } catch (e) {
     if (forked) forks!.undoFork(cfg, forked);
     if (replacing?.stopped())
       // By id: a successor keeps the name, so a block replaced before has several archived blocks of that name.
       (e as Error).message += `\n${replacing.name} was already retired: rex-effort reopen ${replacing.replaces.id} brings it back.`;
     throw e;
+  } finally {
+    forkClaim.release?.();
+    forkClaim.pins?.();
   }
   const { label, bid, saved, readiness } = started;
   if (replacing?.notifyMove) await replacing.notifyMove(bid);
