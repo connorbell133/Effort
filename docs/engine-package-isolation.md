@@ -32,6 +32,8 @@ Median cold launch response was 9 ms faster and the queued response median was u
 
 ## Verification
 
+Standalone CLI process totals matched the Milestone 7 trace. Immediate, queued, denied, and failed outcomes used 30, 11, 10, and 26 traced processes with exit codes 0, 0, 1, and 1 respectively. The traces ran separately from the timing comparison.
+
 - In its smoke check, the engine artifact ran from outside the checkout, loaded its own defaults, wrote a local trace, and answered protocol discovery.
 - Chromium and packaged Electron each recorded one startup relay and zero intermediary CLI launches. Electron showed the launch toast and Board row through real preload and IPC.
 - The previous installation read the current receipts and recovered work after rollback. The combined fixture preserved 15 files, three queue entries, six receipts and two uncommitted worktree files. The uncertain launch retained its scoped receipt, with one Rex creation and zero duplicates. The restored CLI reordered the queue afterward.
@@ -59,3 +61,5 @@ node apps/desktop/scripts/burst-launch.test.mjs --file-recovery-from=/path/to/mi
 ~~~
 
 Keep the two timed runs sequential and collect process traces afterward. For the native trace, package the desktop and pass its unpacked Linux executable as `--desktop-executable` with `--trace` on a machine with an X display. The packed fixture owns its separate daemon.
+
+For the forward same-path upgrade check, set `EFFORT_PREVIOUS_RESOURCES` and `EFFORT_CANDIDATE_RESOURCES` to the two unpacked application Resources trees and run `node apps/desktop/scripts/burst-launch.test.mjs --live-package-upgrade`. It retains the prior daemon while replacing the package and checks a fresh settings read, preflight and one burst. The rollback drill above stops the owner before restoring the previous executable.

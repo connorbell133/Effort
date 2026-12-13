@@ -94,8 +94,7 @@ jobs:
       - run: pnpm test
       - run: uv run python -m unittest discover tests
         working-directory: .
-      - run: pnpm --dir engine/node build
-        working-directory: .
+      - run: pnpm build:engine
       - run: pnpm build
       - name: Recheck release tag before signing
         working-directory: .

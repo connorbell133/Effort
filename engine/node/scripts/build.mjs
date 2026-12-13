@@ -7,6 +7,8 @@ const project = fileURLToPath(new URL("../", import.meta.url));
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const output = join(project, "dist");
 const stage = join(project, "dist-stage-" + process.pid);
+const [desktopRelease] = process.argv.slice(2);
+if (desktopRelease !== undefined && !/^\d+\.\d+\.\d+(?:[-+][\da-z.+-]{1,64})?$/i.test(desktopRelease)) throw Error("Invalid desktop release");
 mkdirSync(stage, { recursive: false });
 try {
   for (const path of ["src", "bin", "starter", "rex_effort", "package.json", "pnpm-lock.yaml"]) {
@@ -18,7 +20,7 @@ try {
   for (const path of ["LICENSE", "rex", "skills", ".claude-plugin", "hooks", "bin/rex-effort-guard"]) {
     cpSync(join(repo, path), join(stage, path), { recursive: true });
   }
-  writeFileSync(join(stage, "engine-artifact.json"), '{"format":1}\n');
+  writeFileSync(join(stage, "engine-artifact.json"), JSON.stringify({ format: 1, desktopRelease }) + "\n");
   execFileSync("pnpm", ["install", "--prod", "--frozen-lockfile", "--offline", "--ignore-scripts", "--config.node-linker=hoisted"], { cwd: stage, stdio: "inherit" });
   rmSync(output, { recursive: true, force: true });
   renameSync(stage, output);

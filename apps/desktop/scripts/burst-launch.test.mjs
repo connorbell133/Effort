@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { arch, cpus, platform, release, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -36,7 +36,8 @@ const confirmation = process.argv.includes("--confirmation");
 const mixedVersion = process.argv.includes("--mixed-version");
 const fileRecoveryFlag = "--file-recovery-from=";
 const fileRecoveryFrom = process.argv.find(arg => arg.startsWith(fileRecoveryFlag))?.slice(fileRecoveryFlag.length);
-const cliOnly = recovery || mixedVersion || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
+const livePackageUpgrade = process.argv.includes("--live-package-upgrade");
+const cliOnly = livePackageUpgrade || recovery || mixedVersion || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
 const desktopFlag = "--desktop-executable=";
 const desktop = process.argv.find(arg => arg.startsWith(desktopFlag))?.slice(desktopFlag.length);
@@ -793,6 +794,57 @@ async function desktopTests(executable) {
   });
 }
 
+async function livePackageUpgradeTests() {
+  const previous = process.env.EFFORT_PREVIOUS_RESOURCES;
+  const candidate = process.env.EFFORT_CANDIDATE_RESOURCES;
+  assert.ok(previous && candidate, "Supply EFFORT_PREVIOUS_RESOURCES and EFFORT_CANDIDATE_RESOURCES");
+  return withFixture(async f => {
+    const installed = join(f.dir, "Resources");
+    const incoming = join(f.dir, "Incoming");
+    cpSync(previous, installed, { recursive: true, verbatimSymlinks: true });
+    cpSync(candidate, incoming, { recursive: true, verbatimSymlinks: true });
+    const entry = join(installed, "bin/rex-effort");
+    const daemon = f.start([entry, "serve", "--daemon"]);
+    const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
+    const connection = start => serveLink({
+      start, engine: "typescript", onEvent() {}, onState() {}, retryMs: 50,
+    });
+    const earlier = connection(() => createConnection(socket));
+    let upgraded;
+    try {
+      earlier.start();
+      await eventual(earlier.up, "previous packaged daemon");
+      const before = await earlier.request("ping", {});
+      assert.equal(before.pid, daemon.child.pid);
+      assert.ok((await earlier.requestEngine("burst.check", { effort, ...check("Cold") })).skills);
+      earlier.stop();
+
+      renameSync(installed, installed + ".previous");
+      renameSync(incoming, installed);
+      upgraded = connection(() => spawn(process.execPath, [entry, "serve", "--connect"], {
+        cwd: f.repo, env: f.env, stdio: ["pipe", "pipe", "inherit"],
+      }));
+      upgraded.start();
+      await eventual(upgraded.up, "new relay connected to the retained daemon");
+      const after = await upgraded.request("ping", {});
+      assert.equal(after.pid, before.pid, "the package swap must keep the previous daemon");
+      assert.ok((await upgraded.requestEngine("settings.global", {})).length > 0);
+      assert.ok((await upgraded.requestEngine("burst.check", { effort, ...check("Cold") })).skills);
+      const requestId = "package-upgrade";
+      const receipt = await upgraded.requestEngine("burst.create", { effort, ...request("Cold"), requestId });
+      assert.equal(receipt.phase, "started");
+      assert.equal(receipt.block, f.ids.Cold);
+      assert.equal(f.state().spawned[f.ids.Cold].request_id, requestId);
+      assert.equal(f.actions().filter(row => row.action === "burst").length, 1);
+      return { retainedDaemon: true, newRelay: true, settingsRead: true, preflight: true, visibleState: true, creationAttempts: 1 };
+    } finally {
+      earlier.stop();
+      upgraded?.stop();
+      await stop(daemon);
+    }
+  });
+}
+
 async function recoveryTests() {
   return withFixture(async f => {
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
@@ -1082,7 +1134,9 @@ async function fileRecoveryTests(previousRoot) {
   });
 }
 
-if (fileRecoveryFrom !== undefined) {
+if (livePackageUpgrade) {
+  console.log(JSON.stringify(await livePackageUpgradeTests(), null, 2));
+} else if (fileRecoveryFrom !== undefined) {
   console.log(JSON.stringify(await fileRecoveryTests(fileRecoveryFrom), null, 2));
 } else if (mixedVersion) {
   console.log(JSON.stringify(await mixedVersionTests(), null, 2));

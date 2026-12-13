@@ -110,6 +110,8 @@ Wait for **draft** to finish before publishing. The job checks draft status imme
 
 ## Rehearse a signed upgrade before public release
 
+For the first release with the isolated engine, rehearse the forward app replacement at the same installation path while the old daemon stays running. Check fresh worker operations and preserved receipts. The new bundle carries compatibility links for the old runtime paths. Before rolling back to a package that predates the isolated engine, gracefully stop the owning daemon and verify it releases its local socket. Restart against the existing state after the app swap. Use **Check request** to reconcile any uncertain launch before trying again.
+
 Run the file storage drill to check shared host state with both executable revisions. The signed rehearsal below checks app installation and reconnects an existing Rex block. [File storage upgrade and rollback drill](burst-launch-baseline.md#file-storage-upgrade-and-rollback-drill).
 
 1. Use a separate **public test repository** and an isolated Mac profile. In the test repository only, set `publish.owner` and `publish.repo` in `apps/desktop/electron-builder.yml` to that repository's exact owner and name. Keep `provider: github`, `private: false`, and the existing app ID. In the same test-only commit, change the two expected owner/repo string literals in the verifier's `Incorrect public update provider` assertion to those exact values. Retain the assertion and all signature and integrity checks. The production checkout and its verifier continue to require `connorbell133/Effort`.

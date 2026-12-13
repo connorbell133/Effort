@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 PACKAGE = Path("apps/desktop/package.json")
+LEGACY_PACKAGE = Path("mac-app/package.json")
 
 
 def git(*args):
@@ -28,7 +29,10 @@ def output(key, value):
 
 
 def version_at(sha):
-    return json.loads(git("show", f"{sha}:{PACKAGE}"))["version"]
+    # The first release check after the move compares commits with different package paths.
+    current = git("ls-tree", "--full-tree", "--name-only", sha, "--", PACKAGE)
+    path = PACKAGE if current else LEGACY_PACKAGE
+    return json.loads(git("show", f"{sha}:{path}"))["version"]
 
 
 def detect(sha):

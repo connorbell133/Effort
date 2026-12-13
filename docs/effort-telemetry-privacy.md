@@ -52,5 +52,5 @@ The HTTP fixture uses synthetic credentials and data to verify wire behavior and
 Run the local fixture and CLI checks with:
 
 ```sh
-node --test mac-app/src/node/telemetry{,Export,Traces}.test.ts
+node --test engine/node/src/node/telemetry{,Export,Traces}.test.ts
 ```
