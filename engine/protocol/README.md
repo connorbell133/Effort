@@ -76,6 +76,8 @@ when a late rejection carries an otherwise eligible fallback code.
   Neither a missing receipt nor missing Rex evidence proves a launch failed.
   Surface uncertainty for reconciliation without starting another burst.
 
+- [Archived screen](archived-screen-v1.fixtures.json) takes a block ID. A host can return its saved terminal tail even when Rex is down. A null result means it has no saved screen for that block.
+
 ### Remaining gaps
 
 Every v1 operation now has parameter and result examples. Board row
@@ -138,3 +140,9 @@ interrupt controls out of requests supplied by remote users.
 - Cancellation before dispatch sends no operation. Cancellation after the write
   can leave a partial change. Keep a reply when available, otherwise reconcile
   before any new action. There is no cancellation frame or automatic replay.
+
+## Maintain compatibility
+
+Conformance checks require a portable contract for every advertised operation. Add the parameter and result definitions and include a successful call, rejected request and rejected result when changing capabilities. Keep the legacy set and minimum operation names in [the v1 compatibility floor](v1-compatibility-floor.json). A new name can be advertised independently. Changes that break an existing v1 peer require explicit negotiation.
+
+Run `node --test engine/protocol/portable.test.mjs` with only the protocol files present. The Node conformance suite runs this corpus plus the engine validator and inventory checks. Shape, authorization and retry behavior have separate coverage.

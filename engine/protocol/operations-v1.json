@@ -430,5 +430,14 @@
     "params": "delivery-v1.schema.json#/$defs/switch",
     "result": "delivery-v1.schema.json#/$defs/switched",
     "fixtures": "delivery-switch-harness-v1.fixtures.json"
+  },
+  "archived.screen": {
+    "version": 1,
+    "advertise": "archived.screen",
+    "legacy": false,
+    "needsRex": false,
+    "params": "operations-v1.schema.json#/$defs/archivedScreenParams",
+    "result": "operations-v1.schema.json#/$defs/archivedScreen",
+    "fixtures": "archived-screen-v1.fixtures.json"
   }
 }
