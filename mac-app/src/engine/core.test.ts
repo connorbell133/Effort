@@ -172,6 +172,40 @@ test("the action log: one line under the cap and marked cut, by the block else w
   }
 });
 
+test("the next audit record stays readable after a torn final line", (t) => {
+  const dir = mkdtempSync("/tmp/rex-actions-torn-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { name: "e", state: join(dir, "state.json") };
+  const log = join(dir, "actions.jsonl");
+  const before = record(cfg, "note", { text: "before the interruption" });
+  const torn = Buffer.from('{"action":');
+  appendFileSync(log, torn);
+  assert.deepEqual(actions(cfg).map(row => row.text), ["before the interruption"]);
+
+  const recovered = record(cfg, "note", { text: "after the interruption" });
+  const ordinary = record(cfg, "note", { text: "ordinary append" });
+  assert.deepEqual(actions(cfg).map(row => row.text), ["before the interruption", "after the interruption", "ordinary append"]);
+  assert.deepEqual(readFileSync(log), Buffer.concat([
+    Buffer.from(before + "\n"), torn, Buffer.from("\n" + recovered + "\n" + ordinary + "\n"),
+  ]));
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+});
+
+test("rotation retains a torn archive and starts the active log with a complete record", (t) => {
+  const dir = mkdtempSync("/tmp/rex-actions-rotate-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { name: "e", state: join(dir, "state.json") };
+  const log = join(dir, "actions.jsonl");
+  record(cfg, "note", { text: "before rotation" });
+  appendFileSync(log, '{"action":' + " ".repeat(128 * 1024));
+  const archived = readFileSync(log);
+  const next = record(cfg, "note", { text: "after rotation" });
+  assert.deepEqual(readFileSync(join(dir, "actions.1.jsonl")), archived);
+  assert.equal(readFileSync(log, "utf8"), next + "\n");
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+  assert.deepEqual(actions(cfg).map(row => row.text), ["before rotation", "after rotation"]);
+});
+
 test("a session hook from before a switch cannot replace the switched thread; a repeated session is kept once", () => {
   const dir = mkdtempSync("/tmp/rex-transcript-");
   try {

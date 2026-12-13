@@ -12,6 +12,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -310,9 +311,21 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
       line = JSON.stringify({ ...clipped(item, n), cut: true });
     const path = join(dirname(cfg.state), "actions.jsonl");
     withLock(path + ".lock", () => {
-      if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= 128 * 1024)
+      const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+      let separator = "";
+      if (size >= 128 * 1024) {
         renameSync(path, join(dirname(path), "actions.1.jsonl"));
-      appendFileSync(path, line + "\n", { mode: 0o600 });
+      } else if (size > 0) {
+        // Preserve a torn tail while keeping the next JSON record on its own line.
+        const file = openSync(path, "r");
+        try {
+          const last = Buffer.alloc(1);
+          if (readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a) separator = "\n";
+        } finally {
+          closeSync(file);
+        }
+      }
+      appendFileSync(path, separator + line + "\n", { mode: 0o600 });
     });
     return line;
   };
