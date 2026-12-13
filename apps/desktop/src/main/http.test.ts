@@ -357,7 +357,7 @@ test("with a password, the bridge answers a request that carries it or a signed-
 
 test("remote callers cannot dispatch engine protocol requests or bypass bridge authentication", async (t) => {
   const { handlers } = await import("./handlers.ts");
-  const { httpHandlers } = await import("../../../../packages/gateway/src/bridgePolicy.ts");
+  const { httpHandlers } = await import("../../../../packages/gateway/index.ts");
   let polls = 0;
   let privateCalls = 0;
   const denied = ["linear-credential-changed", "requestEngine", "saveLinearKey", "removeLinearKey", "openSetupTerminal"];

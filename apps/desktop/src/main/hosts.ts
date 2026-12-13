@@ -8,10 +8,10 @@ import { Agent } from "undici";
 import { advancedWorkflowTimeout } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
 import type { BridgeEvent, EffortSummary } from "../../../../engine/node/src/shared/effort.ts";
 import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
-import type { Handlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
-import type { HostConfig } from "../../../../packages/gateway/src/hostAddress.ts";
-import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "../../../../packages/gateway/src/hostIds.ts";
-import { routeHosts as createRouter, type RouterOptions as GatewayOptions } from "../../../../packages/gateway/src/router.ts";
+import {
+  argsToHost, checkHostUrl, eventFromHost, parseHosts, resultFromHost, routeHosts as createRouter, summaryFromHost,
+  type Handlers, type HostConfig, type RouterOptions as GatewayOptions,
+} from "../../../../packages/gateway/index.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 
 /** Marks a request as another Effort's, not a browser's: the bridge answers it for its own host only (no chains, no loops). */
@@ -316,7 +316,7 @@ export class HostConnection {
   }
 }
 
-export { checkHostUrl, parseHosts } from "../../../../packages/gateway/src/hostAddress.ts";
+export { checkHostUrl, parseHosts };
 
 type RouterOptions = Omit<GatewayOptions, "connect" | "checkPassword"> &
   Pick<ConnectionOptions, "version" | "stateDir" | "fetch" | "retryMs">;

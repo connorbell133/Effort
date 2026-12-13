@@ -9,7 +9,7 @@ import type { BridgeEvent, EffortHome, EffortSummary } from "../../../../engine/
 import * as fixtures from "../../../../engine/node/src/shared/fixtures.ts";
 import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
 import { checkHostUrl, hostPasswords, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
-import { httpHandlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import { httpHandlers } from "../../../../packages/gateway/index.ts";
 import { handlers } from "./handlers.ts";
 import { type Handlers, PENDING, serveBridge } from "./http.ts";
 

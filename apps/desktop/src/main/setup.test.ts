@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubAuthenticated, githubItems, toolItem, harnessItems, type RunProbe } from "./setup.ts";
 import { setupMissing } from "../../../../engine/node/src/shared/setup.ts";
-import { publicHandlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import { publicHandlers } from "../../../../packages/gateway/index.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 
 test("GitHub exit zero with active-account error is not authenticated", async () => {

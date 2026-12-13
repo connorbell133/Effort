@@ -16,7 +16,7 @@ import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.
 import { loadBurst } from "../../../../engine/node/src/engine/burst.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { collectSetup } from "./setup.ts";
-import type { GlossarySource } from "../../../../packages/gateway/src/router.ts";
+import type { GlossarySource } from "../../../../packages/gateway/index.ts";
 import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";

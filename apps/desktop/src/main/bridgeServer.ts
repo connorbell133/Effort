@@ -7,7 +7,7 @@ import { appVersion } from "./appPath.ts";
 import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
 import { cli } from "./cli.ts";
 import { STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
-import { httpHandlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import { httpHandlers } from "../../../../packages/gateway/index.ts";
 import { addLocalProject, dictateWith, handlers, noteEvent, stopHandlers } from "./handlers.ts";
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";

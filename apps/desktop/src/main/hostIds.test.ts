@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EffortAction, EffortHome, EffortSummary, ProjectConfig } from "../../../../engine/node/src/shared/effort.ts";
 import * as fixtures from "../../../../engine/node/src/shared/fixtures.ts";
-import { argsToHost, bare, callHost, eventFromHost, hostOf, qualify, resultFromHost, validHostName } from "../../../../packages/gateway/src/hostIds.ts";
+import { argsToHost, bare, callHost, eventFromHost, hostOf, qualify, resultFromHost, validHostName } from "../../../../packages/gateway/index.ts";
 
 const hosts = ["studio", "mini"];
 

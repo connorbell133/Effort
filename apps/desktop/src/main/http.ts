@@ -7,8 +7,7 @@ import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } fro
 import { MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
 import type { BridgeEvent } from "../../../../engine/node/src/shared/effort.ts";
 import { authorized, passwordMatches, SESSION_COOKIE, sessionToken, signInPage } from "./bridgeAuth.ts";
-import { PENDING, type Handlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
-import { allowedHost } from "../../../../packages/gateway/src/hostAddress.ts";
+import { allowedHost, PENDING, type Handlers } from "../../../../packages/gateway/index.ts";
 
 export { allowedHost, PENDING, type Handlers };
 

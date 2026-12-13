@@ -19,6 +19,8 @@ jobs:
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/desktop install --frozen-lockfile
+      - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs
+      - run: node apps/desktop/scripts/check-package-boundaries.mjs
       - run: pnpm --dir apps/desktop typecheck
       - run: pnpm --dir apps/desktop build
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs

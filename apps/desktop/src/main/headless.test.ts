@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import type { OperationReceipt } from "../../../../engine/node/src/shared/effort.ts";
-import { httpHandlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import { httpHandlers } from "../../../../packages/gateway/index.ts";
 
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
 // make a host need the desktop app again.
