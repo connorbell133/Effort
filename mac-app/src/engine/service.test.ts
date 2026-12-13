@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { SpanStatusCode } from "@opentelemetry/api";
+import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { fileURLToPath } from "node:url";
+import { serveLink } from "../main/serve.ts";
+import { flushTelemetry, initializeTelemetry, traceOperation } from "../node/telemetry.ts";
 import { test } from "node:test";
 import { patches, plist } from "./serve.ts";
 import { dueDetach, dueNotices, dueNudges } from "./acting.ts";
@@ -225,19 +230,7 @@ test("stdio and app relays reject a legacy socket without replacing or launching
   }
 });
 
-// Real stdio, socket, FIFO and file locks. All Rex calls resolve to this isolated fake executable.
-test("a daemon owns the engine across relay disconnects, emits per-block updates and delivers each signal once", async (t) => {
-  const { dir, env } = fixture();
-  writeFileSync(
-    join(dir, "efforts", "fixture.json"),
-    JSON.stringify({
-      name: "fixture",
-      session: "Fixture",
-      orchestrator: "Captain",
-      interval: 1000,
-      pr_poll_seconds: 3600,
-    }),
-  );
+function fakeRex(dir: string) {
   writeFileSync(
     join(dir, "rex"),
     "#!" +
@@ -253,12 +246,97 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
         'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
         'if(q.method==="session.list")result={sessions:[{session_id:"session:1",label:"Fixture"}]};',
         'else if(q.op==="snap") result={view:{windows:[]},blocks:q.args.only?blocks.filter(b=>b.block.block_id===q.args.only):blocks};',
-        'else if(q.op==="screen")result="screen:"+q.block;',
+        'else if(q.op==="screen") {if(q.block==="block:private-invalid") {send({id:q.id,error:"private error message"});return;}result="screen:"+q.block;}',
         'else if(q.method==="emit") {send({event:"terminal.program_status_changed",session:"session:1",block:"block:b"});result={ok:true};}',
         "else result={};send({id:q.id,result});});}",
       ].join("\n"),
     { mode: 0o700 },
   );
+}
+
+// Real stdio, socket, FIFO and file locks. All Rex calls resolve to this isolated fake executable.
+test("one trace follows the IPC handler, relay and engine socket for successful and failed reads", async (t) => {
+  const { dir, env } = fixture();
+  fakeRex(dir);
+  const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const traceFile = join(dir, "trace.jsonl");
+  const daemon = spawn(process.execPath, [entry, "serve", "--daemon"], {
+    env: { ...env, REX_EFFORT_TRACE_FILE: traceFile }, stdio: "ignore",
+  });
+  const daemonExited = once(daemon, "exit");
+  t.after(async () => {
+    daemon.kill("SIGTERM");
+    await daemonExited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(join(dir, "serve.sock")));
+
+  const exporter = new InMemorySpanExporter();
+  initializeTelemetry(exporter);
+  const relay = spawn(process.execPath, [entry, "serve", "--connect"], { env, stdio: ["pipe", "pipe", "ignore"] });
+  const relayExited = once(relay, "exit");
+  const link = serveLink({ start: () => relay, engine: "typescript", onEvent() {}, onState() {} });
+  t.after(async () => {
+    link.stop();
+    relay.kill();
+    await relayExited;
+  });
+  link.start();
+  await until(link.up);
+
+  const capture = (block: string) => traceOperation("ipc", "capture", () => link.requestEngine("screen", { block }));
+  await Promise.all([
+    capture("block:private-input").then(result => assert.equal(result, "screen:block:private-input")),
+    assert.rejects(capture("block:private-invalid"), { code: "operation_failed", message: "private error message" }),
+  ]);
+  assert.deepEqual(await link.request("poll", { version: 1, params: {}, traceparent: "private malformed context" }), { ok: true });
+  await flushTelemetry();
+  daemon.kill("SIGTERM");
+  assert.deepEqual(await daemonExited, [0, null]);
+
+  const spans = exporter.getFinishedSpans();
+  const clientSpans = spans.filter(span => span.name === "effort.client.screen");
+  assert.equal(clientSpans.length, 2);
+  assert.notEqual(clientSpans[0].spanContext().traceId, clientSpans[1].spanContext().traceId);
+  const file = readFileSync(traceFile, "utf8");
+  assert.doesNotMatch(file, /private/);
+  const exported = file.trim().split("\n").map(line => JSON.parse(line));
+  const hostSpans = exported.filter(span => span.name === "effort.host.screen");
+  assert.equal(hostSpans.length, 2);
+  for (const client of clientSpans) {
+    const { traceId, spanId } = client.spanContext();
+    const ipc = spans.find(span => span.name === "effort.ipc.capture" && span.spanContext().traceId === traceId);
+    const host = hostSpans.find(span => span.traceId === traceId);
+    assert.ok(ipc && host);
+    assert.equal(client.parentSpanContext?.spanId, ipc.spanContext().spanId);
+    assert.equal(host.parentSpanId, spanId);
+    assert.equal(host.status, client.status.code);
+    assert.equal(ipc.status.code, client.status.code);
+    assert.equal(host.errorType, client.attributes["error.type"]);
+    assert.deepEqual(client.events, []);
+    assert.deepEqual(client.attributes, client.status.code === SpanStatusCode.ERROR ? { "error.type": "operation_failed" } : {});
+  }
+  assert.deepEqual(clientSpans.map(span => span.status.code).sort(), [SpanStatusCode.UNSET, SpanStatusCode.ERROR]);
+  const publicFields = spans.map(({ name, attributes, status, events, links }) => ({ name, attributes, status, events, links }));
+  assert.doesNotMatch(JSON.stringify(publicFields), /private/);
+  const poll = exported.find(span => span.name === "effort.host.poll");
+  assert.ok(poll);
+  assert.equal(poll.parentSpanId, undefined);
+});
+
+test("a daemon owns the engine across relay disconnects, emits per-block updates and delivers each signal once", async (t) => {
+  const { dir, env } = fixture();
+  writeFileSync(
+    join(dir, "efforts", "fixture.json"),
+    JSON.stringify({
+      name: "fixture",
+      session: "Fixture",
+      orchestrator: "Captain",
+      interval: 1000,
+      pr_poll_seconds: 3600,
+    }),
+  );
+  fakeRex(dir);
   const daemon = runner(env, "--daemon");
   t.after(async () => {
     if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill("SIGTERM");
@@ -288,6 +366,7 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
     assert.equal(ping.pid, daemon.child.pid);
     assert.equal(ping.runtime, "typescript");
     assert.equal(ping.protocol.version, 1);
+    assert.equal(ping.protocol.traceContext, "w3c");
     assert.ok(ping.protocol.operations.includes("board"));
     assert.ok((await answer(3)).error);
     assert.ok(relay.messages().some((m) => m.engine === "typescript" && m.link && m.version === 1));

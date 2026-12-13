@@ -2,6 +2,7 @@
 // else: browsers and other Efforts reach it through `tailscale serve` (README: Remote hosts).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { flushTelemetry } from "../node/telemetry.ts";
 import { appPath } from "./appPath.ts";
 import { createPassword, passwordFile, readPassword, removePassword } from "./bridgeAuth.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";
@@ -16,10 +17,14 @@ export async function httpCommand() {
   const root = rendererRoot();
   const bridge = startBridge();
   const server = bridge.listen(port, root);
-  const stop = () => {
+  let stopping = false;
+  const stop = async (code: number) => {
+    if (stopping) return;
+    stopping = true;
     bridge.stop();
     server.close();
-    process.exit(0);
+    await flushTelemetry();
+    process.exit(code);
   };
   server.once("error", (e: NodeJS.ErrnoException) => {
     console.error(
@@ -27,16 +32,15 @@ export async function httpCommand() {
         ? `Port ${port} is taken: the Effort desktop app already serves this bridge while it runs. Quit it, or set REX_EFFORT_HTTP_PORT.`
         : `bridge over HTTP: ${e.message}`,
     );
-    bridge.stop();
-    process.exit(1);
+    void stop(1);
   });
   server.once("listening", () => {
     console.error(`Effort bridge on http://127.0.0.1:${port}; expose it with: tailscale serve --bg --https=8445 http://127.0.0.1:${port}`);
     console.error(readPassword() ? "It asks for its password (`rex-effort serve --password show`)." : "No password: anyone who can reach it can act on this host. `rex-effort serve --password show` sets one.");
     if (!root) console.error("No built interface to serve to browsers (other Efforts need none): run `pnpm --dir mac-app build`.");
   });
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  process.once("SIGINT", () => void stop(0));
+  process.once("SIGTERM", () => void stop(0));
   await new Promise(() => {}); // until killed
 }
 

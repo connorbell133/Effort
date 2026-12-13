@@ -52,8 +52,9 @@ done
 (
   cd "$res/app"
   export HOME="$temp" REX_EFFORT_HOME="$temp/config" REX_EFFORT_STATE="$temp/state" ELECTRON_RUN_AS_NODE=1
-  "$exe" "$res/bin/rex-effort" settings --global --json > "$temp/settings.json"
+  REX_EFFORT_TRACE_FILE="$temp/trace.jsonl" "$exe" "$res/bin/rex-effort" settings --global --json > "$temp/settings.json"
   jq -e 'length > 0' "$temp/settings.json" >/dev/null
+  jq -e '.name == "effort.cli.settings" and (.traceId | length == 32)' "$temp/trace.jsonl" >/dev/null
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )

@@ -1,5 +1,6 @@
 import { projectConfig, projectConfigUpdate, withProjectResolution } from "./projectConfig.ts";
 import { readFileSync } from "node:fs";
+import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
 import { help, parse, schema } from "./args.ts";
 import {
   api,
@@ -29,8 +30,12 @@ export async function main(argv: string[]) {
   const [cmd, ...raw] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") return console.log(help());
   if (!Object.hasOwn(schema, cmd)) throw Error("unknown command: " + cmd);
-  if (["serve", "tui", "supervise", "live"].includes(cmd)) return execute(cmd, raw, effort);
-  return withProjectResolution(() => execute(cmd, raw, effort));
+  try {
+    if (["serve", "tui", "supervise", "live"].includes(cmd)) return await execute(cmd, raw, effort);
+    return await traceOperation("cli", cmd, () => withProjectResolution(() => execute(cmd, raw, effort)));
+  } finally {
+    await flushTelemetry();
+  }
 }
 async function execute(cmd: string, raw: string[], effort: string) {
   const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;

@@ -324,6 +324,25 @@ the client writes the request reports `timeout_after_dispatch` or `disconnected_
 The operation may already have run. The client negotiates compatibility before sending the operation and never
 replays it on a timeout, a rejection or a new connection. Callers can still use the existing read fallback.
 
+##### Local command traces
+
+Set `REX_EFFORT_TRACE_FILE` to an absolute path for newline-delimited trace output. Tracing is off by default.
+For a one-shot check, run `REX_EFFORT_TRACE_FILE=/tmp/effort-trace.jsonl rex-effort settings --global --json`.
+To see a client and engine span together, set the variable on both the bridge and the engine daemon, then request
+a board or capture a block screen. Restart running processes with the variable set. The app
+starts the daemon on demand when there is no running owner, passing its environment to the new process.
+
+Trusted desktop IPC handlers start a trace in the Electron main process. The typed client carries W3C
+`traceparent` through its private stdio relay and owner-only Unix socket when the engine's ping advertises
+`protocol.traceContext: "w3c"`. The engine records a child span for the validated operation. Without usable
+incoming context it starts a new trace. Existing peers can continue using their original request format.
+Request IDs still correlate replies. Trace and span IDs are generated independently.
+
+Output contains operation names, timing, span relationships and safe error codes. It excludes operation
+arguments, responses, terminal content, error messages and baggage. Each process initializes its OpenTelemetry
+SDK once when tracing is enabled. Export is local and best-effort. On orderly CLI exit, the SDK has up to
+250 ms to flush. Export failures leave command output and exit status intact.
+
 It holds ONE Rex connection, a `rex do --all rex_effort/link.lua` child, so requests share a live connection, and its events never include the client join / leave lines `rex events --all` is full of.
 Writes that happen once (send, send-key, burst, sweep, open in Rex) stay `rex` / `rex-effort` processes. When serve is
 not running or dies, the app starts it again (0.5 s later) and takes the process path meanwhile, so it is never blank.
