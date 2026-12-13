@@ -58,7 +58,7 @@ test("the desktop public SDK provisions a project and persists setup edits witho
       import { sdkRelay } from ${JSON.stringify(sdk.href)};
       setAppPath(${JSON.stringify(join(install, "app"))});
       setSetupJournal(${JSON.stringify(join(root, "desktop"))});
-      rex.start(sdkRelay);
+      rex.start({ ...sdkRelay, trace: (_operation, run) => run({}) });
       try {
         for (let i = 0; i < 250 && !rex.up(); i++) await delay(30);
         assert(rex.up(), "desktop SDK did not connect");
