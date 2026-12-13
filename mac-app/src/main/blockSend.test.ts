@@ -147,3 +147,27 @@ test("unbound shell input keeps the existing Rex text and Enter sequence", async
   await send(effort, block, text);
   assert.deepEqual(commands, [["send", "-b", block, "--", text], ["send-key", "-b", block, "enter"]]);
 });
+
+test("unbound input checks its thread after the work lock and before dispatch", async t => {
+  let locked = false;
+  let thread = "thread-before";
+  const observed: string[] = [];
+  const { send, commands } = fixture({
+    foreground: async () => { assert.ok(locked); return { argv0: "codex" }; },
+    recordedLog: async () => {
+      assert.ok(locked);
+      observed.push(thread);
+      return { kind: "codex", session: thread };
+    },
+    lockWork: async () => {
+      locked = true;
+      return { mark: async () => { thread = "thread-after"; return true; }, release: () => { locked = false; } };
+    },
+  });
+  const native = t.mock.method(harnessFor("codex")!.server!, "send", async () => assert.fail("a stale thread received the message"));
+  await assert.rejects(send(effort, block, text), /conversation changed/);
+  assert.deepEqual(observed, ["thread-before", "thread-after"]);
+  assert.equal(native.mock.callCount(), 0);
+  assert.deepEqual(commands, []);
+  assert.equal(locked, false);
+});
