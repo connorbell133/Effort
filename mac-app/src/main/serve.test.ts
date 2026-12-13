@@ -276,3 +276,22 @@ test("preflight recognizes an older engine before writing the operation", async 
   await absent;
   assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }]);
 });
+
+test("a launch can outlive the default request timeout", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const receipt = link.requestEngine("burst.create", { effort: "Example", requestId: "slow-launch", task: "Work" });
+  const query = assert.rejects(link.requestEngine("board", { effort: "Example" }), { code: "timeout_after_dispatch" });
+  peer.say({ id: 1, result: capabilities("burst.create", "board") });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(31_000);
+  await query;
+  const result = { phase: "started", effort: "Example", name: "Example", block: "block:example", requestId: "slow-launch" };
+  peer.say({ id: 2, version: 1, result });
+  assert.equal((await receipt).phase, "started");
+});

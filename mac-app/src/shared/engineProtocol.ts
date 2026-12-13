@@ -1,5 +1,7 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, Patch, SkillCheck } from "./effort.ts";
 
+export const BURST_WORKER_TIMEOUT_MS = 120_000;
+
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
