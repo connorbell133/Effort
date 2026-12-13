@@ -1,0 +1,54 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "call",
+        "params": {
+          "method": "session.list"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "sessions": [
+            {
+              "session_id": "session:example",
+              "label": "Example"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "call",
+        "params": {
+          "method": "session.list",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "call",
+        "params": {
+          "method": "session.set_block_label"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

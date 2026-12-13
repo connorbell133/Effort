@@ -1,0 +1,55 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "profiles",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "name": "backend",
+            "default": true,
+            "agent": "codex",
+            "kind": "codex",
+            "command": "codex",
+            "model": null,
+            "effort": null,
+            "until": "done",
+            "place": "worktree",
+            "dir": null,
+            "shared": false,
+            "skills": [],
+            "prompt": null,
+            "source": {}
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "profiles",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    [
+      {}
+    ]
+  ]
+}
