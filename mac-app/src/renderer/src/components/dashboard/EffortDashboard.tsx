@@ -20,12 +20,13 @@ import {
   VideoIcon,
   ZapIcon,
 } from "lucide-react";
-import { useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 
 import { usePageTitle } from "~/hooks/usePageTitle";
 
 import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../../../shared/effort";
 import { api, useEffortHomeState, useEfforts } from "~/lib/api";
+import { burstConfirmationRow, watchBurstDashboard } from "~/lib/burstConfirmation";
 import { actionable, staleLabel } from "~/lib/notifications.logic";
 import { FileLinksContext, FilePathText } from "~/lib/fileLinks";
 import { LoadError } from "../LoadError";
@@ -360,6 +361,8 @@ function BlocksSection({ home }: { home: EffortHome }) {
         return (
           <div
             key={b.id}
+            ref={burstConfirmationRow(home.name, "block", b.id)}
+            data-burst-confirmation-row
             data-slot="settings-row"
             onClick={() => open(b.id)}
             style={{ "--depth": `${depth * 16}px` } as CSSProperties}
@@ -620,6 +623,13 @@ function ServicesSection({ home }: { home: EffortHome }) {
 export function EffortDashboard({ host, effort }: { host: string; effort: string }) {
   const { value: home, error, retry } = useEffortHomeState(effort);
   const summary = useEfforts()?.find((e) => e.name === effort && e.host === host);
+  const dashboard = useRef<HTMLElement>(null);
+  const committed = useRef<EffortHome | null>(null);
+  const closed = summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live);
+  useLayoutEffect(() => { committed.current = home; }, [home]);
+  useLayoutEffect(() => {
+    if (dashboard.current && !closed) return watchBurstDashboard(effort, dashboard.current, () => committed.current);
+  }, [effort, closed]);
   const [stamp, setStamp] = useState(0);
   const [proposal, setProposal] = useState<CheckoutProposal | null>(null);
   const profiles = useProfiles(host === "local" ? effort : null, stamp);
@@ -630,11 +640,11 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   usePageTitle(label);
 
   // Archived, or its Rex session is gone: one state, what it left behind, and a way out.
-  if (summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live))
+  if (closed)
     return <ClosedEffortPage host={host} effort={effort} label={label} home={home ?? null} summary={summary} />;
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset ref={dashboard} className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
           <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">

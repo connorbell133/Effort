@@ -12,6 +12,7 @@ import type { CheckoutIdentity } from "../../../../shared/advancedWorkflow";
 import { checkoutIdentity, laneActions, type CheckoutAction } from "../../../../shared/checkoutActions";
 import { agentText, laneEffort, mapLanes, mapRows, originText, TROUBLE_LABEL, type Lane, type MapAgent, type MapRow } from "../../../../shared/checkoutMap";
 import { api, useEfforts, useEffortHomes, useLive } from "~/lib/api";
+import { burstConfirmationRow } from "~/lib/burstConfirmation";
 import { cn } from "~/lib/utils";
 import { prStatus } from "../PrStatusIcon.logic";
 import { PrStatusIcon } from "../PrStatusIcon";
@@ -30,9 +31,13 @@ const x = (column: number) => column * COLUMN + COLUMN / 2;
 
 export type CheckoutProposal = { effort: string; checkout?: string; name: string; detail: string };
 
-export function CheckoutPlanRow({ name, state, detail }: { name: string; state: string; detail: string }) {
+export function CheckoutPlanRow({
+  name, state, detail, confirmation,
+}: { name: string; state: string; detail: string; confirmation?: { effort: string; id: string } }) {
   return (
-    <div className="flex min-w-0 items-start gap-2 py-1 text-xs" data-checkout-plan={state.toLowerCase()}>
+    <div className="flex min-w-0 items-start gap-2 py-1 text-xs" data-checkout-plan={state.toLowerCase()}
+      ref={confirmation ? burstConfirmationRow(confirmation.effort, "queue", confirmation.id) : undefined}
+      data-burst-confirmation-row={confirmation ? true : undefined}>
       <span aria-hidden className="mt-1.5 w-6 shrink-0 border-t-2 border-dashed border-muted-foreground" />
       <div className="min-w-0 break-words">
         <span className="font-medium">{name}</span>
@@ -280,6 +285,7 @@ export function CheckoutMapSection({ home, proposal }: { home: EffortHome; propo
       name={entry.name}
       state={entry.status === "starting" ? "Starting" : entry.status === "failed" ? "Failed to start" : "Queued"}
       detail={`after ${entry.after_name}${project ? ` in ${effort}` : ""}${entry.error ? ` · ${entry.error}` : ""}`}
+      confirmation={entry.identity ? { effort, id: entry.identity } : undefined}
     />
   );
   const g = gutters(rows);

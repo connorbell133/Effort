@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import { bridgeMethods } from "../shared/bridgeMethods";
 import type { Bridge, Change, Patch } from "../shared/effort";
 import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentBridge } from "../shared/incidents";
+import { BURST_CONFIRMATION_CHANNEL, type BurstConfirmationMetric } from "../shared/burstConfirmationMetrics";
 
 const bridge: Bridge = {
   ...bridgeMethods((name, ...args) => ipcRenderer.invoke(`rexEffort:${name}`, ...args)),
@@ -27,6 +28,7 @@ ipcRenderer.on("desktop:notificationClick", (_e, id: number) => {
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   platform: process.platform,
+  ...(process.isMainFrame ? { recordBurstConfirmation: (value: BurstConfirmationMetric) => ipcRenderer.invoke(BURST_CONFIRMATION_CHANNEL, value) } : {}),
   ...(process.isMainFrame && process.argv.includes("--effort-updates") ? { updates: {
     state: () => ipcRenderer.invoke("desktop:update:state"),
     download: (version: string) => ipcRenderer.invoke("desktop:update:download", version),

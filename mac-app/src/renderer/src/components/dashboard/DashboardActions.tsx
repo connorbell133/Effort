@@ -7,6 +7,7 @@ import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from
 import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { burstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
+import { watchBurstSubmission } from "~/lib/burstConfirmation";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepPlan, type PlanSection } from "./dashboard.logic";
@@ -145,6 +146,7 @@ function BurstDialogForEffort({
     try {
       await withBurstRequestLock(home.name, async () => {
         if (!burstRequests.reserve(home.name, requestId)) return;
+        watchBurstSubmission(home.name, requestId);
         const result = await launch(home.name, {
           ...where, requestId,
           task: task.trim(),

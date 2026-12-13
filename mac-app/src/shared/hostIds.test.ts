@@ -23,6 +23,13 @@ test("an id carries its host after @; a local id is unchanged", () => {
   assert.equal(hostOf("@studio", hosts), null);
 });
 
+test("typed burst and receipt results name the same effort as the remote Board", () => {
+  const result = { phase: "started", effort: "main", block: "block:aa", requestId: "burst-fixture" };
+  const qualified = { ...result, effort: "main@studio", block: "block:aa@studio" };
+  assert.deepEqual(resultFromHost("burst", result, "studio"), qualified);
+  assert.deepEqual(resultFromHost("operationLookup", { host: "local", result }, "studio"), { host: "studio", result: qualified });
+});
+
 test("a review stays on the effort's host and preserves verdict text that looks like a block ID", () => {
   const action = { op: "verdict.reject", block: "block:b@studio", text: "block:report@mini", expectedRound: 2, expectedCheckout: "/work" };
   assert.equal(callHost("reviewAction", ["main", action], hosts), "local");

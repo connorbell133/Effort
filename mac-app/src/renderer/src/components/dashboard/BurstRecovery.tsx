@@ -4,6 +4,7 @@ import { burstResultLine } from "../../../../shared/burstResult";
 import type { BurstCreateReceipt, OperationReceipt } from "../../../../shared/effort";
 import { api } from "~/lib/api";
 import { burstRequests, subscribeBurstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
+import { watchBurstReceipt } from "~/lib/burstConfirmation";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -38,6 +39,7 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
       return;
     }
     // Settle the original effort's request even if the user has navigated away. Its reply does not close another dialog.
+    const onPresented = watchBurstReceipt(effort, id, result);
     burstRequests.clear(effort, id);
     if (activeEffort.current !== effort) return;
     if (typeof result === "string") {
@@ -47,7 +49,10 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
       return;
     } else {
       const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
-      toastManager.add({ type: "success", title: waiting ? "Burst starting" : result.phase === "queued" ? "Burst submitted" : "Burst started", description: burstResultLine(result) });
+      toastManager.add({
+        type: "success", title: waiting ? "Burst starting" : result.phase === "queued" ? "Burst submitted" : "Burst started",
+        description: burstResultLine(result), data: onPresented ? { onPresented } : undefined,
+      });
     }
     onStarted?.();
   };

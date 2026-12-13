@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Notification, session, shell } from "electron";
 import { registerDesktopUpdates } from "./desktopUpdates";
+import { registerDesktopBurstConfirmation } from "./desktopBurstConfirmation";
 import { registerBridge } from "./bridge";
 import { registerDesktopIncidents } from "./desktopIncidents";
 import { isAppUrl, isExternalUrl } from "./links";
@@ -22,6 +23,7 @@ const indexHtml = join(__dirname, "../renderer/index.html");
 const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(indexHtml).href;
 const enableUpdates = app.isPackaged && process.platform === "darwin" && !windowlessBridge && !process.env.ELECTRON_RENDERER_URL;
 let watchIncidents: ((win: BrowserWindow) => void) | undefined;
+const registerBurstConfirmationWindow = !windowlessBridge ? registerDesktopBurstConfirmation(ipcMain, appUrl) : undefined;
 
 function open() {
   const win = new BrowserWindow({
@@ -33,6 +35,7 @@ function open() {
     webPreferences: { preload: join(__dirname, "../preload/index.cjs"), additionalArguments: enableUpdates ? ["--effort-updates"] : [] },
   });
   watchIncidents?.(win);
+  registerBurstConfirmationWindow?.(win.webContents);
   // Links never open app windows or replace the app: http(s) and mailto go to the system browser, the rest nowhere.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) void shell.openExternal(url);
