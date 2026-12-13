@@ -636,15 +636,17 @@ export function stopHandlers() {
 /**
  * The handlers a bridge over HTTP serves, from `all` (this host's, or the ones routed by host). portfolio and board
  * never wait for a CLI run: a phone's browser drops a request held ~30 s (iOS Safari when the page loses focus). serve
- * down: 202 now; its coming up is a change event ({}), and the page asks again.
+ * down: answer from reachable hosts if possible, or return 202 until a connection change prompts a fresh read.
  */
-export function httpHandlers<T extends Pick<typeof handlers, "setupStatus" | "portfolio" | "board">>(all: T) {
+export function httpHandlers<T extends Pick<typeof handlers, "setupStatus" | "portfolio" | "board">>(
+  all: T, offlineReads?: { portfolio: () => unknown; board: (effort: string) => unknown },
+) {
   return {
     ...publicHandlers(all),
     setupStatus: async (...args: Parameters<T["setupStatus"]>) =>
       ({ ...(await (all.setupStatus as (...a: unknown[]) => ReturnType<typeof setupStatus>)(...args)), canManageLinearKey: false, canOpenSetupTerminal: false }),
-    portfolio: async () => (rex.up() ? all.portfolio() : PENDING),
-    board: async (effort: string) => (rex.up() ? all.board(effort) : PENDING),
+    portfolio: async () => (rex.up() ? all.portfolio() : offlineReads?.portfolio() ?? PENDING),
+    board: async (effort: string) => (rex.up() ? all.board(effort) : offlineReads?.board(effort) ?? PENDING),
   };
 }
 

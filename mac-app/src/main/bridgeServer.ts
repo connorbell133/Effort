@@ -49,8 +49,8 @@ export function startBridge() {
      * from another Effort is answered for this host alone.
      */
     listen(port: number, root?: string) {
-      return serveBridge(httpHandlers(router.handlers), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
-        info: { version: appVersion() },
+      return serveBridge(httpHandlers(router.handlers, router.offlineReads), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
+        info: { version: appVersion(), boardRevisions: true },
         own: { handlers: httpHandlers(router.own), subscribe: rex.subscribe },
         auth: () => ({ password: password(), names: names() }),
       }).listen(port, "127.0.0.1");

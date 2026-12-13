@@ -22,8 +22,8 @@ const serve = serveLink({
       legacyOwner = false;
       started();
       fallbackEvents(false);
-      changed({setup:true}); // connection changed: refetch setup and what happened while down
-    } else if (!stopped) { changed({setup:true}); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
+      emit({ host: "local", setup: true }); // reconnect: refill local snapshots without touching other Boards
+    } else if (!stopped) { emit({ host: "local", setup: true }); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
   },
 });
 let stopped = false;

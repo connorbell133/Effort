@@ -4,10 +4,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { BridgeEvent, EffortSummary } from "../shared/effort.ts";
+import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "../shared/boardRevisions.ts";
+import type { BridgeEvent, EffortHome, EffortSummary } from "../shared/effort.ts";
 import * as fixtures from "../shared/fixtures.ts";
 import type { HostStatus } from "../shared/hostIds.ts";
 import { checkHostUrl, hostPasswords, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
+import { handlers, httpHandlers } from "./handlers.ts";
 import { type Handlers, PENDING, serveBridge } from "./http.ts";
 
 const until = async (ok: () => unknown, what: string, ms = 5000) => {
@@ -21,11 +23,11 @@ const until = async (ok: () => unknown, what: string, ms = 5000) => {
 const row = (name: string): EffortSummary => ({ ...fixtures.portfolio[0]!, name, session: name, host: "local", orchestrator: "block:lead1", projectKey: JSON.stringify(["local", `/src/${name}`]) });
 
 /** A host: its own handlers behind a real bridge on a free port, and a way to push its events. */
-async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean; password?: () => string | null } = {}) {
+async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean; boardRevisions?: boolean; password?: () => string | null } = {}) {
   const subs = new Set<(e: BridgeEvent) => void>();
   const subscribe = (cb: (e: BridgeEvent) => void) => (subs.add(cb), () => subs.delete(cb));
   const server = serveBridge(handlers, subscribe, undefined, undefined, {
-    ...(opts.info === false ? {} : { info: { version: opts.version ?? "1.0.0" } }),
+    ...(opts.info === false ? {} : { info: { version: opts.version ?? "1.0.0", boardRevisions: opts.boardRevisions } }),
     ...(opts.own ? { own: { handlers: opts.own, subscribe } } : {}),
     ...(opts.password ? { auth: () => ({ password: opts.password!(), names: [] }) } : {}),
   });
@@ -134,6 +136,99 @@ test("a host's events arrive named for it, and its summary patches keep the port
   assert.ok(!r.events.some((e) => !("patch" in e) && e.dictation));
 });
 
+test("browser HTTP and SSE recover remote revisions and a downstream restart with the gateway's Rex down", async (t) => {
+  const board = (epoch: string, sequence: number): EffortHome => {
+    const home = fixtures.board("Demo");
+    const at = new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString();
+    return { ...home, session: `${epoch} ${sequence}`, at, revision: { host: "local", epoch, sequence, observedAt: at } };
+  };
+  let snapshot = board("first", 1);
+  let pending = false;
+  const studio = await host(t, { portfolio: async () => [row("Demo")], board: async () => pending ? PENDING : snapshot }, { boardRevisions: true });
+  const laptop = await host(t, { portfolio: async () => [row("Demo")], board: async () => board("laptop", 6) });
+  const r = router(t, { board: async () => { throw new Error("local engine is unavailable"); } }, { studio: studio.url, laptop: laptop.url });
+  await Promise.all([r.up("studio"), r.up("laptop")]);
+  assert.ok(r.events.some((e) => !("patch" in e) && e.host === "studio" && !e.legacyBoards));
+  assert.ok(r.events.some((e) => !("patch" in e) && e.host === "laptop" && e.legacyBoards));
+
+  const gateway = serveBridge(httpHandlers(handlers, r.offlineReads), r.subscribe);
+  await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+  const post = (method: string, ...args: string[]) => fetch(`${url}/bridge/${method}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+  });
+  t.after(() => { gateway.closeAllConnections(); gateway.close(); });
+  assert.equal((await post("board", "Demo")).status, 202);
+  assert.deepEqual((await (await post("portfolio")).json()).map((s: EffortSummary) => s.name).sort(), ["Demo@laptop", "Demo@studio"]);
+  const read = async (host: string): Promise<BoardObservation | null> => {
+    const home: EffortHome | null = await (await post("board", `Demo@${host}`)).json();
+    return home && { home, retiredEpochs: [] };
+  };
+  let current = (await read("studio"))!;
+  const healthy = (await read("laptop"))!;
+  assert.deepEqual(current.home.revision, { ...snapshot.revision, host: "studio" });
+
+  const stream = new AbortController();
+  t.after(() => stream.abort());
+  const response = await fetch(`${url}/bridge/events`, { signal: stream.signal });
+  assert.equal(response.headers.get("content-type"), "text/event-stream");
+  const events: BridgeEvent[] = [];
+  void (async () => {
+    let buffer = "";
+    for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+      buffer += chunk;
+      let index: number;
+      while ((index = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (line.startsWith("data: ")) events.push(JSON.parse(line.slice(6)));
+      }
+    }
+  })().catch((error) => { if (!stream.signal.aborted) throw error; });
+
+  snapshot = board("first", 3);
+  studio.emit({ patch: { effort: "Demo", home: snapshot, revision: snapshot.revision } });
+  await until(() => events.length > 0, "browser patch");
+  const full = events.shift()!;
+  assert.ok("patch" in full && "home" in full.patch);
+  assert.equal(full.patch.home.host, "studio");
+  assert.deepEqual(full.patch.revision, full.patch.home.revision);
+  assert.equal(applyBoardPatch(current, full.patch), null); // revision 2 was dropped
+  pending = true;
+  assert.strictEqual(reconcileBoard(current, await read("studio")), current);
+  pending = false;
+  current = reconcileBoard(current, await read("studio"))!;
+  assert.equal(current.home.revision?.sequence, 3);
+
+  const late = board("first", 2);
+  studio.emit({ patch: { effort: "Demo", fields: { session: late.session }, revision: late.revision } });
+  studio.emit({ patch: { effort: "Demo", fields: { session: snapshot.session }, revision: snapshot.revision } });
+  await until(() => events.length >= 2, "late and replayed browser patches");
+  for (const e of events.splice(0)) if ("patch" in e) assert.strictEqual(applyBoardPatch(current, e.patch), current);
+
+  snapshot = board("restarted", 1);
+  studio.server.closeAllConnections(); // the browser's connection to the gateway remains open
+  await until(() => events.some((e) => !("patch" in e) && e.host === "studio"), "scoped downstream reconnect");
+  assert.ok(!events.some((e) => !("patch" in e) && e.host === "laptop"));
+  current = reconcileBoard(current, await read("studio"))!;
+  assert.equal(current.home.revision?.epoch, "restarted");
+  assert.deepEqual(await read("laptop"), healthy);
+
+  // A closed effort has no subsequent periodic deltas. Its closing summary announces the missing final Board.
+  snapshot = { ...board("restarted", 2), blocks: [], engine: null };
+  studio.emit({ patch: { summary: { ...row("Demo"), live: false }, boardRevision: snapshot.revision } });
+  const closingSummary = () => events.find((e) => "patch" in e && "summary" in e.patch);
+  await until(closingSummary, "scoped closing watermark");
+  const summary = closingSummary()!;
+  assert.ok("patch" in summary && "summary" in summary.patch && summary.patch.boardRevision);
+  assert.equal(summary.patch.summary.name, "Demo@studio");
+  assert.equal(summary.patch.boardRevision.host, "studio");
+  assert.strictEqual(checkBoardWatermark(healthy, summary.patch.boardRevision), healthy);
+  assert.equal(checkBoardWatermark(current, summary.patch.boardRevision), null);
+  current = reconcileBoard(current, await read("studio"))!;
+  assert.deepEqual(current.home.blocks, []);
+});
+
 test("a request from another Effort is answered for the host alone, so two hosts never answer in circles", async (t) => {
   const studio = await host(t, { portfolio: async () => [row("main"), { ...row("far"), host: "elsewhere" }] }, { own: { portfolio: async () => [row("main")] } });
   const r = router(t, {}, { studio: studio.url });
@@ -226,10 +321,68 @@ test("connections are added and removed in settings, and a settings change on th
 });
 
 test("this host's portfolio not loaded yet stays not loaded", async (t) => {
-  const studio = await host(t, { portfolio: async () => [row("main")] });
-  const r = router(t, { portfolio: async () => PENDING }, { studio: studio.url });
-  await r.up("studio");
+  const r = router(t, { portfolio: async () => PENDING }, {});
   assert.equal(await r.handlers.portfolio(), PENDING);
+  const offline = router(t, { portfolio: async () => { throw new Error("local Rex is down"); } }, {});
+  await assert.rejects(() => offline.handlers.portfolio(), /local Rex is down/);
+});
+
+test("the desktop gets reachable remote efforts while the local Rex portfolio is pending or fails", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")] });
+  let stopped = false;
+  const r = router(t, { portfolio: async () => {
+    if (stopped) throw new Error("local Rex is down");
+    return PENDING;
+  } }, { studio: studio.url });
+  await r.up("studio");
+  const pending = (await r.handlers.portfolio()) as EffortSummary[];
+  assert.deepEqual(pending.map((e) => e.name), ["main@studio"]);
+  stopped = true;
+  assert.deepEqual(await r.handlers.portfolio(), pending);
+});
+
+test("offline portfolio keeps local summary changes received during a stale read and preserves remote rows", async (t) => {
+  const studio = await host(t, { portfolio: async () => [row("main")] });
+  const original = { ...row("main"), live: true };
+  const updated = { ...original, live: false, needs_you: 2 };
+  const added = row("new-local-effort");
+  let read: () => Promise<unknown> = async () => [original];
+  const r = router(t, { portfolio: () => read() }, { studio: studio.url });
+  await r.up("studio");
+  const initial = await r.handlers.portfolio() as EffortSummary[];
+  const remote = initial[1]!;
+  assert.equal(remote.name, "main@studio");
+  let returnStale: ((value: EffortSummary[]) => void) | undefined;
+  read = () => new Promise((resolve) => { returnStale = resolve; });
+  const desktop = r.handlers.portfolio();
+  await until(() => returnStale, "the in-flight local snapshot");
+  r.emitLocal({ patch: { summary: updated } });
+  r.emitLocal({ patch: { summary: added } });
+  const newest = [updated, added, remote];
+  assert.deepEqual(r.offlineReads.portfolio(), newest);
+  returnStale!([original]);
+  assert.deepEqual(await desktop, newest);
+
+  read = async () => { throw new Error("local Rex is down"); };
+  assert.deepEqual(await r.handlers.portfolio(), newest);
+  assert.deepEqual(r.offlineReads.portfolio(), newest);
+});
+
+test("summary patches before the first local snapshot survive pending and seed the complete portfolio", async (t) => {
+  const early = { ...row("main"), needs_you: 2 };
+  const other = row("another");
+  let read: () => Promise<unknown> = async () => PENDING;
+  const r = router(t, { portfolio: () => read() }, {});
+  r.emitLocal({ patch: { summary: early } });
+  assert.deepEqual(await r.handlers.portfolio(), [early]);
+  assert.deepEqual(r.offlineReads.portfolio(), [early]);
+
+  read = async () => [row("main"), other];
+  assert.deepEqual(await r.handlers.portfolio(), [early, other]);
+
+  // A later complete snapshot can remove an effort when there is no intervening patch to preserve.
+  read = async () => [other];
+  assert.deepEqual(await r.handlers.portfolio(), [other]);
 });
 
 test("a problem in burst.json's hosts is listed, not thrown", async (t) => {

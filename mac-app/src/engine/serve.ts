@@ -1,4 +1,5 @@
-import type { EffortHome, EffortSummary, Patch } from "../shared/effort.ts";
+import type { BoardPatch, BoardRevision, EffortHome, EffortSummary } from "../shared/effort.ts";
+import { randomUUID } from "node:crypto";
 import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
@@ -65,16 +66,20 @@ import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
 const state = (up: boolean): EngineUpdate => ({ link: up ? "up" : "down", engine: "typescript" });
 const changed = (old: Bag, next: Bag) => Object.fromEntries(Object.entries(next).filter(([k, v]) => !equal(old[k], v)));
-export function patches(effort: string, old: Bag | null, next: Bag): Patch[] {
+const omits = (old: Bag, next: Bag) => Object.keys(old).some((key) =>
+  key !== "revision" && old[key] !== undefined && next[key] === undefined,
+);
+export function patches(effort: string, old: Bag | null, next: Bag): BoardPatch[] {
   if (
     !old ||
     !equal(
       old.blocks.map((b: Bag) => b.id),
       next.blocks.map((b: Bag) => b.id),
-    )
+    ) ||
+    omits(old, next) || next.blocks.some((block: Bag, index: number) => omits(old.blocks[index], block))
   )
     return [{ effort, home: next as EffortHome }];
-  const out: Patch[] = [];
+  const out: BoardPatch[] = [];
   next.blocks.forEach((b: Bag, i: number) => {
     const fields = changed(old.blocks[i], b);
     if (Object.keys(fields).length) out.push({ effort, block: b.id, fields });
@@ -440,8 +445,7 @@ class Live {
     }
     const info = await summary(cfg, true, d, this.problems);
     if (this.retired) return;
-    for (const patch of patches(cfg.name, this.page, next)) this.model.push({ patch });
-    this.page = next;
+    this.page = this.model.publishBoard(next as EffortHome);
     if (!equal(info, this.info)) {
       this.info = info;
       this.model.push({ patch: { summary: info as EffortSummary } });
@@ -461,9 +465,28 @@ export class ServiceModel {
   private timer?: NodeJS.Timeout;
   private busy?: Promise<void>;
   private again = false;
+  private readonly boardEpoch = randomUUID();
+  private readonly boards = new Map<string, EffortHome>();
+  private readonly readingPlainBoards = new Map<string, Promise<EffortHome>>();
   constructor(link: Link, push: (update: EngineUpdate) => void) {
     this.link = link;
     this.push = push;
+  }
+  publishBoard(next: EffortHome): EffortHome {
+    const previous = this.boards.get(next.name) ?? null;
+    const updates = patches(next.name, previous, next);
+    // Even on a quiet Board, its next observation carries a watermark for a lost final patch.
+    if (!updates.length && previous?.at !== next.at) updates.push({ effort: next.name, fields: { at: next.at } });
+    const revision = (sequence: number): BoardRevision => ({
+      host: next.host, epoch: this.boardEpoch, sequence, observedAt: next.at,
+    });
+    const base = previous?.revision?.sequence ?? 0;
+    const snapshot = { ...next, revision: revision(base + updates.length) };
+    this.boards.set(next.name, snapshot);
+    updates.forEach((patch, index) => this.push({ patch: {
+      ...patch, revision: revision(base + index + 1), ...("home" in patch ? { home: snapshot } : {}),
+    } }));
+    return snapshot;
   }
   labels() {
     return new Set<string>([...this.plain, ...Array.from(this.lives.values(), (lv) => lv.cfg.session as string)]);
@@ -543,7 +566,13 @@ export class ServiceModel {
       for (const [sid, lv] of this.lives)
         if (!live.has(sid)) {
           lv.stop();
-          this.push({ patch: { summary: summary(lv.cfg, false) as EffortSummary } });
+          const closed = this.offline.find((cfg) => cfg.name === lv.cfg.name);
+          let boardRevision: BoardRevision | undefined;
+          if (closed) {
+            try { boardRevision = this.publishBoard(closedHome(closed) as EffortHome).revision; }
+            catch (error) { log(error); } // A closed effort with unreadable settings cannot block service reconciliation.
+          }
+          this.push({ patch: { summary: summary(lv.cfg, false) as EffortSummary, ...(boardRevision ? { boardRevision } : {}) } });
         }
       this.lives = live;
       this.ready = true;
@@ -569,6 +598,35 @@ export class ServiceModel {
   }
   private find(name: string) {
     return [...this.lives.values()].find((lv) => [lv.cfg.name, lv.cfg.session, lv.sid].includes(name));
+  }
+  private async configuredBoard(effort: string): Promise<EffortHome | undefined> {
+    let live = this.find(effort);
+    while (live) {
+      if (!live.page) await live.running;
+      const current = this.find(effort);
+      if (current === live) {
+        if (!live.page) throw new Error(effort + ": no board yet");
+        return live.page as EffortHome;
+      }
+      live = current;
+    }
+    const closed = this.offline.find((cfg) => [cfg.name, cfg.session].includes(effort));
+    if (closed) return this.publishBoard(closedHome(closed) as EffortHome);
+  }
+  private plainBoard(cfg: Bag): Promise<EffortHome> {
+    const existing = this.readingPlainBoards.get(cfg.name);
+    if (existing) return existing;
+    // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision.
+    const read = (async () => {
+      const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
+      if (!sid) throw Error("no Rex session named " + cfg.session);
+      const raw = await this.link.request("snap", { args: { sid } });
+      const snapshot = await home(cfg, await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) }));
+      // Configured ownership may have changed while the asynchronous plain observation was in flight.
+      return (await this.configuredBoard(cfg.name)) ?? this.publishBoard(snapshot as EffortHome);
+    })().finally(() => this.readingPlainBoards.delete(cfg.name));
+    this.readingPlainBoards.set(cfg.name, read);
+    return read;
   }
   async query(q: Bag): Promise<unknown> {
     switch (q.op) {
@@ -613,21 +671,7 @@ export class ServiceModel {
         const deadline = Date.now() + 15000;
         while (!this.ready && !this.closed && Date.now() < deadline) await delay(30);
         if (!this.ready) throw new Error("Rex sessions unavailable");
-        if (q.op === "board") {
-          const lv = this.find(q.effort);
-          if (lv) {
-            if (!lv.page) await lv.running;
-            if (!lv.page) throw new Error(q.effort + ": no board yet");
-            return lv.page;
-          }
-          const cfg = this.offline.find((c) => [c.name, c.session].includes(q.effort));
-          if (cfg) return closedHome(cfg);
-          const plain = loadConfig(q.effort);
-          const { sid } = await this.link.request("snap", { args: { name: plain.session } });
-          if (!sid) throw Error("no Rex session named " + plain.session);
-          const raw = await this.link.request("snap", { args: { sid } });
-          return home(plain, await collect(plain, { sid, blocks: projectBlocks(raw, plain) }));
-        }
+        if (q.op === "board") return (await this.configuredBoard(q.effort)) ?? this.plainBoard(loadConfig(q.effort));
         const out: [string, Bag][] = [];
         for (const lv of this.lives.values()) {
           if (!lv.info) await lv.running;

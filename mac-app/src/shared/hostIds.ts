@@ -165,7 +165,13 @@ export function resultFromHost(method: string, value: unknown, host: string): un
 export function eventFromHost(event: BridgeEvent, host: string): BridgeEvent {
   if (!("patch" in event)) return stamp(event, host, true) as BridgeEvent;
   const p = event.patch;
-  if ("summary" in p) return { patch: { summary: summaryFromHost(p.summary, host) } };
-  if ("home" in p) return { patch: { effort: qualify(p.effort, host), home: homeFromHost(p.home, host) } };
+  if ("summary" in p) return { patch: {
+    summary: summaryFromHost(p.summary, host),
+    ...(p.boardRevision ? { boardRevision: { ...p.boardRevision, host } } : {}),
+  } };
+  if ("home" in p) return { patch: {
+    effort: qualify(p.effort, host), home: homeFromHost(p.home, host),
+    ...(p.revision ? { revision: { ...p.revision, host } } : {}),
+  } };
   return { patch: stamp(p, host, true) as Patch };
 }

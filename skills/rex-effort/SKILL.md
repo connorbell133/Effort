@@ -33,6 +33,7 @@ selecting a project opens its dedicated team lead conversation, and unowned sess
 Home never auto-selects the last project or starts a lead. New effort + and the sidebar + open the creation form at `/new`
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
+The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
 Use `burst --dir` for an existing Jujutsu workspace. Each workspace has its own one-writer check.

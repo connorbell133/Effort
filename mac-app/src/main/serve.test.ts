@@ -5,7 +5,9 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { flushTelemetry, initializeTelemetry } from "../node/telemetry.ts";
-import type { OperationReceipt } from "../shared/effort.ts";
+import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../shared/boardRevisions.ts";
+import type { EffortHome, OperationReceipt } from "../shared/effort.ts";
+import { board } from "../shared/fixtures.ts";
 import { type RexEvent, serveLink } from "./serve.ts";
 
 const exporter = new InMemorySpanExporter();
@@ -105,6 +107,44 @@ test("a patch line reaches onPatch, not a pending request", async () => {
   f.kids[0]!.say({ patch: { effort: "e", prs: [] } });
   await tick();
   assert.deepEqual(patches, [{ effort: "e", prs: [] }]);
+});
+
+test("the desktop daemon link preserves revision evidence when a patch is dropped or replayed", async (t) => {
+  const f = fakeServe();
+  const snapshot = (sequence: number): EffortHome => {
+    const home = board("Demo");
+    return { ...home, session: `Board ${sequence}`, revision: { host: "local", epoch: "daemon", sequence, observedAt: home.at } };
+  };
+  let current: BoardObservation = { home: snapshot(1), retiredEpochs: [] };
+  let repairs = 0;
+  let repair: Promise<void> | undefined;
+  const link = serveLink({ start: f.start, onEvent: () => {}, onState: () => {}, onPatch: (patch) => {
+    const next = applyBoardPatch(current, patch);
+    if (next) current = next;
+    else {
+      repairs++;
+      repair = link.request<EffortHome>("board", { effort: "Demo" }).then((home) => {
+        current = reconcileBoard(current, { home, retiredEpochs: [] })!;
+      });
+    }
+  } });
+  t.after(link.stop);
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up" });
+  peer.say({ patch: { effort: "Demo", fields: { session: "Board 3" }, revision: snapshot(3).revision } });
+  await tick();
+  assert.equal(current.home.revision?.sequence, 1);
+  const read = peer.sent.at(-1);
+  assert.equal(read.op, "board");
+  peer.say({ id: read.id, result: snapshot(3) });
+  await repair;
+  assert.deepEqual(current.home, snapshot(3));
+  peer.say({ patch: { effort: "Demo", fields: { session: "late" }, revision: snapshot(2).revision } });
+  peer.say({ patch: { effort: "Demo", fields: { session: "replayed" }, revision: snapshot(3).revision } });
+  await tick();
+  assert.deepEqual(current.home, snapshot(3));
+  assert.equal(repairs, 1);
 });
 
 test("starting a live connection twice keeps the same requests and child", async () => {
