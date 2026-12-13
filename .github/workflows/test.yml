@@ -67,6 +67,22 @@ jobs:
           pnpm --dir "$isolated/engine/node" typecheck
           pnpm --dir "$isolated/engine/node" build --engine-only
           pnpm --dir "$isolated/engine/node" smoke
+  standalone-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir engine/node build
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - run: pnpm --dir apps/web install --frozen-lockfile
+      - run: pnpm --dir apps/web build
+      - name: Verify separate gateway, engine, and browser installations
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
   release-scripts:
     runs-on: ubuntu-latest
     steps:

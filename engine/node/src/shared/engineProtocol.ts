@@ -11,7 +11,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "archived.screen", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move",
   ].includes(operation);
 }
@@ -54,6 +54,7 @@ type Operations = FinishOperations & SignalOperations & {
   "checkout.changed": [Effort & { block: string }, CheckoutChanges];
   "checkout.list": [Effort, Checkout[]];
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
+  "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -245,6 +246,7 @@ const validators: Validators = {
   "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
   "switch.check": switchFields,
   "switch.harness": switchFields,
+  "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },

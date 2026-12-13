@@ -1,4 +1,4 @@
-import { isBridgeMethod, type BridgeMethod } from "../../../engine/node/src/shared/bridgeMethods.ts";
+import { isBridgeMethod, type BridgeMethod } from "./namedMethods.ts";
 import type { Bridge } from "../../../engine/node/src/shared/effort.ts";
 
 /** The named handlers used by IPC, the host router and the HTTP adapter. */
