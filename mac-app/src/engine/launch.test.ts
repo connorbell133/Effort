@@ -4,7 +4,7 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -133,6 +133,7 @@ test("a burst into another worktree of a repository records the branch its new w
     mkdirSync(repo);
     git(repo, "init", "-q", "-b", "trunk");
     commit(repo);
+    git(repo, "remote", "add", "origin", "https://github.com/fixture/effort.git");
     // The burst's --repo is a second worktree on its own branch; git makes the new worktree from the main checkout.
     git(repo, "worktree", "add", "-qb", "feat", side);
     commit(side);
@@ -155,21 +156,34 @@ test("a burst into another worktree of a repository records the branch its new w
       const args=process.argv.slice(2);
       let result={};
       if(args[0]==="do") result={blocks:[],view:{windows:[]}};
-      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args[0]==="window") {
+        const cwd = args[args.indexOf("-c") + 1];
+        require("node:child_process").execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "First burst change"]);
+        require("node:fs").writeFileSync(${JSON.stringify(join(dir, "reports", "tester.md"))}, "First burst report");
+        result={block_ids:[${JSON.stringify(bid)}]};
+      }
       else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
       console.log(JSON.stringify(result));`,
       { mode: 0o700 },
     );
     const launch = new URL("./launch.ts", import.meta.url).href,
       core = new URL("./core.ts", import.meta.url).href;
-    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Do the task",repo:${JSON.stringify(side)},name:"tester"},loadConfig(${JSON.stringify(config)}),true);`;
+    const program = `import {launchCommand} from ${JSON.stringify(launch)}; import {loadConfig} from ${JSON.stringify(core)}; await launchCommand("burst",{prompt:"Do the task",repo:${JSON.stringify(side)},name:"tester",until:"pr",base:"HEAD"},loadConfig(${JSON.stringify(config)}),true);`;
     await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
       env: { ...process.env, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
     });
-    const sp = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).spawned[bid];
+    const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
+    const sp = state.spawned[bid];
     assert.equal(sp.base_commit, git(repo, "rev-parse", "HEAD"));
     assert.equal(sp.base, "trunk");
     assert.equal(sp.parent_checkout, repo);
+    const outcome = state.work_outcomes[bid];
+    assert.equal(outcome.finish.intent, "pr");
+    assert.equal(outcome.initialHead, sp.base_commit);
+    assert.notEqual(git(sp.dir, "rev-parse", "HEAD"), outcome.initialHead);
+    const reportedAt = statSync(sp.report).mtimeMs;
+    assert.ok(Date.parse(outcome.launchedAt) <= reportedAt);
+    assert.ok(reportedAt < Date.parse(sp.at));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
