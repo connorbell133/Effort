@@ -88,6 +88,7 @@ jobs:
       - run: pnpm --dir engine/node install --frozen-lockfile
         working-directory: .
       - run: pnpm --dir packages/ui install --frozen-lockfile
+        working-directory: .
       - run: pnpm --dir apps/web install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile

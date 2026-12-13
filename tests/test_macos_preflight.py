@@ -65,6 +65,15 @@ class MacPreflightPaths(unittest.TestCase):
             self.assertNotEqual(failure.returncode, 0)
             self.assertEqual(failure.stdout, "")
 
+    def test_workspace_installs_run_from_repository_root(self):
+        # The macOS jobs default to apps/desktop. Every sibling package path is root-relative.
+        for job in ("preflight", "release"):
+            workflow = (SELECT.parents[1] / f"workflows/macos-{job}.yml").read_text()
+            for package in ("engine/node", "packages/ui", "apps/web"):
+                with self.subTest(job=job, package=package):
+                    self.assertIn(f"      - run: pnpm --dir {package} install --frozen-lockfile\n"
+                                  "        working-directory: .\n", workflow)
+
     def test_workflow_gate(self):
         workflow = (SELECT.parents[1] / "workflows/macos-preflight.yml").read_text()
         self.assertIn("types: [opened, reopened, synchronize, edited]", workflow)
