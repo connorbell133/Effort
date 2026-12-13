@@ -1,3 +1,4 @@
+import type { SkillCheck } from "../shared/effort.ts";
 import { projectConfig, projectIdentity } from "./projectConfig.ts";
 import {
   existsSync,
@@ -42,9 +43,11 @@ export function merge(a: Bag, b: Bag): Bag {
   return out;
 }
 
-export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag {
+export function loadBurst(
+  cfg: Bag, path = join(effortHome, "burst.json"), { initialize = true }: { initialize?: boolean } = {},
+): Bag {
   const home = dirname(path);
-  if (!existsSync(path)) {
+  if (initialize && !existsSync(path)) {
     mkdirSync(home, { recursive: true });
     const temp = mkdtempSync(join(home, ".burst-")),
       fresh = join(temp, "burst.json");
@@ -63,7 +66,14 @@ export function loadBurst(cfg: Bag, path = join(effortHome, "burst.json")): Bag 
   if (project?.conflicts.length) throw Error("Project configuration conflict: " + project.conflicts.map(c => c.key + " (" + c.efforts.join(", ") + ")").join("; ") + ". Set an explicit project override with project-config --update.");
   const mine = structuredClone(cfg.burst || {});
   if (project) { delete mine.profiles; delete mine.default; }
-  const conf = merge(merge(merge(starter, read(path)), mine), project?.burst ?? {});
+  let global: Bag;
+  try {
+    global = read(path);
+  } catch (error) {
+    if (initialize || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    global = {};
+  }
+  const conf = merge(merge(merge(starter, global), mine), project?.burst ?? {});
   // The Checkout policy is per project and per effort: an effort's own setting is the more specific one.
   if (mine.checkout_policy) conf.checkout_policy = merge(conf.checkout_policy || {}, mine.checkout_policy);
   // Project profiles cannot inherit a different orchestrator harness from each member effort.
@@ -153,7 +163,7 @@ export function modelOf(conf: Bag, p: Bag, fallback = "claude"): [string | null,
   ];
 }
 /** The model a block runs and where it came from: a run's --model, the profile's, or the harness's own default. */
-export function modelChoice(conf: Bag, p: Bag, override: string | undefined, fallback = "claude") {
+export function modelChoice(conf: Bag, p: Bag, override: string | undefined, fallback = "claude"): Pick<SkillCheck, "model" | "model_source"> {
   const model = modelOf(conf, p, fallback)[0];
   return { model, model_source: !model ? "default" : override && model === override ? "override" : model === p.model ? "profile" : "default" };
 }

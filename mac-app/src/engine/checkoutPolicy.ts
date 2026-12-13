@@ -240,7 +240,7 @@ export function planCheckout(o: {
             repoOf(top)[0] === main &&
             !there(top).length &&
             !protectedCheckout(policy, top, main === top) &&
-            git(top, "status", "--porcelain").stdout === "" &&
+            git(top, "--no-optional-locks", "status", "--porcelain").stdout === "" &&
             git(top, "merge-base", "--is-ancestor", "HEAD", commit!).status === 0 &&
             !busy(top),
         );
