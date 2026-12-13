@@ -143,7 +143,7 @@ async function provision(work: Work, signal?: AbortSignal): Promise<Provisioning
       outcome.result = {
         phase: outcome.dispatched ? "uncertain" : "failed",
         operation: work.op, requestId, message,
-        ...(error instanceof ProjectLeadError && { problem: error.projectLead }),
+        ...(error instanceof ProjectLeadError && { problem: { ...error.projectLead } }),
       };
     }
     journal.save(saved);
