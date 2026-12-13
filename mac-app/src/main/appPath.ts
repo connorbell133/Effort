@@ -1,14 +1,19 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Where mac-app is: `../bin/rex-effort` beside it is the CLI every handler runs. The desktop app sets it from Electron
-// (its bundle lives in out/main, or in the packaged app.asar); run from source by Node, it is two folders up.
+// Electron supplies its app directory. A checkout uses the desktop package directory.
 let path: string | undefined;
 export const setAppPath = (to: string | undefined) => { path = to; };
 export const appPath = () => path ?? fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
 
-/** This Effort's version (mac-app/package.json): what a host tells the ones connecting to it. */
+/** The checkout or installation root that owns the CLI entry and bundled skills. */
+export function effortRoot(directory = appPath()) {
+  const adjacent = dirname(directory);
+  return existsSync(join(adjacent, "bin/rex-effort")) ? adjacent : dirname(adjacent);
+}
+
+/** The app's version advertised to other hosts. */
 export function appVersion(): string {
   try {
     return String(JSON.parse(readFileSync(join(appPath(), "package.json"), "utf8")).version ?? "unknown");

@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { setupAction } from "./setupTerminal.ts";
-import { root, effortHome } from "../../../engine/node/src/engine/core.ts";
+import { effortHome } from "../../../engine/node/src/engine/core.ts";
 import { homedir } from "node:os";
 import type { SetupItem, SetupSnapshot } from "../../../engine/node/src/shared/setup.ts";
 import { keychainStore, validateLinearKey } from "../../../engine/node/src/node/linearCredential.ts";
 import { loadBurst } from "../../../engine/node/src/engine/burst.ts";
 import { claudeCommands, codexCommands } from "../../../engine/node/src/adapters/commands.ts";
 import { loginPath } from "./cli.ts";
+import { effortRoot } from "./appPath.ts";
 
 export interface Probe { code: number | null; out: string; missing?: boolean }
 export type RunProbe = (cmd: string, args: string[]) => Promise<Probe>;
@@ -82,6 +83,6 @@ export async function collectSetup(link: boolean, pending: boolean, run: RunProb
   const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
   const selected = harness.kind || profile.agent || "claude";
     const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
-  for (const item of items) item.action = setupAction(item.id,kind,root,effortHome,process.env.GH_HOST || "github.com");
+  for (const item of items) item.action = setupAction(item.id,kind,effortRoot(),effortHome,process.env.GH_HOST || "github.com");
   return {checkedAt:new Date().toISOString(),items,linearSource:source,canManageLinearKey:process.platform === "darwin",canOpenSetupTerminal:process.platform === "darwin",engineRefreshPending:pending};
 }
