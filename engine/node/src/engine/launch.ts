@@ -111,10 +111,10 @@ function standing() {
   } else if (!existsSync(path)) initConfig(name, name);
   return loadConfig(path);
 }
-type ProvisioningAttempt = { requestId: string; onDispatch(): void; dispatched(): boolean };
+type ProvisioningAttempt = { requestId: string; signal?: AbortSignal; onDispatch(): void; dispatched(): boolean };
 const effortSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-export function holdEffortName(name: string) {
-  return acquireLock(join(effortHome, "effort-creation", effortSlug(name) + ".lock"));
+export function holdEffortName(name: string, signal?: AbortSignal) {
+  return acquireLock(join(effortHome, "effort-creation", effortSlug(name) + ".lock"), false, signal);
 }
 const identityFields = (requestId: string | undefined, session: string, block: string | null) =>
   requestId ? { _provisioning: { requestId, session, block } } : {};
@@ -169,9 +169,12 @@ async function reconcileCreation(path: string, project: string, live: Bag[]) {
 export async function newEffort(name: string, a: Bag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
     throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
-  const release = await holdEffortName(name);
-  try { return await newEffortLocked(name, a); }
-  finally { release!(); }
+  const signal = (a.provisioning as ProvisioningAttempt | undefined)?.signal;
+  const release = await holdEffortName(name, signal);
+  try {
+    signal?.throwIfAborted();
+    return await newEffortLocked(name, a);
+  } finally { release!(); }
 }
 
 async function newEffortLocked(name: string, a: Bag) {
@@ -465,8 +468,9 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
   if (expectedKey !== undefined && expectedKey !== project.key)
     throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again to confirm its working root.");
   const journal = leadJournalPath(project.key);
-  const release = await acquireLock(journal.replace(/\.json$/, ".lock"));
+  const release = await acquireLock(journal.replace(/\.json$/, ".lock"), false, provisioning?.signal);
   try {
+    provisioning?.signal?.throwIfAborted();
     invalidateResolution();
     if (selectedOwner(cfg, host, checkout).key !== project.key)
       throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again.");

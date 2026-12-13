@@ -1,20 +1,20 @@
-import { EngineError, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import type { Client as SdkClient, EngineError as SdkError, EngineOperation as SdkOperation, EngineParams as SdkParams } from "@effort/client-ts";
+import { ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, validateEngineRequest, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "../../../../engine/node/src/shared/effort.ts";
 import { cli, engineRelay, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
-import { canUseLegacyPath, serveLink } from "./serve.ts";
+import { canUseLegacyPath, serveLink, type RelayClient, type RelayOptions } from "./serve.ts";
 
 let legacyOwner = false;
 const versionedBoards = new Set<string>();
-const serve = serveLink({
+const relayOptions: RelayOptions = {
   start: () => {
     const child = engineRelay();
     child.once("exit", code => { if (code === 78) { legacyOwner = true; started(); changed({}); } });
     return child;
   },
-  engine: "typescript",
   onEvent: (e) => rexEvent(e.session, e.block),
   onPatch: patched,
   onState: (up) => {
@@ -28,10 +28,48 @@ const serve = serveLink({
       if (!stopped) { emit({ host: "local", setup: true }); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
     }
   },
-});
+};
+
+export interface SdkRelay {
+  connect(options: RelayOptions): SdkClient;
+  error: typeof SdkError;
+  trace<T>(op: string, run: (carrier: { traceparent?: string }) => Promise<T>): Promise<T>;
+}
+
+function sdkLink(sdk: SdkRelay): RelayClient {
+  const client = sdk.connect(relayOptions);
+  return {
+    start: client.start,
+    stop: client.stop,
+    up: client.up,
+    ready: op => client.ready(op as SdkOperation),
+    requestEngine<K extends EngineOperation>(
+      op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
+    ): Promise<EngineResult<K>> {
+      const operation = engineCapabilities.operations.includes(op) ? op : "unknown";
+      return sdk.trace(operation, async ({ traceparent }) => {
+        if (signal?.aborted) throw new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
+        validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params });
+        try {
+          // The desktop contracts specialize the same wire values projected by the SDK.
+          return await client.requestEngine(op as SdkOperation, params as SdkParams<SdkOperation>, signal,
+            { ...options, traceparent }) as EngineResult<K>;
+        } catch (error) {
+          if (error instanceof sdk.error) throw new EngineError(error.code, error.message, {
+            afterDispatch: error.afterDispatch, cause: error,
+          });
+          throw error;
+        }
+      });
+    },
+  };
+}
+
+let serve: RelayClient = serveLink({ ...relayOptions, engine: "typescript" });
 let stopped = false;
-export function start() {
-  void loginPath().then(serve.start);
+export function start(sdk?: SdkRelay) {
+  if (sdk) serve = sdkLink(sdk);
+  void loginPath().then(() => { if (!stopped) serve.start(); });
   // Release the first reads after the same grace period even if this CLI never starts serve.
   setTimeout(() => {
     started();
@@ -224,7 +262,7 @@ async function events() {
   });
 }
 
-export const up = serve.up;
+export const up = () => serve.up();
 export async function poll(effort?: string) {
   if (serve.up()) await serve.requestEngine("poll", typeof effort === "string" ? { effort } : {});
 }

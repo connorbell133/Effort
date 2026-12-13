@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serveLink } from "../node/engineClient.ts";
 import type { EngineOperation, EngineParams, EngineResult } from "../shared/engineProtocol.ts";
+import { acquireLock } from "./core.ts";
 
 async function send<K extends EngineOperation>(peer: ReturnType<typeof serveLink>, op: K, params: EngineParams<K>): Promise<EngineResult<K>> {
   for (let attempt = 0; ; attempt++) {
@@ -137,4 +138,21 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal(registered.phase, "complete", JSON.stringify(registered));
   assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
   assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
+
+  const blocked = { label: "Blocked Effort", session_id: "session:blocked-fixture", block: "block:blocked-fixture" };
+  writeFileSync(rexDB, JSON.stringify([...rows(), blocked]));
+  const requestId = "cancel-registration";
+  const release = (await acquireLock(join(dir, "effort-creation", "Blocked-Effort.lock")))!;
+  try {
+    const waiting = send(after, "effort.init", { host: "local", requestId, session: blocked.session_id }).catch(() => null);
+    await waitFor(() => existsSync(join(dir, "state", "provisioning-receipts", requestId + ".json")));
+    const cleanExit = once(daemon!, "exit", { signal: AbortSignal.timeout(5000) });
+    daemon!.kill("SIGTERM");
+    assert.deepEqual(await cleanExit, [0, null], "shutdown drains the registration with the name still locked");
+    after.stop();
+    await waiting;
+    assert.equal(existsSync(join(dir, "efforts", "Blocked-Effort.json")), false);
+    const restarted = await start();
+    assert.equal((await send(restarted, "provisioning.lookup", { requestId }))?.phase, "failed");
+  } finally { release(); }
 });
