@@ -1,7 +1,7 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
 import { BURST_WORKER_TIMEOUT_MS, EngineError, engineRejection } from "../shared/engineProtocol.ts";
-import { burstFingerprint, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
+import { burstFingerprint, receiptBeforeAdmissionFailure, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 
 type Reply = { result: BurstCreateReceipt } | { error: string; code?: string };
@@ -37,12 +37,16 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
       return Promise.reject(new EngineError("invalid_request", "This request ID was already used for different burst settings."));
     return existing.result;
   }
-  if (running.size >= 2) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
+  const admissionFailure = async (message: string): Promise<BurstCreateReceipt> =>
+    await receiptBeforeAdmissionFailure(params, fingerprint) ?? { phase: "failed", effort, requestId, message };
+  if (running.size >= 2) return admissionFailure("The engine is busy starting bursts. Try again.");
   const timeoutMs = BURST_WORKER_TIMEOUT_MS;
   const work: Work = { params, deadline: Date.now() + timeoutMs };
   let worker: Worker;
   try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
-  catch (error) { return Promise.reject(error); }
+  catch (error) {
+    return admissionFailure("Could not start the launch worker: " + (error instanceof Error ? error.message : String(error)));
+  }
   const stopped = new Promise<void>(resolve => { worker.once("exit", () => resolve()); });
   const result = new Promise<BurstCreateReceipt>((resolve, reject) => {
     const uncertain = () => resolve({

@@ -110,6 +110,26 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   ]);
   assert.ok(reads, "ping and cached board were available while Git was stalled");
   await assert.rejects(first.link.requestEngine("burst.create", { ...params, task: "different" }), { code: "invalid_request" });
+  const replay = { ...params, name: "Previous", requestId: "fixture-replay" };
+  const previous = {
+    phase: "started", effort: replay.effort, requestId: replay.requestId, name: replay.name,
+    block: "block:previous", label: "repo/Previous block:previous", harness: "settled",
+  };
+  writeFileSync(join(dir, "burst-receipts", "fixture-replay.json"), JSON.stringify({
+    version: 1, effort: replay.effort, requestId: replay.requestId, fingerprint: burstFingerprint(replay), outcome: previous,
+  }));
+  // The first worker still holds a slot. Send these together while the second worker is starting.
+  const second = first.link.requestEngine("burst.create", { ...params, requestId: "fixture-second", profile: "does-not-exist" });
+  const replayed = first.link.requestEngine("burst.create", replay);
+  const wrong = assert.rejects(first.link.requestEngine("burst.create", { ...replay, task: "new settings" }), { code: "invalid_request" });
+  const refused = await first.link.requestEngine("burst.create", { ...params, requestId: "fixture-busy" });
+  assert.deepEqual(await replayed, previous);
+  await wrong;
+  assert.deepEqual(refused, {
+    phase: "failed", effort: "Fixture", requestId: "fixture-busy", message: "The engine is busy starting bursts. Try again.",
+  });
+  assert.equal(await first.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: "fixture-busy" }), null);
+  assert.equal((await second).phase, "failed");
   writeFileSync(gitRelease, "");
   const one = await pending;
   assert.equal(one.phase, "uncertain");

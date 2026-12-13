@@ -44,6 +44,20 @@ function uncertain(receipt: Receipt): BurstCreateReceipt {
   };
 }
 
+/** A refusal can establish lack of dispatch only when this request has no saved or active receipt. */
+export async function receiptBeforeAdmissionFailure(params: BurstSubmission, fingerprint: string): Promise<BurstCreateReceipt | null> {
+  const { requestId, effort } = params;
+  const release = await journal.lock(requestId);
+  try {
+    const current = journal.read(requestId);
+    if (current && current.fingerprint !== fingerprint)
+      throw new EngineError("invalid_request", "This request ID was already used for different burst settings.");
+    if (!release) return { phase: "in_progress", effort, requestId, message: "The host is still handling this burst request." };
+    if (!current) return null;
+    return current.outcome.phase === "pending" ? uncertain(current) : current.outcome;
+  } finally { release?.(); }
+}
+
 /** A receipt exists before any external work. The request lock works across engine restarts and workers. */
 export async function submitBurst(params: BurstSubmission, signal?: AbortSignal): Promise<BurstCreateReceipt> {
   checkDependentPlacement(params);
