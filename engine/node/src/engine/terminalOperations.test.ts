@@ -92,7 +92,8 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.deepEqual(await run("port.lease", first), ports[0]);
   const service = { ...scope, requestId: "service-request", name: "service", words: ["printf", "test"], cwd: dir, callerBlock: "block:agent" };
   const serviceStarted = await run("service.start", service);
-  assert.equal((serviceStarted as { status: string }).status, "done");
+  assert.ok("value" in serviceStarted && "cmd" in serviceStarted.value);
+  assert.equal(serviceStarted.value.cmd, "printf test");
   assert.deepEqual(await run("service.start", service), serviceStarted);
 
   const reopen = { ...selected, requestId: "interrupted-reopen" };
