@@ -1,0 +1,32 @@
+name: Supplied engine artifact proof
+on:
+  push:
+    branches: [codex/eft-197-artifact-proof]
+permissions:
+  contents: read
+jobs:
+  supplied-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - run: node --test apps/desktop/scripts/engine-artifact.test.mjs
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir engine/node build
+      - name: Stage and run the packaged engine without its source checkout
+        env:
+          STAGING_ROOT: ${{ runner.temp }}/effort-desktop-artifact
+        run: |
+          artifact="$GITHUB_WORKSPACE/engine/node/dist"
+          desktop="$STAGING_ROOT/apps/desktop"
+          mkdir -p "$desktop/scripts"
+          cp apps/desktop/package.json "$desktop/"
+          cp apps/desktop/scripts/build-engine.mjs "$desktop/scripts/"
+          EFFORT_DESKTOP_ENGINE_ARTIFACT="$artifact" node "$desktop/scripts/build-engine.mjs"
+          test ! -e "$STAGING_ROOT/engine/node/src"
+          cmp "$artifact/engine-artifact.json" "$STAGING_ROOT/engine/node/dist/engine-artifact.json"
+          "$STAGING_ROOT/engine/node/dist/bin/rex-effort-engine" --help | grep -F 'Usage: rex-effort-engine'
