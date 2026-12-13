@@ -28,8 +28,10 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
   if (callerGitEnvironment && (!cleanup || invocation.command === "sweep")) return legacy(invocation, !cleanup);
 
   const engine = await import("./localEngine.ts");
-  return engine.withCliEngine(async client => {
-    const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+  return engine.withCliEngine(async (client, waitFor) => {
+    const caller = engine.terminalCaller(invocation.effort);
+    if (caller.block || (!caller.effort && caller.session)) await waitFor("checkout.run");
+    const selected = await client.requestEngine("caller.resolve", caller);
     if (!selected) throw Error("Select a configured effort with -e before running this command.");
     if (cleanup) return runCleanup(invocation, options, client, selected.effort, selected.block || process.env.REX_EFFORT_BY);
     const { runDelivery } = await import("./delivery.ts");
@@ -56,8 +58,11 @@ async function dispatch(invocation: ShellInvocation) {
   }
   let enteredWorkflow = false;
   try {
-    return await engine.withCliEngine(async client => {
+    return await engine.withCliEngine(async (client, waitFor) => {
+      // An ambient Rex block makes caller resolution consult the live session and its blocks.
+      await waitFor("checkout.run");
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+      if (selected) await waitFor("checkout.run");
       enteredWorkflow = true;
       if (!selected) return legacy(invocation);
       return runCheckout(invocation, options, client, selected.effort, {

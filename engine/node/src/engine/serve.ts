@@ -977,8 +977,13 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
               });
+            case "project.git":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
+                { pool: "configuration" });
             case "provisioning.lookup":
             case "project.inspect":
+            case "project.provider":
+            case "project.lead.binding":
             case "provisioning.resume":
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
                 { pool: "configuration", signal: disconnected.signal });

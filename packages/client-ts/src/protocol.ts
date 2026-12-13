@@ -8,7 +8,7 @@ export const operations = [
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
-  "effort.create", "effort.init", "project.inspect", "project.lead.open", "provisioning.lookup", "provisioning.resume", "burst.check",
+  "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
@@ -27,7 +27,7 @@ const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
-  "project.inspect", "provisioning.lookup", "provisioning.resume",
+  "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
 

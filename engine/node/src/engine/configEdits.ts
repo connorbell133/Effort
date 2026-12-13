@@ -1,3 +1,4 @@
+import { isWholeProfileSetting, profileFieldExample, scopedProfileObject, scopedSettingEditable } from "../shared/settingsPolicy.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { EngineParams, EngineRequest } from "../shared/engineProtocol.ts";
@@ -15,20 +16,13 @@ function configured(effort: string) {
   return cfg;
 }
 
-// The local CLI remains the authority for credentials, command templates,
-// host trust and arbitrary file paths. Only editor-owned keys cross this API.
-function editable(key: string, global: boolean) {
-  if (key.split(".").some(part => ["__proto__", "prototype", "constructor"].includes(part))) return false;
-  if (!key.startsWith("burst.")) return !global && [
-    "theme", "auto_detach", "notify_orchestrator", "nudge_after", "nudge_max", "interval", "pr_poll_seconds",
-    "since_days", "merge_ready", "board_window", "dictation_vocabulary",
-  ].includes(key);
-  if (global && ["burst.model_favorites", "burst.dictation_model"].includes(key)) return true;
-  return /^burst\.(?:default|profiles\.[\w-]+(?:\.(?:agent|model|effort|until|place|dir|shared|skills|prompt|proof|plugin|tools|readonly))?|checkout_policy(?:\.[\w-]+)?|texts(?:\.[\w-]+)+)$/.test(key);
-}
-
 // Decode native scalar and array settings while preserving literal patch text for string fields.
 function decodeSettingValue(key: string, input: string, patch = false): unknown {
+  if (isWholeProfileSetting(key)) {
+    const profile = scopedProfileObject(key, input);
+    if (!profile) throw Error("Invalid profile value.");
+    return profile;
+  }
   const parts = key.split(".");
   let expected: unknown = key.startsWith("burst.") ? starter : defaults;
   for (const field of key.startsWith("burst.") ? parts.slice(1) : parts) {
@@ -37,7 +31,7 @@ function decodeSettingValue(key: string, input: string, patch = false): unknown 
   }
   if (parts[1] === "profiles") {
     if (parts.length !== 4) throw Error("Patch individual profile fields.");
-    expected = ["proof", "shared", "readonly"].includes(parts[3]!) ? false : parts[3] === "skills" ? [] : "";
+    expected = profileFieldExample(parts[3]!);
   }
   let value: unknown = input;
   if (!patch || typeof expected !== "string") {
@@ -82,13 +76,13 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
     case "settings.unset": {
       const { scope, key } = request.params;
       const glob = scope.kind === "global";
-      if (!editable(key, glob)) throw Error("This setting is outside the selected scope.");
+      if (!scopedSettingEditable(key, glob)) throw Error("This setting is outside the selected scope.");
       const read = () => scope.kind === "global" ? { ...defaults, name: "", session: "" } : configured(scope.effort);
       const cfg = read();
       let value: string | undefined;
       if (request.op === "settings.patch") {
         const fields = request.params.fields;
-        if (Object.keys(fields).some(field => !/^[\w-]+$/.test(field) || !editable(key + "." + field, glob)))
+        if (Object.keys(fields).some(field => !/^[\w-]+$/.test(field) || !scopedSettingEditable(key + "." + field, glob)))
           throw Error("Unsupported patch field.");
         const decoded = Object.fromEntries(Object.entries(fields).map(([field, entry]) => [field, decodeSettingValue(key + "." + field, entry, true)]));
         value = JSON.stringify(decoded);
