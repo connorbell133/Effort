@@ -88,3 +88,9 @@ The production build and TypeScript typecheck passed. The TypeScript suite repor
 ## Hypothesis to test
 
 Removing the intermediary CLI may have a smaller effect on immediate toast latency than on queue submission latency. The immediate fixture waits through three one-second settlement passes, and the queue fixture returns after persistence and an eligibility check. Time the settlement and dispatch stages separately in the follow-up comparison.
+
+## Recovery verification
+
+Run `node mac-app/scripts/burst-launch.test.mjs --recovery` from the repository root. The fixture uses a private service socket, a temporary Git checkout, a scripted Rex peer and a stub harness. It disconnects the initiating client, kills and restarts the engine after Rex creates the exact recorded block, drops a Rex create reply, and tries an unavailable remote host. It also injects checkout and harness failures.
+
+The Linux fixture observed one successful launch after the initiating client exited. The engine restart and the lost Rex reply returned `uncertain`. After restart, an exact Rex block observation was available without claiming harness readiness. Both injected failures returned `failed`, and retries of the two ambiguous requests created zero duplicate blocks. The remote host returned HTTP 500 while local receipt lookup remained available. These results exercise the browser bridge and service protocol with scripted peers.

@@ -526,7 +526,9 @@ export interface BurstCreateContext {
   readStdin?: () => string;
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
-  onBlockChange?: (event: "creating" | "created" | "removed", block?: string) => void;
+  onBlockChange?: (
+    event: "creating" | "created" | "removed", block?: string, resources?: { session: string; checkout: string },
+  ) => void;
 }
 
 async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreateContext) {
@@ -735,12 +737,12 @@ async function startBlock(
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
     context.signal?.throwIfAborted();
-    context.onBlockChange?.("creating");
+    context.onBlockChange?.("creating", undefined, { session: sid, checkout: path });
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
     );
     bid = made.block_ids[0];
-    context.onBlockChange?.("created", bid);
+    context.onBlockChange?.("created", bid, { session: sid, checkout: path });
     if (!(await settle(sid, bid, h.dialogs || {})))
       throw Error(
         name +
@@ -842,7 +844,7 @@ async function startBlock(
     if (thread) await interruptThread(thread.session_id);
     if (bid) {
       rex("block", "close", "-s", sid, bid);
-      context.onBlockChange?.("removed", bid);
+      context.onBlockChange?.("removed", bid, { session: sid, checkout: path });
     }
     if (pinnedFrom) {
       // Put an untouched pinned checkout back where it was.

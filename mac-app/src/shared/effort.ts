@@ -747,6 +747,16 @@ export type BurstCreateReceipt = BurstCreateResult | {
   message: string;
 };
 
+export interface OperationReceipt {
+  operation: "burst.create";
+  host: string;
+  createdAt: string;
+  updatedAt: string;
+  resources?: { session?: string; block?: string; checkout?: string; queue?: string };
+  evidence?: { rexBlock: "present" | "absent" | "unavailable" };
+  result: BurstCreateReceipt;
+}
+
 /** One skill as `burst --check` / `switch --check` judge it for the harness the run would use. */
 export interface SkillStatus {
   name: string; // its folder's name, as the agent sees it
@@ -855,6 +865,7 @@ export interface EffortActions {
    * did not answer in time): an agent harness's status. */
   which?(commands: string[], host?: Host): Promise<Record<string, Found>>;
   /** Starts a burst; resolves to "folder/name block-id" as the CLI prints it. */
+  operationLookup?(effort: string, requestId: string): Promise<OperationReceipt | null>;
   burst?(effort: string, req: BurstRequest): Promise<BurstCreateReceipt | string>;
   /** `burst --check`: the harness, model and skills the burst would start with, judged; starts nothing. */
   burstCheck?(effort: string, req: Omit<BurstRequest, "task">): Promise<SkillCheck>;
