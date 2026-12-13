@@ -1,4 +1,4 @@
-import { EngineError, type EngineParams, type EngineRead, type EngineResult } from "../shared/engineProtocol.ts";
+import { EngineError, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
@@ -89,6 +89,19 @@ export async function launchViaServe(
       phase: "uncertain", effort: params.effort, requestId: params.requestId,
       message: "The connection ended before the host confirmed the burst. Check the Board and Rex for this request.",
     };
+  }
+}
+
+/** An adapter can fall back only while the operation has provably not been dispatched. */
+export async function viaEngineMutation<K extends EngineOperation, F>(
+  op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
+): Promise<EngineResult<K> | F> {
+  await serveStarted;
+  try {
+    return await serve.requestEngine(op, params, signal, options);
+  } catch (error) {
+    if (canUseLegacyPath(error)) return fallback();
+    throw error;
   }
 }
 

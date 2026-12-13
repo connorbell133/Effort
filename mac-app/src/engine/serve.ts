@@ -6,6 +6,7 @@ import {
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
+import { stopWorkflowWorkers } from "./workflowWorker.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1086,11 +1087,11 @@ export async function serveCommand(args: string[]) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
-    const workersStopped = bursts.stop();
+    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers()]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);
-    if (drained) lease();
+    if (drained.every(Boolean)) lease();
     if (!daemon) process.stdin.pause();
   }
 }

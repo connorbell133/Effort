@@ -1,7 +1,12 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
+export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
 export const BURST_WORKER_TIMEOUT_MS = 120_000;
+
+export function engineOperationNeedsRex(operation: string): boolean {
+  return operation !== "operation.lookup" && operation !== "checkout.touched";
+}
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
@@ -45,7 +50,7 @@ export class EngineError extends Error {
     super(message, options);
     this.name = "EngineError";
     this.code = code;
-    this.afterDispatch = options?.afterDispatch ?? false;
+    this.afterDispatch = options?.afterDispatch ?? (code === "timeout_after_dispatch" || code === "disconnected_after_dispatch");
   }
 }
 
