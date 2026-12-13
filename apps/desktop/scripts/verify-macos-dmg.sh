@@ -66,6 +66,7 @@ done
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )
+node scripts/verify-packaged-headless.mjs "$exe" "$res"
 node scripts/verify-packaged-traces.mjs "$exe" "$res" "$temp"
 ruby -ryaml - "$res/app-update.yml" <<'RUBY'
 provider = YAML.safe_load(File.read(ARGV.fetch(0)))
