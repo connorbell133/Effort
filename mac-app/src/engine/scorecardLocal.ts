@@ -94,7 +94,13 @@ export function readLocalScorecard(window: ScorecardWindow): ScorecardInput {
     const confirmations = readDesktopBurstConfirmationMetrics(stateDir);
     if (confirmations.length) coverage.launch = "partial";
     for (const row of confirmations) {
+      if (row.submittedAt > window.asOf) continue;
       const header = { ...desktop, id: row.id, at: row.submittedAt, observedAt: row.observedAt, release: row.build };
+      if (row.observedAt > window.asOf) {
+        // The desktop store retains the latest outcome. The submission itself was already known.
+        observations.push({ ...header, observedAt: row.submittedAt, kind: "launch", outcome: "pending", phase: null, durationMs: null });
+        continue;
+      }
       const outcome: Launch["outcome"] = row.status === "confirmed" ? "observed" : row.status;
       observations.push({ ...header, kind: "launch", outcome, phase: row.phase, durationMs: row.elapsedMs });
       if (row.status !== "unconfirmed" && row.recoveredAt === null) continue;
