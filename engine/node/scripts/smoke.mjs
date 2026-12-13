@@ -39,16 +39,21 @@ try {
   assert.equal(manifest.executable, "bin/rex-effort-engine");
   for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
   const entry = join(artifact, manifest.executable);
-  const legacy = join(artifact, manifest.compatibilityExecutable);
   const env = { HOME: temp, PATH: bin + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: state,
     EFFORT_BURST_FIXTURE: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
   const run = (args, options = {}) => execFileSync(process.execPath, args, { cwd: temp, env, encoding: "utf8", ...options });
-  assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
-  const trace = join(temp, "trace.jsonl");
-  run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
-  const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
-  rmSync(legacy);
+  if (manifest.compatibilityExecutable) {
+    const legacy = join(artifact, manifest.compatibilityExecutable);
+    assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
+    const trace = join(temp, "trace.jsonl");
+    run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
+    const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
+    rmSync(legacy);
+  } else {
+    assert.ok(!existsSync(join(artifact, "bin", "rex-effort")), "the engine-only package omits the public CLI");
+    assert.ok(!existsSync(join(artifact, "shell")), "the engine-only package omits the compatibility shell");
+  }
 
   for (const dir of [bin, repo, trees, state, join(home, "efforts")]) mkdirSync(dir, { recursive: true });
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" });

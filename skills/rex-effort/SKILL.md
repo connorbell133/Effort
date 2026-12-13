@@ -351,6 +351,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   report and PRs, readable in the Mac app.
 
 ## Commands
+
+An engine-only installation starts the owner with `rex-effort-engine serve --daemon`. Install the public `rex-effort` CLI separately if you use its workflow commands.
+
 | | |
 |---|---|
 | `rex-effort new NAME --repo PATH [--base REF \| --in-place] [--agent HARNESS] [--model M] [--effort-level L] [--kickoff FILE\|TEXT [--from BLOCK]]` | new session + config + Orchestrator (with `--kickoff`, its kickoff and source in its state before it starts), a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
