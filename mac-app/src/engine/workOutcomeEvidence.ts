@@ -5,7 +5,7 @@ import { blockChain } from "../shared/blockChain.ts";
 import type { FinishContract, LaunchEvidence, PullState, RoundEvidence, WorkPrEvidence } from "../shared/workOutcomes.ts";
 import { hasFinishContract } from "../shared/workOutcomes.ts";
 import { loadState, successor, tryUpdateState, updateState, workRound, type Bag } from "./core.ts";
-import { branch, repoOf } from "./gitinfo.ts";
+import { branch, checkoutOf, repoOf } from "./gitinfo.ts";
 import { commandTimeout } from "./commandDeadline.ts";
 
 export const PR_FINISH_CHECKS = ["pr", "green", "proof"];
@@ -30,8 +30,8 @@ export interface CurrentWork extends LaunchContext {
 }
 
 const githubName = (value: string) => value.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/i)?.[1].toLowerCase() ?? null;
-const git = (dir: string, ...args: string[]) => spawnSync("git", ["-C", dir, ...args], {
-  encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...commandTimeout(2000),
+const git = (dir: string, args: string[], timeout = 2000) => spawnSync("git", ["-C", dir, ...args], {
+  encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], killSignal: "SIGKILL", ...commandTimeout(timeout),
 });
 const validHead = (head: unknown): head is string => typeof head === "string" && /^[\da-f]{40,64}$/i.test(head);
 
@@ -45,18 +45,22 @@ export function freezeFinishContract(checks: readonly string[], commands: Bag = 
   }
   let repository: string | null = null, initialHead: string | null = null;
   try {
-    if (expectsPr && checkout && repoOf(checkout)[0]) {
-      const remote = git(checkout, "remote", "get-url", "origin");
-      const missing = remote.status !== 0 && git(checkout, "config", "--local", "--get", "remote.origin.url").status === 1;
+    if (expectsPr && checkout && checkoutOf(checkout)[1]) {
+      const deadline = Date.now() + 2000;
+      const remote = git(checkout, ["remote", "get-url", "origin"]);
       if (remote.status === 0) repository = githubName(remote.stdout.trim());
-      if (repository) finish.intent = "pr";
-      else if (remote.status === 0 || missing) {
+      if (repository) {
+        finish.intent = "pr";
+        // Setup and checkout hooks can advance the commit supplied to `worktree add` or `switch`.
+        const remaining = deadline - Date.now();
+        if (remaining > 0) {
+          const head = git(checkout, ["rev-parse", "--verify", "HEAD"], remaining).stdout?.trim();
+          if (validHead(head)) initialHead = head.toLowerCase();
+        }
+      } else if (remote.status === 0 || remote.status === 2) {
+        // `remote get-url` returns 2 for a missing remote, distinct from an unreadable checkout.
         finish.intent = "local_only";
         finish.checks = checks.filter(check => !PR_FINISH_CHECKS.includes(check));
-      }
-      if (repository) {
-        const head = git(checkout, "rev-parse", "--verify", "HEAD").stdout?.trim();
-        if (validHead(head)) initialHead = head.toLowerCase();
       }
     }
   } catch { /* A launch can proceed without positive repository evidence. */ }
@@ -123,7 +127,7 @@ interface CheckoutEvidence { head: string | null; branch: string | null; reposit
 export function checkoutEvidence(dir?: string | null): CheckoutEvidence {
   try {
     if (dir) {
-      const remote = git(dir, "remote", "get-url", "origin"), tip = git(dir, "rev-parse", "--verify", "HEAD");
+      const remote = git(dir, ["remote", "get-url", "origin"]), tip = git(dir, ["rev-parse", "--verify", "HEAD"]);
       return {
         repository: remote.status === 0 ? githubName(remote.stdout.trim()) : null,
         branch: branch(dir) || null,
@@ -142,7 +146,7 @@ function exactPrMatch(work: CurrentWork, checkout: CheckoutEvidence, pr: Observe
   return Number.isSafeInteger(pr.n) && pr.n! > 0 && !pr.crossRepository && scopesMatch(work, checkout)
     && pr.repo?.toLowerCase() === work.repository && pr.branch === work.branch
     && (pr.state === "OPEN" || !timestamp(pr.closed) || !timestamp(work.launchedAt) || pr.closed >= work.launchedAt)
-    && !!checkout.head && checkout.head !== work.initialHead && pr.head?.toLowerCase() === checkout.head;
+    && !!work.initialHead && !!checkout.head && checkout.head !== work.initialHead && pr.head?.toLowerCase() === checkout.head;
 }
 
 export function matchesVerifiedHead(work: CurrentWork | undefined, checkout: CheckoutEvidence, pr: ObservedPr): boolean {

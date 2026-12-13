@@ -794,6 +794,11 @@ async function startBlock(
       fallback,
       found.length && h.skills ? bundle(found, join(state, "skills", name)) : undefined,
     );
+    const checks = burstChecks(c, p);
+    const checkoutBranch = newBranch || branch(path) || null;
+    // Capture the checkout before the new agent can change it.
+    const outcome = freezeFinishContract(checks, c.check_commands, path, checkoutBranch);
+    context.signal?.throwIfAborted();
     // Validation has passed. Retire the old block before the daemon starts its successor's turn.
     a.replaces?.stop?.();
     // A Codex thread's first turn waits until its block is recorded and in the checkout guard, so the guard knows
@@ -824,10 +829,7 @@ async function startBlock(
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
-    const checks = burstChecks(c, p);
     const launchedAt = new Date().toISOString();
-    const checkoutBranch = newBranch || branch(path) || null;
-    const outcome = freezeFinishContract(checks, c.check_commands, path, checkoutBranch);
     const saved = {
       name,
       request_id: context.requestId,

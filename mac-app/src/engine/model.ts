@@ -252,9 +252,12 @@ export function noRemote(dir?: string | null): boolean {
 /** The checks a burst finishes on. In a checkout with no GitHub origin its PR checks cannot be met, so the burst
  * finishes on its commits and the rest (its report) instead of being held unfinished for a PR it cannot open. */
 export function finishChecks(sp: Bag): string[] {
-  if (hasFinishContract(sp.finish_contract)) return sp.finish_contract.checks;
+  if (hasFinishContract(sp.finish_contract) && sp.finish_contract.intent !== "unknown") return sp.finish_contract.checks;
   const checks: string[] = sp.checks || [];
   return checks.some((c) => PR_CHECKS.includes(c)) && noRemote(sp.dir) ? checks.filter((c) => !PR_CHECKS.includes(c)) : checks;
+}
+function declaredChecks(sp: Bag): string[] {
+  return hasFinishContract(sp.finish_contract) ? sp.finish_contract.checks : sp.checks || [];
 }
 export function unmet(b: Bag, commands: Bag = {}, texts: Bag = starter.texts): [string, string][] {
   const sp = b.spawn || {},
@@ -461,7 +464,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     const [cell, want] = recorderCell(rc, p, st, recorders, changed);
     p.cell = cell;
     p.proof_ok = !!p.rec && !changed.length;
-    p.needs_proof = !!p.block && finishChecks(st.spawned[p.block.id] ?? {}).includes("proof");
+    p.needs_proof = !!p.block && !!declaredChecks(st.spawned[p.block.id] ?? {}).includes("proof");
     if (p.needs_proof && !rc) p.cell = p.proof_ok ? "✓ " + p.rec.sha.slice(0, 7) : p.rec ? "stale" : "none";
     if (want && p.via && p.state === "OPEN" && !p.draft && p.ci === "SUCCESS" && p.worktree) todo.push(p);
   }
@@ -775,7 +778,7 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
     parent: sp.parent ?? null,
     profile: sp.profile ?? null,
     until: sp.until ?? null,
-    checks: hasFinishContract(sp.finish_contract) ? sp.finish_contract.checks : sp.checks || [],
+    checks: declaredChecks(sp),
     unfinished: b.unfinished || null,
     transcript: tr[b.id]?.transcript_path ?? null,
     brief: sp.brief ?? null,
