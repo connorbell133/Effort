@@ -67,7 +67,7 @@ function uncertain(receipt: Receipt): BurstCreateReceipt {
 /** A receipt exists before any external work. The request lock works across engine restarts and workers. */
 export async function submitBurst(params: BurstSubmission, signal?: AbortSignal): Promise<BurstCreateReceipt> {
   checkDependentPlacement(params);
-  const { requestId, effort, profile, repo, dir, base, name, parent, after, skills, without, task, actor } = params;
+  const { requestId, effort, profile, repo, dir, base, name, parent, after, skills, without, task } = params;
   const fingerprint = burstFingerprint(params);
   const directory = join(stateDir, "burst-receipts");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -103,7 +103,7 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
       outcome = await createBurst(cfg, {
         profile, repo, dir, base, name, parent, after, skill: skills, without_skill: without, prompt: task,
         approved: true, from_orchestrator: !after,
-      }, { requestId, cwd: process.cwd(), actor: actor ?? "app", onBlockChange, signal });
+      }, { requestId, cwd: process.cwd(), actor: "app", onBlockChange, signal });
     } catch (error) {
       const interrupted = { ...receipt, outcome: pending };
       try {

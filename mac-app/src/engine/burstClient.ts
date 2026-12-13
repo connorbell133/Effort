@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
 import { canUseLegacyPath, serveLink } from "../main/serve.ts";
-import { stateDir, type Bag } from "./core.ts";
+import { effortHome, stateDir, type Bag } from "./core.ts";
 
 /** The app-compatible CLI subset shares host approval and placement semantics. Other invocations run locally. */
 export async function tryHostBurst(a: Bag, cfg: Bag): Promise<BurstCreateReceipt | undefined> {
   const socket = join(stateDir, "serve.sock");
-  if (!cfg._path || !a.approved || (!a.after && !a.from_orchestrator) || process.env.REX_BLOCK || a.request_id
+  if (!cfg._path || resolve(cfg._path) !== resolve(effortHome, "efforts", cfg.name + ".json") || !a.approved || (!a.after && !a.from_orchestrator) || process.env.REX_BLOCK || a.request_id
     || (a.after && a.from_orchestrator) || !a.prompt || !existsSync(socket)
     || ["agent", "model", "level", "until", "branch", "brief", "replace", "move_to", "fork", "as", "in", "shared",
       "holds", "from_last_commit", "ask_writer"].some(key => a[key]) || a.owns?.length) return;
@@ -28,7 +28,6 @@ export async function tryHostBurst(a: Bag, cfg: Bag): Promise<BurstCreateReceipt
     if (!connection.up()) return;
     return await connection.requestEngine("burst.create", {
       effort: cfg.name, requestId, profile, repo, dir, base, name, parent, after, task: prompt, skills: skill, without: without_skill,
-      actor: process.env.REX_EFFORT_BY === "app" ? "app" : "cli",
     });
   } catch (error) {
     if (canUseLegacyPath(error)) return;
