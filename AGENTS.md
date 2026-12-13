@@ -9,7 +9,9 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 - `engine/node/src/engine/` — Node 24 TypeScript runtime. `cli.ts` dispatches commands, `core.ts` handles Rex calls, config and locked state, and `model.ts` projects the board, portfolio and inbox.
 - `serve.ts` and `rex_effort/link.lua` — the shared event link, model, GitHub poller and background engine. The app uses `serve --connect`. `boardTui.ts` is the interactive terminal Board.
 - `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` — new efforts, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff.
-- `apps/desktop/src/main/` — the bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts` and `headless.ts` (`serve --http`), `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts` (the desktop app).
+- `engine/protocol/` — the versioned wire contract between the engine and its clients: JSON Schema, fixtures and a conformance test.
+- `apps/web/` — the renderer (React) and `server/headless.ts`, the bridge with no app (`serve --http`). `apps/cli/` — the shell client behind `bin/rex-effort`.
+- `apps/desktop/src/main/` — the Electron shell and bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts`, `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts`.
 - `engine/node/src/shared/effort.ts` — the JSON contract for the app and CLI. `hostIds.ts` names another host's efforts and blocks (`main@studio`).
 - `starter/` — `burst.json` (built-in burst defaults) and `prompts/*.md`.
 - `skills/rex-effort/SKILL.md` — the skill agents in an effort load.
@@ -22,11 +24,16 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 
     pnpm --dir engine/node typecheck
     pnpm --dir engine/node test
+    pnpm --dir engine/node build && pnpm --dir engine/node smoke
+    node --test engine/protocol/node-conformance.test.mjs
+    pnpm --dir apps/web typecheck
+    pnpm --dir apps/web test
     pnpm --dir apps/desktop typecheck
     pnpm --dir apps/desktop test
     uv run --with lupa python -m unittest discover tests   # lupa runs rex_effort/snap.lua against a fake Rex
 
-The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
+Install each package first with `pnpm --dir <package> install --frozen-lockfile`. Run the checks for the packages you
+changed; CI runs all of them. The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
 with a regression test next to the TypeScript module. Keep them machine-independent (temp dirs, mocked Rex).
 
 ## Running it while developing
@@ -67,4 +74,15 @@ covers how efforts and bursts map to issues, the statuses, labels and estimates,
 
 ## Docs
 
-`README.md` and `skills/rex-effort/SKILL.md` change in the same PR as the behaviour they describe.
+- `docs/reference/` is the technical reference, one file per topic. Its `README.md` says which file covers what; read
+  only the file your task needs (each starts with a contents list) rather than grepping the whole folder.
+- `docs/*.md` outside it are dated decision and baseline records. Leave their paths as they were when written.
+- `README.md`, the matching `docs/reference/` file and `skills/rex-effort/SKILL.md` change in the same PR as the
+  behaviour they describe.
+
+## Agent setup (Claude Code and Codex)
+
+This file is the one source of instructions: Codex reads it directly and `CLAUDE.md` imports it with `@AGENTS.md`.
+Keep it short (Claude Code advises under 200 lines; Codex stops reading project docs at 32 KiB). Put detail in
+`docs/reference/` or a skill. Repository-only skills live in `.agents/skills/NAME` (Codex reads them there) and are linked
+for Claude Code with `ln -s ../../.agents/skills/NAME .claude/skills/NAME`. Skills that ship to users live in `skills/`.

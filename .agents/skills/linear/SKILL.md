@@ -55,7 +55,7 @@ Labels in a group are single-select: one per group per issue. Use the exact name
   Packaging & CI, Docs. Each label's description names the folders it covers.
 - **Profile** (before Ready): Researcher, Backend, UI, Human. It names the burst profile. Human means agents do not
   pick it up.
-- **Risk**: One-way door (data or state formats, the app/CLI contract in `mac-app/src/shared/effort.ts`, releases,
+- **Risk**: One-way door (data or state formats, the app/CLI contract in `engine/node/src/shared/effort.ts`, releases,
   signing) or Two-way door (a revert undoes it).
 - **Bugs only**: *Found by* (Dogfooding, Agent review, CI & release, Outside report) and *Build* (Dev build,
   Packaged build, CI build).

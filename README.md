@@ -15,7 +15,7 @@
   <a href="#use-it-from-your-phone">Remote access</a> ·
   <a href="#remote-hosts">Remote hosts</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
-  <a href="docs/reference.md">Technical reference</a>
+  <a href="docs/reference/README.md">Technical reference</a>
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 ## What you get
 
-- Delegate with reusable profiles and give code changes separate Git worktrees. Fork a checkout from a known commit, merge the fork back into its parent locally, catch a checkout up with its base, or abandon one and keep its branch (`rex-effort fork`, `merge-back`, `catch-up`, `abandon`; [Checkouts](docs/reference.md#checkouts)).
+- Delegate with reusable profiles and give code changes separate Git worktrees. Fork a checkout from a known commit, merge the fork back into its parent locally, catch a checkout up with its base, or abandon one and keep its branch (`rex-effort fork`, `merge-back`, `catch-up`, `abandon`; [Checkouts](docs/reference/checkouts.md)).
 - Follow chat, use the worker’s terminal, and inspect its changes from the same conversation. Colocated Jujutsu workspaces open on live Git changes. Turn on **Recorded Jujutsu changes** in the project dashboard to compare a local workspace’s last recorded `@` with its parents.
 - Handle agent questions and reports in the Inbox and track PRs against configurable completion checks. Each block has one status (Needs you, Working, Accepted, Unfinished, Done) in the sidebar, the dashboards, the checkout map and the handoff, and the project dashboard's Needs you includes the Team Lead's problems. Codex's **Hooks need review** prompt shows in Needs you with its choices; a Codex block that is only working never does.
 - In shared checkouts, supervised Git blocks helpers from switching branches, stashing, resetting or committing. Claude's and Codex's edit hooks stop overlapping file edits before they write and notify the blocks involved.
@@ -75,9 +75,9 @@ Keep the app running. To use `rex-effort` in fresh terminals, add the checkout�
 
 In Effort, open **Settings → Setup → Check again**. Look for Rex’s version and **Live Effort link verified**. The settings command above checks configuration references. Check your chosen harness separately if it differs from the global default.
 
-For PR workflows, run `gh auth login` and verify access to the project repository. A local report can run without GitHub or Linear, even though Setup includes GitHub in its overall readiness check. Configure optional Linear access in the native app. [Setup and Keychain details](docs/reference.md#setup-on-this-mac)
+For PR workflows, run `gh auth login` and verify access to the project repository. A local report can run without GitHub or Linear, even though Setup includes GitHub in its overall readiness check. Configure optional Linear access in the native app. [Setup and Keychain details](docs/reference/setup.md#setup-on-this-mac)
 
-Open **Settings → Setup → View local incident history** to inspect recent renderer errors and desktop hangs on this device. [Local incident history](docs/reference.md#local-incident-history)
+Open **Settings → Setup → View local incident history** to inspect recent renderer errors and desktop hangs on this device. [Local incident history](docs/reference/setup.md#local-incident-history)
 
 Review **Settings → Agents** before launching. The starter Claude and Codex commands bypass approval prompts, and the starter Codex thread has full filesystem access.
 
@@ -98,7 +98,7 @@ Use the eye beside **Efforts** to see working orchestrators and bursts across th
 A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. When creating a lead, you can choose **Try Codex** or **Try Claude** if that harness is installed. For a saved conversation, sign in to its existing harness and retry. Use the sidebar **+** to create a separate named effort.
 
 In chat, select **From** on a received card to open the sender’s conversation, or **To** on a sent card to open the recipient’s.
-The dashboard and `rex-effort send` share the host's delivery path. If Effort cannot confirm delivery, check the conversation before sending again. [Sending and signals](docs/reference.md#signals-done-and-needs-you)
+The dashboard and `rex-effort send` share the host's delivery path. If Effort cannot confirm delivery, check the conversation before sending again. [Sending and signals](docs/reference/engine.md#signals-done-and-needs-you)
 
 Open the worker’s conversation, switch to **Terminal** and back, then choose **View report** in the Inbox. You have a working effort when you can open the worker’s report and see evidence from the selected checkout.
 
@@ -139,7 +139,7 @@ Install the standalone skills with GitHub CLI, then open a fresh Codex thread an
 gh skill install connorbell133/Effort --all --agent codex --scope user
 ```
 
-You can also [link the skills from your checkout](docs/reference.md#use). Codex CLI 0.174.0 can discover the same GitHub marketplace as Claude Code. If you use the plugin route, check for an enabled installation in the CLI and look for the skill in a fresh thread’s `$` picker. Effort’s Setup check looks for direct skills on disk.
+You can also [link the skills from your checkout](docs/reference/setup.md#install-the-cli-and-skills). Codex CLI 0.174.0 can discover the same GitHub marketplace as Claude Code. If you use the plugin route, check for an enabled installation in the CLI and look for the skill in a fresh thread’s `$` picker. Effort’s Setup check looks for direct skills on disk.
 
 ```sh
 codex plugin marketplace add connorbell133/Effort --ref main
@@ -161,23 +161,23 @@ Effort Core runs as a persistent Node service. Its package under `engine/node/` 
 
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
-The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference.md#local-work-timing)
+The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference/engine.md#local-work-timing)
 
-Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. A burst finishes through Effort: `rex-effort pr` opens its pull request, `rex-effort checks` shows what is failing and left, `rex-effort proof post` posts proof, and `rex-effort done` records it only once its checks pass. In a repo with no GitHub remote there is no pull request: a burst finishes on its commits and report, and the Start a burst dialog says so. Effort records the effective finish checks and PR intent when it launches a burst. The engine attributes verification and PR evidence to the work round it can confirm. [Finishing](docs/reference.md#finishing). Each worker gets a worktree of its own, or shares a checkout: then writers split it by file area (`burst --in CHECKOUT --owns src/api`) and helpers edit without committing, with Git hooks for that checkout alone refusing what each may not do ([Shared checkouts](docs/reference.md#shared-checkouts)). The human owns the merge. What a checkout runs is held, one block at a time: `rex-effort port` leases a free port, `rex-effort service start NAME -- CMD` runs a server in a block of its own with that port in `$PORT`, and `rex-effort hold` claims a database or file exclusively ([Ports, services and holds](docs/reference.md#ports-services-and-holds)). The orchestrator records its verdict on each result with `rex-effort accept` or `reject` (a rejection goes back to the worker with what is missing), and `burst --after BLOCK` queues work that starts in that block's checkout once its current work round is accepted. Another burst after the same predecessor waits while a prior launch may already be running. [Accept, reject and queued bursts](docs/reference.md#accept-reject-and-queued-bursts).
+Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. A burst finishes through Effort: `rex-effort pr` opens its pull request, `rex-effort checks` shows what is failing and left, `rex-effort proof post` posts proof, and `rex-effort done` records it only once its checks pass. In a repo with no GitHub remote there is no pull request: a burst finishes on its commits and report, and the Start a burst dialog says so. Effort records the effective finish checks and PR intent when it launches a burst. The engine attributes verification and PR evidence to the work round it can confirm. [Finishing](docs/reference/bursts.md#finishing). Each worker gets a worktree of its own, or shares a checkout: then writers split it by file area (`burst --in CHECKOUT --owns src/api`) and helpers edit without committing, with Git hooks for that checkout alone refusing what each may not do ([Shared checkouts](docs/reference/checkouts.md#shared-checkouts)). The human owns the merge. What a checkout runs is held, one block at a time: `rex-effort port` leases a free port, `rex-effort service start NAME -- CMD` runs a server in a block of its own with that port in `$PORT`, and `rex-effort hold` claims a database or file exclusively ([Ports, services and holds](docs/reference/checkouts.md#ports-services-and-holds)). The orchestrator records its verdict on each result with `rex-effort accept` or `reject` (a rejection goes back to the worker with what is missing), and `burst --after BLOCK` queues work that starts in that block's checkout once its current work round is accepted. Another burst after the same predecessor waits while a prior launch may already be running. [Accept, reject and queued bursts](docs/reference/bursts.md#accept-reject-and-queued-bursts).
 
 Use **Accept work** or **Reject work** on a completion report in the dashboard. The dashboard and CLI use the same verdict checks for the work round. The engine resumes its automatic queue starts after a restart when Rex dispatch had yet to begin. If the host cannot confirm a dispatch, use **Check request** and inspect the Board and Rex before retrying. [Burst write locks](docs/burst-write-locks.md)
 
 The connected dashboard reads launch settings and profiles, checks the burst, and submits it through the running engine. When the dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI. The `rex-effort` commands remain available from a terminal.
 
-One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference.md#kickoff), [Recorders](docs/reference.md#use)
+One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference/bursts.md#kickoff), [Recorders](docs/reference/board.md#panes-and-keys)
 
 | Settings scope | Where it lives |
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |
 | Telemetry consent | `~/.rex-effort/telemetry-consent.json` controls separate, off-by-default remote diagnostics and usage permissions on this machine. [Telemetry and privacy](docs/effort-telemetry-privacy.md) |
-| Proof recording request | `texts.record_request` in burst settings sets the recorder prompt line. An effort's existing `recorder.request` takes precedence. [Recorders](docs/reference.md#use) |
-| Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
-| Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
+| Proof recording request | `texts.record_request` in burst settings sets the recorder prompt line. An effort's existing `recorder.request` takes precedence. [Recorders](docs/reference/board.md#panes-and-keys) |
+| Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference/config.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference/checkouts.md#checkout-bootstrap) |
+| Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference/config.md#config-all-keys-optional) |
 
 On the terminal Board, press `3` and Enter on a checkout to use the same checkout actions as the desktop map.
 
@@ -187,11 +187,11 @@ The dashboard’s checkout actions and the CLI use the same host engine when it 
 
 Sweep and Archive effort show a preview before applying changes. Sweep reports each resource it changed or kept. A checkout whose branch, claims, uncommitted paths or ignored files changed is kept for another preview. `rex-effort sweep`, `retire` and `archive` show the same preview in a terminal. Their `--yes` commands make and check a fresh plan.
 
-The checkout commands also work in native Jujutsu workspaces. A native fork runs the project’s checkout bootstrap, and a checkpoint in a shared workspace respects the writer’s area. Sweep archives native merged-back forks, and you can keep or abandon orphan checkouts by path. [Jujutsu checkout commands](docs/reference.md#native-jujutsu-workspaces)
+The checkout commands also work in native Jujutsu workspaces. A native fork runs the project’s checkout bootstrap, and a checkpoint in a shared workspace respects the writer’s area. Sweep archives native merged-back forks, and you can keep or abandon orphan checkouts by path. [Jujutsu checkout commands](docs/reference/checkouts.md#native-jujutsu-workspaces)
 
 **Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:
 
-Run `rex-effort scorecard` for a weekly summary of launch, burst work and queue timing, verified work, PR conversion, recovery, UI failures, and command outcomes. The report shows local coverage and can filter by release. With usage consent, `rex-effort scorecard --posthog` publishes a completed device week of aggregate metrics. [Weekly scorecard](docs/reference.md#weekly-product-and-release-scorecard)
+Run `rex-effort scorecard` for a weekly summary of launch, burst work and queue timing, verified work, PR conversion, recovery, UI failures, and command outcomes. The report shows local coverage and can filter by release. With usage consent, `rex-effort scorecard --posthog` publishes a completed device week of aggregate metrics. [Weekly scorecard](docs/reference/scorecard.md#weekly-product-and-release-scorecard)
 
 The dashboard Burst dialog previews the Automatic checkout before you approve it. Choose **Run → After…** to queue a burst in the preceding burst’s checkout. The checkout map shows queued work under that checkout.
 
@@ -206,7 +206,7 @@ If a burst reply is interrupted, open the effort dashboard on the same app or br
 | `checkout_policy.mode` | `automatic` (starter), `ask` (a burst that names no checkout waits for your approval of its proposed layout; the orchestrator shows it to you), or `manual` (every burst names its checkout) |
 | `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once. Starter: `0`, no cap |
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
-| `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference.md#checkout-policy) |
+| `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference/checkouts.md#checkout-policy) |
 
 Launches targeting the same checkout take turns preparing it. If another launch already holds the checkout, wait for it to finish and then retry. Launches into different worktrees can prepare them concurrently, even when pinned checkouts are configured. [Burst write locks](docs/burst-write-locks.md).
 
@@ -258,7 +258,7 @@ On current hosts, the effort dashboard shows when that host last observed its Bo
 
 | Setting | What it does |
 | --- | --- |
-| `hosts` | Connections to other hosts, name → bridge URL, in `~/.rex-effort/burst.json`: `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. Starter: none. [Reference](docs/reference.md#remote-hosts) |
+| `hosts` | Connections to other hosts, name → bridge URL, in `~/.rex-effort/burst.json`: `rex-effort config set hosts '{"studio":"https://studio.example.ts.net:8445"}' --global`. Starter: none. [Reference](docs/reference/config.md#remote-hosts) |
 | `bridgeNames` | Names besides localhost and `*.ts.net` this host’s bridge answers at, such as `["effort.example.com", "*.pods.example.com"]`, for a host behind your own HTTPS proxy on another private network. Answered only while the host has a bridge password. Starter: none |
 | `REX_EFFORT_HTTP_PORT` | The bridge’s port on `127.0.0.1`. Default `5199` |
 | `REX_EFFORT_BRIDGE_PASSWORD` | The bridge password from the environment, for a container that is given it; it comes before the one `serve --password` keeps |
@@ -288,7 +288,7 @@ Useful contributions include reproducible setup fixes, harness compatibility, ac
 
 ## Reference and acknowledgments
 
-- [Full technical reference](docs/reference.md): CLI commands, settings, signals, recorders, and runtime details.
+- [Full technical reference](docs/reference/README.md): CLI commands, settings, signals, recorders, and runtime details.
 - [Repository guidance](AGENTS.md).
 - [Rex](https://www.superlogical.com/rex) provides the terminal and process infrastructure.
 - Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](apps/web/src/components/ui/LICENSE-t3code).
