@@ -13,7 +13,8 @@
           "operations": [
             "board",
             "burst.create",
-            "operation.lookup"
+            "operation.lookup",
+            "archived.screen"
           ],
           "traceContext": "w3c"
         }
