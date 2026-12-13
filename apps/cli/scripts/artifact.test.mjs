@@ -62,6 +62,9 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   const password = call(["serve", "--password", "show"], { env: { ...env, REX_EFFORT_GATEWAY_ENTRY: gateway } });
   assert.equal(password.status, 0, password.stderr);
   assert.deepEqual(JSON.parse(password.stdout), ["--password", "show"]);
+  const help = call(["serve", "--password", "reset", "--help"], { env: { ...env, REX_EFFORT_GATEWAY_ENTRY: gateway } });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /usage: rex-effort serve/);
   const invalid = call(["serve", "--unrecognized"]);
   assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, "");
