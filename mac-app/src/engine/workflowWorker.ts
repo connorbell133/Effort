@@ -1,0 +1,88 @@
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { EngineError, engineRejection, type EngineOperation, type EngineParams, type EngineResult } from "../shared/engineProtocol.ts";
+import { withCommandDeadline } from "./commandDeadline.ts";
+import { withProjectResolution } from "./projectConfig.ts";
+
+const kind = "effort-workflow";
+const capacity = { workflow: 4, delivery: 2, wait: 8, hook: 8 };
+type Pool = keyof typeof capacity;
+type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: object; deadline: number };
+type Reply = { result: unknown } | { error: string; code?: unknown };
+type Running = { pool: Pool; stopped: Promise<void>; stop: () => void };
+const running = new Set<Running>();
+let stopping = false;
+
+/** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
+export function runWorkflowInWorker<K extends EngineOperation>(
+  entry: URL, op: K, params: EngineParams<K>, options?: {
+    timeoutMs?: number; signal?: AbortSignal; pool?: Pool; onBusy?: () => EngineResult<K>;
+  },
+): Promise<EngineResult<K>> {
+  const { timeoutMs = 25_000, signal, pool = "workflow" } = options ?? {};
+  if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
+  if ([...running].filter(work => work.pool === pool).length >= capacity[pool]) {
+    if (options?.onBusy) return Promise.resolve(options.onBusy());
+    return Promise.reject(new EngineError("operation_failed", "The engine is busy running commands. Try again."));
+  }
+  const job: Job = { kind, entry: entry.href, op, params, deadline: Date.now() + timeoutMs };
+  const worker = new Worker(new URL(import.meta.url), { workerData: job, execArgv: [] });
+  return new Promise((resolve, reject) => {
+    const stop = () => { if (worker.threadId !== -1) worker.postMessage("stop"); };
+    const timeout = setTimeout(() => {
+      stop();
+      reject(new EngineError("operation_failed", "The host did not confirm the command before its deadline. Check its result before retrying."));
+    }, timeoutMs + 1000);
+    timeout.unref();
+    signal?.addEventListener("abort", stop, { once: true });
+    const work: Running = { pool, stop, stopped: new Promise(done => worker.once("exit", () => done())) };
+    running.add(work);
+    worker.once("message", (reply: Reply) => {
+      if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
+      else resolve(reply.result as EngineResult<K>);
+    });
+    worker.once("error", reject);
+    worker.once("exit", () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", stop);
+      running.delete(work);
+      reject(new EngineError("operation_failed", "The host lost the command worker before confirming its result."));
+    });
+  });
+}
+
+/** A host that times out draining keeps its lease until process exit. */
+export async function stopWorkflowWorkers(): Promise<boolean> {
+  stopping = true;
+  const workers = [...running];
+  if (!workers.length) return true;
+  for (const work of workers) work.stop();
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      Promise.all(workers.map(work => work.stopped)).then(() => true),
+      new Promise<false>(resolve => { deadline = setTimeout(() => resolve(false), 10_000); }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+if (!isMainThread && workerData?.kind === kind) {
+  const job = workerData as Job;
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  parentPort!.once("message", stop);
+  try {
+    const { runWorkflowOperation } = await import(job.entry);
+    const result = await withCommandDeadline(job.deadline, () => withProjectResolution(() =>
+      runWorkflowOperation(job.op, job.params, abort.signal)));
+    parentPort!.postMessage({ result } satisfies Reply);
+  } catch (error) {
+    parentPort!.postMessage({
+      error: error instanceof Error ? error.message : String(error),
+      code: error instanceof EngineError ? error.code : undefined,
+    } satisfies Reply);
+  } finally {
+    parentPort!.removeListener("message", stop);
+  }
+}

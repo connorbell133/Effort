@@ -1,4 +1,4 @@
-import { DIRECT_BURST_ENV } from "../shared/engineProtocol.ts";
+import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
 import { leadFailureMessage } from "../shared/leadRecovery.ts";
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
@@ -37,7 +37,7 @@ export async function cli(cmd: string, ...args: string[]): Promise<string> {
   try {
     if (cmd === "rex-effort") {
       return (await run(process.execPath, [effortEntry(appPath()), ...args], {
-        env: { ...nodeEnv(), [DIRECT_BURST_ENV]: "1" }, maxBuffer: 64 << 20,
+        env: { ...nodeEnv(), [DIRECT_BURST_ENV]: "1", [DIRECT_ENGINE_ENV]: "1" }, maxBuffer: 64 << 20,
       })).stdout;
     }
     return (await run(cmd, args, { maxBuffer: 64 << 20 })).stdout;
