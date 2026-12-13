@@ -16,5 +16,419 @@
     "params": "operations-v1.schema.json#/$defs/lookupParams",
     "result": "operations-v1.schema.json#/$defs/lookup",
     "fixtures": "lookup-v1.fixtures.json"
+  },
+  "portfolio": {
+    "version": 1,
+    "advertise": "portfolio",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "reads-v1.schema.json#/$defs/portfolio",
+    "fixtures": "reads-portfolio-v1.fixtures.json"
+  },
+  "archived": {
+    "version": 1,
+    "advertise": "archived",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/archived",
+    "fixtures": "reads-archived-v1.fixtures.json"
+  },
+  "handoff": {
+    "version": 1,
+    "advertise": "handoff",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/handoff",
+    "fixtures": "reads-handoff-v1.fixtures.json"
+  },
+  "profiles": {
+    "version": 1,
+    "advertise": "profiles",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/profiles",
+    "fixtures": "reads-profiles-v1.fixtures.json"
+  },
+  "settings": {
+    "version": 1,
+    "advertise": "settings",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "reads-settings-v1.fixtures.json"
+  },
+  "settings.global": {
+    "version": 1,
+    "advertise": "settings.global",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "reads-settings-global-v1.fixtures.json"
+  },
+  "project.config": {
+    "version": 1,
+    "advertise": "project.config",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/projectConfig",
+    "fixtures": "reads-project-config-v1.fixtures.json"
+  },
+  "notes": {
+    "version": 1,
+    "advertise": "notes",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "reads-v1.schema.json#/$defs/notes",
+    "fixtures": "reads-notes-v1.fixtures.json"
+  },
+  "call": {
+    "version": 1,
+    "advertise": "call",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/callParams",
+    "result": "reads-v1.schema.json#/$defs/sessionList",
+    "fixtures": "reads-call-v1.fixtures.json"
+  },
+  "block": {
+    "version": 1,
+    "advertise": "block",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/blockParams",
+    "result": "reads-v1.schema.json#/$defs/blockProcess",
+    "fixtures": "reads-block-v1.fixtures.json"
+  },
+  "screen": {
+    "version": 1,
+    "advertise": "screen",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/screenParams",
+    "result": "reads-v1.schema.json#/$defs/screen",
+    "fixtures": "reads-screen-v1.fixtures.json"
+  },
+  "poll": {
+    "version": 1,
+    "advertise": "poll",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effortOptional",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "reads-poll-v1.fixtures.json"
+  },
+  "linear-credential-changed": {
+    "version": 1,
+    "advertise": "linear-credential-changed",
+    "legacy": true,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "reads-linear-credential-changed-v1.fixtures.json"
+  },
+  "burst.check": {
+    "version": 1,
+    "advertise": "burst.check",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/launchCheck",
+    "result": "workflow-v1.schema.json#/$defs/skillCheck",
+    "fixtures": "workflow-burst-check-v1.fixtures.json"
+  },
+  "burst.create": {
+    "version": 1,
+    "advertise": "burst.create",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/launchCreate",
+    "result": "workflow-v1.schema.json#/$defs/receipt",
+    "fixtures": "workflow-burst-create-v1.fixtures.json"
+  },
+  "block.send": {
+    "version": 1,
+    "advertise": "block.send",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/send",
+    "result": "workflow-v1.schema.json#/$defs/deliveryResult",
+    "fixtures": "workflow-block-send-v1.fixtures.json"
+  },
+  "block.sendLocal": {
+    "version": 1,
+    "advertise": "block.sendLocal",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/sendLocal",
+    "result": "workflow-v1.schema.json#/$defs/deliveryResult",
+    "fixtures": "workflow-block-sendLocal-v1.fixtures.json"
+  },
+  "signal.ask": {
+    "version": 1,
+    "advertise": "signal.ask",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/signalAsk",
+    "result": "workflow-v1.schema.json#/$defs/signalResult",
+    "fixtures": "workflow-signal-ask-v1.fixtures.json"
+  },
+  "signal.done": {
+    "version": 1,
+    "advertise": "signal.done",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/signalDone",
+    "result": "workflow-v1.schema.json#/$defs/signalResult",
+    "fixtures": "workflow-signal-done-v1.fixtures.json"
+  },
+  "signal.wait": {
+    "version": 1,
+    "advertise": "signal.wait",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/signalWait",
+    "result": "workflow-v1.schema.json#/$defs/signalResult",
+    "fixtures": "workflow-signal-wait-v1.fixtures.json"
+  },
+  "verdict.accept": {
+    "version": 1,
+    "advertise": "verdict.accept",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/verdict",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-verdict-accept-v1.fixtures.json"
+  },
+  "verdict.reject": {
+    "version": 1,
+    "advertise": "verdict.reject",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/verdict",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-verdict-reject-v1.fixtures.json"
+  },
+  "queue.defer": {
+    "version": 1,
+    "advertise": "queue.defer",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/queueDefer",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-defer-v1.fixtures.json"
+  },
+  "queue.start": {
+    "version": 1,
+    "advertise": "queue.start",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/queueTarget",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-start-v1.fixtures.json"
+  },
+  "queue.cancel": {
+    "version": 1,
+    "advertise": "queue.cancel",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/queueTarget",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-cancel-v1.fixtures.json"
+  },
+  "queue.move": {
+    "version": 1,
+    "advertise": "queue.move",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/queueMove",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-move-v1.fixtures.json"
+  },
+  "upkeep.preview": {
+    "version": 1,
+    "advertise": "upkeep.preview",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/preview",
+    "result": "delivery-v1.schema.json#/$defs/previewResult",
+    "fixtures": "delivery-upkeep-preview-v1.fixtures.json"
+  },
+  "upkeep.apply": {
+    "version": 1,
+    "advertise": "upkeep.apply",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/apply",
+    "result": "delivery-v1.schema.json#/$defs/applyResult",
+    "fixtures": "delivery-upkeep-apply-v1.fixtures.json"
+  },
+  "checkout.hold": {
+    "version": 1,
+    "advertise": "checkout.hold",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/hold",
+    "result": "delivery-v1.schema.json#/$defs/claim",
+    "fixtures": "delivery-checkout-hold-v1.fixtures.json"
+  },
+  "checkout.release": {
+    "version": 1,
+    "advertise": "checkout.release",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/release",
+    "result": "delivery-v1.schema.json#/$defs/claim",
+    "fixtures": "delivery-checkout-release-v1.fixtures.json"
+  },
+  "checkout.holds": {
+    "version": 1,
+    "advertise": "checkout.holds",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/effort",
+    "result": "delivery-v1.schema.json#/$defs/claims",
+    "fixtures": "delivery-checkout-holds-v1.fixtures.json"
+  },
+  "checkout.writer": {
+    "version": 1,
+    "advertise": "checkout.writer",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/writer",
+    "result": "delivery-v1.schema.json#/$defs/writerResult",
+    "fixtures": "delivery-checkout-writer-v1.fixtures.json"
+  },
+  "checkout.changed": {
+    "version": 1,
+    "advertise": "checkout.changed",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/changed",
+    "result": "delivery-v1.schema.json#/$defs/changes",
+    "fixtures": "delivery-checkout-changed-v1.fixtures.json"
+  },
+  "checkout.list": {
+    "version": 1,
+    "advertise": "checkout.list",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/effort",
+    "result": "delivery-v1.schema.json#/$defs/list",
+    "fixtures": "delivery-checkout-list-v1.fixtures.json"
+  },
+  "checkout.touched": {
+    "version": 1,
+    "advertise": "checkout.touched",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/touched",
+    "result": "delivery-v1.schema.json#/$defs/touchResult",
+    "fixtures": "delivery-checkout-touched-v1.fixtures.json"
+  },
+  "pr.open": {
+    "version": 1,
+    "advertise": "pr.open",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/open",
+    "result": "delivery-v1.schema.json#/$defs/openResult",
+    "fixtures": "delivery-pr-open-v1.fixtures.json"
+  },
+  "pr.checks": {
+    "version": 1,
+    "advertise": "pr.checks",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/checks",
+    "result": "delivery-v1.schema.json#/$defs/checksResult",
+    "fixtures": "delivery-pr-checks-v1.fixtures.json"
+  },
+  "proof.post": {
+    "version": 1,
+    "advertise": "proof.post",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/proof",
+    "result": "delivery-v1.schema.json#/$defs/proofResult",
+    "fixtures": "delivery-proof-post-v1.fixtures.json"
+  },
+  "recorder.request": {
+    "version": 1,
+    "advertise": "recorder.request",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/record",
+    "result": "delivery-v1.schema.json#/$defs/recordResult",
+    "fixtures": "delivery-recorder-request-v1.fixtures.json"
+  },
+  "recorder.answer": {
+    "version": 1,
+    "advertise": "recorder.answer",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/answer",
+    "result": "delivery-v1.schema.json#/$defs/recordResult",
+    "fixtures": "delivery-recorder-answer-v1.fixtures.json"
+  },
+  "checkout.action": {
+    "version": 1,
+    "advertise": "checkout.action",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/action",
+    "result": "delivery-v1.schema.json#/$defs/commandResult",
+    "fixtures": "delivery-checkout-action-v1.fixtures.json"
+  },
+  "checkout.run": {
+    "version": 1,
+    "advertise": "checkout.run",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/run",
+    "result": "delivery-v1.schema.json#/$defs/commandResult",
+    "fixtures": "delivery-checkout-run-v1.fixtures.json"
+  },
+  "switch.check": {
+    "version": 1,
+    "advertise": "switch.check",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/switch",
+    "result": "workflow-v1.schema.json#/$defs/skillCheck",
+    "fixtures": "delivery-switch-check-v1.fixtures.json"
+  },
+  "switch.harness": {
+    "version": 1,
+    "advertise": "switch.harness",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/switch",
+    "result": "delivery-v1.schema.json#/$defs/switched",
+    "fixtures": "delivery-switch-harness-v1.fixtures.json"
   }
 }

@@ -1,0 +1,93 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "proof.post",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "cwd": "/work/demo",
+          "target": "demo.gif",
+          "pr": 7
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "posted",
+          "pr": {"n":7,"url":"https://example.invalid/demo/pull/7"},
+          "head": "abc123"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "proof.post",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "cwd": "/work/demo",
+          "target": "demo.gif",
+          "pr": 7
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "status": "uncertain",
+          "message": "Host lost the acknowledgement.",
+          "pr": {"n":7,"url":"https://example.invalid/demo/pull/7"}
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "proof.post",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "cwd": "/work/demo",
+          "target": "demo.gif",
+          "pr": 7,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "proof.post",
+        "params": {"effort":"Fixture","block":"block:worker","cwd":".","target":"demo.gif","pr":7}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "proof.post",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "cwd": "/work/demo",
+          "target": "demo.gif",
+          "pr": 0
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"status":"posted","pr":{"n":7,"url":"https://example.invalid/demo/pull/7"}}]
+}

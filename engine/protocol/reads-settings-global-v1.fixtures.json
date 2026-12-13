@@ -1,0 +1,40 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.global",
+        "params": {}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "area": "Effort",
+            "key": "setting",
+            "source": "",
+            "problem": "unknown value"
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.global",
+        "params": {
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

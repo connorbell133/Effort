@@ -1,0 +1,61 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "upkeep.preview",
+        "params": {"effort":"Fixture","action":"sweep"}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "lines": ["Review two worktrees"],
+          "resources": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "label": "child"
+            },
+            {
+              "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "label": "older"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "upkeep.preview",
+        "params": {"effort":"Fixture","action":"sweep","extra":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "upkeep.preview",
+        "params": {"effort":"Fixture","action":"delete"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "upkeep.preview",
+        "params": {"effort":"Fixture","action":"sweep","expected":[]}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"lines":[],"resources":[{"id":"bad","label":"child"}]}]
+}
