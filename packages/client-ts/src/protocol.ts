@@ -4,12 +4,12 @@ export * from "./provisioning.js";
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
-  "terminal.capture", "terminal.history", "terminal.key", "terminal.place",
+  "terminal.capture", "terminal.history", "terminal.resolve", "terminal.key", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
-  "upkeep.preview", "upkeep.apply", "operation.lookup", "checkout.hold", "checkout.release",
+  "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
@@ -25,7 +25,7 @@ export const legacyOperations = [
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
-  "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
@@ -128,6 +128,7 @@ type Receipt<T> =
 export interface TerminalOperations {
   "terminal.capture": [Block & { lines: number }, { block: string; text: string }];
   "terminal.history": [Block & { query?: TranscriptQuery }, TranscriptSlice];
+  "terminal.resolve": [Effort & { target: string }, { block: string; name: string }];
   "terminal.key": [Block & Mutation & { keys: string[] }, Receipt<{ block: string; name: string; keys: string[] }>];
   "terminal.place": [Mutation, Receipt<{ moved: string[] }>];
   "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];
@@ -158,6 +159,50 @@ export type ProjectConfig = {
 };
 
 // Keep opaque results unknown until the corresponding contract is published.
+export interface CheckoutCaller {
+  cwd: string;
+  block?: string;
+  actor?: string;
+}
+export type CheckoutCommand =
+  | { command: "fork"; name: string; from?: string; base?: string; branch?: string; fromLastCommit?: boolean; askWriter?: boolean }
+  | { command: "checkpoint"; what: string }
+  | { command: "merge-back"; name: string; resolve?: "parent" | "fork" }
+  | { command: "catch-up"; checkout?: string; allowConflicts?: boolean }
+  | { command: "abandon"; name: string; force?: boolean };
+export interface CheckoutResult {
+  command: CheckoutCommand["command"];
+  path: string | null;
+  parent: string | null;
+  branch: string | null;
+  commit: string | null;
+  state: string | null;
+  conflicts: string[];
+  output: WireObject;
+  text: string;
+  exitCode: 0 | 1;
+}
+export interface SwitchRequest {
+  effort: string;
+  target: string;
+  agent: string;
+  model?: string;
+  level?: string;
+  without?: string[];
+  interrupt?: boolean;
+  caller?: CheckoutCaller;
+  exact?: boolean;
+}
+export interface SwitchResult {
+  block: string;
+  previousBlock: string;
+  session: string;
+  checkout: string | null;
+  warnings: string[];
+}
+type CheckoutChange = { path: string; how: string[]; committed: boolean };
+type CheckoutHold = { block: string; items: string[] };
+type CheckoutHoldParams = Effort & { items: string[]; forBlock?: string; caller?: string };
 type Contracts = TerminalOperations & ProvisioningOperations & {
   settings: [BoardParams, SettingRow[]];
   "settings.global": [Record<string, never>, SettingRow[]];
@@ -170,6 +215,16 @@ type Contracts = TerminalOperations & ProvisioningOperations & {
   "prompt.read": [PromptTarget, PromptFile];
   "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
   "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
+  "caller.resolve": [{ effort?: string; block?: string; session?: string }, (Effort & { block?: string }) | null];
+  "checkout.hold": [CheckoutHoldParams, CheckoutHold];
+  "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
+  "checkout.release": [CheckoutHoldParams, CheckoutHold];
+  "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
+  "checkout.changed": [Effort & { block: string }, { block: string; checkout: string; rows: CheckoutChange[] }];
+  "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
+  "switch.check": [SwitchRequest, WireObject];
+  "switch.harness": [SwitchRequest, SwitchResult];
+  "checkout.holds": [Effort, CheckoutHold[]];
   board: [BoardParams, Board];
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.create": [BurstParams, BurstCreateReceipt];

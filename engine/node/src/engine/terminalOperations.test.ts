@@ -53,6 +53,8 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
     transcripts: { "block:agent": { session_id: "other-session", kind: "claude", transcript_path: join(dir, "outside.jsonl") } },
   }));
   const { runWorkflowOperation } = await import("./terminalOperations.ts");
+  const { runWorkflowOperation: checkout } = await import("./checkoutOperations.ts");
+  const { resolveCaller } = await import("./configReads.ts");
   const { acquireLock, loadConfig } = await import("./core.ts");
   const { operationFingerprint, operationJournal } = await import("./operationJournal.ts");
   const { createTerminalHistoryReader } = await import("./terminalHistoryWorker.ts");
@@ -61,6 +63,10 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   const run = runWorkflowOperation;
   const scope = { effort: "Fixture" };
   const selected = { ...scope, block: "block:agent" };
+  assert.deepEqual(resolveCaller(selected), selected);
+  assert.deepEqual(resolveCaller({ ...scope, block: "block:outside" }), scope);
+  writeFileSync(join(config, "efforts", "Closed.json"), JSON.stringify({ session: "Closed" }));
+  assert.deepEqual(resolveCaller({ effort: "Closed", block: "block:agent" }), { effort: "Closed" });
   assert.deepEqual(await run("terminal.capture", { ...selected, lines: 2 }), { block: "block:agent", text: "second\nthird" });
   assert.deepEqual(await run("terminal.capture", { ...scope, block: "block:archived", lines: 1 }), { block: "block:archived", text: "saved line" });
   assert.deepEqual((await history.query({ ...selected, query: { limit: 1 } })).messages, []);
@@ -105,6 +111,17 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   } finally {
     lockPlacement();
   }
+
+  assert.deepEqual(await run("terminal.resolve", { ...scope, target: "second" }), { block: "block:second", name: "second" });
+  const beforeHold = { ...scope, items: ["fixture-resource"], forBlock: "block:agent" };
+  const blockedHold = { ...scope, items: beforeHold.items, forBlock: "block:second" };
+  assert.deepEqual(await checkout("checkout.tryHold", beforeHold),
+    { status: "held", hold: { block: "agent", items: ["fixture-resource"] } });
+  assert.deepEqual(await checkout("checkout.tryHold", blockedHold),
+    { status: "busy", taken: ["fixture-resource (held by agent)"] });
+  await checkout("checkout.release", beforeHold);
+  assert.deepEqual(await checkout("checkout.tryHold", blockedHold),
+    { status: "held", hold: { block: "second", items: ["fixture-resource"] } });
 
   const first = { ...selected, requestId: "port-one" };
   const second = { ...scope, block: "block:second", requestId: "port-two" };

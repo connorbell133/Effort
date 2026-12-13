@@ -417,3 +417,6 @@ In chat, **From** opens the recorded sender and **To** opens the recipient. Each
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.
 
 Hotkeys: ⌥⌘A what needs me, ⌥⌘S Board (reopens it if closed; or `rex-effort open`). The Board window's label carries live counts: ⟳ working, ✋ blocked, ✉ needs you.
+
+
+For a configured effort, the SDK-backed CLI uses the local engine for holds, checkout actions, service startup, port leases, harness switches, and terminal placement. After an unconfirmed hold or service request, check the Board or run `rex-effort holds` before retrying.

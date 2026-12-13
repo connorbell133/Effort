@@ -322,3 +322,7 @@ The effort state stores request and text hashes atomically with the note. Cleari
 its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
 original state or ID is unavailable, inspect the notes before deciding whether to append again.
 The standalone CLI keeps its existing behavior and cannot recover a private request by ID.
+
+### CLI checkout and terminal routing
+
+The CLI resolves its effort and Rex block with the local engine. Its caller context includes an explicit checkout directory and actor when required. A waiting hold retries only an explicit busy response. A lost acknowledgement stops the request. The CLI builds its service JSON command field from the input it supplied. The engine projects the service result without shell text.

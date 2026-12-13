@@ -665,5 +665,35 @@
     "params": "provisioning-v1.schema.json#/$defs/bindingParams",
     "result": "provisioning-v1.schema.json#/$defs/binding",
     "fixtures": "setup-project-lead-binding-v1.fixtures.json"
+  },
+  "terminal.resolve": {
+    "version": 1,
+    "advertise": "terminal.resolve",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-resolveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-resolveResult",
+    "fixtures": "terminal-resolve-v1.fixtures.json"
+  },
+  "checkout.tryHold": {
+    "version": 1,
+    "advertise": "checkout.tryHold",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/hold",
+    "result": "delivery-v1.schema.json#/$defs/tryHold",
+    "fixtures": "delivery-checkout-try-hold-v1.fixtures.json"
+  },
+  "caller.resolve": {
+    "version": 1,
+    "advertise": "caller.resolve",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "caller-v1.schema.json#/$defs/params",
+    "result": "caller-v1.schema.json#/$defs/result",
+    "fixtures": "caller-resolve-v1.fixtures.json"
   }
 }

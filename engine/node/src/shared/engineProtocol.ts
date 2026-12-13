@@ -15,7 +15,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
@@ -62,7 +62,9 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
   "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
+  "caller.resolve": [{ effort?: string; block?: string; session?: string }, (Effort & { block?: string }) | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
+  "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
   "checkout.release": [CheckoutHoldParams, CheckoutHold];
   "checkout.holds": [Effort, CheckoutHold[]];
   "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
@@ -80,7 +82,7 @@ export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
-  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
+  | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
@@ -268,7 +270,14 @@ const validators: Validators = {
     actor: value => value === null || (optionalText(value) && (typeof value !== "string" || value.length <= 128)),
   },
   "operation.lookup": { effort: validEffort, requestId: validOperationId },
+  "caller.resolve": {
+    effort: value => value === undefined || (typeof value === "string" && value.length <= 8192 && !!value
+      && !value.includes("/") && !value.includes("\\") && !value.includes("\0")),
+    block: value => value === undefined || (typeof value === "string" && /^block:[\w-]{1,64}$/.test(value)),
+    session: value => value === undefined || (typeof value === "string" && /^session:[\w-]{1,64}$/.test(value)),
+  },
   "checkout.hold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
+  "checkout.tryHold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
   "checkout.release": holdFields,
   "checkout.holds": { effort: validEffort },
   "checkout.writer": {

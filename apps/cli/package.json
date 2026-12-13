@@ -13,5 +13,8 @@
   },
   "scripts": {
     "test": "node --test 'src/**/*.test.ts'"
+  },
+  "dependencies": {
+    "@effort/client-ts": "link:../../packages/client-ts"
   }
 }

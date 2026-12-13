@@ -3,14 +3,14 @@ import { EngineError } from "../shared/engineProtocol.ts";
 import type { TerminalOperations } from "../shared/terminalProtocol.ts";
 import { keyArgs } from "./blockControl.ts";
 import { leasePort, startService } from "./checkoutRuntime.ts";
-import { loadConfig, loadState, rawBlocks, record, rex, sessionId, successor, type Bag } from "./core.ts";
+import { findBlock, loadConfig, loadState, rawBlocks, record, rex, sessionId, successor, type Bag } from "./core.ts";
 import { changePlacement } from "./terminalPlacement.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { agentBlock, reopen } from "./reopen.ts";
 
 type Operation = Exclude<keyof TerminalOperations, "terminal.history">;
 type Params<O extends Operation> = TerminalOperations[O][0];
-type Mutation = Exclude<Operation, "terminal.capture">;
+type Mutation = Exclude<Operation, "terminal.capture" | "terminal.resolve">;
 type Input = { [O in Operation]: { operation: O; params: Params<O> } }[Operation];
 type Pending = { status: "pending" };
 type Completed = TerminalOperations[Mutation][1];
@@ -80,6 +80,11 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
   const cfg = loadConfig(params.effort, { allowPath: false });
   if (!cfg._path) throw new EngineError("operation_failed", "Select a configured effort.");
   signal?.throwIfAborted();
+  if (input.operation === "terminal.resolve") {
+    const target = successor(loadState(cfg), input.params.target);
+    const block = findBlock(rawBlocks(sessionId(cfg.session), cfg), target);
+    return { block: block.id, name: block.name };
+  }
   if (input.operation === "terminal.capture") {
     const state = loadState(cfg);
     const id = successor(state, input.params.block);
