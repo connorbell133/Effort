@@ -12,7 +12,7 @@ try {
   for (const path of ["src", "bin", "starter", "rex_effort", "package.json", "pnpm-lock.yaml"]) {
     cpSync(join(project, path), join(stage, path), {
       recursive: true,
-      filter: path => !basename(path).endsWith(".test.ts"),
+      filter: path => basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts"),
     });
   }
   for (const path of ["LICENSE", "rex", "skills", ".claude-plugin", "hooks", "bin/rex-effort-guard"]) {

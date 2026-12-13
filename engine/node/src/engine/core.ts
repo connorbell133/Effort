@@ -28,10 +28,22 @@ import type { TerminalPrompt, TerminalKey } from "../shared/effort.ts";
 
 /** Persisted records are extensible: older and user-defined keys survive updates. */
 export type Bag = Record<string, any>;
-export const engineResources = fileURLToPath(new URL("../../", import.meta.url));
-export const root = existsSync(join(engineResources, ".effort-engine-artifact"))
-  ? engineResources
-  : fileURLToPath(new URL("../../../../", import.meta.url));
+function locateResources() {
+  // The source, a standalone artifact, and an Electron bundle all load this module.
+  let directory = dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    if (existsSync(join(directory, ".effort-engine-artifact"))) return { engineResources: directory, root: directory };
+    const source = join(directory, "engine", "node");
+    if (existsSync(join(source, "starter", "burst.json"))) {
+      const packaged = existsSync(join(source, ".effort-engine-artifact"));
+      return { engineResources: source, root: packaged ? source : directory };
+    }
+    const parent = dirname(directory);
+    if (parent === directory) throw Error("Cannot find the Effort engine resources");
+    directory = parent;
+  }
+}
+export const { engineResources, root } = locateResources();
 export const effortHome = homePath();
 export const stateDir = STATE_DIR;
 export const serveSocketPath = join(stateDir, "serve.sock");

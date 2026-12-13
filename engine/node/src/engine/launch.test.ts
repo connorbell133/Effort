@@ -867,7 +867,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const addCalls = readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s));
   const addCommand: string[] = JSON.parse(addCalls.findLast(args => args[2] === "session.create")[3]).initial_windows[0].layout.block.options.command;
   const addHarness = harnessArgv(addCommand);
-  assert.equal(addHarness[addHarness.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../", import.meta.url))));
+  assert.equal(addHarness[addHarness.indexOf("--plugin-dir") + 1], realpathSync(fileURLToPath(new URL("../../../../", import.meta.url))));
   assert.ok(addCommand.includes(added.name), "the supervisor binds the launch effort to its actual Rex block");
   assert.equal(added.orchestrator, "block:lead");
   assert.notEqual(added.name, made.name);

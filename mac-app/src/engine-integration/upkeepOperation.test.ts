@@ -9,9 +9,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { UpkeepPreview, UpkeepResult } from "../shared/upkeep.ts";
+import type { UpkeepPreview, UpkeepResult } from "../../../engine/node/src/shared/upkeep.ts";
 
-const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
+const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
 const execute = promisify(execFile);
 const select = (preview: UpkeepPreview) => preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint }));
 
@@ -237,7 +237,7 @@ test("sweep fences ignored main-checkout files and the standalone CLI refuses a 
     else console.log("{}");
   `, { mode: 0o700 });
 
-  const operation = new URL("./upkeepOperation.ts", import.meta.url).href;
+  const operation = new URL("../../../engine/node/src/engine/upkeepOperation.ts", import.meta.url).href;
   const executeLocal = async <T,>(call: string): Promise<T> => JSON.parse((await execute(process.execPath, [
     "--input-type=module", "-e", `import { runWorkflowOperation as run } from ${JSON.stringify(operation)};
     console.log(JSON.stringify(await ${call}));`,
