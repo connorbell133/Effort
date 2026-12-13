@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import commands from "../engine/commands.json" with { type: "json" };
+import type { IncidentEvent } from "../shared/incidents.ts";
 import { readTelemetryConsent } from "./telemetryConsent.ts";
 
 const channels = ["diagnostics", "usage"] as const;
@@ -8,7 +9,7 @@ type Channel = typeof channels[number];
 const dropReasons = ["not_configured", "no_consent", "revoked", "overflow", "timeout", "transport", "rejected"] as const;
 type DropReason = typeof dropReasons[number];
 
-export const remoteDiagnosticKinds = ["renderer_error", "renderer_gone", "main_failure", "delivery_not_visible"] as const;
+export const remoteDiagnosticKinds = ["renderer_error", "renderer_gone", "renderer_hang", "main_failure", "delivery_not_visible", "notification_failed"] as const;
 export type RemoteDiagnosticKind = typeof remoteDiagnosticKinds[number];
 export type RemoteUsageOutcome = "success" | "failure" | "cancelled" | "unknown";
 const usageOutcomes = new Set<string>(["success", "failure", "cancelled", "unknown"]);
@@ -274,6 +275,29 @@ const remote = new TelemetryDelivery();
 
 // Incident owners call this once after accepting a local incident, never from a generic exception handler.
 export const recordRemoteDiagnostic = (kind: unknown) => remote.diagnostic(kind);
+
+const diagnosticKindsByIncident: Record<IncidentEvent["code"], RemoteDiagnosticKind | null> = {
+  "renderer.bootstrap": "renderer_error",
+  "renderer.error": "renderer_error",
+  "renderer.rejection": "renderer_error",
+  "renderer.boundary": "renderer_error",
+  "electron.renderer-crash": "renderer_gone",
+  "electron.renderer-oom": "renderer_gone",
+  "electron.renderer-killed": "renderer_gone",
+  "electron.renderer-launch-failed": "renderer_gone",
+  "electron.renderer-integrity": "renderer_gone",
+  "electron.renderer-abnormal": "renderer_gone",
+  "electron.renderer-hang": "renderer_hang",
+  "ui.stale-view": "delivery_not_visible",
+  "ui.notification-failed": "notification_failed",
+  "ui.recovered": null,
+};
+
+/** Only the owner that accepted the local occurrence can send its static diagnostic category. */
+export async function recordDesktopIncidentWithExport(record: (event: IncidentEvent) => Promise<boolean>, event: IncidentEvent) {
+  if (await record(event)) recordRemoteDiagnostic(diagnosticKindsByIncident[event.code]);
+}
+
 // The durable command recorder supplies its independently observed outcome; trace sampling does not drive usage.
 export const recordRemoteUsage = (command: unknown, outcome: unknown) => remote.usage(command, outcome);
 export const telemetryDeliveryStats = () => remote.stats();

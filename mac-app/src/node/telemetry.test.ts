@@ -106,3 +106,38 @@ test("remote exporter failures preserve command stdout, stderr and status withou
   assert.equal(baseline.status, 0, baseline.stderr);
   assert.deepEqual(run(true), baseline);
 });
+
+test("the desktop incident owner exports one static category for a deduplicated incident", t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-desktop-remote-incident-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "telemetry-consent.json"), JSON.stringify({ diagnostics: true }), { mode: 0o600 });
+  const exportModule = new URL("./telemetryExport.ts", import.meta.url).href;
+  const storeModule = new URL("../main/incidentStore.ts", import.meta.url).href;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { recordDesktopIncidentWithExport, flushRemoteTelemetry } from ${JSON.stringify(exportModule)};
+    import { desktopIncidentStore } from ${JSON.stringify(storeModule)};
+    const sent = [];
+    globalThis.fetch = async (_url, request) => { sent.push(JSON.parse(request.body)); return new Response('{}'); };
+    const store = desktopIncidentStore(process.env.REX_EFFORT_STATE, '1.2.3');
+    const incident = {
+      code: 'ui.stale-view', frame: 'ui.burst-confirmation', correlation: 'incident-630142a8-4257-4a43-8daa-fb970ed0bc52',
+      phase: 'queued', revision: 'unchanged', cause: 'not_in_board',
+    };
+    await recordDesktopIncidentWithExport(store.record, incident);
+    await recordDesktopIncidentWithExport(store.record, incident);
+    await recordDesktopIncidentWithExport(store.record, { ...incident, code: 'ui.recovered' });
+    await flushRemoteTelemetry(500);
+    console.log(JSON.stringify({ sent, local: (await store.preview()).incidents.map(row => row.code).sort() }));
+  `], {
+    env: { ...process.env, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_EFFORT_POSTHOG_PROJECT_TOKEN: "phc_synthetic_project_token" },
+    encoding: "utf8", timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { sent, local } = JSON.parse(result.stdout);
+  assert.deepEqual(local, ["ui.recovered", "ui.stale-view"]);
+  assert.equal(sent.length, 1);
+  const log = sent[0].resourceLogs[0].scopeLogs[0].logRecords[0];
+  assert.deepEqual(log.attributes, [{ key: "incident.kind", value: { stringValue: "delivery_not_visible" } }]);
+  assert.doesNotMatch(JSON.stringify(sent), /630142a8|not_in_board|queued|ui\.burst-confirmation/);
+});

@@ -1,5 +1,6 @@
 import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentEvent } from "../shared/incidents.ts";
+import { recordDesktopIncidentWithExport } from "../node/telemetryExport.ts";
 import { STATE_DIR } from "./effortPaths.ts";
 import { desktopIncidentStore } from "./incidentStore.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
@@ -7,7 +8,7 @@ import { windowHealth } from "./windowHealth.ts";
 
 export function registerDesktopIncidents(appUrl: string) {
   const store = desktopIncidentStore(STATE_DIR, app.getVersion());
-  const record = (incident: IncidentEvent) => store.record(incident);
+  const record = (incident: IncidentEvent) => recordDesktopIncidentWithExport(store.record, incident);
   const watched = new WeakSet<Electron.WebContents>();
   let quitting = false;
   app.on("before-quit", event => {
