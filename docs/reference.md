@@ -362,7 +362,8 @@ Remote diagnostic logs and usage events have separate local opt-ins. [Telemetry 
 
 The CLI keeps unsampled outcomes for settled commands in `command-outcomes/` under the local Effort state directory.
 Each row holds the registered command name, start and settlement times, release, coarse origin and outcome, and a random
-local ID. These counts omit help, hooks, long-running services, and commands that end before the CLI can record a result.
+local ID. These counts omit help, read-only burst preflight, dry runs, hooks, long-running services, and commands that end
+before the CLI can record a result.
 `REX_EFFORT_BY=automation` identifies an automated caller. App calls and terminal invocations are interactive. Invocations
 without a reliable origin stay unknown. The files have owner-only permissions, rotate by UTC day, and retain six weeks.
 If a file reaches its size limit or part of its history is unreadable, the reader reports incomplete coverage.

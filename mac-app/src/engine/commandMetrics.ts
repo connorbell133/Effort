@@ -41,7 +41,9 @@ function validCommand(command: string): boolean {
 export function shouldCountCommand(command: string, switches: readonly string[]) {
   const separator = switches.indexOf("--");
   const options = separator < 0 ? switches : switches.slice(0, separator);
-  return validCommand(command) && !options.includes("--help") && !options.includes("-h");
+  if (!validCommand(command) || options.some(option => option === "--help" || option === "-h" || option === "--dry-run")) return false;
+  // Preflight must leave even an empty Effort state directory untouched.
+  return command !== "burst" || !options.includes("--check");
 }
 
 function commandOrigin(): CommandOutcome["origin"] {
