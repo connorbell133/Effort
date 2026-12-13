@@ -63,7 +63,7 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal(project.key, JSON.stringify(["local", repo]));
   const command = { ...selection, expectedProject: project.key, name: "Typed Effort", requestId: "one-effort", agent: "fixture" };
   const [a, b] = await Promise.all([peer.requestEngine("effort.create", command), peer.requestEngine("effort.create", command)]);
-  assert.ok([a.phase, b.phase].includes("complete"));
+  assert.ok([a.phase, b.phase].includes("complete"), JSON.stringify([a, b]));
   const created = await peer.requestEngine("effort.create", command);
   assert.equal(created.phase, "complete");
   assert.equal(rows().filter(row => row.label === command.name).length, 1);

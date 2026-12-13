@@ -29,8 +29,8 @@ if (op === "do" && args[0] === "--all") {
   send(query.sid ? snapshot(query.sid) : { sid: sessions().find(row => row.label === query.name)?.session_id });
 } else if (op === "session" && args[0] === "list") {
   send({ sessions: sessions() });
-} else if (op === "api" && args[1] === "call" && args[2] === "session.create") {
-  const request = JSON.parse(args[3]);
+} else if (op === "api" && args[0] === "call" && args[1] === "session.create") {
+  const request = JSON.parse(args[2]);
   const all = sessions();
   const session = {
     label: request.label,
