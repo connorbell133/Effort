@@ -521,7 +521,7 @@ export interface BurstCreateOptions extends BurstCheckOptions {
 interface QueueLaunch {
   beforeCreate(): void;
   removed(): void;
-  complete(st: Bag): void;
+  complete(st: Bag, block: string): void;
 }
 
 export interface BurstCreateContext {
@@ -828,7 +828,7 @@ async function startBlock(
       // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
       if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");
-      context.queueLaunch?.complete(s);
+      context.queueLaunch?.complete(s, bid);
       for (const id of a.takeover ?? [])
         if (s.spawned[id]) Object.assign(s.spawned[id], { handed_to: name, shared: true, checkout_role: "helper", owns: [] });
       if (!useDir && !owns.length) return null;

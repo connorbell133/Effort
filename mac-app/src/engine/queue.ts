@@ -186,10 +186,12 @@ export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, str
     b = { id, name: (st.spawned[id] ?? st.archived[id])?.name ?? spec };
   }
   let [after, afterName] = [b.id as string, b.name as string];
-  for (const seen = new Set<string>(); st.spawned[after]?.handed_to && !seen.has(after); ) {
+  for (const seen = new Set<string>(); !seen.has(after); ) {
     seen.add(after);
-    const next: string = st.spawned[after].handed_to,
-      id = afterId(st, next);
+    const record = st.spawned[after] ?? st.archived[after];
+    const next: string | undefined = record?.handed_to;
+    if (!next) break;
+    const id = record.handed_to_block ? successor(st, record.handed_to_block) : afterId(st, next);
     if (!id) return [next, next];
     [after, afterName] = [id, next];
   }
@@ -209,12 +211,13 @@ export function queueBurst(
   if (a.base && a.base !== "HEAD") throw Error("--base does not go with --after: a queued burst starts on that block's branch");
   const st = loadState(cfg),
     blocks = liveBlocks(cfg, st);
-  const [after, afterName] = resolveAfter(st, blocks, a.after);
   const taken = new Set([...blocks.map((b) => b.name), ...queueOf(st).map((e) => e.name)]);
   if (replacing) taken.delete(replacing.name);
   const caller = context ? context.callerBlock : process.env.REX_BLOCK;
   const parent = successor(st, a.parent || caller || "");
   return updateState(cfg, (s) => {
+    // The Rex snapshot can overlap completion of the predecessor’s handoff.
+    const [after, afterName] = resolveAfter(s, blocks, a.after);
     const name = a.name || ticket || nextName(s, taken);
     if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
     if (taken.has(name)) throw Error("a block or queued burst named " + name + " already exists");
@@ -381,13 +384,15 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
           });
         },
         removed: () => updateState(cfg, (s) => { delete owned(s).dispatching; }),
-        complete: (s) => {
+        complete: (s, block) => {
           owned(s);
           const queue = queueOf(s);
           queue.splice(queue.findIndex(entry => entry.name === e.name), 1);
-          if (s.spawned[id]) s.spawned[id].handed_to = e.name;
-          for (const entry of queue) if (afterId(s, entry.after) === id)
-            Object.assign(entry, { after: e.name, after_name: e.name });
+          const predecessor = s.spawned[id] ?? s.archived[id];
+          if (predecessor) Object.assign(predecessor, { handed_to: e.name, handed_to_block: block });
+          for (const entry of queue)
+            if (entry.after === e.name || afterId(s, entry.after) === id)
+              Object.assign(entry, { after: block, after_name: e.name });
         },
       });
       record(cfg, "queue_start", { name: e.name, block: (made as Bag | undefined)?.bid ?? null, after: id, dir: checkout });

@@ -52,6 +52,7 @@ export function archiveEntry(b: Bag, st: Bag, screen: string | null = null, at?:
     predecessor = st.predecessors?.[b.id];
   return {
     ...(predecessor ? { predecessor } : {}),
+    ...(sp.handed_to ? { handed_to: sp.handed_to, handed_to_block: sp.handed_to_block } : {}),
     ...Object.fromEntries(["switch_at", "switch_model"].filter((k) => k in tr).map((k) => [k, tr[k]])),
     name: b.name || sp.name || b.id.slice(-8),
     role: b.role || "agent",

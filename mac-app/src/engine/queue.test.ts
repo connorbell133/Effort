@@ -214,6 +214,31 @@ test("an acceptance stops counting once the block is sent new work or says DONE 
   assert.deepEqual(dueQueued(loadState(cfg)), []);
 });
 
+test("enqueue racing a handoff follows the new writer even after the predecessor is archived", () => {
+  const dir = join(scratch, "enqueue-handoff");
+  const cfg: Bag = { ...defaults, name: "race", session: "session:race", _path: join(dir, "race.json"), state: join(dir, "state.json") };
+  const calls = join(dir, "calls");
+  const snapshot = join(dir, "snapshot.json");
+  const old = state();
+  old.queue = [];
+  old.verdicts["block:a"] = { verdict: "accepted" };
+  updateState(cfg, s => Object.assign(s, old));
+  fakeRex(join(dir, "bin"), snapshot, calls);
+  writeFileSync(snapshot, JSON.stringify([block("block:a", "A", dir)]));
+
+  const now = structuredClone(old);
+  now.archived["block:a"] = { name: "A", cwd: dir, handed_to: "B", handed_to_block: "block:b" };
+  delete now.spawned["block:a"];
+  now.spawned["block:b"] = { name: "B", dir, at: "2026-03-01T00:00:00Z" };
+  const rex = join(dir, "bin", "rex");
+  const script = readFileSync(rex, "utf8").replace('    if (args[0] === "do")',
+    `    if (args[0] === "do") fs.writeFileSync(${JSON.stringify(cfg.state)}, ${JSON.stringify(JSON.stringify(now))});
+    if (args[0] === "do")`);
+  writeFileSync(rex, script);
+  assert.equal(queueBurst(cfg, { name: "Next", after: "A", prompt: "Follow" }, null).after, "block:b");
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+});
+
 test("a detached claim cannot use an old round, including after reconnect and reacceptance", async () => {
   const dir = join(scratch, "round-reconnect");
   const cfg: Bag = { ...defaults, name: "round", session: "round", _path: join(dir, "round.json"), state: join(dir, "state.json") };
@@ -340,7 +365,7 @@ test("accept starts the first burst queued after a block in its checkout, and th
     assert.match(readFileSync(b.brief, "utf8"), /# Task\n\ndo b\n[\s\S]*A.*feature-a/);
     assert.equal(st.spawned["block:a"].handed_to, "B");
     assert.equal(readFileSync(join(dir, "created"), "utf8"), "created\n");
-    assert.deepEqual(st.queue.map((e: Bag) => [e.name, e.after, e.status]), [["C", "B", "queued"]]);
+    assert.deepEqual(st.queue.map((e: Bag) => [e.name, e.after, e.status]), [["C", bid, "queued"]]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
