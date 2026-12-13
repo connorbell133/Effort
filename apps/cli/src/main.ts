@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
+import { withGateway } from "./shell/gateway.ts";
 import { runCleanup, usesCleanup } from "./cleanup.ts";
 
 const finishCommands = new Set(["pr", "checks", "proof", "record", "recorded", "record-blocked"]);
@@ -36,7 +37,7 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
   });
 }
 
-export const main = (args: string[]) => runShell(args, commandMetadata, async invocation => {
+async function dispatch(invocation: ShellInvocation) {
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
   if (!usesCheckout(invocation.command) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
@@ -71,4 +72,6 @@ export const main = (args: string[]) => runShell(args, commandMetadata, async in
     }
     throw error;
   }
-});
+}
+
+export const main = (args: string[]) => runShell(args, commandMetadata, request => withGateway(request, dispatch));

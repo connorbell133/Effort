@@ -1,0 +1,37 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 44,
+        "op": "provisioning.lookup",
+        "params": {
+          "requestId": "create-1"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 44,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 44,
+        "op": "provisioning.lookup",
+        "params": {
+          "requestId": "../unsafe"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    }
+  ]
+}

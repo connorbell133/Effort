@@ -14,6 +14,9 @@ importers:
       '@daypicker/react':
         specifier: ^10.0.2
         version: 10.0.2(@types/react@19.3.3)(react@19.3.1)
+      '@effort/client-ts':
+        specifier: link:../../packages/client-ts
+        version: link:../../packages/client-ts
       '@gespenst/core':
         specifier: 0.2.0
         version: 0.2.0
@@ -78,6 +81,9 @@ importers:
         specifier: 7.30.5
         version: 7.30.5
     devDependencies:
+      '@effort/ui':
+        specifier: link:../../packages/ui
+        version: link:../../packages/ui
       '@babel/parser':
         specifier: 7.29.17
         version: 7.29.17

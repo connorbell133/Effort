@@ -17,6 +17,12 @@ The link push can report Rex as down while the engine is reachable. Some operati
 
 The transport ID correlates a reply. A burst's `params.requestId` identifies the durable mutation and survives disconnects. A timeout or disconnect after dispatch can leave the outcome uncertain. Look up the same request ID with `operation.lookup` and surface the receipt. A separately negotiated unsupported operation can use the legacy path before dispatch. An uncertain mutation must never silently run through a fallback.
 
+### Local provisioning
+
+The `effort.create`, `effort.init`, and `project.lead.open` operations use a caller-generated request ID. Inspect a folder with `project.inspect`, then bind creation to the returned canonical project key. These private socket operations require explicit local host selection. Desktop filesystem pickers and approval remain with the trusted client.
+
+Look up a request with `provisioning.lookup`. `provisioning.resume` can complete bookkeeping only for an exact existing Rex creation. If the target could have been created without a recorded identity, the host returns `uncertain` for operator inspection and does not issue a second Rex create. Reusing an ID with different inputs is invalid.
+
 ## Portable operation contracts
 
 Copy just this directory and run `node --test portable.test.mjs` with Node 24.
@@ -75,6 +81,8 @@ when a late rejection carries an otherwise eligible fallback code.
   original durable request ID. A null result means no receipt was found.
   Neither a missing receipt nor missing Rex evidence proves a launch failed.
   Surface uncertainty for reconciliation without starting another burst.
+
+- [Archived screen](archived-screen-v1.fixtures.json) takes a block ID. A host can return its saved terminal tail even when Rex is down. A null result means it has no saved screen for that block.
 
 ### Remaining gaps
 

@@ -523,6 +523,69 @@
     "result": "terminal-v1.schema.json#/$defs/service-startResult",
     "fixtures": "service-start-v1.fixtures.json"
   },
+  "archived.screen": {
+    "version": 1,
+    "advertise": "archived.screen",
+    "legacy": false,
+    "needsRex": false,
+    "params": "operations-v1.schema.json#/$defs/archivedScreenParams",
+    "result": "operations-v1.schema.json#/$defs/archivedScreen",
+    "fixtures": "archived-screen-v1.fixtures.json"
+  },
+  "effort.create": {
+    "version": 1,
+    "advertise": "effort.create",
+    "legacy": false,
+    "needsRex": true,
+    "params": "provisioning-v1.schema.json#/$defs/createParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "fixtures": "effort-create-v1.fixtures.json"
+  },
+  "effort.init": {
+    "version": 1,
+    "advertise": "effort.init",
+    "legacy": false,
+    "needsRex": true,
+    "params": "provisioning-v1.schema.json#/$defs/initParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "fixtures": "effort-init-v1.fixtures.json"
+  },
+  "project.inspect": {
+    "version": 1,
+    "advertise": "project.inspect",
+    "legacy": false,
+    "needsRex": false,
+    "params": "provisioning-v1.schema.json#/$defs/inspectParams",
+    "result": "provisioning-v1.schema.json#/$defs/inspected",
+    "fixtures": "project-inspect-v1.fixtures.json"
+  },
+  "project.lead.open": {
+    "version": 1,
+    "advertise": "project.lead.open",
+    "legacy": false,
+    "needsRex": true,
+    "params": "provisioning-v1.schema.json#/$defs/leadParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "fixtures": "project-lead-open-v1.fixtures.json"
+  },
+  "provisioning.lookup": {
+    "version": 1,
+    "advertise": "provisioning.lookup",
+    "legacy": false,
+    "needsRex": false,
+    "params": "provisioning-v1.schema.json#/$defs/idParams",
+    "result": "provisioning-v1.schema.json#/$defs/optionalReceipt",
+    "fixtures": "provisioning-lookup-v1.fixtures.json"
+  },
+  "provisioning.resume": {
+    "version": 1,
+    "advertise": "provisioning.resume",
+    "legacy": false,
+    "needsRex": false,
+    "params": "provisioning-v1.schema.json#/$defs/idParams",
+    "result": "provisioning-v1.schema.json#/$defs/optionalReceipt",
+    "fixtures": "provisioning-resume-v1.fixtures.json"
+  },
   "terminal.resolve": {
     "version": 1,
     "advertise": "terminal.resolve",

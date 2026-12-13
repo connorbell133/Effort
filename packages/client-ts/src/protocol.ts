@@ -1,15 +1,19 @@
+import type { ProvisioningOperations } from "./provisioning.js";
+export * from "./provisioning.js";
+
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "terminal.capture", "terminal.history", "terminal.resolve", "terminal.key", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
-  "settings", "settings.global", "project.config", "notes", "burst.check",
+  "settings", "settings.global", "project.config", "notes",
+  "effort.create", "effort.init", "project.inspect", "project.lead.open", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
-  "screen", "call", "block", "poll", "linear-credential-changed",
+  "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
 ] as const;
@@ -19,8 +23,9 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
-  "operation.lookup", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
+  "project.inspect", "provisioning.lookup", "provisioning.resume",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
 
@@ -277,7 +282,7 @@ export type FinishOperations = {
   "recorder.answer": [RecordingAnswerParams, RecordingResult];
 };
 
-type Contracts = TerminalOperations & FinishOperations & {
+type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations & {
   archived: [BoardParams, ArchivedRow[]];
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
   "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
@@ -295,6 +300,7 @@ type Contracts = TerminalOperations & FinishOperations & {
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.create": [BurstParams, BurstCreateReceipt];
   portfolio: [Record<string, never>, WireObject[]];
+  "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];

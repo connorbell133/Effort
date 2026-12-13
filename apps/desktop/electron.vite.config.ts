@@ -1,18 +1,34 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
-import web from "../web/vite.config.ts";
+
+const ui = dirname(fileURLToPath(import.meta.resolve("@effort/ui")));
 
 export default defineConfig({
-  main: { build: { externalizeDeps: { exclude: ["electron-updater"] } } },
+  main: { build: { externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts"] } } },
   // CommonJS: a sandboxed renderer only runs a CJS preload.
   preload: { build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } } },
   renderer: {
-    ...web,
+    root: resolve("renderer"),
+    base: "./",
+    publicDir: resolve(ui, "../public"),
+    server: { fs: { allow: [resolve(ui, ".."), resolve(".")] } },
+    plugins: [
+      tanstackRouter({
+        routesDirectory: resolve(ui, "routes"),
+        generatedRouteTree: resolve(ui, "routeTree.gen.ts"),
+      }),
+      react(),
+      tailwindcss(),
+    ],
     build: {
-      ...web.build,
+      minify: true, assetsInlineLimit: (file: string) => (file.endsWith("Worklet.js") ? false : undefined),
       outDir: resolve("out/renderer"),
       emptyOutDir: true,
-      rollupOptions: { ...web.build?.rollupOptions, input: resolve("../web/index.html") },
+      rollupOptions: { input: resolve("renderer/index.html") },
     },
   },
 });
