@@ -73,6 +73,26 @@ test("fork placement and attribution use the supplied caller", async (t) => {
   assert.equal(actions.at(-1).by, caller.block);
 });
 
+test("one effort cannot create the same fork name in two repositories at once", async (t) => {
+  const { dir, repo, cfg, ctx } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const other = join(dir, "other");
+  git(dir, "clone", "-q", repo, other);
+  const [first, second] = await Promise.all([ctx(), ctx()]);
+  const results = await Promise.allSettled([
+    makeFork(cfg, { name: "shared-name", from: repo, bootstrap: null }, first),
+    makeFork(cfg, { name: "shared-name", from: other, bootstrap: null }, second),
+  ]);
+  const winner = results.find(result => result.status === "fulfilled");
+  const refusal = results.find(result => result.status === "rejected");
+  assert.ok(winner && refusal);
+  assert.match(String(refusal.reason), /already a fork named shared-name/);
+  assert.equal(loadState(cfg).forks["shared-name"].path, winner.value.path);
+  assert.ok(existsSync(winner.value.path));
+  const rejectedRepo = winner.value.main === repo ? other : repo;
+  assert.equal(git(rejectedRepo, "branch", "--list", "shared-name"), "");
+});
+
 test("Jujutsu checkouts list, fork, checkpoint, catch up, squash back and forget with a recoverable bookmark", {
   skip: spawnSync("jj", ["--no-integrate-operation", "version"]).status !== 0,
 }, async () => {

@@ -248,6 +248,7 @@ export interface ForkOptions {
   askWriter?: boolean;
   pollMs?: number;
   caller?: ForkCaller;
+  expectedParent?: CheckoutIdentity;
   signal?: AbortSignal;
   /** A burst owns the destination claim from preparation through launch and cleanup. */
   claimDestination?: (path: string) => Promise<void>;
@@ -317,10 +318,24 @@ const jjIntegrationBase = (f: Bag) => f.caught_up?.commit ?? f.integration_base 
 /** Make a fork: a new worktree and branch from a known commit, recorded with its parent, base and base_commit. */
 export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise<Bag> {
   ctx ??= await context(cfg);
-  const caller = o.caller ?? currentCaller();
   const { name } = o,
     slug = slugOf(name);
   if (!slug || name.includes("/")) throw Error("a fork needs a name of letters and digits ('/' is the folder separator)");
+  // Names belong to an effort, even when two worktrees and their branches belong to different repositories.
+  const key = createHash("sha256").update(name).digest("hex");
+  const release = await acquireLock(join(dirname(cfg.state), "fork-locks", key + ".lock"), false, o.signal);
+  try {
+    if (o.expectedParent) {
+      Object.assign(ctx, await context(cfg));
+      checkoutActionRequest("fork", o.from, ctx.rows as Checkout[], ["fork"], name, o.expectedParent);
+    } else ctx.forks = loadState(cfg).forks ?? {};
+    o.signal?.throwIfAborted();
+    return await createFork(cfg, o, ctx, name, slug);
+  } finally { release?.(); }
+}
+
+async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, slug: string): Promise<Bag> {
+  const caller = o.caller ?? currentCaller();
   const old = ctx.forks[name],
     gone = old?.removed || old?.abandoned?.at; // merged back and removed, or abandoned: the name is free again
   if (old && !gone) throw Error("there is already a fork named " + name + ": choose another name");
@@ -543,7 +558,7 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
     if (o.expected) {
       Object.assign(c, await context(cfg));
       checkoutActionRequest("merge-back", o.expectedPath, c.rows as Checkout[], ["merge-back"], undefined, o.expected);
-    } else c.forks = loadState(cfg).forks;
+    } else c.forks = loadState(cfg).forks ?? {};
     o.signal?.throwIfAborted();
     return merge(cfg, name, o, c, caller);
   } finally { release?.(); }
@@ -581,7 +596,7 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller
   const tip = git(parent, "rev-parse", "--verify", "refs/heads/" + f.branch),
     head = git(parent, "rev-parse", "HEAD"),
     already = ancestor(parent, tip, head);
-  if (o.expected?.branch === f.branch && o.expected.head && o.expected.head !== tip)
+  if (o.expected && o.expected.branch === f.branch && o.expected.head && o.expected.head !== tip)
     throw Error(`${f.path} changed since the Board showed it. Reload the Board before retrying.`);
   if (!already) {
     const mb = git(parent, "merge-base", head, tip),
@@ -1036,7 +1051,7 @@ export async function runCheckoutCommand(cfg: Bag, request: CheckoutCommand, ctx
   signal?.throwIfAborted();
   let output: Bag;
   switch (command) {
-    case "fork": output = await makeFork(cfg, { ...request, caller, signal }, ctx); break;
+    case "fork": output = await makeFork(cfg, { ...request, caller, expectedParent: options.expected, signal }, ctx); break;
     case "checkpoint": output = await checkpoint(cfg, request.what, ctx, caller); break;
     case "merge-back": output = await mergeBack(cfg, request.name, { resolve: request.resolve, expectedPath, expected: options.expected, signal }, ctx, caller); break;
     case "catch-up": output = await catchUp(cfg, request.checkout, { allowConflicts: request.allowConflicts }, ctx, caller); break;
