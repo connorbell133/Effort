@@ -63,7 +63,7 @@ function registeredGuards() {
   return { includesFile, accept };
 }
 
-export async function runWorkflowOperation(op: CheckoutOperation, params: CheckoutRequest["params"]) {
+export async function runWorkflowOperation(op: CheckoutOperation, params: CheckoutRequest["params"], signal?: AbortSignal) {
   const request = { op, params } as CheckoutRequest;
   return withProjectResolution(async () => {
     if (request.op === "checkout.touched") {
@@ -85,7 +85,7 @@ export async function runWorkflowOperation(op: CheckoutOperation, params: Checko
       case "checkout.writer": {
         const { path, by } = request.params;
         const warnings: string[] = [];
-        const message = writerCommand(cfg, request.params, { path, by, warn: (warning) => warnings.push(warning) });
+        const message = await writerCommand(cfg, request.params, { path, by, signal, warn: (warning) => warnings.push(warning) });
         return { message, warnings };
       }
       case "checkout.changed":
