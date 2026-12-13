@@ -311,12 +311,29 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
   return recordAction(cfg, action, fields, workRecorded);
 }
 
+export type DeliveryWatermark = { latest: string; copies: number } | null;
+
+/** The last answer and its multiplicity distinguish distinct appends even within the same millisecond. */
+export function deliveryWatermark(log: Bag[], block: string): DeliveryWatermark {
+  const answers = log.filter(a => a.block === block && (a.action === "send" || a.action === "reject"));
+  if (!answers.length) return null;
+  const latest = JSON.stringify(answers.at(-1));
+  return { latest, copies: answers.filter(answer => JSON.stringify(answer) === latest).length };
+}
+
 /** The host must yield while a delivery owns this block's work lock. */
-export async function recordScreenSignal(cfg: Bag, action: "done" | "ask", fields: Bag, signal: AbortSignal) {
+export async function recordScreenSignal(
+  cfg: Bag, action: "done" | "ask", fields: Bag, observed: DeliveryWatermark, signal: AbortSignal,
+): Promise<boolean> {
   const release = (await acquireLock(workLockPath(cfg, fields.by), false, signal))!;
   try {
     signal.throwIfAborted();
-    return recordAction(cfg, action, fields, false, true);
+    // Hosted CLI delivery and verdict rejection append under this lock. A marker captured before that append answers older work.
+    const current = deliveryWatermark(actions(cfg, null), fields.by);
+    if (current && (!observed || current.latest !== observed.latest || current.copies > observed.copies)) return false;
+    if (successor(loadState(cfg), fields.by) !== fields.by) return false;
+    recordAction(cfg, action, fields, false, true);
+    return true;
   } finally {
     release();
   }

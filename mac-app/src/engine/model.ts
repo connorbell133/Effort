@@ -11,6 +11,7 @@ import {
   actions,
   configFiles,
   defaults,
+  deliveryWatermark,
   engineOf,
   loadConfig,
   loadState,
@@ -24,6 +25,7 @@ import {
   updateState,
   workRound,
   type Bag,
+  type DeliveryWatermark,
 } from "./core.ts";
 import { branch, changedSince, fetchPrs, repoOf, ticketIds, topLevel, worktrees } from "./gitinfo.ts";
 import { linearProjectWork, linearStates, progress } from "./tickets.ts";
@@ -113,19 +115,48 @@ function sawScreenSignal(cfg: Bag, block: Bag, kind: SignalKind) {
   console.error(`rex-effort: ${block.name} printed ${cfg[kind + "_marker"]} instead of running rex-effort ${kind}: recorded from its screen`);
 }
 
-/** Keep the captured marker even if Rex clears its screen while delivery holds the work lock. */
-export async function persistHostScreenSignals(cfg: Bag, bl: Bag[], signal: AbortSignal) {
+type HostScreenObservation = { block: Bag; candidates: Partial<Record<SignalKind, { fields: Bag; watermark: DeliveryWatermark }>> };
+export type SuppressedScreenSignals = Map<string, Partial<Record<SignalKind, string>>>;
+
+/** Capture the audit position alongside fresh Rex blocks before waiting on any work locks. */
+export function observeHostScreenSignals(cfg: Bag, blocks: Bag[]): HostScreenObservation[] {
   let log: Bag[] | undefined;
-  for (const block of bl) {
-    if (block.role !== "agent" || (!block.screen_done && !block.screen_ask)) continue;
-    log ??= actions(cfg, null);
-    const mine = signalsOf(log, block);
-    for (const kind of signalKinds) {
-      const fields = screenSignal(block, kind, mine);
-      if (!fields) continue;
-      await recordScreenSignal(cfg, kind, fields, signal);
-      sawScreenSignal(cfg, block, kind);
+  return blocks.map(block => {
+    const candidates: HostScreenObservation["candidates"] = {};
+    if (block.screen_done || block.screen_ask) {
+      log ??= actions(cfg, null);
+      const mine = signalsOf(log, block);
+      const watermark = deliveryWatermark(log, block.id);
+      for (const kind of signalKinds) {
+        const fields = screenSignal(block, kind, mine);
+        if (fields) candidates[kind] = { fields, watermark };
+      }
     }
+    return { block, candidates };
+  });
+}
+
+/** Retain superseded text only while its exact marker remains on a live agent's screen. */
+export async function persistHostScreenSignals(
+  cfg: Bag, observations: HostScreenObservation[], live: Bag[], suppressed: SuppressedScreenSignals, signal: AbortSignal,
+) {
+  const agents = new Set(live.filter(block => block.role === "agent").map(block => block.id));
+  for (const id of suppressed.keys()) if (!agents.has(id)) suppressed.delete(id);
+  for (const { block, candidates } of observations) {
+    if (!agents.has(block.id)) continue;
+    const stale = suppressed.get(block.id) ?? {};
+    for (const kind of signalKinds) {
+      const text = block["screen_" + kind];
+      if (stale[kind] && stale[kind] === text) continue;
+      delete stale[kind];
+      const candidate = candidates[kind];
+      if (!candidate) continue;
+      const { fields, watermark } = candidate;
+      if (await recordScreenSignal(cfg, kind, fields, watermark, signal)) sawScreenSignal(cfg, block, kind);
+      else stale[kind] = text;
+    }
+    if (stale.done || stale.ask) suppressed.set(block.id, stale);
+    else suppressed.delete(block.id);
   }
 }
 

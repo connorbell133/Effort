@@ -14,7 +14,8 @@ export async function runSignal(
 ): Promise<Result> {
   abort?.throwIfAborted();
   if (op === "signal.wait" && "until" in params) {
-    try { return { text: await waitFor(cfg, params.target, params.until, params.timeout, undefined, abort, snapshot) }; }
+    // The host already owns the decision about whether a captured screen marker answers this work.
+    try { return { text: await waitFor(cfg, params.target, params.until, params.timeout, undefined, abort, snapshot, snapshot ? "recorded" : "observe") }; }
     catch (error) {
       if (error instanceof Error && (error as Error & { exitCode?: number }).exitCode === 124)
         return { text: error.message, exitCode: 124 };
