@@ -150,7 +150,9 @@ export function BurstDialog({
     setBusy(true);
     try {
       const receipt = await api.operationLookup(home.name, unconfirmed.id);
-      if (receipt) presentReceipt(receipt.result);
+      if (receipt?.result.phase === "uncertain" && receipt.evidence?.rexBlock === "present") {
+        setUnconfirmed({ id: unconfirmed.id, message: "Rex still shows the block from this request. Its launch did not finish confirming." });
+      } else if (receipt) presentReceipt(receipt.result);
       else setUnconfirmed({ ...unconfirmed, message: "The host has no saved result for this request yet." });
     } catch (error) {
       setUnconfirmed({ ...unconfirmed, message: String(error) });

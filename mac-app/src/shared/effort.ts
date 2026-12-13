@@ -753,6 +753,7 @@ export interface OperationReceipt {
   createdAt: string;
   updatedAt: string;
   resources?: { session?: string; block?: string; checkout?: string; queue?: string };
+  evidence?: { rexBlock: "present" | "absent" | "unavailable" };
   result: BurstCreateReceipt;
 }
 
