@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 operation parameters and results",
+  "$defs": {
+    "workSource": { "enum": ["ready", "unconfigured", "disconnected", "loading", "unavailable", "stale"] },
+    "effort": {
+      "type": "string",
+      "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$"
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "boardParams": {
+      "type": "object",
+      "properties": {
+        "effort": { "$ref": "#/$defs/effort" }
+      },
+      "required": ["effort"],
+      "additionalProperties": false
+    },
+    "lookupParams": {
+      "type": "object",
+      "properties": {
+        "effort": { "$ref": "#/$defs/effort" },
+        "requestId": { "$ref": "#/$defs/requestId" }
+      },
+      "required": ["effort", "requestId"],
+      "additionalProperties": false
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "session": { "type": "string" },
+        "host": { "type": "string" },
+        "orchestrator": {
+          "type": ["string", "null"]
+        },
+        "blocks": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "inbox": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "prs": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "tickets": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "at": { "type": "string" },
+        "leadProject": { "type": "string" },
+        "checkouts": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "queue": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "actions": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "workSources": {
+          "type": "object",
+          "properties": {
+            "github": { "$ref": "#/$defs/workSource" },
+            "linear": { "$ref": "#/$defs/workSource" }
+          },
+          "required": ["github", "linear"],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "object",
+          "properties": {
+            "host": { "type": "string" },
+            "epoch": { "type": "string" },
+            "sequence": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "observedAt": { "type": "string" }
+          },
+          "required": ["host", "epoch", "sequence", "observedAt"],
+          "additionalProperties": false
+        },
+        "notices": {
+          "type": "object",
+          "properties": {
+            "done": { "type": "string" },
+            "ask": { "type": "string" }
+          },
+          "required": ["done", "ask"],
+          "additionalProperties": false
+        },
+        "prs_at": {
+          "type": ["string", "null"]
+        },
+        "engine": {
+          "enum": ["serve", "board", null]
+        }
+      },
+      "required": ["name", "session", "host", "orchestrator", "blocks", "inbox", "prs", "tickets", "at"],
+      "additionalProperties": false
+    },
+    "outcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "const": "started"
+            },
+            "requestId": { "$ref": "#/$defs/requestId" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "name": { "type": "string" },
+            "block": { "type": "string" },
+            "label": { "type": "string" },
+            "harness": {
+              "enum": ["settled", "waiting"]
+            }
+          },
+          "required": ["phase", "requestId", "effort", "name", "block", "label", "harness"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "enum": ["queued", "starting"]
+            },
+            "requestId": { "$ref": "#/$defs/requestId" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "name": { "type": "string" },
+            "queueId": { "type": "string" },
+            "after": { "type": "string" },
+            "afterName": { "type": "string" }
+          },
+          "required": ["phase", "requestId", "effort", "name", "queueId", "after", "afterName"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "enum": ["in_progress", "failed", "uncertain"]
+            },
+            "requestId": { "$ref": "#/$defs/requestId" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "message": { "type": "string" },
+            "block": { "type": "string" }
+          },
+          "required": ["phase", "requestId", "effort", "message"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "burst.create"
+        },
+        "host": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "result": { "$ref": "#/$defs/outcome" },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "session": { "type": "string" },
+            "block": { "type": "string" },
+            "checkout": { "type": "string" },
+            "queue": { "type": "string" },
+            "thread": { "type": "string" }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "rexBlock": {
+              "enum": ["present", "absent", "unavailable"]
+            }
+          },
+          "required": ["rexBlock"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["operation", "host", "createdAt", "updatedAt", "result"],
+      "additionalProperties": false
+    },
+    "lookup": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        { "$ref": "#/$defs/receipt" }
+      ]
+    }
+  }
+}

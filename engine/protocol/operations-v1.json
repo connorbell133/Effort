@@ -1,0 +1,20 @@
+{
+  "board": {
+    "version": 1,
+    "advertise": "board",
+    "legacy": true,
+    "needsRex": true,
+    "params": "operations-v1.schema.json#/$defs/boardParams",
+    "result": "operations-v1.schema.json#/$defs/board",
+    "fixtures": "board-v1.fixtures.json"
+  },
+  "operation.lookup": {
+    "version": 1,
+    "advertise": "operation.lookup",
+    "legacy": false,
+    "needsRex": false,
+    "params": "operations-v1.schema.json#/$defs/lookupParams",
+    "result": "operations-v1.schema.json#/$defs/lookup",
+    "fixtures": "lookup-v1.fixtures.json"
+  }
+}

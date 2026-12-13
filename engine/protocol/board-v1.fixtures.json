@@ -1,0 +1,27 @@
+{
+  "accepted": [
+    {
+      "request": { "version": 1, "id": 2, "op": "board", "params": { "effort": "Fixture" } },
+      "reply": {
+        "version": 1, "id": 2,
+        "result": {
+          "name": "Fixture", "session": "session:fixture", "host": "local", "orchestrator": null,
+          "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T00:00:00Z",
+          "revision": { "host": "local", "epoch": "fixture", "sequence": 0, "observedAt": "2026-12-13T00:00:00Z" },
+          "workSources": { "github": "ready", "linear": "unconfigured" }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    { "code": "unsupported_version", "request": { "version": 2, "id": 2, "op": "board", "params": {} } },
+    { "code": "unsupported_operation", "request": { "version": 1, "id": 2, "op": "future.operation", "params": {} } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 2, "op": "board", "params": { "effort": "Fixture", "extra": true } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 2, "op": "board", "params": { "effort": "-bad" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 2, "op": "board", "params": { "effort": "bad/path" } } }
+  ],
+  "invalidResults": [
+    null,
+    { "name": "Fixture", "session": "s", "host": "local", "orchestrator": null, "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T00:00:00Z", "extra": true }
+  ]
+}
