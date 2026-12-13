@@ -118,3 +118,8 @@ jobs:
           export CHROMIUM_PATH="$(command -v google-chrome)"
           xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
             --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-baseline="$RUNNER_TEMP/eft-rehearsal-m8/artifacts.json" --installed-skew
+      - name: Verify exact recovery and process counts independently of timings
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
+            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-recovery --trace
