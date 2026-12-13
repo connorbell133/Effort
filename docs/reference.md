@@ -360,8 +360,9 @@ SDK once when tracing is enabled. Export is local and best-effort. On orderly CL
 
 The host records timing for bursts it observes in configured efforts. The per-effort `state.json.work-timing.json`
 file sits beside the existing state and is readable only by its owner. It stores observation times, normalized states,
-and opaque local identifiers. Writes are batched and flushed on orderly host shutdown. Closed history is retained for
-90 days. Timing comes from Rex and durable queue facts, independently of command tracing.
+and opaque local identifiers. Writes are batched and flushed on orderly host shutdown. The file retains up to
+90 days of closed history. Its 2 MiB limit drops older settled events and coalesces older intervals into unknown time.
+Timing comes from Rex and durable queue facts, independently of command tracing.
 
 An interval between timely observations uses the earlier Rex status. Working is Rex's working state. Waiting is
 an observed idle, blocked, or done state while the burst still has a live block. Missing status, a late snapshot,

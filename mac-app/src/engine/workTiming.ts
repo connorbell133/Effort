@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
 import { blockChain } from "../shared/blockChain.ts";
-import { readJson, writeJson, type Bag } from "./core.ts";
+import { writeJson, type Bag } from "./core.ts";
 
 type State = "working" | "waiting" | "unknown";
 type Span = { from: number; to: number; state: State };
@@ -24,6 +25,7 @@ export type WorkTimingReport = Window & {
 
 const flushMs = 15_000;
 const retentionMs = 90 * 86400_000;
+export const WORK_TIMING_MAX_BYTES = 2 * 1024 * 1024;
 const storePath = (cfg: Bag) => cfg.state + ".work-timing.json";
 const opaque = (value: unknown) => typeof value === "string" && /^[a-f\d]{64}$/.test(value);
 const knownState = (value: unknown) => value === "working" || value === "waiting" || value === "unknown";
@@ -36,10 +38,31 @@ function timestamp(value: unknown): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
+function ownerFile(stat: Stats): boolean {
+  const uid = process.getuid?.();
+  return stat.isFile() && (stat.mode & 0o077) === 0 && (uid === undefined || stat.uid === uid);
+}
+
+function readBounded(cfg: Bag): Bag | null {
+  const fd = openSync(storePath(cfg), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!ownerFile(stat) || stat.size === 0 || stat.size > WORK_TIMING_MAX_BYTES) return null;
+    const data = Buffer.allocUnsafe(stat.size + 1);
+    let size = 0;
+    while (size < data.length) {
+      const bytes = readSync(fd, data, size, data.length - size, null);
+      if (!bytes) break;
+      size += bytes;
+    }
+    return size === stat.size ? JSON.parse(data.toString("utf8", 0, size)) : null;
+  } finally { closeSync(fd); }
+}
+
 function readStore(cfg: Bag): Stored | null {
   try {
-    const raw = readJson(storePath(cfg));
-    if (raw.version !== 1 || !opaque(raw.key) || !timeValue(raw.since)
+    const raw = readBounded(cfg);
+    if (!raw || raw.version !== 1 || !opaque(raw.key) || !timeValue(raw.since)
       || !table(raw.tracks) || !table(raw.asks) || !table(raw.queue)) return null;
     for (const [id, track] of Object.entries<Track>(raw.tracks))
       if (!opaque(id) || !track || !timeValue(track.at) || !knownState(track.state) || typeof track.active !== "boolean"
@@ -192,6 +215,33 @@ function prune(store: Stored, at: number) {
       if (row.outcome !== "pending" && row.observedAt < cutoff) delete table[id];
 }
 
+function fitBudget(store: Stored): boolean {
+  const fits = () => Buffer.byteLength(JSON.stringify(store, null, 2)) + 1 <= WORK_TIMING_MAX_BYTES;
+  if (fits()) return true;
+  const tracks = Object.values(store.tracks);
+  const cohorts = [store.asks, store.queue];
+  const dates = new Set(tracks.flatMap(track => track.spans.map(span => span.to)));
+  for (const cohort of cohorts)
+    for (const row of Object.values(cohort))
+      if (row.outcome !== "pending") dates.add(row.observedAt);
+  const ordered = [...dates].sort((a, b) => a - b);
+  const batch = Math.max(1, Math.ceil(ordered.length / 8));
+  for (let start = 0; start < ordered.length; start += batch) {
+    const cutoff = ordered[Math.min(start + batch, ordered.length) - 1]!;
+    for (const cohort of cohorts)
+      for (const [id, row] of Object.entries(cohort))
+        if (row.outcome !== "pending" && row.observedAt <= cutoff) delete cohort[id];
+    for (const track of tracks) {
+      const compacted: Span[] = [];
+      for (const span of track.spans)
+        addSpan(compacted, span.from, span.to, span.to <= cutoff ? "unknown" : span.state);
+      track.spans = compacted;
+    }
+    if (fits()) return true;
+  }
+  return false;
+}
+
 /** One recorder under the existing per-effort Board lease. Reads never initialize or update this store. */
 export class WorkTimingRecorder {
   private readonly cfg: Bag;
@@ -265,7 +315,10 @@ export class WorkTimingRecorder {
     if (!this.dirty || !this.store) return;
     this.lastFlush = Date.now();
     try {
+      const existing = lstatSync(storePath(this.cfg), { throwIfNoEntry: false });
+      if (existing && !ownerFile(existing)) return;
       prune(this.store, this.lastFlush);
+      if (!fitBudget(this.store)) return;
       writeJson(storePath(this.cfg), this.store);
       this.dirty = false;
     } catch {
