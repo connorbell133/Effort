@@ -187,3 +187,70 @@ for (const mode of ["engine", "compatibility"]) {
     assert.ok(JSON.parse(readFileSync(state, "utf8")).closed);
   });
 }
+
+test("sweep fences ignored main-checkout files and the standalone CLI refuses a colliding fast-forward", { timeout: 45_000 }, async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-upkeep-pull-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const upstream = join(dir, "upstream");
+  const repo = join(dir, "local");
+  const file = join(repo, "local-cache.txt");
+  const env = {
+    PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh",
+  };
+  const git = (path: string, ...args: string[]) =>
+    execFileSync("git", ["-C", path, ...args], { env, encoding: "utf8" }).trim();
+  const commit = (text: string) => git(upstream, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", text);
+  mkdirSync(upstream);
+  git(upstream, "init", "-qb", "main");
+  writeFileSync(join(upstream, ".gitignore"), "local-cache.txt\n");
+  git(upstream, "add", ".gitignore");
+  commit("initial");
+  git(dir, "clone", "-q", upstream, repo);
+  const before = git(repo, "rev-parse", "HEAD");
+  writeFileSync(join(upstream, "local-cache.txt"), "upstream work");
+  git(upstream, "add", "-f", "local-cache.txt");
+  commit("start tracking the old cache path");
+  const after = git(upstream, "rev-parse", "HEAD");
+  mkdirSync(join(dir, "efforts"));
+  writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({ session: "Fixture", orchestrator: "Lead" }));
+  writeFileSync(join(dir, "rex"), `#!${process.execPath}
+    const args = process.argv.slice(2);
+    const session = "session:fixture";
+    if (args[0] === "session") console.log(JSON.stringify({ sessions: [{ session_id: session, label: "Fixture" }] }));
+    else if (args[0] === "do") console.log(JSON.stringify({ sid: session, view: { windows: [] }, blocks: [{
+      block: { block_id: "block:lead", creator_name: "com.superlogical.terminal", label: "Lead", placement: "detached" },
+      status: { records: [{ app: "opencode", state: "idle" }] },
+      process: { foreground: { cwd: ${JSON.stringify(repo)}, name: "fixture" } },
+    }] }));
+    else console.log("{}");
+  `, { mode: 0o700 });
+
+  const operation = new URL("./upkeepOperation.ts", import.meta.url).href;
+  const executeLocal = async <T,>(call: string): Promise<T> => JSON.parse((await execute(process.execPath, [
+    "--input-type=module", "-e", `import { runWorkflowOperation as run } from ${JSON.stringify(operation)};
+    console.log(JSON.stringify(await ${call}));`,
+  ], { env, cwd: dir })).stdout);
+  const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args, "--json"], { env, cwd: dir });
+  const request = { effort: "Fixture", action: "sweep" };
+  const preview = await executeLocal<UpkeepPreview>(`run("upkeep.preview", ${JSON.stringify(request)})`);
+  assert.deepEqual(JSON.parse((await run("sweep")).stdout), preview.lines);
+  assert.ok(preview.lines.includes(`would update ${repo} (main)`));
+
+  // This path was absent at confirmation time. Fetch can move its remote ref, but must not overwrite the new file.
+  writeFileSync(file, "local ignored work");
+  const result = await executeLocal<UpkeepResult>(`run("upkeep.apply", ${JSON.stringify({ ...request, expected: select(preview) })})`);
+  assert.ok(result.resources.some(item => item.label === repo && item.status === "stale"));
+  assert.equal(git(repo, "rev-parse", "HEAD"), before);
+  assert.equal(git(repo, "rev-parse", "origin/main"), after);
+  assert.equal(readFileSync(file, "utf8"), "local ignored work");
+
+  // The standalone CLI takes a fresh preview. Git must still reject an overwrite already visible in that preview.
+  await assert.rejects(run("sweep", "--yes"), (error: { code: number; stdout: string }) =>
+    error.code === 1 && JSON.parse(error.stdout).some((line: string) => /would be overwritten/i.test(line)));
+  assert.equal(git(repo, "rev-parse", "HEAD"), before);
+  assert.equal(readFileSync(file, "utf8"), "local ignored work");
+  rmSync(file);
+  assert.ok(JSON.parse((await run("sweep", "--yes")).stdout).includes(repo + ": main is up to date"));
+  assert.equal(git(repo, "rev-parse", "HEAD"), after);
+  assert.equal(readFileSync(file, "utf8"), "upstream work");
+});

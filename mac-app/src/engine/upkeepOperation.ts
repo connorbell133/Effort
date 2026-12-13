@@ -21,7 +21,7 @@ async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
   if (!sid) throw Error("no Rex session named " + cfg.session);
   if (req.action === "sweep") {
     const got: Bag = {};
-    await sweep(cfg, d, plan.dry, new Set(req.skip), got, plan);
+    await sweep(cfg, d, plan, new Set(req.skip), got);
     if (!plan.dry) record(cfg, "sweep", { ...got, ...plan.attribution });
     return;
   }

@@ -23,14 +23,13 @@ import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { canonicalCheckoutPath, claimCheckout } from "./checkoutRuntime.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
-import { removeGuards } from "./sharedCheckouts.ts";
 import { readRegistry, removeGuard } from "./ownership.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
-import { ignoredIn, ignoredNote, sweepForks, sweepPlannedForks } from "./forks.ts";
+import { ignoredNote, sweepPlannedForks } from "./forks.ts";
 import { gitCleanupState, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
@@ -48,23 +47,25 @@ function queueBlocks(st: Bag, id: string): boolean {
     && [entry.claim.predecessor, entry.claim.resources?.block].includes(id));
 }
 
-function cleanupCheckoutUsers(cfg: Bag, sid: string | null, path: string, retired = new Set<string>()): string[] {
+function checkoutUse(cfg: Bag, sid: string | null, path: string, retired = new Set<string>()) {
   const live = currentUpkeepSession(cfg, sid).filter(b => !retired.has(b.id));
   for (const session of sessions()) {
     if (session.session_id !== sid) live.push(...rawBlocks(session.session_id));
   }
   const top = canonicalCheckoutPath(path);
   const inCheckout = (cwd?: string) => !!cwd && inside(top, canonicalCheckoutPath(cwd));
-  const users = live.filter(b => inCheckout(b.cwd)).map(b => b.name);
-  const hasClaim = [cfg, ...configFiles().map(path => loadConfig(path))].some(config => {
+  const blocks = live.filter(b => inCheckout(b.cwd)).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const queued = [cfg, ...configFiles().map(path => loadConfig(path))].some(config => {
     const state = loadState(config);
     return queueOf(state).some(({ claim }) => (claim?.running || claim?.dispatching)
       && inCheckout(claim.resources?.checkout || state.spawned[claim.predecessor]?.dir));
   });
-  if (hasClaim) users.push("an active queue launch");
-  return users;
+  return { blocks, queued };
 }
 
+function checkoutUsers({ blocks, queued }: ReturnType<typeof checkoutUse>): string[] {
+  return [...blocks.map(b => b.name), ...(queued ? ["an active queue launch"] : [])];
+}
 function checkoutPolicyForCleanup(cfg: Bag, path: string): "owned" | "pinned" | "ordinary" {
   const real = canonicalCheckoutPath(path);
   // The main checkout of each effort belongs to that effort even when its Rex session is offline.
@@ -220,9 +221,9 @@ function retire(cfg: Bag, b: Bag, sid: string, verify?: () => Bag): string | nul
   archive(cfg, b, screen);
   return screen;
 }
-export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[]> {
+function closePreviewLines(cfg: Bag, d: Bag): string[] {
   const st = loadState(cfg),
-    did = dry ? "would " : "",
+    did = "would ",
     keep: Bag[] = d.blocks.filter((b: Bag) => b.role !== "cockpit");
   const dirs = new Map<string, Bag>();
   for (const sp of Object.values(st.spawned) as Bag[]) if (sp.dir) dirs.set(sp.dir, sp);
@@ -258,19 +259,11 @@ export async function closeEffort(cfg: Bag, d: Bag, dry = true): Promise<string[
   if (guarded.length) out.push(did + "put back the Git hooks of " + guarded.join(", ") + " (its checkout guard)");
   if (d.sid) out.push(did + "write the final handoff", did + "kill the Rex session " + cfg.session);
   else out.push(did + "mark it archived (its Rex session is already gone)");
-  if (!dry) {
-    if (d.sid) await handoffText(cfg, d);
-    for (const b of keep) archive(cfg, b, saveScreen(cfg, b));
-    removeGuards(cfg);
-    updateState(cfg, (cur) => {
-      delete cur.checkout_policy;
-      for (const id of gone) if (!cur.archived[id] && cur.spawned[id]) cur.archived[id] = archiveEntry({ id }, cur);
-      cur.closed = new Date().toISOString();
-    });
-  }
   return out;
 }
-export async function closePlanned(cfg: Bag, d: Bag, plan: UpkeepPlan): Promise<void> {
+export async function closePlanned(
+  cfg: Bag, d: Bag, plan: UpkeepPlan, readSession = currentUpkeepSession,
+): Promise<void> {
   const st = loadState(cfg);
   const guardRoot = join(dirname(cfg.state), "guards");
   const guards = () => (existsSync(guardRoot) ? readdirSync(guardRoot).sort() : []).flatMap(entry => {
@@ -289,7 +282,7 @@ export async function closePlanned(cfg: Bag, d: Bag, plan: UpkeepPlan): Promise<
     checkoutStates(state, blocks), state.spawned, state.checkout_policy, pending(state), guards(),
   ]);
   const expected = observation(st, d.blocks);
-  const lines = await closeEffort(cfg, d, true);
+  const lines = closePreviewLines(cfg, d);
   if (plan.dry) plan.lines.push(...lines.filter(line => !st.closed || d.sid || !line.startsWith("would mark it archived")));
   const label = cfg.session + " effort";
   const closed = !!st.closed && !d.sid;
@@ -304,7 +297,7 @@ export async function closePlanned(cfg: Bag, d: Bag, plan: UpkeepPlan): Promise<
     if (!release) throw new StaleUpkeep("a burst launch is still active");
     try {
       const verify = () => {
-        const current = currentUpkeepSession(cfg, d.sid);
+        const current = readSession(cfg, d.sid);
         const state = loadState(cfg);
         if (pending(state) || observation(state, current) !== expected)
           throw new StaleUpkeep("its Rex blocks, claims, or checkout files changed");
@@ -338,7 +331,7 @@ export async function closePlanned(cfg: Bag, d: Bag, plan: UpkeepPlan): Promise<
     const applied = await plan.offer("guard:" + dir, registry.checkout, registry, null, async () => {
       const release = await claimCheckout(registry.checkout);
       try {
-        currentUpkeepSession(cfg, null);
+        readSession(cfg, null);
         if (upkeepFingerprint(readRegistry(dir)) !== upkeepFingerprint(registry))
           throw new StaleUpkeep("its checkout guard changed");
         removeGuard(dir);
@@ -354,7 +347,7 @@ export async function closePlanned(cfg: Bag, d: Bag, plan: UpkeepPlan): Promise<
     restored &&= applied;
   }
   if (!plan.dry && !closed && restored && !guards().length) {
-    currentUpkeepSession(cfg, null);
+    readSession(cfg, null);
     updateState(cfg, state => {
       if (upkeepFingerprint(state.checkout_policy) === upkeepFingerprint(st.checkout_policy)) delete state.checkout_policy;
     });
@@ -379,18 +372,17 @@ function within(path: string, tip: string, head: string) {
     return false;
   }
 }
-export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>(), got: Bag = {}, plan?: UpkeepPlan): Promise<string[]> {
-  const out: string[] = plan?.lines ?? [],
+export async function sweep(
+  cfg: Bag, d: Bag, plan: UpkeepPlan, skip = new Set<string>(), got: Bag = {},
+  readSession = currentUpkeepSession, readCheckoutUse = checkoutUse,
+): Promise<string[]> {
+  const out = plan.lines, dry = plan.dry,
     did = dry ? "would " : "";
   Object.assign(got, { retired: [], removed: [], kept: [], forgotten: [] });
   const retiring: Bag[] = d.retire.filter((b: Bag) => !skip.has(b.name));
   const gone = new Set<string>();
   for (const b of retiring) {
-    if (plan) {
-      if (!(await retirePlanned(cfg, d.sid, b, plan, false, true))) continue;
-    } else {
-      out.push(did + "retire " + b.name + (dry ? "" : " → " + (retire(cfg, b, d.sid) || "no screen saved")));
-    }
+    if (!(await retirePlanned(cfg, d.sid, b, plan, false, true))) continue;
     gone.add(b.id);
     got.retired.push({ block: b.id, name: b.name });
   }
@@ -399,7 +391,6 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   const dirs = [...d.blocks.map((b: Bag) => b.cwd), ...(Object.values(st.spawned) as Bag[]).map((s) => s.dir)];
   const mains = new Set(dirs.filter((cwd) => !jjOnly(cwd)).map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
-  let pins: Set<string> | undefined; // read only when a checkout is about to go
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
@@ -408,14 +399,11 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
       const [, common] = checkoutOf(main);
       const stat = statSync(main, { bigint: true });
       const head = run("git", "-C", main, "rev-parse", "HEAD").trim();
-      return [main, common, String(stat.dev), String(stat.ino), branch(main), head];
+      const remotes = run("git", "-C", main, "remote", "-v");
+      return [main, common, String(stat.dev), String(stat.ino), branch(main), head, remotes];
     };
     const fetch = () => { run("git", "-C", main, "fetch", "-q", "--prune"); return null; };
-    if (plan) await plan.offer("fetch:" + main, main, repoIdentity(), null, fetch);
-    else if (!dry) {
-      try { fetch(); }
-      catch (e) { out.push(main + ": fetch failed: " + String(e).slice(-120)); }
-    }
+    const fetched = await plan.offer("fetch:" + main, main, repoIdentity(), null, fetch);
     const prs = repo
       ? await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), pc)
       : [];
@@ -425,36 +413,31 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
         group = merged.filter((p) => p.branch === br).sort((a, b) => b.n - a.n),
         pr = group[0];
       if (!path || resolve(path) === resolve(main) || skip.has(path)) continue;
-      if (plan && Object.values<Bag>(st.forks ?? {}).some(f => f.path === path && f.merged && !f.removed && !f.abandoned)) continue;
+      if (Object.values<Bag>(st.forks ?? {}).some(f => f.path === path && f.merged && !f.removed && !f.abandoned)) continue;
       if (statSync(join(path, ".jj"), { throwIfNoEntry: false })?.isDirectory() || jjOnly(path)) {
         const reason = "it belongs to a jj workspace";
-        out.push("kept " + path + ": " + reason);
+        plan.keep("checkout:" + path, path, reason);
         got.kept.push({ path, reason });
         continue;
       }
       const key = "checkout:" + path;
       try {
-        const users = plan ? cleanupCheckoutUsers(cfg, d.sid, path, gone)
-          : live.filter((b) => b.cwd && inside(path, b.cwd)).map((b) => b.name);
+        const users = checkoutUsers(readCheckoutUse(cfg, d.sid, path, gone));
         const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
-        const checkout = plan ? gitCleanupState(real(path)) : null;
-        const git = (...args: string[]) => run("git", "-C", path, ...args).trim();
-        const tip = checkout ? checkout.head : git("rev-parse", "HEAD");
-        const policy = plan ? checkoutPolicyForCleanup(cfg, path) : null;
+        const checkout = gitCleanupState(real(path));
+        const tip = checkout.head;
+        const policy = checkoutPolicyForCleanup(cfg, path);
         const why = policy === "owned" ? "it is an effort's own checkout" : branch(path) !== br || !tip
           ? "its branch changed during sweep"
-          : sweepable(group.some((p) => within(path, tip, p.head)), checkout?.dirty ?? git("status", "--porcelain"), users);
+          : sweepable(group.some((p) => within(path, tip, p.head)), checkout.dirty, users);
         if (why) {
-          if (plan) plan.keep(key, path, why);
-          else out.push("kept " + path + ": " + why);
+          plan.keep(key, path, why);
           got.kept.push({ path, reason: why });
           continue;
         }
-        // As a burst reads them: a pin may name a folder inside its checkout.
-        pins ??= new Set(policyOf(loadBurst(cfg)).pinned.map((d) => topLevel(real(d)) ?? real(d)));
-        const pinned = policy === "pinned" || pins.has(real(path));
+        const pinned = policy === "pinned";
         const reason = `pinned: ${did}detach it at the base and delete branch ${br} (#${pr.n} merged)`;
-        const ignored = checkout ? checkout.ignored : ignoredIn(path);
+        const ignored = checkout.ignored;
         const line = `remove ${path} and branch ${br} (#${pr.n} merged)` + ignoredNote(ignored);
         const remove = () => {
           if (pinned) {
@@ -469,59 +452,73 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
           } catch (error) { throw Error("checkout removed; branch retained: " + upkeepMessage(error)); }
           return line;
         };
-        if (plan) {
-          const applied = await plan.offer(key, path, [checkout!.fingerprint, br, main, pinned, pr.n, pr.head],
-            pinned ? "kept " + path + ": " + reason : "would " + line, async () => {
-              const release = await claimCheckout(path);
-              try {
-                const users = cleanupCheckoutUsers(cfg, d.sid, path);
-                const current = gitCleanupState(real(path));
-                if (users.length) throw new StaleUpkeep(users.join(", ") + " still works in it");
-                if (checkoutPolicyForCleanup(cfg, path) !== policy || worktrees(main)[br] !== path
-                  || current.fingerprint !== checkout!.fingerprint || !group.some(p => within(path, current.head, p.head)))
-                  throw new StaleUpkeep("its identity, branch, uncommitted or ignored files changed");
-                return remove();
-              } finally { release(); }
-            }, path);
-          if (!applied) continue;
-        } else out.push(dry ? (pinned ? "kept " + path + ": " + reason : "would " + line) : remove());
+        const applied = await plan.offer(key, path, [checkout.fingerprint, br, main, pinned, pr.n, pr.head],
+          pinned ? "kept " + path + ": " + reason : "would " + line, async () => {
+            const release = await claimCheckout(path);
+            try {
+              const users = checkoutUsers(readCheckoutUse(cfg, d.sid, path));
+              const current = gitCleanupState(real(path));
+              if (users.length) throw new StaleUpkeep(users.join(", ") + " still works in it");
+              if (checkoutPolicyForCleanup(cfg, path) !== policy || worktrees(main)[br] !== path
+                || current.fingerprint !== checkout.fingerprint || !group.some(p => within(path, current.head, p.head)))
+                throw new StaleUpkeep("its identity, branch, uncommitted or ignored files changed");
+              return remove();
+            } finally { release(); }
+          }, path);
+        if (!applied) continue;
         if (pinned) got.kept.push({ path, reason });
         else got.removed.push({ path, branch: br, pr: pr.n, ...(ignored.length ? { ignored } : {}) });
       } catch (error) {
         const why = upkeepMessage(error);
-        if (plan) plan.keep(key, path, why);
-        else throw error;
+        plan.keep(key, path, why);
         got.kept.push({ path, reason: why });
       }
     }
+    let head = "";
+    try {
+      head = run("git", "-C", main, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        .trim().replace(/^origin\//, "");
+    } catch { /* no default branch */ }
+    if (!head || branch(main) !== head) {
+      if (!dry && fetched) out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
+      continue;
+    }
     const update = () => {
-      let head = "";
-      try {
-        head = run("git", "-C", main, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-          .trim().replace(/^origin\//, "");
-      } catch { /* no default branch */ }
-      if (!head || branch(main) !== head) return main + ": on " + (branch(main) || "no branch") + ", fetched only";
-      // Upkeep, not the caller's own change: a shared checkout's guard would refuse a helper's pull halfway.
-      run("env", "-u", "REX_BLOCK", "git", "-C", main, "pull", "-q", "--ff-only");
+      // `git pull` does not accept --no-overwrite-ignore. The fetch above and this guarded merge perform its FF-only update.
+      run("env", "-u", "REX_BLOCK", "git", "-C", main, "merge", "-q", "--ff-only", "--no-overwrite-ignore", "@{upstream}");
       return main + ": " + head + " is up to date";
     };
-    if (plan) await plan.offer("pull:" + main, main, repoIdentity(), null, update);
-    else if (!dry) {
-      try { out.push(update()); }
-      catch (e) { out.push(main + ": pull failed: " + String(e).slice(-120)); }
-    }
+    const key = "pull:" + main;
+    try {
+      const snapshot = () => {
+        const { blocks, queued } = readCheckoutUse(cfg, d.sid, main, gone);
+        if (queued) throw new StaleUpkeep("an active queue launch uses this checkout");
+        return upkeepFingerprint([
+          repoIdentity(), head, run("git", "-C", main, "rev-parse", "--symbolic-full-name", "@{upstream}").trim(),
+          gitCleanupState(realpathSync(main)).fingerprint, blocks.map(cleanupBlockIdentity),
+        ]);
+      };
+      const confirmed = snapshot();
+      await plan.offer(key, main, confirmed, "would update " + main + " (" + head + ")", async () => {
+        if (!fetched) throw Error("fetch did not finish for this checkout");
+        const release = await claimCheckout(main);
+        try {
+          if (snapshot() !== confirmed) throw new StaleUpkeep("its checkout identity, files, or active blocks changed");
+          return update();
+        } finally { release(); }
+      });
+    } catch (error) { plan.keep(key, main, upkeepMessage(error)); }
   }
   // Forks merged back whose worktree stayed (a block still worked there): removed once nothing would be lost.
-  if (plan) await sweepPlannedForks(cfg, live, skip, got, plan, (path) => cleanupCheckoutUsers(cfg, d.sid, path),
+  await sweepPlannedForks(cfg, live, skip, got, plan, (path) => checkoutUsers(readCheckoutUse(cfg, d.sid, path)),
     (path) => checkoutPolicyForCleanup(cfg, path));
-  else out.push(...sweepForks(cfg, live, dry, skip, got));
   for (const row of (d.checkouts ?? []) as Bag[]) {
     if (!row.orphan || row.missing || row.own || skip.has(row.path)) continue;
     const head = row.head ? row.head.slice(0, 9) : "unknown";
     const work = row.changes == null ? "uncommitted files unknown" : `${row.changes} uncommitted paths`;
     const path = "'" + String(row.path).replaceAll("'", "'\"'\"'") + "'";
     const reason = `orphan ${row.kind}, ${row.branch ? row.branch + " at " : ""}${head}, ${work}; keep or run rex-effort abandon ${path}`;
-    out.push(`kept ${row.path}: ${reason}`);
+    plan.keep("orphan:" + row.path, row.path, reason);
     got.kept.push({ path: row.path, reason });
   }
   const ids = new Set(live.map((b) => b.id)),
@@ -535,8 +532,8 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
   }
   const change = (id: string, label: string, spawned: boolean) => {
     const snapshot = upkeepFingerprint([st.spawned[id], gone.has(id) ? null : st.holds[id], st.transcripts[id]]);
-    return plan!.offer((spawned ? "saved:" : "hold:") + id, label, snapshot, null, async () => {
-      const current = currentUpkeepSession(cfg, d.sid);
+    return plan.offer((spawned ? "saved:" : "hold:") + id, label, snapshot, null, async () => {
+      const current = readSession(cfg, d.sid);
       if (current.some(b => b.id === id)) throw new StaleUpkeep("its block is live");
       const service = id.startsWith("service:");
       const release = service ? await acquireLock(cfg.state + ".burst.lock", true) : null;
@@ -554,20 +551,10 @@ export async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>
     }, spawned ? label : undefined);
   };
   const forgotten: string[] = [], freed: string[] = [];
-  if (plan) {
-    for (const id of stale)
-      if (await change(id, st.spawned[id].name || id.slice(-8), true)) forgotten.push(id);
-    for (const id of orphans)
-      if (await change(id, id, false)) freed.push(id);
-  } else {
-    if ((stale.length || orphans.length) && !dry)
-      updateState(cfg, cur => {
-        for (const id of stale) forget(cur, id);
-        for (const id of orphans) if (!cur.spawned[id]) delete cur.holds[id];
-      });
-    forgotten.push(...stale);
-    freed.push(...orphans);
-  }
+  for (const id of stale)
+    if (await change(id, st.spawned[id].name || id.slice(-8), true)) forgotten.push(id);
+  for (const id of orphans)
+    if (await change(id, id, false)) freed.push(id);
   got.forgotten = forgotten.map((block) => ({ block, name: st.spawned[block].name || block.slice(-8) }));
   if (forgotten.length)
     out.push(
