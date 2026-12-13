@@ -15,17 +15,17 @@ let stopping = false;
 /** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
 export function runWorkflowInWorker<K extends EngineOperation>(
   entry: URL, op: K, params: EngineParams<K>, options?: {
-    timeoutMs?: number; signal?: AbortSignal; pool?: Pool; onBusy?: () => EngineResult<K>;
+    timeoutMs?: number; signal?: AbortSignal; pool?: Pool; workerEntry?: URL; onBusy?: () => EngineResult<K>;
   },
 ): Promise<EngineResult<K>> {
-  const { timeoutMs = 25_000, signal, pool = "workflow" } = options ?? {};
+  const { timeoutMs = 25_000, signal, pool = "workflow", workerEntry = new URL(import.meta.url) } = options ?? {};
   if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
   if ([...running].filter(work => work.pool === pool).length >= capacity[pool]) {
     if (options?.onBusy) return Promise.resolve(options.onBusy());
     return Promise.reject(new EngineError("operation_failed", "The engine is busy running commands. Try again."));
   }
   const job: Job = { kind, entry: entry.href, op, params, deadline: Date.now() + timeoutMs };
-  const worker = new Worker(new URL(import.meta.url), { workerData: job, execArgv: [] });
+  const worker = new Worker(workerEntry, { workerData: job, execArgv: [] });
   return new Promise((resolve, reject) => {
     const stop = () => { if (worker.threadId !== -1) worker.postMessage("stop"); };
     const timeout = setTimeout(() => {

@@ -198,9 +198,11 @@ test("checkout commands share the live host's holds, writer policy and edit evid
   assert.deepEqual(JSON.parse(readFileSync(join(guard, "policy.json"), "utf8")).members, policy());
 });
 
-test("a lost dispatched hook check denies the edit without replaying or failing the harness", { timeout: 10_000 }, async (t) => {
+test("lost or invalid dispatched hook replies deny the edit without replay or harness failure", { timeout: 15_000 }, async (t) => {
   const dir = mkdtempSync("/tmp/effort-hook-disconnect-");
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: process.env.PATH, REX_BLOCK: "block:alpha" };
+  const lost = Symbol();
+  let result: unknown = lost;
   let dispatched = 0;
   const server = createServer(peer => {
     peer.write('{"version":1,"engine":"typescript","link":"down"}\n');
@@ -213,7 +215,8 @@ test("a lost dispatched hook check denies the edit without replaying or failing 
       } else {
         assert.equal(request.op, "checkout.touched");
         dispatched++;
-        peer.destroy();
+        if (result === lost) peer.destroy();
+        else peer.write(JSON.stringify({ version: 1, id: request.id, result }) + "\n");
       }
     });
   });
@@ -244,5 +247,14 @@ test("a lost dispatched hook check denies the edit without replaying or failing 
   writeFileSync(join(dir, "burst.json"), "{invalid");
   assert.deepEqual(JSON.parse(await hook(true)).hookSpecificOutput, denial);
   assert.equal(await hook(false), "");
-  assert.equal(dispatched, 3);
+  for (const invalid of [null, { status: "done", output: "not JSON", warnings: [] },
+    { status: "done", output: "", warnings: 42 }, { status: "use-local", unexpected: true }]) {
+    result = invalid;
+    assert.deepEqual(JSON.parse(await hook(true)).hookSpecificOutput, denial);
+  }
+  result = { status: "use-local" };
+  assert.equal(await hook(true), "");
+  result = { status: "done", output: "", warnings: [] };
+  assert.equal(await hook(true), "");
+  assert.equal(dispatched, 9);
 });

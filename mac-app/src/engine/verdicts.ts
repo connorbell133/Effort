@@ -31,6 +31,7 @@ export interface Verdict {
   stale_at?: string;
   done: string | null; // the DONE it judged (its signal time), when there was one
   by: string | null;
+  delivery?: "sending" | "not_sent" | "unknown" | "sent";
 }
 
 /** The latest DONE signal a block recorded, from the action log. */
@@ -97,6 +98,40 @@ export function verdictExpectation(cfg: Bag, cmd: "accept" | "reject", spec: str
   };
 }
 
+function retryableRejection(st: Bag, id: string, kind: VerdictKind, text: string, expected: VerdictExpectation) {
+  const previous = st.verdicts?.[id] as Verdict | undefined;
+  const round = workRound(st, id).number;
+  return kind === "rejected" && previous?.verdict === kind && previous.text === text && previous.delivery === "not_sent"
+    && round === previous.round + 1 && (expected.expectedDone === undefined || expected.expectedDone === previous.done) ? previous : null;
+}
+
+function setDelivery(cfg: Bag, id: string, verdict: Verdict, delivery: Verdict["delivery"]) {
+  updateState(cfg, st => {
+    const current = st.verdicts[successor(st, id)] as Verdict | undefined;
+    if (current?.verdict === "rejected" && current.at === verdict.at && current.round === verdict.round
+      && current.delivery === "sending") current.delivery = delivery;
+  });
+}
+
+function sendRejection(cfg: Bag, b: Bag, verdict: Verdict, message: string, signal?: AbortSignal) {
+  let attempted = false;
+  let typed = false;
+  try {
+    signal?.throwIfAborted();
+    attempted = true;
+    sendText(b.id, message, b.app, () => { typed = true; });
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException;
+    const beforeDelivery = !attempted || (!typed && failure?.syscall === "spawnSync rex"
+      && ["ENOENT", "EACCES", "ENOTDIR"].includes(failure.code ?? ""));
+    setDelivery(cfg, b.id, verdict, beforeDelivery ? "not_sent" : "unknown");
+    throw Error(beforeDelivery
+      ? "The rejection was recorded but never sent. Retry the same rejection after Rex is available."
+      : "Rex did not confirm the rejection. Check the block before sending further instructions.", { cause: error });
+  }
+  setDelivery(cfg, b.id, verdict, "sent");
+}
+
 export async function verdictCommand(
   cfg: Bag, cmd: "accept" | "reject", spec: string, text: string,
   caller: ReviewCaller = localReviewCaller(), expected: VerdictExpectation = {},
@@ -110,8 +145,13 @@ export async function verdictCommand(
   if (expected.expectedRound !== undefined && spec.startsWith("block:") && b.id !== spec)
     throw Error(b.name + " was replaced. Check the Board and try again.");
   const checkout = workCheckout(b.cwd || st.spawned[b.id]?.dir || st.archived[b.id]?.cwd);
-  validateWorkExpectation(st, b, checkout, expected);
   const kind: VerdictKind = cmd === "accept" ? "accepted" : "rejected";
+  const observedRound = workRound(st, b.id).number;
+  const retrying = retryableRejection(st, b.id, kind, text, expected);
+  validateWorkExpectation(st, b, checkout, {
+    ...expected,
+    expectedRound: retrying && expected.expectedRound === retrying.round ? observedRound : expected.expectedRound,
+  });
   const by = caller.callerBlock || caller.by || null;
   const release = (await acquireLock(workLockPath(cfg, b.id), false, signal))!;
   try {
@@ -123,13 +163,20 @@ export async function verdictCommand(
     if (caller.callerBlock && successor(current, caller.callerBlock) === active.id)
       throw Error("a block does not judge its own work: the orchestrator runs rex-effort " + cmd);
     const currentCheckout = workCheckout(active.cwd || current.spawned[active.id]?.dir || current.archived[active.id]?.cwd);
-    const expectedRound = expected.expectedRound ?? workRound(st, b.id).number;
-    validateWorkExpectation(current, active, currentCheckout, { expectedRound, expectedCheckout: checkout });
+    validateWorkExpectation(current, active, currentCheckout, { expectedRound: observedRound, expectedCheckout: checkout });
     const id = active.id as string;
+    const message = cmd === "reject"
+      ? fill(loadBurst(cfg).texts.rejected, { name: active.name, missing: text, done: cfg.done_marker }) : undefined;
+    signal?.throwIfAborted();
     const recorded = updateState(cfg, (s) => {
       if (successor(s, id) !== id) throw Error(b.name + " was replaced. Check the Board and try again.");
       const round = workRound(s, id);
-      if (round.number !== expectedRound) throw Error(b.name + " has new work. Review the current round first.");
+      if (round.number !== observedRound) throw Error(b.name + " has new work. Review the current round first.");
+      const retry = retryableRejection(s, id, kind, text, expected);
+      if (retry) {
+        retry.delivery = "sending";
+        return retry;
+      }
       const done = round.number ? round.done ?? null : lastDone(actions(cfg, null), id);
       if (expected.expectedDone !== undefined && expected.expectedDone !== done?.at)
         throw Error(b.name + "'s report changed. Review the current report first.");
@@ -139,18 +186,21 @@ export async function verdictCommand(
         if (kind === "accepted" && previous.verdict === kind && previous.text === text) return null;
         throw Error(b.name + " already has a verdict for this work round.");
       }
-      if (kind === "rejected" && previous?.verdict === "rejected" && previous.round === round.number - 1)
+      if (kind === "rejected" && previous?.verdict === "rejected" && previous.round === round.number - 1) {
+        if (previous.delivery === "unknown" || previous.delivery === "sending")
+          throw Error("Rex did not confirm the previous rejection. Check the block before sending further instructions.");
         throw Error(b.name + " already has a rejection. Review its next work before rejecting again.");
+      }
       const verdict = putVerdict(s, id, kind, text, done, by);
-      if (cmd === "reject") advanceWork(s, id, verdict.at);
+      if (cmd === "reject") {
+        verdict.delivery = "sending";
+        advanceWork(s, id, verdict.at);
+      }
       return verdict;
     });
     if (recorded) {
-      if (cmd === "reject") {
-        const texts = loadBurst(cfg).texts;
-        sendText(id, fill(texts.rejected, { name: active.name, missing: text, done: cfg.done_marker }), active.app);
-      }
-      record(cfg, cmd, { block: id, name: active.name, text, by, ...(recorded.done ? { done: recorded.done } : {}) });
+      if (message !== undefined) sendRejection(cfg, active, recorded, message, signal);
+      record(cfg, cmd, { block: id, name: active.name, text, by: recorded.by, ...(recorded.done ? { done: recorded.done } : {}) });
     }
   } finally {
     release();
