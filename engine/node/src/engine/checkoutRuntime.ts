@@ -248,10 +248,10 @@ export function candidates(range: [number, number], blocks: Bag[], holds: Bag, e
 }
 
 /** Lease a free port to a block: recorded as its hold port:N, released when the block is retired. */
-export async function leasePort(cfg: Bag, blocks: Bag[], self: string, probe = bindable): Promise<number> {
+export async function leasePort(cfg: Bag, blocks: Bag[], self: string, probe = bindable, signal?: AbortSignal): Promise<number> {
   const range = cfg.port_range as [number, number];
   // One lease at a time on this machine: another effort's lease is read and this one written under the same lock.
-  const release = (await acquireLock(join(stateDir, "ports.lock")))!;
+  const release = (await acquireLock(join(stateDir, "ports.lock"), false, signal))!;
   try {
     const elsewhere = leasedElsewhere(cfg);
     for (const port of candidates(range, blocks, loadState(cfg).holds, elsewhere)) {
@@ -275,19 +275,19 @@ export async function leasePort(cfg: Bag, blocks: Bag[], self: string, probe = b
 }
 
 /** `service start NAME -- CMD`: a block in the caller's checkout running CMD with a leased port in PORT. */
-export async function startService(cfg: Bag, name: string, words: string[], cwd = process.cwd(), callerBlock = process.env.REX_BLOCK ?? null) {
+export async function startService(cfg: Bag, name: string, words: string[], cwd = process.cwd(), callerBlock = process.env.REX_BLOCK ?? null, signal?: AbortSignal) {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   if (!words.length) throw Error("usage: rex-effort service start NAME -- CMD");
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
   // The lock bursts check their name under, so two starts of one name never both pass the check.
-  const release = (await acquireLock(cfg.state + ".burst.lock"))!;
+  const release = (await acquireLock(cfg.state + ".burst.lock", false, signal))!;
   try {
-    return await startLocked(cfg, name, words, cwd, callerBlock);
+    return await startLocked(cfg, name, words, cwd, callerBlock, signal);
   } finally {
     release();
   }
 }
-async function startLocked(cfg: Bag, name: string, words: string[], cwd: string, callerBlock: string | null) {
+async function startLocked(cfg: Bag, name: string, words: string[], cwd: string, callerBlock: string | null, signal?: AbortSignal) {
   const sid = sessionId(cfg.session),
     blocks = rawBlocks(sid, cfg);
   if (blocks.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
@@ -297,7 +297,7 @@ async function startLocked(cfg: Bag, name: string, words: string[], cwd: string,
   const cmd = words.join(" ");
   // The port is leased under a placeholder first, so no other caller takes it before the block exists.
   const placeholder = "service:" + name;
-  const port = await leasePort(cfg, blocks, placeholder);
+  const port = await leasePort(cfg, blocks, placeholder, undefined, signal);
   let bid = "";
   try {
     const made = JSON.parse(

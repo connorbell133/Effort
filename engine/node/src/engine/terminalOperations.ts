@@ -140,20 +140,20 @@ export async function runWorkflowOperation(operation: WorkerOperation, params: P
       case "port.lease": {
         const { list, current } = liveBlock(cfg, input.params.block);
         return async () => {
-          const port = await leasePort(cfg, list, current.id);
+          const port = await leasePort(cfg, list, current.id, undefined, signal);
           return done({ block: current.id, name: current.name, port });
         };
       }
       case "terminal.reopen": {
         agentBlock(cfg, loadState(cfg), input.params.block);
-        return async () => done(await reopen(cfg, input.params.block));
+        return async () => done(await reopen(cfg, input.params.block, signal));
       }
-      case "terminal.place": return async () => done({ moved: await changePlacement(cfg, false) });
-      case "terminal.detach": return async () => done({ moved: await changePlacement(cfg, true) });
+      case "terminal.place": return async () => done({ moved: await changePlacement(cfg, false, signal) });
+      case "terminal.detach": return async () => done({ moved: await changePlacement(cfg, true, signal) });
       case "service.start": {
         const caller = input.params.callerBlock ? liveBlock(cfg, input.params.callerBlock).current.id : null;
         return async () => {
-          const { cmd: _cmd, ...publicResult } = await startService(cfg, input.params.name, input.params.words, input.params.cwd, caller);
+          const { cmd: _cmd, ...publicResult } = await startService(cfg, input.params.name, input.params.words, input.params.cwd, caller, signal);
           return done(publicResult);
         };
       }

@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Harness } from "../adapters/harness/index.ts";
 
 test("terminal operations scope reads and persist only one effect for a mutation ID", async t => {
@@ -54,6 +55,7 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   }));
   const { runWorkflowOperation, approveTerminal } = await import("./terminalOperations.ts");
   const { createTerminalLive } = await import("./terminalLive.ts");
+  const { acquireLock, loadConfig } = await import("./core.ts");
   const { operationFingerprint, operationJournal } = await import("./operationJournal.ts");
   const { createTerminalHistoryReader } = await import("./terminalHistoryWorker.ts");
   const history = createTerminalHistoryReader();
@@ -120,6 +122,26 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.deepEqual(await approveTerminal(approval, live.approve), { status: "done", value: { applied: true } });
   assert.deepEqual(answers, [["fixture-session", 43, "accept"]]);
 
+  const lockPlacement = await acquireLock(loadConfig(scope.effort).state + ".burst.lock", true);
+  assert.ok(lockPlacement);
+  try {
+    const abort = new AbortController();
+    const before = readFileSync(log, "utf8");
+    const requestId = "cancelled-placement";
+    const placement = run("terminal.place", { ...scope, requestId }, abort.signal);
+    const receipt = operationJournal("terminal.place", "terminal-place-receipts");
+    for (let i = 0; !receipt.read(requestId); i++) {
+      assert.ok(i < 100, "placement reached the lock");
+      await delay(10);
+    }
+    abort.abort();
+    const result = await Promise.race([placement, delay(2000, "placement did not stop", { ref: false })]);
+    assert.equal((result as { status?: string }).status, "uncertain");
+    assert.equal(readFileSync(log, "utf8"), before);
+  } finally {
+    lockPlacement();
+  }
+
   const first = { ...selected, requestId: "port-one" };
   const second = { ...scope, block: "block:second", requestId: "port-two" };
   const ports = await Promise.all([run("port.lease", first), run("port.lease", second)]) as Array<{ status: string; value: { port: number } }>;
@@ -128,8 +150,8 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.deepEqual(await run("port.lease", first), ports[0]);
   const service = { ...scope, requestId: "service-request", name: "service", words: ["printf", "test"], cwd: dir, callerBlock: "block:agent" };
   const serviceStarted = await run("service.start", service);
-  assert.ok("value" in serviceStarted && "cmd" in serviceStarted.value);
-  assert.equal(serviceStarted.value.cmd, "printf test");
+  assert.ok("value" in serviceStarted);
+  assert.equal("cmd" in serviceStarted.value, false);
   assert.deepEqual(await run("service.start", service), serviceStarted);
 
   const reopen = { ...selected, requestId: "interrupted-reopen" };

@@ -140,7 +140,7 @@ export interface TerminalOperations {
   "terminal.reopen": [Block & Mutation, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
   "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
-    Receipt<{ block: string; name: string; port: number; label: string; cwd: string; cmd: string }>];
+    Receipt<{ block: string; name: string; port: number; label: string; cwd: string }>];
 }
 
 // Keep opaque results unknown until the corresponding contract is published.

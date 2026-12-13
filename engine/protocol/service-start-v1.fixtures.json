@@ -26,8 +26,7 @@
             "name": "test-service",
             "port": 32001,
             "label": "test-service",
-            "cwd": "/fixture",
-            "cmd": "printf test"
+            "cwd": "/fixture"
           }
         }
       }
