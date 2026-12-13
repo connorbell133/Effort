@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+
+test("install only the tarball and use the public API over a real Unix socket", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "effort-sdk-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", cwd], { encoding: "utf8" }));
+  assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|protocol)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
+  writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
+  execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "./" + archive.filename], { cwd });
+  const packageRoot = join(cwd, "node_modules/@effort/client-ts");
+  for (const file of ["index", "protocol"]) {
+    assert.doesNotMatch(readFileSync(join(packageRoot, "dist", file + ".js"), "utf8"), /node:|require\(|process\./);
+  }
+
+  writeFileSync(join(cwd, "consumer.ts"), `
+    import { createClient, type Board, type OperationReceipt } from "@effort/client-ts";
+    import { socketTransport } from "@effort/client-ts/node";
+    const client = createClient({ connect: socketTransport("peer.sock") });
+    const board: Promise<Board> = client.requestEngine("board", { effort: "Fixture" });
+    const receipt: Promise<OperationReceipt | null> = client.requestEngine("operation.lookup", { effort: "Fixture", requestId: "launch-1" });
+    // @ts-expect-error Missing durable identity.
+    client.requestEngine("operation.lookup", { effort: "Fixture" });
+    // @ts-expect-error Only named operations are supported.
+    client.requestEngine("future", {});
+  `);
+  execFileSync(resolve("node_modules/.bin/tsc"), ["--noEmit", "--strict", "--target", "ES2022", "--module", "NodeNext", "consumer.ts"], { cwd, stdio: "inherit" });
+
+  writeFileSync(join(cwd, "probe.mjs"), `
+    import assert from "node:assert/strict";
+    import { createServer } from "node:net";
+    import { createInterface } from "node:readline";
+    import { once } from "node:events";
+    import { createClient } from "@effort/client-ts";
+    import { socketTransport } from "@effort/client-ts/node";
+    const server = createServer(socket => {
+      socket.write('{"version":1,"engine":"type');
+      socket.write('script","link":"up"}\\n');
+      createInterface({ input: socket }).on("line", line => {
+        const { id, op } = JSON.parse(line);
+        if (op === "ping") socket.write(JSON.stringify({ id, result: { runtime: "typescript" } }) + "\\n");
+        else {
+          assert.equal(op, "poll");
+          socket.write(JSON.stringify({ id, result: { ok: true } }) + "\\n");
+        }
+      });
+    });
+    server.listen("peer.sock");
+    await once(server, "listening");
+    const ready = Promise.withResolvers();
+    const client = createClient({ connect: socketTransport("peer.sock"), onState: up => { if (up) ready.resolve(); } });
+    try {
+      client.start();
+      await ready.promise;
+      assert.deepEqual(await client.requestEngine("poll", {}), { ok: true });
+    } finally {
+      client.stop();
+      server.close();
+    }
+  `);
+  execFileSync(process.execPath, ["probe.mjs"], { cwd, timeout: 10_000, stdio: "inherit" });
+});
