@@ -13,7 +13,7 @@ import {
   readJson,
   record,
   rex,
-  sendText,
+  sendWork,
   sessionId,
   type scope,
   successor,
@@ -209,7 +209,7 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
   }
   if (cmd === "send") {
     await sendGuard(b, cfg.typing_marker, a);
-    sendText(b.id, a.text, b.app);
+    sendWork(cfg, b.id, a.text, b.app);
     let actor: { cfg: Bag; block: string } | undefined;
     try {
       if (caller) {
@@ -232,10 +232,10 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     const source = actor && { host: "local", effort: actor.cfg.name, block: actor.block };
     const fields = { effort: cfg.name, block: b.id, name: b.name, text: a.text, ...(source && { source }) };
     const sameLog = actor && resolve(dirname(actor.cfg.state)) === resolve(dirname(cfg.state));
-    record(cfg, "send", { ...fields, ...(sameLog && { by: actor!.block }) });
+    record(cfg, "send", { ...fields, ...(sameLog && { by: actor!.block }) }, true);
     if (actor && !sameLog) {
       try {
-        record(actor.cfg, "send", { ...fields, by: actor.block });
+        record(actor.cfg, "send", { ...fields, by: actor.block }, true);
       } catch (error) {
         console.warn("Message delivered. Could not record the sender's chat card:", String(error));
       }

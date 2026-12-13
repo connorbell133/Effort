@@ -1511,13 +1511,18 @@ verdict; `board --json` gives each block's `verdict` (`Verdict`); a DONE after a
 `burst --after BLOCK` queues a burst in state (`queue`) instead of starting it. Its name is fixed then, so another burst
 can queue after it. Once BLOCK is accepted the engine (serve, or a Board while no serve runs, as with nudges) starts
 it in BLOCK's checkout, on its branch, with `texts.follows` in its brief; BLOCK hands the checkout over (`handed_to`)
-and is a helper there from then on. An acceptance stops counting once `rex-effort send` gives the block new work or it
-says DONE again: accept it again to start what waits for it. A queued burst also does not start while its block is
-working (it is finishing its turn, or was given new work from the app or the Board, which is not in the action log): it
-stays `queued` and the engine starts it once the block stops. With no engine, accept the block again then, or run
-`queue start`. Bursts queued after one block wait in line: the next starts once the previous is accepted. A start that
-fails stays in the queue as `failed` with its error, and holds its line until `queue start` or `queue cancel`; so does
-one still `starting` after 10 minutes. `queue start` refuses a burst that started less than 10 minutes ago.
+and is a helper there from then on. Acceptance belongs to one work round. Sending work through the CLI, app or Board
+starts a fresh round before delivery. Review the new round even if the send outcome is uncertain. A new DONE also
+opens a round for review. Repeating the same DONE within a round leaves its verdict alone.
+
+The engine checks the accepted round again when a worker claims the queue entry and before it starts the successor.
+A working predecessor keeps the successor queued. Typing directly in Rex does not advance the Effort round, so
+under those conditions the engine can only check whether the block is currently working.
+
+Bursts waiting for the same block start in order. Each subsequent burst waits for acceptance of the one that started
+before it. A failed or stalled start holds its place. `queue start NAME` can retry a known failure or deliberately override
+acceptance for an idle predecessor. If a launch may have reached Rex, check the Board and Rex before cancelling its
+queue entry. A cancellation in that state requires fresh acceptance before the engine releases another successor.
 `queue defer BLOCK --after OTHER --preserve-work` also accepts a running burst with edits or commits. Effort saves its brief and report, leaves its checkout and branch in place, and queues its successor in OTHER’s checkout after OTHER finishes. The queued brief includes the original checkout path so the successor can recover work deliberately.
 
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits

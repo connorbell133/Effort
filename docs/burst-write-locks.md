@@ -1,6 +1,6 @@
 # Burst write locks
 
-Direct CLI launches, automatic queue workers and the engine service enter the same burst launch code. Locks live on the host that executes the burst. The legacy lock files and kernel `flock` calls continue to coordinate processes that use those files.
+Direct CLI launches, automatic queue workers and the engine service enter the same burst launch code. A queued start first claims its predecessor’s work lock. Sends and verdicts use that same per-block lock. Locks live on the host that executes the burst. The legacy lock files and kernel `flock` calls continue to coordinate processes that use those files.
 
 | Order | Lock | Scope |
 | --- | --- | --- |

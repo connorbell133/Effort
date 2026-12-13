@@ -4,7 +4,7 @@ import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig, staleAcceptance, terminalPrompt } from "../engine/core.ts";
+import { acquireLock, loadConfig, staleAcceptance, terminalPrompt, workLockPath } from "../engine/core.ts";
 import { jjDiffProject } from "../engine/projectConfig.ts";
 import { loadBurst } from "../engine/burst.ts";
 import { effortHome } from "./effortPaths.ts";
@@ -363,9 +363,17 @@ export const handlers = {
     recordedLog: (block) => recordedLog(STATE_DIR, block),
     rex: (...args) => cli("rex", ...args),
     changed: (effort, block) => rex.changed({ effort, block }),
-    sent: (effort, block) => {
+    beforeSend: async (effort, block) => {
       const cfg = loadConfig(checkEffort(effort));
-      if (cfg._path) staleAcceptance(cfg, block);
+      if (!cfg._path) return;
+      const release = (await acquireLock(workLockPath(cfg, block)))!;
+      try {
+        staleAcceptance(cfg, block);
+        return release;
+      } catch (error) {
+        release();
+        throw error;
+      }
     },
   }),
   key: async (effort: string, blockId: string, key: string) => {

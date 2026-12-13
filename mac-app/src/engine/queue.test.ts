@@ -12,7 +12,7 @@ import type { Bag } from "./core.ts";
 const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
-const { actions, defaults, loadConfig, loadState, record, root, successor, updateState } = await import("./core.ts");
+const { actions, defaults, loadConfig, loadState, record, root, successor, updateState, workRound } = await import("./core.ts");
 const { putVerdict } = await import("./verdicts.ts");
 const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
 const { autoAct, detachMemo } = await import("./acting.ts");
@@ -214,6 +214,34 @@ test("an acceptance stops counting once the block is sent new work or says DONE 
   assert.deepEqual(dueQueued(loadState(cfg)), []);
 });
 
+test("a detached claim cannot use an old round, including after reconnect and reacceptance", async () => {
+  const dir = join(scratch, "round-reconnect");
+  const cfg: Bag = { ...defaults, name: "round", session: "round", _path: join(dir, "round.json"), state: join(dir, "state.json") };
+  const id = "block:a";
+  const done = () => record(cfg, "done", { by: id, block: id, text: "finished" });
+  const accept = () => updateState(cfg, (s) => putVerdict(s, id, "accepted", "", null, null));
+  updateState(cfg, (s) => Object.assign(s, state()));
+  done();
+  accept();
+  const firstRound = workRound(loadState(cfg), id).number;
+  done();
+  assert.equal(workRound(loadState(cfg), id).number, firstRound);
+  assert.equal(actions(cfg, null).filter(a => a.action === "done").length, 1);
+  let token = "";
+  assert.deepEqual(autoQueue(cfg, (_cfg, _name, claim) => { token = claim; }), ["B"]);
+  record(cfg, "send", { block: id, text: "correction" });
+  done();
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  accept();
+  await assert.rejects(startQueued(cfg, "B", token), /stays queued/);
+  assert.equal(loadState(cfg).queue[0].status, "queued");
+  let fresh = "";
+  assert.deepEqual(autoQueue(cfg, (_cfg, _name, claim) => { fresh = claim; }), ["B"]);
+  assert.notEqual(fresh, token);
+  await assert.rejects(startQueued(cfg, "B", token), /no longer has this queue claim/);
+  assert.equal(loadState(cfg).queue[0].claim.token, fresh);
+});
+
 test("a queued burst waits while the accepted block is working, and starts once it stops without a new accept", async () => {
   const dir = join(scratch, "busy"),
     live = join(dir, "blocks.json"),
@@ -283,7 +311,10 @@ test("accept starts the first burst queued after a block in its checkout, and th
     const args = process.argv.slice(2);
     let result = {};
     if (args[0] === "do") result = { blocks: ${JSON.stringify([block("block:a", "A", repo)])}, view: { windows: [] } };
-    else if (args[0] === "window") result = { block_ids: [${JSON.stringify(bid)}] };
+    else if (args[0] === "window") {
+      require("node:fs").appendFileSync(${JSON.stringify(join(dir, "created"))}, "created\\n");
+      result = { block_ids: [${JSON.stringify(bid)}] };
+    }
     else if (args.includes("process")) result = { foreground: { name: "fake-harness" } };
     else if (args.includes("format")) result = { content: "" };
     console.log(JSON.stringify(result));`,
@@ -298,8 +329,9 @@ test("accept starts the first burst queued after a block in its checkout, and th
     assert.match(await cli(["burst", "do b", "--after", "A", "--name", "B", "--effort-level", "high", "--holds", "db:x"]), /^queued B after A/);
     assert.match(await cli(["burst", "do c", "--after", "A", "--name", "C"]), /^queued C after A/);
     await assert.rejects(cli(["accept", "A"], { REX_BLOCK: "block:a" }), /a block does not judge its own work/);
-    assert.equal(await cli(["accept", "A", "checked"]), "accepted A: checked; starting B");
-    // The burst saves before the queue records its handoff; wait for the completed operation.
+    const accepted = await Promise.all([cli(["accept", "A", "checked"]), cli(["accept", "A", "checked"])]);
+    assert.equal(accepted.filter(line => line === "accepted A: checked; starting B").length, 1);
+    // The block and its queue handoff are published in the same state update.
     await until(() => !!saved().spawned[bid] && !saved().queue.some((e: Bag) => e.name === "B"));
     const st = saved(),
       b = st.spawned[bid];
@@ -307,6 +339,7 @@ test("accept starts the first burst queued after a block in its checkout, and th
     assert.deepEqual(st.holds[bid], ["db:x"]);
     assert.match(readFileSync(b.brief, "utf8"), /# Task\n\ndo b\n[\s\S]*A.*feature-a/);
     assert.equal(st.spawned["block:a"].handed_to, "B");
+    assert.equal(readFileSync(join(dir, "created"), "utf8"), "created\n");
     assert.deepEqual(st.queue.map((e: Bag) => [e.name, e.after, e.status]), [["C", "B", "queued"]]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
