@@ -32,6 +32,8 @@ A standalone installation runs `bin/rex-effort-engine serve --daemon` from the e
 manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
+Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The standard build also contains the compatibility shell.
+
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an

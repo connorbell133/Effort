@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Client, EngineParams } from "@effort/client-ts";
+import type { Client, EngineParams, EngineResult } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 const overrides = ["agent", "model", "level", "until", "branch", "brief", "replace", "move_to", "fork", "as", "in",
@@ -33,13 +33,14 @@ export async function runBurst(
 
   const requestId = randomUUID();
   const task = prompt as string;
-  const result = await shell.withInterruption(signal =>
-    client.requestEngine("burst.create", { ...params, task, requestId }, signal),
-  ).catch(error => {
-    if (canUseLegacyPath(error)) return undefined;
+  let result: EngineResult<"burst.create">;
+  try {
+    result = await shell.withInterruption(signal => client.requestEngine("burst.create", { ...params, task, requestId }, signal));
+  } catch (error) {
+    if (canUseLegacyPath(error)) return false;
     throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
-  });
-  if (!result) return false;
+  }
+  if (!result) throw Error("The host returned no launch receipt. Burst request " + requestId + ".");
   if ("message" in result) throw Error(result.message + " Request " + result.requestId + ".");
   const text = result.phase === "started" ? result.label
     : result.phase === "starting" ? "starting " + result.name + ": " + result.afterName + " is already accepted"

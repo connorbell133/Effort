@@ -25,6 +25,7 @@ test("approved CLI preflight, queue and uncertain launch share the public engine
       observed.push({ op, params });
       if (op === "burst.create") {
         if (params.task === "Lose the reply") return peer.destroy();
+        if (params.task === "Empty receipt") return send({ version: 1, id, result: null });
         send({ version: 1, id, result: { phase: "queued", effort: params.effort, requestId: params.requestId,
           name: "Queued", queueId: "queue-1", after: params.after, afterName: "Prior" } });
         return;
@@ -58,12 +59,19 @@ test("approved CLI preflight, queue and uncertain launch share the public engine
       assert.match(error.stderr, /Burst request [\da-f-]{36}/);
       return true;
     });
+  await assert.rejects(run("Empty receipt", "--from-orchestrator", "--dir", dir),
+    (error: Error & { code: number; stdout: string; stderr: string }) => {
+      assert.equal(error.code, 1);
+      assert.equal(error.stdout, "");
+      assert.match(error.stderr, /Burst request [\da-f-]{36}/);
+      return true;
+    });
   const launches = observed.filter(row => row.op === "burst.create").map(row => row.params);
-  assert.deepEqual(launches.map(row => row.task), ["Queue it", "Lose the reply"]);
+  assert.deepEqual(launches.map(row => row.task), ["Queue it", "Lose the reply", "Empty receipt"]);
   assert.equal(launches[0].after, "Prior");
   assert.match(String(launches[0].requestId), /^[\da-f-]{36}$/);
   assert.notEqual(launches[0].requestId, launches[1].requestId);
   assert.deepEqual(observed.map(row => row.op), [
-    "caller.resolve", "burst.check", "caller.resolve", "burst.create", "caller.resolve", "burst.create",
+    "caller.resolve", "burst.check", "caller.resolve", "burst.create", "caller.resolve", "burst.create", "caller.resolve", "burst.create",
   ]);
 });

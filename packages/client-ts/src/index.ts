@@ -4,6 +4,7 @@ import {
 } from "./protocol.js";
 export * from "./protocol.js";
 export * from "./board.js";
+import { PROVISIONING_TIMEOUT_MS } from "./provisioning.js";
 
 export interface Transport {
   write(line: string): void;
@@ -39,6 +40,12 @@ export interface Client {
   connectionState(): ConnectionState;
   subscribe(listener: Subscription): () => void;
   ready(op: EngineOperation): boolean;
+  createEffort(params: EngineParams<"effort.create">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.create">>;
+  registerEffort(params: EngineParams<"effort.init">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.init">>;
+  inspectProject(params: EngineParams<"project.inspect">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"project.inspect">>;
+  openProjectLead(params: EngineParams<"project.lead.open">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"project.lead.open">>;
+  lookupProvisioning(params: EngineParams<"provisioning.lookup">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"provisioning.lookup">>;
+  resumeProvisioning(params: EngineParams<"provisioning.resume">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"provisioning.resume">>;
   requestEngine<K extends EngineOperation>(
     op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
   ): Promise<EngineResult<K>>;
@@ -192,7 +199,9 @@ export function createClient(opts: ClientOptions): Client {
     const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
     const line = JSON.stringify(message) + "\n";
     // The launch worker reports its outcome just after its execution deadline.
-    const timeout = timeoutMs ?? (versioned && op === "burst.create" ? 125_000 : opts.timeoutMs ?? 30_000);
+    const provisioning = op === "effort.create" || op === "effort.init" || op === "project.lead.open";
+    const timeout = timeoutMs ?? (provisioning ? PROVISIONING_TIMEOUT_MS + 5000
+      : versioned && op === "burst.create" ? 125_000 : opts.timeoutMs ?? 30_000);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -208,7 +217,7 @@ export function createClient(opts: ClientOptions): Client {
   }
 
 
-  return {
+  const client: Client = {
     start: launch,
     up: () => up,
     connectionState: () => state,
@@ -218,6 +227,12 @@ export function createClient(opts: ClientOptions): Client {
       return () => { subscribers.delete(entry); };
     },
     ready,
+    createEffort: (params, signal, options) => client.requestEngine("effort.create", params, signal, options),
+    registerEffort: (params, signal, options) => client.requestEngine("effort.init", params, signal, options),
+    inspectProject: (params, signal, options) => client.requestEngine("project.inspect", params, signal, options),
+    openProjectLead: (params, signal, options) => client.requestEngine("project.lead.open", params, signal, options),
+    lookupProvisioning: (params, signal, options) => client.requestEngine("provisioning.lookup", params, signal, options),
+    resumeProvisioning: (params, signal, options) => client.requestEngine("provisioning.resume", params, signal, options),
     async requestEngine<K extends EngineOperation>(
       op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
     ): Promise<EngineResult<K>> {
@@ -259,4 +274,5 @@ export function createClient(opts: ClientOptions): Client {
       previous?.close();
     },
   };
+  return client;
 }
