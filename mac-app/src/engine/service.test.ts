@@ -149,7 +149,7 @@ test("recorder marks a retake once per SHA and recovers completed recordings fro
 
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
@@ -280,7 +280,7 @@ function fakeRex(dir: string) {
         "const send=x=>console.log(JSON.stringify(x));",
         'const checkout=fs.existsSync(dir+"/checkout-root")?fs.readFileSync(dir+"/checkout-root","utf8"):"";',
         'if(checkout&&a[0]==="send")save({sendPid:process.ppid});',
-        'const raw=(id,name,cwd)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd,name:"claude"}}});',
+        'const raw=(id,name,cwd)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:id==="block:c"&&fs.existsSync(dir+"/writer-working")?"working":"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd,name:"claude"}}});',
         'const blocks=[raw("block:c","Captain",checkout),raw("block:b","Worker",fs.existsSync(dir+"/checkout")?dir+"/checkout":"")];',
         'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
         'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
@@ -783,6 +783,73 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   git(repo, "commit", "-qm", "the writer's later checkpoint");
   await delay(2300);
   assert.equal(git(repo, "branch", "--list", "cancelled"), "");
+});
+
+test("a writer can checkpoint while the hosted fork pool is full", { timeout: 20_000 }, async (t) => {
+  const { dir, env } = fixture();
+  const repo = join(dir, "project");
+  mkdirSync(repo);
+  const path = realpathSync(repo);
+  const git = (...args: string[]) => execFileSync("git", ["-C", path, ...args], { env, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.com");
+  writeFileSync(join(path, "shared.txt"), "base\n");
+  git("add", "shared.txt");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  const worktrees = join(dir, "forks");
+  mkdirSync(worktrees);
+  writeFileSync(join(dir, "efforts/fixture.json"), JSON.stringify({
+    session: "Fixture", orchestrator: "Captain", interval: 1000, auto_detach: false,
+    own_checkout: { path, main: path, branch: "main", base: "main", base_commit: base },
+    burst: { worktrees, fork_checkpoint_seconds: 30 },
+  }));
+  writeFileSync(join(path, "shared.txt"), "writer draft\n");
+  writeFileSync(join(dir, "checkout-root"), path);
+  writeFileSync(join(dir, "writer-working"), "");
+  fakeRex(dir);
+  const daemon = runner(env, "--daemon");
+  const socket = join(dir, "serve.sock");
+  const client = serveLink({
+    start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {},
+  });
+  t.after(async () => {
+    client.stop();
+    daemon.child.kill("SIGTERM");
+    await daemon.exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(socket), daemon.errors);
+  client.start();
+  await until(client.up, daemon.errors);
+
+  const effort = "fixture";
+  const names = ["Waiting-A", "Waiting-B", "Waiting-C", "Waiting-D"];
+  const forkViaCliRoute = (name: string) => client.requestEngine("checkout.run", {
+    effort, caller: { cwd: path, block: "block:b" }, request: { command: "fork", name, askWriter: true },
+  });
+  const waiting = Promise.allSettled(names.map((name, index) =>
+    index % 2 ? forkViaCliRoute(name) : client.requestEngine("checkout.action", { effort, action: "fork", path, name })));
+  await until(() => {
+    const calls = readFileSync(join(dir, "calls"), "utf8");
+    return names.every(name => calls.includes(name + " is being forked from your checkout"));
+  }, daemon.errors);
+  assert.deepEqual(git("branch", "--list", "waiting-*"), "");
+  await assert.rejects(forkViaCliRoute("Overflow"), /engine is busy running commands/i);
+
+  const checkpoint = await client.requestEngine("checkout.run", {
+    effort, caller: { cwd: path, block: "block:c" }, request: { command: "checkpoint", what: "safe point" },
+  });
+  assert.equal(checkpoint.commit, git("rev-parse", "HEAD"));
+  assert.notEqual(checkpoint.commit, base);
+  for (const result of await waiting) {
+    assert.equal(result.status, "fulfilled", result.status === "rejected" ? String(result.reason) : "");
+    if (result.status !== "fulfilled") continue;
+    assert.equal(result.value.output.how, "checkpoint");
+    assert.equal(result.value.commit, checkpoint.commit);
+    assert.ok(result.value.path && existsSync(result.value.path));
+  }
 });
 
 test("the terminal Board runs in a PTY, applies the theme, handles keyboard and right-click copy, and restores the terminal", async (t) => {
