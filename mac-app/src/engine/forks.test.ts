@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { parse } from "./args.ts";
 import { starter } from "./burst.ts";
@@ -231,6 +233,55 @@ test("Jujutsu forks bootstrap their workspace and retain the result", nativeJj, 
   const disabled = await makeFork(cfg, { name: "plain", from: repo, bootstrap: null }, await ctx());
   assert.equal(disabled.bootstrap, undefined);
   assert.equal(existsSync(join(disabled.path, ".env")), false);
+});
+
+test("a cancelled Jujutsu fork stops its setup before releasing the checkout", nativeJj, async (t) => {
+  const { dir, cfg, conf, repo } = setupNative(t);
+  const checkout = join(conf.worktrees, "native-stopping");
+  const pidFile = join(dir, "setup.pid");
+  const runtime = new URL("./checkoutRuntime.ts", import.meta.url).href;
+  const env = { ...process.env, REX_EFFORT_STATE: dir };
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { claimCheckout } from ${JSON.stringify(runtime)};
+    import { context, makeFork } from ${JSON.stringify(new URL("./forks.ts", import.meta.url).href)};
+    const cfg = ${JSON.stringify(cfg)};
+    let release;
+    try {
+      await makeFork(cfg, {
+        name: "stopping", from: ${JSON.stringify(repo)},
+        bootstrap: { setup: ${JSON.stringify("echo $$ > " + JSON.stringify(pidFile) + "; sleep 300")} },
+        claimDestination: async path => { release = await claimCheckout(path); },
+      }, await context(cfg, ${JSON.stringify(conf)}, []));
+    } finally { release?.(); }
+  `], { env, stdio: ["ignore", "ignore", "inherit"] });
+  const exited = once(child, "close");
+  const probe = () => promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { claimCheckout } from ${JSON.stringify(runtime)};
+    const release = await claimCheckout(${JSON.stringify(checkout)});
+    release();
+  `], { env, timeout: 5000 });
+  let setupPid = 0;
+  try {
+    for (let i = 0; !setupPid && i < 100 && child.exitCode == null && child.signalCode == null; i++) {
+      if (existsSync(pidFile)) setupPid = Number(readFileSync(pidFile, "utf8"));
+      if (!setupPid) await delay(20);
+    }
+    assert.ok(setupPid > 1, "the workspace setup started");
+    await assert.rejects(probe(), /Another launch is preparing/);
+    child.kill("SIGTERM");
+    assert.deepEqual(await exited, [null, "SIGTERM"]);
+    assert.throws(() => process.kill(setupPid, 0), { code: "ESRCH" });
+    assert.doesNotMatch(jj(repo, "workspace", "list"), /^stopping:/m);
+    assert.equal(loadState(cfg).forks?.stopping, undefined);
+    await probe();
+  } finally {
+    child.kill("SIGTERM");
+    await exited;
+    if (setupPid > 1) {
+      try { process.kill(-setupPid, "SIGKILL"); }
+      catch { /* The fixture setup already ended. */ }
+    }
+  }
 });
 
 test("Jujutsu checkpoint keeps other areas in the working copy and treats changed paths literally", nativeJj, async (t) => {

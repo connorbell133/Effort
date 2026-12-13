@@ -2,7 +2,7 @@ import { withCommandDeadline } from "./commandDeadline.ts";
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, globSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,21 +25,34 @@ import {
 import { folder } from "./model.ts";
 import { dropInheritedGuard } from "./ownership.ts";
 
-/** Claim an existing checkout root or a prospective worktree path across local efforts. */
-export async function claimCheckout(path: string): Promise<() => void> {
+/** Resolve aliases to an existing checkout or the closest existing parent of a future worktree. */
+export function canonicalCheckoutPath(path: string): string {
   let parent = resolve(path);
   const suffix: string[] = [];
-  let canonical: string;
+  const followed = new Set<string>();
   for (;;) {
     try {
-      canonical = join(realpathSync(parent), ...suffix);
-      break;
+      return join(realpathSync(parent), ...suffix);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // realpath cannot traverse a dangling link, but its future target is the checkout we must claim now.
+      if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        const directory = realpathSync(dirname(parent));
+        const link = join(directory, basename(parent));
+        if (followed.has(link)) throw Error("Checkout path contains a symbolic link cycle: " + path);
+        followed.add(link);
+        parent = resolve(directory, readlinkSync(link));
+        continue;
+      }
       suffix.unshift(basename(parent));
       parent = dirname(parent);
     }
   }
+}
+
+/** Claim an existing checkout root or a prospective worktree path across local efforts. */
+export async function claimCheckout(path: string): Promise<() => void> {
+  const canonical = canonicalCheckoutPath(path);
   const key = createHash("sha256").update(canonical).digest("hex");
   // Do not wait while holding an effort lock. The owner can still need that lock after bootstrap.
   const release = await acquireLock(join(stateDir, "checkout-locks", key + ".lock"), true);
@@ -369,6 +382,21 @@ export async function bootstrapCheckout(
   return { source, copied, setup: setup || null, passed, code, tail };
 }
 
+/** End setup and finish checkout cleanup before honoring a process signal. */
+export async function withCheckoutSignals<T>(work: (signal: AbortSignal) => Promise<T>, cancel?: AbortSignal): Promise<T> {
+  const stop = new AbortController();
+  let signal: NodeJS.Signals | undefined;
+  const onSignal = (s: NodeJS.Signals) => ((signal = s), stop.abort());
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const s of signals) process.once(s, onSignal);
+  try {
+    return await work(cancel ? AbortSignal.any([stop.signal, cancel]) : stop.signal);
+  } finally {
+    for (const s of signals) process.off(s, onSignal);
+    if (signal) process.kill(process.pid, signal); // now end as the signal asked
+  }
+}
+
 /**
  * Bootstrap a worktree `git worktree add` has just made on `branch` at `baseCommit`. When the bootstrap itself
  * fails (a file it can't copy) or the burst is killed, nothing else has touched the worktree yet: it and its branch are removed, so a
@@ -379,34 +407,26 @@ export async function bootstrapNewWorktree(
   cancel?: AbortSignal,
 ) {
   dropInheritedGuard(path);
-  // A burst killed during a long setup (Ctrl-C, a tool's timeout) ends the setup and takes the worktree with it.
-  const stop = new AbortController();
-  let signal: NodeJS.Signals | undefined;
-  const onSignal = (s: NodeJS.Signals) => ((signal = s), stop.abort());
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  for (const s of signals) process.once(s, onSignal);
-  try {
-    const signal = cancel ? AbortSignal.any([stop.signal, cancel]) : stop.signal;
-    signal.throwIfAborted();
-    const boot = await bootstrapCheckout(source, path, settings, undefined, signal);
-    signal.throwIfAborted();
-    return { boot, pristine: boot ? run("git", "-C", path, "status", "--porcelain", "--ignored") : "" };
-  } catch (e) {
+  return withCheckoutSignals(async (signal) => {
     try {
-      const cleanup = () => {
-        run("git", "-C", main, "worktree", "remove", "--force", path);
-        run("git", "-C", main, "update-ref", "-d", "refs/heads/" + branch, baseCommit);
-      };
-      if (cancel) withCommandDeadline(Date.now() + 10_000, cleanup);
-      else cleanup();
-    } catch {
-      /* Git keeps what it could not remove. */
+      signal.throwIfAborted();
+      const boot = await bootstrapCheckout(source, path, settings, undefined, signal);
+      signal.throwIfAborted();
+      return { boot, pristine: boot ? run("git", "-C", path, "status", "--porcelain", "--ignored") : "" };
+    } catch (e) {
+      try {
+        const cleanup = () => {
+          run("git", "-C", main, "worktree", "remove", "--force", path);
+          run("git", "-C", main, "update-ref", "-d", "refs/heads/" + branch, baseCommit);
+        };
+        if (cancel) withCommandDeadline(Date.now() + 10_000, cleanup);
+        else cleanup();
+      } catch {
+        /* Git keeps what it could not remove. */
+      }
+      throw Error("checkout bootstrap failed: " + (e instanceof Error ? e.message : String(e)));
     }
-    throw Error("checkout bootstrap failed: " + (e instanceof Error ? e.message : String(e)));
-  } finally {
-    for (const s of signals) process.off(s, onSignal);
-    if (signal) process.kill(process.pid, signal); // now end as the signal asked
-  }
+  }, cancel);
 }
 
 /** What an agent is told about its new checkout's bootstrap (texts.bootstrap_*): what was copied, how setup went. */

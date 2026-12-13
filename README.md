@@ -180,7 +180,7 @@ If a burst reply is interrupted, open the effort dashboard on the same app or br
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
 | `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference.md#checkout-policy) |
 
-Launches targeting the same checkout take turns preparing it. If another launch already holds the checkout, wait for it to finish and then retry. Launches into different worktrees can prepare them concurrently. [Burst write locks](docs/burst-write-locks.md).
+Launches targeting the same checkout take turns preparing it. If another launch already holds the checkout, wait for it to finish and then retry. Launches into different worktrees can prepare them concurrently, even when pinned checkouts are configured. [Burst write locks](docs/burst-write-locks.md).
 
 Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
 
