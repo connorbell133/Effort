@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
+import { withService } from "./shell/service.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
 
 const legacy = async (invocation: ShellInvocation) => (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand(invocation, {
@@ -12,7 +13,7 @@ const legacy = async (invocation: ShellInvocation) => (await import("../../../en
   },
 });
 
-export const main = (args: string[]) => runShell(args, commandMetadata, async invocation => {
+export const main = (args: string[]) => runShell(args, commandMetadata, request => withService(request, async invocation => {
   if (!usesCheckout(invocation.command) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
@@ -45,4 +46,4 @@ export const main = (args: string[]) => runShell(args, commandMetadata, async in
     }
     throw error;
   }
-});
+}));

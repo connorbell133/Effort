@@ -163,6 +163,8 @@ Effort Core runs as a persistent Node service. Its package under `engine/node/` 
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
+The independently assembled CLI uses `rex-effort-engine` on PATH for local `serve` and its daemon controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
+
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
 The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference/engine.md#local-work-timing)

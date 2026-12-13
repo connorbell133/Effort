@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
@@ -34,6 +34,38 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   const { executable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
+
+  const privateBin = join(dir, "private");
+  mkdirSync(privateBin);
+  const privateEngine = join(privateBin, "rex-effort-engine");
+  const gateway = join(privateBin, "gateway.mjs");
+  writeFileSync(privateEngine, [
+    "#!/usr/bin/env node",
+    'const fs = require("node:fs");',
+    'const args = process.argv.slice(2);',
+    'console.log(JSON.stringify({ args, input: args.includes("--connect") ? fs.readFileSync(0, "utf8") : null }));',
+    'if (args.includes("--uninstall")) process.exitCode = 37;',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(gateway, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+  const env = { ...process.env, PATH: privateBin + delimiter + process.env.PATH };
+  delete env.REX_EFFORT_GATEWAY_ENTRY;
+  const call = (args, options = {}) => spawnSync(process.execPath, [entry, ...args], {
+    cwd: workspace, env, encoding: "utf8", ...options,
+  });
+  const relay = call(["serve", "--connect"], { input: '{"op":"ping"}\n' });
+  assert.equal(relay.status, 0, relay.stderr);
+  assert.deepEqual(JSON.parse(relay.stdout), { args: ["serve", "--connect"], input: '{"op":"ping"}\n' });
+  const uninstall = call(["serve", "--uninstall"]);
+  assert.equal(uninstall.status, 37, uninstall.stderr);
+  assert.deepEqual(JSON.parse(uninstall.stdout), { args: ["serve", "--uninstall"], input: null });
+  const password = call(["serve", "--password", "show"], { env: { ...env, REX_EFFORT_GATEWAY_ENTRY: gateway } });
+  assert.equal(password.status, 0, password.stderr);
+  assert.deepEqual(JSON.parse(password.stdout), ["--password", "show"]);
+  const invalid = call(["serve", "--unrecognized"]);
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, "");
+  assert.match(invalid.stderr, /unknown option: --unrecognized/);
 
   await assertServiceThroughOwner(t, entry);
 });

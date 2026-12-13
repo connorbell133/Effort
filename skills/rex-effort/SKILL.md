@@ -339,6 +339,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 
 ## Commands
 
+For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
+
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|

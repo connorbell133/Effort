@@ -3,7 +3,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { engineExecutable } from "./shell/engineExecutable.ts";
 import { createClient, EngineError, type Client, type EngineParams } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
 
@@ -22,8 +22,7 @@ function ownedSocket(path: string) {
 
 /** The private executable arbitrates startup on the same state lease across clients. */
 function bootstrap(): ChildProcess {
-  const repositoryEngine = fileURLToPath(new URL("../../../bin/rex-effort-engine", import.meta.url));
-  return spawn(lstatSync(repositoryEngine, { throwIfNoEntry: false }) ? repositoryEngine : "rex-effort-engine",
+  return spawn(engineExecutable(),
     ["serve", "--connect"], { stdio: ["pipe", "ignore", "ignore"], shell: false });
 }
 
