@@ -4,6 +4,7 @@ import { appendFile, close, constants, open } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import { EngineError } from "../shared/engineProtocol.ts";
+import { flushRemoteTelemetry } from "./telemetryExport.ts";
 
 const flushBudgetMs = 250;
 const traceparentFormat = /^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$/;
@@ -125,5 +126,7 @@ export async function traceOperation<T>(
 
 /** Shutdown callers wait at most one budget, even with several queued batches or a stalled exporter. */
 export function flushTelemetry(): Promise<void> | undefined {
-  return runtime?.provider.forceFlush({ timeoutMillis: flushBudgetMs }).catch(() => {});
+  const local = runtime?.provider.forceFlush({ timeoutMillis: flushBudgetMs }).catch(() => {});
+  const remote = flushRemoteTelemetry(flushBudgetMs);
+  return local && remote ? Promise.all([local, remote]).then(() => {}) : local ?? remote;
 }
