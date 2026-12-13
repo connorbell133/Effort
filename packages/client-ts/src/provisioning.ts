@@ -1,3 +1,6 @@
+type BoundLead = { project: string; effort: string; block: string; session: string; kind: "claude" | "codex" };
+export type LeadBindingResult = BoundLead | { detached: BoundLead & { kind: "codex"; terminal: true } } | null;
+
 export type LocalProjectSelection = { host: "local" } & (
   | { effort: string; checkout?: never }
   | { checkout: string; effort?: never }
@@ -21,7 +24,14 @@ export type ProvisioningReceipt = ProvisioningId & { operation: ProvisioningOper
   | { phase: "complete"; effort: ProvisionedEffort }
   | { phase: "in_progress" | "uncertain" | "failed"; message: string; problem?: Record<string, unknown> }
 );
+export type ProjectGitSetup = { host: "local"; effort: string; expectedProject?: string };
+export type ProjectGitStatus = "plain" | "unborn" | "ready" | "workspace";
+export type ProjectLeadBindingRequest = { host: "local"; effort: string; block: string; project: string };
+export type ProjectProvider = { agent: string; existing: boolean };
 export type ProvisioningOperations = {
+  "project.provider": [LocalProjectSelection, ProjectProvider];
+  "project.git": [ProjectGitSetup, ProjectGitStatus];
+  "project.lead.binding": [ProjectLeadBindingRequest, LeadBindingResult];
   "effort.create": [EffortCreate, ProvisioningReceipt];
   "effort.init": [EffortInit, ProvisioningReceipt];
   "project.inspect": [LocalProjectSelection, InspectedProject];
