@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { setupAction } from "./setupTerminal.ts";
 import { effortHome } from "../../../../engine/node/src/engine/core.ts";
 import { homedir } from "node:os";
-import type { SettingRow } from "../../../../engine/node/src/shared/effort.ts";
+import type { SettingRow } from "@effort/client-ts";
 import type { SetupItem, SetupSnapshot } from "../../../../engine/node/src/shared/setup.ts";
 import { keychainStore, validateLinearKey } from "../../../../engine/node/src/node/linearCredential.ts";
 import { claudeCommands, codexCommands } from "../../../../engine/node/src/adapters/commands.ts";

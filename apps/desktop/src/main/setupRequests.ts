@@ -1,13 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { EngineError, type EngineOperation, type EngineParams, type EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { leadFailureMessage } from "../../../../engine/node/src/shared/leadRecovery.ts";
-import type { Note, NewEffort } from "../../../../engine/node/src/shared/effort.ts";
-import { PROVISIONING_TIMEOUT_MS, type ProvisioningReceipt } from "../../../../engine/node/src/shared/provisioning.ts";
+import { PROVISIONING_TIMEOUT_MS, type EngineParams, type EngineResult, type Note, type ProvisionedEffort,
+  type ProvisioningReceipt } from "@effort/client-ts";
 
 type SetupMutation = "effort.create" | "effort.init" | "project.lead.open";
-type Dispatch = <K extends EngineOperation, F>(
+type NewEffort = Omit<ProvisionedEffort, "host"> & { host?: string };
+type Dispatch = <K extends SetupMutation | "provisioning.resume" | "notes.append", F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ) => Promise<EngineResult<K> | F>;
 
@@ -17,7 +16,12 @@ function journalKey(operation: string, params: object) {
   return createHash("sha256").update(JSON.stringify([operation, Object.entries(params).sort(([a], [b]) => a.localeCompare(b))])).digest("hex");
 }
 
-export function setupRequests(send: Dispatch, makeId: () => string = randomUUID) {
+const unclear = (error: unknown) => error instanceof Error && "afterDispatch" in error && error.afterDispatch === true &&
+  "code" in error && error.code !== "invalid_request";
+
+export function setupRequests(
+  send: Dispatch, makeId: () => string = randomUUID, formatProblem = (problem: Record<string, unknown>) => String(problem.message),
+) {
   const pending = new Map<string, string>();
   let journal: string | undefined;
   let journalError: Error | undefined;
@@ -86,7 +90,7 @@ export function setupRequests(send: Dispatch, makeId: () => string = randomUUID)
           ? await send(op, { ...params, requestId } as EngineParams<K>, fallback, undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 })
           : await fallback();
     } catch (error) {
-      if (error instanceof EngineError && error.afterDispatch && error.code !== "invalid_request") throw uncertain(requestId);
+      if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);
       throw error;
     }
@@ -97,7 +101,7 @@ export function setupRequests(send: Dispatch, makeId: () => string = randomUUID)
     }
     if (result.phase === "complete" || result.phase === "failed") forget(key, requestId);
     if (result.phase === "complete") return result.effort;
-    if (result.problem) throw Error(leadFailureMessage(JSON.stringify(result.problem)));
+    if (result.problem) throw Error(formatProblem(result.problem));
     throw result.phase === "failed" ? Error(result.message) : uncertain(requestId);
   }
 
@@ -110,7 +114,7 @@ export function setupRequests(send: Dispatch, makeId: () => string = randomUUID)
       forget(key, requestId);
       return result;
     } catch (error) {
-      if (error instanceof EngineError && error.afterDispatch && error.code !== "invalid_request") throw uncertain(requestId);
+      if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);
       throw error;
     }

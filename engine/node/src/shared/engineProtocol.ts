@@ -6,6 +6,7 @@ import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdent
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
 import type { ProvisioningOperations } from "./provisioning.ts";
+export { scopedSettingEditable } from "./settingsPolicy.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";

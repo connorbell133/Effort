@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { EngineError } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { EngineError } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
 
 test("desktop setup recovers a lost provisioning reply after a client restart", async t => {

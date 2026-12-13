@@ -4,7 +4,6 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 test("the desktop public SDK provisions a project and persists setup edits without a public CLI process", { timeout: 60_000 }, async t => {
@@ -77,13 +76,7 @@ test("the desktop public SDK provisions a project and persists setup edits witho
     assert.equal(status, 0, diagnostics);
     assert.equal(existsSync(unwelcome), false, existsSync(unwelcome) ? readFileSync(unwelcome, "utf8") : undefined);
   }
-  async function launch() {
-    daemon = startDaemon();
-    for (let i = 0; i < 250 && !existsSync(join(state, "serve.sock")); i++) await delay(30);
-    assert(existsSync(join(state, "serve.sock")), "engine did not bind");
-  }
-
-  await launch();
+  daemon = startDaemon();
   await runDesktop(`
     const made = await handlers.newEffort({ name: "Desk Fixture", dir: checkout });
     assert.equal(made.name, "Desk-Fixture");
@@ -101,7 +94,7 @@ test("the desktop public SDK provisions a project and persists setup edits witho
     assert.equal(notes.filter(note => note.text === "Desktop note").length, 1);
   `);
   await stopDaemon();
-  await launch();
+  daemon = startDaemon();
   await runDesktop(`
     const rows = await handlers.settings("Desk-Fixture", true);
     assert.equal(rows.find(row => row.key === "burst.default").value, "later");

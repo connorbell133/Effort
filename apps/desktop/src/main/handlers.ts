@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EngineError, checkDependentPlacement, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { EngineError, checkDependentPlacement, scopedSettingEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../../../../engine/node/src/shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
 import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
@@ -7,7 +7,7 @@ import { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } from "../../../../engin
 import { withCommandDeadline } from "../../../../engine/node/src/engine/commandDeadline.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../../engine/node/src/shared/upkeep.ts";
 import type { EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
+import { leadFailureMessage, recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
 import { engineResources, loadConfig, terminalPrompt } from "../../../../engine/node/src/engine/core.ts";
@@ -28,9 +28,8 @@ import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortAr
 import { createBlockSender } from "../../../../engine/node/src/adapters/blockSend.ts";
 import { resolveLeadBinding } from "../../../../engine/node/src/adapters/leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../../../../engine/node/src/shared/projectOpen.ts";
-import type { LocalProjectSelection } from "../../../../engine/node/src/shared/provisioning.ts";
+import type { LocalProjectSelection } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
-import { scopedSettingEditable } from "../../../../engine/node/src/shared/settingsPolicy.ts";
 import { TERMINAL_KEYS } from "../../../../engine/node/src/shared/effort.ts";
 import type {
   BlockDiff,
@@ -72,7 +71,8 @@ import { boardTerms, dispose as disposeModel, dictationState, glossary, transcri
 let openPath: ((file: string) => Promise<string>) | null = null;
 export const setOpenPath = (open: (file: string) => Promise<string>) => { openPath = open; };
 
-const setupWrites = setupRequests(rex.viaEngineMutation);
+const setupWrites = setupRequests(rex.viaEngineMutation, undefined,
+  problem => leadFailureMessage(JSON.stringify(problem)));
 export const setSetupJournal = (directory: string) => setupWrites.useJournal(directory);
 const folderSelection = (checkout: string): LocalProjectSelection => ({ host: "local", checkout });
 const effortSelection = (effort: string): LocalProjectSelection => ({ host: "local", effort: effortArg(effort) });
@@ -718,9 +718,9 @@ export const handlers = {
   init: async (session: string) => {
     const name = effortArg(session);
     await setupWrites.provision("effort.init", { name }, async () => {
-      const { sessions } = await rex.viaServe("call", { method: "session.list" },
-        async () => JSON.parse(await cli("rex", "session", "list", "--json")), "compatibility");
-      const matches = sessions.filter(item => item.session_id === name || item.label === name);
+      const sessions = await rex.viaEngineMutation("call", { method: "session.list" }, async () => null);
+      if (!sessions) return null;
+      const matches = sessions.sessions.filter(item => item.session_id === name || item.label === name);
       if (matches.length !== 1) throw Error("Choose an exact Rex session to register.");
       return { host: "local", session: matches[0]!.session_id };
     }, async () => ({ name, session: name, path: (await cli("rex-effort", ...effortArgs(name, "init"))).trim() }));
