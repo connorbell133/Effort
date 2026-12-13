@@ -816,7 +816,7 @@ async function livePackageUpgradeTests() {
       await eventual(earlier.up, "previous packaged daemon");
       const before = await earlier.request("ping", {});
       assert.equal(before.pid, daemon.child.pid);
-      assert.ok((await earlier.requestEngine("burst.check", { effort, ...check("Cold") })).skills);
+      assert.ok((await earlier.requestEngine("burst.check", { effort, profile, name: "Cold" })).skills);
       earlier.stop();
 
       renameSync(installed, installed + ".previous");
@@ -829,7 +829,7 @@ async function livePackageUpgradeTests() {
       const after = await upgraded.request("ping", {});
       assert.equal(after.pid, before.pid, "the package swap must keep the previous daemon");
       assert.ok((await upgraded.requestEngine("settings.global", {})).length > 0);
-      assert.ok((await upgraded.requestEngine("burst.check", { effort, ...check("Cold") })).skills);
+      assert.ok((await upgraded.requestEngine("burst.check", { effort, profile, name: "Cold" })).skills);
       const requestId = "package-upgrade";
       const receipt = await upgraded.requestEngine("burst.create", { effort, ...request("Cold"), requestId });
       assert.equal(receipt.phase, "started");
