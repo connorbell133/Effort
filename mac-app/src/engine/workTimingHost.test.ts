@@ -27,7 +27,8 @@ test("the owning host durably records normalized timing without writing on each 
     const sid = "session:timing";
     const send = value => console.log(JSON.stringify(value));
     const sessions = () => ({ sessions: fs.existsSync(file + ".absent") ? [] : [{ session_id: sid, label: "Timing" }] });
-    const snap = () => ({ sid, view: { windows: [] }, blocks: [{
+    const snap = () => fs.readFileSync(file, "utf8") === "unavailable" ? { blocks: [], gone: true }
+      : ({ sid, view: { windows: [] }, blocks: [{
       block: { block_id: "block:worker", creator_name: "com.superlogical.terminal", label: "Private worker", placement: "detached" },
       status: { records: [{ app: "claude", state: fs.readFileSync(file, "utf8") }] },
       process: { foreground: { cwd: ${JSON.stringify(dir)}, name: "claude" } },
@@ -35,7 +36,9 @@ test("the owning host durably records normalized timing without writing on each 
     }] });
     if (args.includes("--all")) {
       const { fifo } = JSON.parse(args.at(-1));
-      fs.watch(file, () => send({ event: "terminal.program_status_changed", session: sid, block: "block:worker" }));
+      fs.watch(file, () => send(fs.readFileSync(file, "utf8") === "unavailable"
+        ? { event: "session_view_changed", session: sid }
+        : { event: "terminal.program_status_changed", session: sid, block: "block:worker" }));
       require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
         const q = JSON.parse(line);
         send({ id: q.id, result: q.method === "session.list" ? sessions() : snap() });
@@ -83,6 +86,8 @@ test("the owning host durably records normalized timing without writing on each 
   await delay(100);
   writeFileSync(status, "working");
   await until(async () => (await board()).blocks[0]?.state === "working");
+  writeFileSync(status, "unavailable");
+  await until(async () => (await board()).blocks.length === 0);
   assert.equal(statSync(timing, { bigint: true }).mtimeNs, firstWrite, "Rex events share a batched write");
   daemon.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null], errors);

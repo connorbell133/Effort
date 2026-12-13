@@ -274,6 +274,15 @@ const layoutEvents = new Set([
 ]);
 const deepEvents = new Set(["terminal.process_changed", "terminal.pwd_changed", "terminal.child_exited"]);
 
+function completeTimingSnapshot(raw: Bag): boolean {
+  if (raw.gone === true) return false;
+  const blocks: unknown = raw.blocks;
+  // Lua may encode an empty list as an object. A failed or malformed response cannot close a burst.
+  return Array.isArray(blocks)
+    ? blocks.every(row => engineRecord(row) && engineRecord(row.block) && typeof row.block.block_id === "string")
+    : engineRecord(blocks) && Object.keys(blocks).length === 0;
+}
+
 class Live {
   model: ServiceModel;
   cfg: Bag;
@@ -434,7 +443,9 @@ class Live {
         this.view = raw.view || {};
         bl = projectBlocks(raw, cfg);
         if (acts) {
-          samples.splice(0, samples.length, { at: Date.now() });
+          samples.length = 0;
+          if (completeTimingSnapshot(raw)) samples.push({ at: Date.now() });
+          else this.timingGap();
           observations.push(...observeHostScreenSignals(cfg, bl));
         }
         full = true;
@@ -613,8 +624,12 @@ export class ServiceModel {
     if (key !== this.files) {
       this.files = key;
       let sessions: Bag[];
+      let observedSessions = false;
       try {
-        sessions = (await this.link.request("call", { method: "session.list", args: {} })).sessions || [];
+        const listed = (await this.link.request("call", { method: "session.list", args: {} })).sessions;
+        sessions = listed || [];
+        observedSessions = Array.isArray(listed) && listed.every(session =>
+          engineRecord(session) && typeof session.session_id === "string" && typeof session.label === "string");
       } catch (e) {
         this.files = null;
         throw e;
@@ -647,7 +662,7 @@ export class ServiceModel {
       }
       for (const [sid, lv] of this.lives)
         if (!live.has(sid)) {
-          lv.stop(!liveIds.has(sid));
+          lv.stop(observedSessions && !liveIds.has(sid));
           const closed = this.offline.find((cfg) => cfg.name === lv.cfg.name);
           let boardRevision: BoardRevision | undefined;
           if (closed) {
@@ -658,7 +673,7 @@ export class ServiceModel {
         }
       this.lives = live;
       this.ready = true;
-      for (const cfg of this.offline) await this.settleAbsentTiming(cfg, sessionsAt);
+      if (observedSessions) for (const cfg of this.offline) await this.settleAbsentTiming(cfg, sessionsAt);
     }
     for (const lv of this.lives.values()) {
       const st = stamp(lv.cfg.state),
