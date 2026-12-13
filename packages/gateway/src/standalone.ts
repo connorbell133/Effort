@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 import { canUseLegacyPath, createClient, EngineError, type Client } from "@effort/client-ts";
 import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
@@ -9,6 +10,7 @@ import type { BridgeEvent, BurstRequest } from "../../../engine/node/src/shared/
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
 import { serveBridge } from "./http.ts";
+import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAgent.ts";
 import { checkPassword, HostConnection, hostPasswords } from "./peers.ts";
 import { effortHome, stateDir } from "./paths.ts";
 import { routeHosts } from "./router.ts";
@@ -120,17 +122,28 @@ export async function main(args: string[], version: string) {
   const { values } = parseArgs({ args, options: {
     help: { type: "boolean", short: "h" }, password: { type: "string" },
     port: { type: "string" }, socket: { type: "string" }, "web-root": { type: "string" },
+    install: { type: "boolean" }, uninstall: { type: "boolean" },
   } });
   if (values.help) {
-    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH]\nrex-effort-gateway --password show|reset|off");
+    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH] [--install|--uninstall]\nrex-effort-gateway --password show|reset|off");
     return;
   }
   if (values.password !== undefined) return password(values.password);
+  if (values.uninstall) return console.log(removeGatewayLogin());
+  if (values.install) requireMac();
   const port = Number(values.port ?? process.env.REX_EFFORT_HTTP_PORT ?? "5199");
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw Error("Port must be an integer from 0 to 65535.");
   const assets = values["web-root"] ?? process.env.REX_EFFORT_WEB_ROOT;
   if (assets !== undefined && !existsSync(join(resolve(assets), "index.html"))) throw Error("The web root must contain index.html.");
   const socket = values.socket ?? process.env.REX_EFFORT_ENGINE_SOCKET ?? join(stateDir(), "serve.sock");
+  if (values.install) {
+    const args = ["--socket", resolve(socket), "--port", String(port)];
+    if (assets !== undefined) args.push("--web-root", resolve(assets));
+    return console.log(installGatewayLogin({
+      entry: fileURLToPath(new URL("../bin/rex-effort-gateway.mjs", import.meta.url)), args,
+      effortHome: resolve(effortHome()), state: resolve(stateDir()),
+    }));
+  }
   const passwordNow = watchedPassword();
   let namesAt = 0;
   let names: string[] = [];

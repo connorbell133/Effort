@@ -69,6 +69,10 @@ web build directory containing `index.html`. The executable also accepts `--sock
 connections and leaves the engine running. The gateway reads the configured host connections and their stored
 passwords. Edit these through the desktop bridge or the host configuration.
 
+The same selection applies to `serve --http --install` and `serve --http --uninstall` on macOS.
+The gateway login job stores the installed entry, socket, port and web path in the existing bridge plist.
+The engine has a separate login job. [Gateway login configuration](../../packages/gateway/README.md)
+
 The independent gateway serves the Board and effort list, archive and terminal reads, handoff, profile and
 settings reads, notes, poll, burst preflight and submission, receipt lookup, and message sending. The desktop
 bridge provides transcript and review actions, file and attachment access, dictation and setup. Gateway
