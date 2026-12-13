@@ -428,7 +428,7 @@ function takenClaim(st: Bag, name: string, token: string) {
 /** Manual queue start still overrides acceptance. A detached automatic worker must prove its exact claim. */
 export async function startQueued(
   cfg: Bag, name: string, automaticToken?: string, signal?: AbortSignal,
-  options: QueueExpectation & ReviewCaller & { owner?: QueueOwner } = {},
+  options: QueueExpectation & ReviewCaller & { owner?: QueueOwner; claimToken?: string } = {},
 ): Promise<string> {
   const initial = loadState(cfg);
   const candidate = findQueued(initial, name);
@@ -444,7 +444,7 @@ export async function startQueued(
   const predecessor = afterId(initial, candidate.after);
   if (!predecessor) throw Error("no block " + candidate.after_name + " to start after");
   const release = (await acquireLock(workLockPath(cfg, predecessor), false, signal))!;
-  const token = automaticToken ?? randomUUID();
+  const token = automaticToken ?? options.claimToken ?? randomUUID();
   const owned = (st: Bag) => takenClaim(st, candidate.name, token);
   try {
     const claimed = updateState(cfg, (st) => {
@@ -601,6 +601,8 @@ export async function deferBurst(
 ): Promise<string> {
   if (!after) throw Error("rex-effort queue defer BLOCK --after OTHER");
   const expected = observeDefer(cfg, spec);
+  if (options.expectedRound !== undefined && spec.startsWith("block:") && expected.b.id !== spec)
+    throw Error(expected.b.name + " was replaced. Check the Board and try again.");
   validateWorkExpectation(expected.st, expected.b, expected.checkout, options);
   const unlockWork = (await acquireLock(workLockPath(cfg, expected.b.id), false, signal))!;
   let unlockCheckout: (() => void) | undefined;
@@ -640,8 +642,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
     throw Error("A block cannot defer itself. Run queue defer from another block.");
   if (preserve && (!dir || !existsSync(dir))) throw Error(b.name + " has no available checkout to preserve.");
   const made = !!sp.base_commit && !jjOnly(dir);
-  if (made && !preserve && sp.branch && branch(dir) !== sp.branch)
-    throw Error(b.name + "'s checkout changed branches. Check the Board and try again.");
+  const currentBranch = made ? branch(dir) : null;
   if (made && !preserve) {
     if (run("git", "-C", dir, "rev-parse", "HEAD").trim() !== sp.base_commit)
       throw Error(b.name + " has commits of its own: it has started; send it what to do instead");
@@ -689,6 +690,8 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   }
   if (made && !kept && !preserve) {
     try {
+      if (branch(dir) !== currentBranch || run("git", "-C", dir, "rev-parse", "HEAD").trim() !== sp.base_commit)
+        throw Error("checkout changed during defer");
       const [main] = repoOf(dir);
       // A pinned checkout (Checkout policy) is never removed: it is freed for the next burst.
       if (sp.pinned) freePinned(dir, sp.branch, sp.base_commit);
@@ -730,6 +733,7 @@ export async function queueCommand(cfg: Bag, a: Bag, options?: QueueCommandOptio
     try {
       const gone = updateState(cfg, (st) => {
         const entry = findQueued(st, name);
+        if (!candidate && entry) throw Error(entry.name + " is a different queued burst. Check the queue and try again.");
         if (entry) validateQueueExpectation(st, entry, { ...options, expectedQueueId: options?.expectedQueueId ?? (candidate && queueIdentity(candidate)) });
         return cancelQueued(st, name);
       });

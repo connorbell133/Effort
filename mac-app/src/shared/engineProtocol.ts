@@ -6,7 +6,8 @@ export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
 export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
-  return operation !== "operation.lookup" && operation !== "checkout.touched";
+  return operation !== "operation.lookup" && operation !== "checkout.touched" &&
+    operation !== "verdict.accept" && operation !== "queue.cancel" && operation !== "queue.move";
 }
 
 export const ENGINE_PROTOCOL_VERSION = 1;
@@ -97,7 +98,10 @@ const workExpectation = {
   expectedRound: (value: unknown) => value === undefined || value === 0 || validBytes(value),
   expectedCheckout: (value: unknown) => value === null || optionalText(value),
 };
-const verdictFields = { effort: validEffort, block: nonempty, text: (value: unknown) => typeof value === "string" && optionalText(value), ...reviewCaller, ...workExpectation };
+const verdictFields = {
+  effort: validEffort, block: nonempty, text: (value: unknown) => typeof value === "string" && optionalText(value),
+  expectedDone: (value: unknown) => value === undefined || nonempty(value), ...reviewCaller, ...workExpectation,
+};
 const queueFields = {
   effort: validEffort, name: nonempty, ...reviewCaller,
   expectedQueueId: (value: unknown) => value === undefined || nonempty(value),

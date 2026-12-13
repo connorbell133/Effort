@@ -19,7 +19,7 @@ import {
 import { fill, loadBurst } from "./burst.ts";
 import { roles } from "./model.ts";
 import { startStandaloneQueueWhenReady, type QueueScheduler } from "./queue.ts";
-import type { ReviewCaller, WorkExpectation } from "../shared/reviewActions.ts";
+import type { ReviewCaller, VerdictExpectation } from "../shared/reviewActions.ts";
 import { validateWorkExpectation, workCheckout } from "./workExpectation.ts";
 
 export type VerdictKind = "accepted" | "rejected";
@@ -99,7 +99,7 @@ export function verdictExpectation(cfg: Bag, cmd: "accept" | "reject", spec: str
 
 export async function verdictCommand(
   cfg: Bag, cmd: "accept" | "reject", spec: string, text: string,
-  caller: ReviewCaller = localReviewCaller(), expected: WorkExpectation = {},
+  caller: ReviewCaller = localReviewCaller(), expected: VerdictExpectation = {},
   schedule: QueueScheduler = startStandaloneQueueWhenReady, signal?: AbortSignal,
 ) {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
@@ -107,6 +107,8 @@ export async function verdictCommand(
   if (cmd === "reject" && !text) throw Error('say what is missing: rex-effort reject BLOCK "what is missing"');
   const st = loadState(cfg);
   const b = target(cfg, st, spec, cmd === "reject");
+  if (expected.expectedRound !== undefined && spec.startsWith("block:") && b.id !== spec)
+    throw Error(b.name + " was replaced. Check the Board and try again.");
   const checkout = workCheckout(b.cwd || st.spawned[b.id]?.dir || st.archived[b.id]?.cwd);
   validateWorkExpectation(st, b, checkout, expected);
   const kind: VerdictKind = cmd === "accept" ? "accepted" : "rejected";
@@ -128,6 +130,9 @@ export async function verdictCommand(
       if (successor(s, id) !== id) throw Error(b.name + " was replaced. Check the Board and try again.");
       const round = workRound(s, id);
       if (round.number !== expectedRound) throw Error(b.name + " has new work. Review the current round first.");
+      const done = round.number ? round.done ?? null : lastDone(actions(cfg, null), id);
+      if (expected.expectedDone !== undefined && expected.expectedDone !== done?.at)
+        throw Error(b.name + "'s report changed. Review the current report first.");
       const previous = s.verdicts?.[id] as Verdict | undefined;
       if (previous && previous.round === round.number && !previous.stale_at) {
         // Identical acceptance can still ask the engine to look at the queue.
@@ -136,7 +141,6 @@ export async function verdictCommand(
       }
       if (kind === "rejected" && previous?.verdict === "rejected" && previous.round === round.number - 1)
         throw Error(b.name + " already has a rejection. Review its next work before rejecting again.");
-      const done = round.number ? round.done ?? null : lastDone(actions(cfg, null), id);
       const verdict = putVerdict(s, id, kind, text, done, by);
       if (cmd === "reject") advanceWork(s, id, verdict.at);
       return verdict;

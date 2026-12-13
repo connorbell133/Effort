@@ -184,6 +184,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - Inspect reports, diffs and verification evidence before accepting results. Delegate substantive reviews and any fixes,
   including integration fixes, to bursts; a DONE notice alone is not acceptance. Record your judgement: `rex-effort accept
   BLOCK ["what you checked"]`, or `rex-effort reject BLOCK "what is missing"`, which sends the block what is missing.
+  When a verdict is refused because the work round or checkout changed, inspect the current report and Board before retrying.
   The command only records the verdict; deciding is yours. Never merge a PR.
 - Work that must build on another block's result: `rex-effort burst "task" --after BLOCK` queues it. It starts once you
   `accept` BLOCK, in BLOCK's checkout and on its branch (BLOCK hands that checkout over and becomes a helper there).
@@ -196,6 +197,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   needs fresh acceptance for automatic release. Changed your mind about a burst that has
   not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the
   same burst (brief, profile, skills, level, holds). The engine starts queued bursts; with no engine, `accept` starts them itself.
+  If Rex has not confirmed the close, the deferred entry waits for its archive record. Check the Board and Rex.
   After an engine restart, its automatic starts resume when Rex dispatch had yet to begin.
 - If the dashboard cannot confirm a burst launch, use **Check request** before retrying. The Effort engine can read the
   saved launch result while Rex is disconnected. Live block evidence may be unavailable until Rex reconnects.

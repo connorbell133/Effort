@@ -9,25 +9,27 @@ export interface QueueExpectation {
   expectedCheckout?: string | null;
 }
 
-export type ReviewAction = (
-  | ({ op: "verdict.accept" | "verdict.reject"; block: string; text: string } & WorkExpectation)
-  | ({ op: "queue.defer"; block: string; after: string; preserve?: boolean } & WorkExpectation)
-  | ({ op: "queue.start" | "queue.cancel"; name: string } & QueueExpectation)
-  | ({ op: "queue.move"; name: string; position: number; json?: boolean } & QueueExpectation)
-);
+export type VerdictExpectation = WorkExpectation & { expectedDone?: string };
+type VerdictArgs = { block: string; text: string } & VerdictExpectation;
+type QueuedArgs = { name: string } & QueueExpectation;
+interface ReviewArguments {
+  "verdict.accept": VerdictArgs;
+  "verdict.reject": VerdictArgs;
+  "queue.defer": { block: string; after: string; preserve?: boolean } & WorkExpectation;
+  "queue.start": QueuedArgs;
+  "queue.cancel": QueuedArgs;
+  "queue.move": QueuedArgs & { position: number; json?: boolean };
+}
 
-export type ReviewOperation = ReviewAction["op"];
+export type ReviewOperation = keyof ReviewArguments;
+export type ReviewAction = { [O in ReviewOperation]: { op: O } & ReviewArguments[O] }[ReviewOperation];
 
 export interface ReviewCaller {
   callerBlock?: string;
   by?: string;
 }
 
-type Params<A> = A extends { op: ReviewOperation } ? Omit<A, "op"> & ReviewCaller & { effort: string } : never;
-export type ReviewParams<O extends ReviewOperation> = Params<ExtractReviewAction<O>>;
-type ExtractReviewAction<O extends ReviewOperation, A = ReviewAction> = A extends { op: ReviewOperation }
-  ? O extends A["op"] ? A : never
-  : never;
+export type ReviewParams<O extends ReviewOperation> = ReviewArguments[O] & ReviewCaller & { effort: string };
 
 export type ReviewRequest = {
   [O in ReviewOperation]: { op: O; params: ReviewParams<O> }
