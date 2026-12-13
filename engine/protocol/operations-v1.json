@@ -133,5 +133,122 @@
     "params": "reads-v1.schema.json#/$defs/empty",
     "result": "reads-v1.schema.json#/$defs/ok",
     "fixtures": "reads-linear-credential-changed-v1.fixtures.json"
+  },
+  "burst.check": {
+    "version": 1,
+    "advertise": "burst.check",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/launchCheck",
+    "result": "workflow-v1.schema.json#/$defs/skillCheck",
+    "fixtures": "workflow-burst-check-v1.fixtures.json"
+  },
+  "burst.create": {
+    "version": 1,
+    "advertise": "burst.create",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/launchCreate",
+    "result": "workflow-v1.schema.json#/$defs/receipt",
+    "fixtures": "workflow-burst-create-v1.fixtures.json"
+  },
+  "block.send": {
+    "version": 1,
+    "advertise": "block.send",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/send",
+    "result": "workflow-v1.schema.json#/$defs/deliveryResult",
+    "fixtures": "workflow-block-send-v1.fixtures.json"
+  },
+  "block.sendLocal": {
+    "version": 1,
+    "advertise": "block.sendLocal",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/sendLocal",
+    "result": "workflow-v1.schema.json#/$defs/deliveryResult",
+    "fixtures": "workflow-block-sendLocal-v1.fixtures.json"
+  },
+  "signal.ask": {
+    "version": 1,
+    "advertise": "signal.ask",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/signalAsk",
+    "result": "workflow-v1.schema.json#/$defs/signalResult",
+    "fixtures": "workflow-signal-ask-v1.fixtures.json"
+  },
+  "signal.done": {
+    "version": 1,
+    "advertise": "signal.done",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/signalDone",
+    "result": "workflow-v1.schema.json#/$defs/signalResult",
+    "fixtures": "workflow-signal-done-v1.fixtures.json"
+  },
+  "signal.wait": {
+    "version": 1,
+    "advertise": "signal.wait",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/signalWait",
+    "result": "workflow-v1.schema.json#/$defs/signalResult",
+    "fixtures": "workflow-signal-wait-v1.fixtures.json"
+  },
+  "verdict.accept": {
+    "version": 1,
+    "advertise": "verdict.accept",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/verdict",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-verdict-accept-v1.fixtures.json"
+  },
+  "verdict.reject": {
+    "version": 1,
+    "advertise": "verdict.reject",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/verdict",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-verdict-reject-v1.fixtures.json"
+  },
+  "queue.defer": {
+    "version": 1,
+    "advertise": "queue.defer",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/queueDefer",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-defer-v1.fixtures.json"
+  },
+  "queue.start": {
+    "version": 1,
+    "advertise": "queue.start",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/queueTarget",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-start-v1.fixtures.json"
+  },
+  "queue.cancel": {
+    "version": 1,
+    "advertise": "queue.cancel",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/queueTarget",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-cancel-v1.fixtures.json"
+  },
+  "queue.move": {
+    "version": 1,
+    "advertise": "queue.move",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/queueMove",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-move-v1.fixtures.json"
   }
 }

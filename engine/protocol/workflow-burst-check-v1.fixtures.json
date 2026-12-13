@@ -1,0 +1,75 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.check",
+        "params": {
+          "effort": "Fixture",
+          "profile": "backend"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "agent": "codex",
+          "kind": "codex",
+          "model": null,
+          "model_source": "default",
+          "skills": [],
+          "unavailable": [],
+          "discoverable": [],
+          "layout": {
+            "refused": null
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.check",
+        "params": {
+          "effort": "Fixture",
+          "profile": "backend",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "burst.check",
+        "params": {
+          "effort": "Fixture",
+          "profile": "--help"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "burst.check",
+        "params": {
+          "effort": "Fixture",
+          "skills": [
+            " "
+          ]
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}
