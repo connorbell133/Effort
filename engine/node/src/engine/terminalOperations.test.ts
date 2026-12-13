@@ -65,6 +65,8 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   const selected = { ...scope, block: "block:agent" };
   assert.deepEqual(resolveCaller(selected), selected);
   assert.deepEqual(resolveCaller({ ...scope, block: "block:outside" }), scope);
+  writeFileSync(join(config, "efforts", "Closed.json"), JSON.stringify({ session: "Closed" }));
+  assert.deepEqual(resolveCaller({ effort: "Closed", block: "block:agent" }), { effort: "Closed" });
   assert.deepEqual(await run("terminal.capture", { ...selected, lines: 2 }), { block: "block:agent", text: "second\nthird" });
   assert.deepEqual(await run("terminal.capture", { ...scope, block: "block:archived", lines: 1 }), { block: "block:archived", text: "saved line" });
   assert.deepEqual((await history.query({ ...selected, query: { limit: 1 } })).messages, []);
