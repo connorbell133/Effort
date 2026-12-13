@@ -79,12 +79,12 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
 
 test("the app path and version are read without Electron", async () => {
   const { appPath, appVersion, setAppPath } = await import("./appPath.ts");
-  assert.match(appPath(), /mac-app$/);
+  assert.match(appPath(), /apps\/desktop$/);
   assert.match(appVersion(), /^\d+\.\d+\.\d+/);
   setAppPath("/nowhere");
   assert.equal(appVersion(), "unknown");
   setAppPath(undefined);
-  assert.match(appPath(), /mac-app$/);
+  assert.match(appPath(), /apps\/desktop$/);
 });
 
 test("the browser bridge uses CLI preflight when an older host lacks burst.check", async (t) => {

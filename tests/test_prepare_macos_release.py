@@ -34,7 +34,7 @@ class ReleaseRepo(unittest.TestCase):
         self.git("config", "user.name", "Maintainer")
         self.git("config", "user.email", "maintainer@example.test")
         self.package = self.checkout / PACKAGE
-        self.package.parent.mkdir()
+        self.package.parent.mkdir(parents=True)
         self.original = '{\n  "name": "effort",\n  "version": "0.9.9",\n  "extra": { "version": "0.9.9" }\n}\n'
         self.package.write_text(self.original)
         self.git("add", ".")

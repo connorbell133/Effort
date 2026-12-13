@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from mac-app. The workflow serializes uploads for each tag.
+# Run from apps/desktop. The workflow serializes uploads for each tag.
 set -euo pipefail
 rc=false
 [[ ${RELEASE_TAG:-} != *-rc.* ]] || rc=true
@@ -49,7 +49,7 @@ case "${1:-}" in
       echo "Downloaded release files differ from the verified package job." >&2
       exit 1
     fi
-    tag_check="$(dirname "$0")/../../.github/scripts/macos_release.py"
+    tag_check="$(dirname "$0")/../../../.github/scripts/macos_release.py"
     if [[ $rc == true ]]; then
       TAG_OID=$(python3 "$tag_check" bind-rc)
       export TAG_OID

@@ -69,9 +69,9 @@ test("draft uploads preserve completed assets across retries and publication", a
   git("init");
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.test");
-  mkdirSync(join(dir, "mac-app"));
-  writeFileSync(join(dir, "mac-app/package.json"), JSON.stringify({ version }));
-  git("add", "mac-app/package.json");
+  mkdirSync(join(dir, "apps/desktop"), { recursive: true });
+  writeFileSync(join(dir, "apps/desktop/package.json"), JSON.stringify({ version }));
+  git("add", "apps/desktop/package.json");
   git("commit", "-m", "Landed version");
   git("tag", "-a", tag, "-m", tag);
   git("remote", "add", "origin", join(dir, "origin.git"));
