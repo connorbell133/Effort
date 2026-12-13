@@ -10,11 +10,6 @@ export interface SetupSnapshot {
   engineRefreshPending: boolean;
 }
 export const setupMissing = (items: SetupItem[]) => items.filter(i => i.required && (i.state !== "ready" || !i.evidence)).length;
-export const credentialWriteMethods = new Set(["saveLinearKey", "removeLinearKey"]);
-export const desktopSetupMethods = new Set([...credentialWriteMethods, "openSetupTerminal"]);
-export function publicHandlers<T extends Record<string, unknown>>(handlers: T): Omit<T, "saveLinearKey" | "removeLinearKey" | "openSetupTerminal"> {
-  return Object.fromEntries(Object.entries(handlers).filter(([name]) => !desktopSetupMethods.has(name))) as Omit<T, "saveLinearKey" | "removeLinearKey" | "openSetupTerminal">;
-}
 
 export function setupPresentation(item: SetupItem, stale = false) {
   if (!stale && item.state === "ready" && item.evidence) return {tone:"success",label:"Complete",evidence:item.evidence} as const;
