@@ -20,6 +20,17 @@ try {
   for (const path of ["LICENSE", "rex", "skills", ".claude-plugin", "hooks", "bin/rex-effort-guard"]) {
     cpSync(join(repo, path), join(stage, path), { recursive: true });
   }
+  const shell = join(stage, "shell");
+  mkdirSync(shell);
+  for (const file of ["arguments.ts", "run.ts"])
+    cpSync(join(repo, "apps/cli/src/shell", file), join(shell, file));
+  writeFileSync(join(shell, "main.ts"), [
+    'import commands from "../src/engine/commands.json" with { type: "json" };',
+    'import { runShell } from "./run.ts";',
+    'export const main = (argv: string[]) => runShell(argv, commands, async request =>',
+    '  (await import("../src/engine/cli.ts")).runEngineCommand(request));',
+    '',
+  ].join("\n"));
   writeFileSync(join(stage, "engine-artifact.json"), JSON.stringify({ format: 1, desktopRelease }) + "\n");
   execFileSync("pnpm", ["install", "--prod", "--frozen-lockfile", "--offline", "--ignore-scripts", "--config.node-linker=hoisted"], { cwd: stage, stdio: "inherit" });
   rmSync(output, { recursive: true, force: true });
