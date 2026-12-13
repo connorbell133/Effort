@@ -29,6 +29,13 @@ extraResources:
       - '!**/*.test.ts'
   - from: ../engine/node/dist
     to: engine/node
+    filter:
+      - '**/*'
+      - '!node_modules/**/*'
+  - from: ../engine/node/dist/node_modules
+    to: engine/node/node_modules
+    filter:
+      - '**/*'
 publish:
   provider: github
   owner: connorbell133
