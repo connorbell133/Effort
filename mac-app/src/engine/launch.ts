@@ -1,5 +1,5 @@
 import { burstResultLine } from "../shared/burstResult.ts";
-import { ADVANCED_WORKFLOW_TIMEOUT_MS, type SwitchOperation } from "../shared/advancedWorkflow.ts";
+import { advancedWorkflowTimeout, type SwitchOperation } from "../shared/advancedWorkflow.ts";
 import { currentCheckoutCaller } from "./forks.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { projectGitState, initializeProjectGit } from "./projectGit.ts";
@@ -1002,11 +1002,10 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     const request: SwitchOperation = { effort: cfg.name, target: name!, agent: a.agent, model: a.model, level: a.level,
       without: a.without_skill, interrupt: !!a.interrupt, caller: currentCheckoutCaller() };
     if (a.check) {
-      const hosted = await requestLocalOperation(cfg, "switch.check", request);
+      const hosted = await requestLocalOperation(cfg, "switch.check", request, undefined, advancedWorkflowTimeout("switch.check"));
       return json(hosted?.result ?? switchCheck(cfg, sessionId(cfg.session), name!, a.agent, a.model, a.level, a.without_skill));
     }
-    const hosted = await requestLocalOperation(cfg, "switch.harness", request, undefined,
-      { timeoutMs: ADVANCED_WORKFLOW_TIMEOUT_MS + 5000 });
+    const hosted = await requestLocalOperation(cfg, "switch.harness", request, undefined, advancedWorkflowTimeout("switch.harness"));
     const result = hosted?.result ?? await switchHarness(cfg, sessionId(cfg.session), name!, a.agent, a.model, a.level, !!a.interrupt, a.without_skill);
     for (const warning of result.warnings ?? []) console.error(warning);
     console.log(result.block);

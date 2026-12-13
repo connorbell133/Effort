@@ -1,4 +1,5 @@
 import { withCommandDeadline } from "./commandDeadline.ts";
+import { CHECKOUT_BOOTSTRAP_TIMEOUT_MS } from "../shared/advancedWorkflow.ts";
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -350,7 +351,7 @@ export async function bootstrapCheckout(
   source: string,
   dest: string,
   settings: Bootstrap | null | undefined,
-  timeout = 600_000,
+  timeout = CHECKOUT_BOOTSTRAP_TIMEOUT_MS,
   stop?: AbortSignal,
 ): Promise<BootstrapResult | null> {
   // Project settings are a file a person can edit by hand: anything but a list of patterns and a command is nothing.

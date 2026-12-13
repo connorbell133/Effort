@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Agent } from "undici";
+import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
 import { patchSummaries, type BridgeEvent, type EffortSummary, type NewEffort } from "../shared/effort.ts";
 import {
   argsToHost, callHost, eventFromHost, hostOf, type HostStatus, resultFromHost, summaryFromHost, validHostName,
@@ -101,6 +103,8 @@ export function parseHosts(raw: unknown, problems: string[] = []): HostConfig[] 
 const QUICK = new Set(["portfolio", "board", "transcriptSlice", "capture", "live", "session", "commands", "models", "favorites", "setupStatus", "poll", "archived"]);
 const QUICK_MS = 20_000;
 const SLOW_MS = 180_000; // a burst, a switch, a sweep: a CLI run on the host
+// Use the fork's host-owned deadline in place of Undici's default 300 s response-header timeout.
+const forkDispatcher = new Agent({ headersTimeout: 0 });
 const SILENT_MS = 70_000; // the stream pings every 25 s
 const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
 
@@ -319,12 +323,15 @@ export class HostConnection {
     if (this.methods && !this.methods.has(method))
       throw new Error(`${this.name} runs Effort ${this.version ?? "from before 0.2"}, which has no ${method}. Update Effort there.`);
     let res: Response;
+    const fork = method === "checkoutAction" && args[1] === "fork";
+    const timeoutOptions = fork ? advancedWorkflowTimeout("checkout.action", "fork") : null;
     try {
       res = await this.fetch(`${this.url}/bridge/${method}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.headers },
         body: JSON.stringify(args),
-        signal: AbortSignal.timeout(QUICK.has(method) ? QUICK_MS : SLOW_MS),
+        signal: AbortSignal.timeout(timeoutOptions?.timeoutMs ?? (QUICK.has(method) ? QUICK_MS : SLOW_MS)),
+        ...(fork ? { dispatcher: forkDispatcher } : {}),
       });
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause;

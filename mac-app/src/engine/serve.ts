@@ -7,7 +7,7 @@ import {
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
-import { ADVANCED_WORKFLOW_TIMEOUT_MS } from "../shared/advancedWorkflow.ts";
+import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1014,7 +1014,9 @@ export async function serveCommand(args: string[]) {
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
             : request.op === "checkout.run" || request.op === "checkout.action" || request.op === "switch.harness" || request.op === "switch.check"
               ? runWorkflowInWorker(new URL("./advancedOperations.ts", import.meta.url), request.op, request.params,
-                { signal: disconnected.signal, timeoutMs: request.op === "switch.check" ? 25_000 : ADVANCED_WORKFLOW_TIMEOUT_MS })
+                { signal: disconnected.signal, timeoutMs: advancedWorkflowTimeout(request.op,
+                  request.op === "checkout.run" ? request.params.request.command
+                    : request.op === "checkout.action" ? request.params.action : undefined).workerMs })
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {

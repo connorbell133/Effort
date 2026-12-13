@@ -28,14 +28,14 @@ export async function runWorkflowOperation(op: AdvancedRequest["op"], params: Ad
   switch (request.op) {
     case "checkout.run": {
       const { request: command, caller } = request.params;
-      return runCheckoutCommand(cfg, command, await context(cfg), caller, { signal });
+      return runCheckoutCommand(cfg, command, await context(cfg), caller, { signal, hosted: true });
     }
     case "checkout.action": {
       const { action, path, name, expected } = request.params;
       const ctx = await context(cfg);
       const command = checkoutActionRequest(action, path, ctx.rows as Checkout[], CHECKOUT_ACTIONS.map(a => a.id), name, expected);
       const selected = ctx.rows.find(row => row.path === path) as Checkout;
-      return runCheckoutCommand(cfg, command, ctx, { cwd: path }, { expectedPath: path, expected: checkoutIdentity(selected), signal });
+      return runCheckoutCommand(cfg, command, ctx, { cwd: path }, { expectedPath: path, expected: checkoutIdentity(selected), signal, hosted: true });
     }
     case "switch.check": {
       const { target, agent, model, level, without, exact } = request.params;

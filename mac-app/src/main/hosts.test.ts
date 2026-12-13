@@ -136,6 +136,19 @@ test("a host's events arrive named for it, and its summary patches keep the port
   assert.ok(!r.events.some((e) => !("patch" in e) && e.dictation));
 });
 
+test("a fork action crosses the remote HTTP bridge with its full checkout selection", async (t) => {
+  let request: unknown[] | undefined;
+  const studio = await host(t, {
+    portfolio: async () => [row("main")],
+    checkoutAction: async (...args: unknown[]) => { request = args; return "forked on Studio"; },
+  });
+  const r = router(t, { checkoutAction: async () => { throw new Error("wrong host"); } }, { studio: studio.url });
+  await r.up("studio");
+  const expected = { main: "/studio/repo", branch: "main", head: "abcdef00", parent: null, baseCommit: null, fork: null };
+  assert.equal(await r.handlers.checkoutAction("main@studio", "fork", "/studio/repo", "Side", expected), "forked on Studio");
+  assert.deepEqual(request, ["main", "fork", "/studio/repo", "Side", expected]);
+});
+
 test("browser HTTP and SSE recover remote revisions and a downstream restart with the gateway's Rex down", async (t) => {
   const board = (epoch: string, sequence: number): EffortHome => {
     const home = fixtures.board("Demo");

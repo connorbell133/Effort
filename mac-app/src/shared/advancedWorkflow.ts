@@ -28,7 +28,24 @@ export interface CheckoutResult {
 }
 
 export type CheckoutActionName = Exclude<CheckoutCommand["command"], "checkpoint">;
-export const ADVANCED_WORKFLOW_TIMEOUT_MS = 120_000;
+export type AdvancedWorkflowOperation = "checkout.action" | "checkout.run" | "switch.check" | "switch.harness";
+export const CHECKOUT_BOOTSTRAP_TIMEOUT_MS = 600_000;
+const ADVANCED_WORKFLOW_TIMEOUT_MS = 120_000;
+const MAX_FORK_WORKER_TIMEOUT_MS = 2_147_483_647 - 10_000;
+
+export function advancedWorkflowTimeout(operation: AdvancedWorkflowOperation, command?: CheckoutCommand["command"]) {
+  // A remote caller does not know the host's configured writer wait. The fork worker enforces that deadline itself.
+  const fork = (operation === "checkout.action" || operation === "checkout.run") && command === "fork";
+  const workerMs = operation === "switch.check" ? 25_000
+    : fork ? MAX_FORK_WORKER_TIMEOUT_MS : ADVANCED_WORKFLOW_TIMEOUT_MS;
+  return { workerMs, timeoutMs: workerMs + 5_000 };
+}
+
+export function forkWorkerTimeout(checkpointSeconds: unknown): number {
+  const seconds = Number(checkpointSeconds ?? 90);
+  const checkpointMs = Number.isNaN(seconds) ? 0 : Math.max(0, seconds * 1000);
+  return Math.min(MAX_FORK_WORKER_TIMEOUT_MS, Math.ceil(checkpointMs + CHECKOUT_BOOTSTRAP_TIMEOUT_MS + ADVANCED_WORKFLOW_TIMEOUT_MS));
+}
 
 /** The Board selection must still refer to this checkout when the host executes the action. */
 export interface CheckoutIdentity {

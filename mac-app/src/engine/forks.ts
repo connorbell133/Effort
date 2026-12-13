@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expand, fill, loadBurst } from "./burst.ts";
 import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
-import { ADVANCED_WORKFLOW_TIMEOUT_MS, type CheckoutCaller, type CheckoutCommand, type CheckoutIdentity, type CheckoutResult } from "../shared/advancedWorkflow.ts";
+import { advancedWorkflowTimeout, forkWorkerTimeout, type CheckoutCaller, type CheckoutCommand, type CheckoutIdentity, type CheckoutResult } from "../shared/advancedWorkflow.ts";
 import { checkoutActionRequest } from "../shared/checkoutActions.ts";
 import type { Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
@@ -249,6 +249,7 @@ export interface ForkOptions {
   pollMs?: number;
   caller?: ForkCaller;
   expectedParent?: CheckoutIdentity;
+  hosted?: boolean;
   signal?: AbortSignal;
   /** A burst owns the destination claim from preparation through launch and cleanup. */
   claimDestination?: (path: string) => Promise<void>;
@@ -323,14 +324,20 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
   if (!slug || name.includes("/")) throw Error("a fork needs a name of letters and digits ('/' is the folder separator)");
   // Names belong to an effort, even when two worktrees and their branches belong to different repositories.
   const key = createHash("sha256").update(name).digest("hex");
-  const release = await acquireLock(join(dirname(cfg.state), "fork-locks", key + ".lock"), false, o.signal);
+  const admission = o.hosted ? AbortSignal.timeout(advancedWorkflowTimeout("checkout.run").workerMs) : undefined;
+  const admissionSignal = admission && o.signal ? AbortSignal.any([o.signal, admission]) : o.signal ?? admission;
+  const release = await acquireLock(join(dirname(cfg.state), "fork-locks", key + ".lock"), false, admissionSignal);
   try {
     if (o.expectedParent) {
       Object.assign(ctx, await context(cfg));
       checkoutActionRequest("fork", o.from, ctx.rows as Checkout[], ["fork"], name, o.expectedParent);
     } else ctx.forks = loadState(cfg).forks ?? {};
     o.signal?.throwIfAborted();
-    return await createFork(cfg, o, ctx, name, slug);
+    if (!o.hosted) return await createFork(cfg, o, ctx, name, slug);
+    const timeout = forkWorkerTimeout(ctx.conf.fork_checkpoint_seconds);
+    const deadline = AbortSignal.timeout(timeout);
+    const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
+    return await withCommandDeadline(Date.now() + timeout, () => createFork(cfg, { ...o, signal }, ctx, name, slug));
   } finally { release?.(); }
 }
 
@@ -1045,13 +1052,14 @@ export async function runCheckoutCommand(cfg: Bag, request: CheckoutCommand, ctx
   expectedPath?: string;
   expected?: CheckoutIdentity;
   signal?: AbortSignal;
+  hosted?: boolean;
 } = {}): Promise<CheckoutResult> {
   const { command } = request;
   const { expectedPath, signal } = options;
   signal?.throwIfAborted();
   let output: Bag;
   switch (command) {
-    case "fork": output = await makeFork(cfg, { ...request, caller, expectedParent: options.expected, signal }, ctx); break;
+    case "fork": output = await makeFork(cfg, { ...request, caller, expectedParent: options.expected, hosted: options.hosted, signal }, ctx); break;
     case "checkpoint": output = await checkpoint(cfg, request.what, ctx, caller); break;
     case "merge-back": output = await mergeBack(cfg, request.name, { resolve: request.resolve, expectedPath, expected: options.expected, signal }, ctx, caller); break;
     case "catch-up": output = await catchUp(cfg, request.checkout, { allowConflicts: request.allowConflicts }, ctx, caller); break;
@@ -1081,7 +1089,7 @@ export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
   const request = cliCheckoutCommand(cmd, a);
   const caller = currentCaller();
   const hosted = await requestLocalOperation(cfg, "checkout.run", { effort: cfg.name, request, caller }, undefined,
-    { timeoutMs: ADVANCED_WORKFLOW_TIMEOUT_MS + 5000 });
+    advancedWorkflowTimeout("checkout.run", request.command));
   const result = hosted?.result ?? await runCheckoutCommand(cfg, request, await context(cfg), caller);
   if (a.json) return console.log(JSON.stringify(result.output));
   if (result.exitCode) process.exitCode = result.exitCode;
