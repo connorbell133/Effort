@@ -61,7 +61,7 @@ async function execute(cmd: string, raw: string[], effort: string) {
   }
   if (cmd === "touched") {
     try {
-      const out = (await import("./sharedCheckouts.ts")).touchedCommand(a, readFileSync(0, "utf8"));
+      const out = await (await import("./checkoutClient.ts")).touchCheckout(a, readFileSync(0, "utf8"), effort);
       if (out) console.log(out);
     } catch {
       /* A tool hook must never stop the harness. */
@@ -116,8 +116,11 @@ async function execute(cmd: string, raw: string[], effort: string) {
     return console.log(await k.ackKickoff(cfg, a.ack, loadBurst(cfg).texts));
   }
   if (cmd === "config") return console.log(config(cfg, a));
-  if (cmd === "writer") return console.log((await import("./sharedCheckouts.ts")).writerCommand(cfg, a));
-  if (cmd === "changed") return console.log((await import("./sharedCheckouts.ts")).changedCommand(cfg, a));
+  if (cmd === "writer" || cmd === "changed") {
+    if (await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
+    const commands = await import("./sharedCheckouts.ts");
+    return console.log((cmd === "writer" ? commands.writerCommand : commands.changedCommand)(cfg, a));
+  }
   if (cmd === "project-config") return console.log(JSON.stringify(a.update === undefined ? projectConfig(cfg) : projectConfigUpdate(cfg, JSON.parse(a.update)), null, 2));
   let caller: ReturnType<typeof scope> = null;
   if (cfg.session && !(cmd === "project-lead" && (a.inspect || a.provider)) && !["settings", "profiles", "prompt"].includes(cmd)) {
@@ -127,6 +130,8 @@ async function execute(cmd: string, raw: string[], effort: string) {
       /* Offline effort commands can read state and archives. */
     }
   }
+  if (["hold", "release", "holds", "checkouts"].includes(cmd)
+    && await (await import("./checkoutClient.ts")).tryCheckoutCommand(cmd, cfg, a)) return;
   if (cmd === "burst" && a.check) {
     const { burstCheck } = await import("./burstCheck.ts");
     return console.log(JSON.stringify(await burstCheck(cfg, a)));

@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { commandTimeout } from "./commandDeadline.ts";
 import { loadState, record, type Bag } from "./core.ts";
 import { blockChain } from "../shared/blockChain.ts";
 import {
@@ -22,7 +23,7 @@ import {
 } from "./ownership.ts";
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...commandTimeout() });
 const tryGit = (cwd: string, ...args: string[]) => {
   try {
     return git(cwd, ...args).trim();
@@ -72,9 +73,13 @@ function load(reg: Registry, block: string | undefined, session?: string) {
 }
 
 /** Record what the guard refused or reports, where the engine reads it (the effort's actions log). */
-export function tell(reg: Registry, ctx: GuardContext & { id: string }, v: Verdict, details: Bag = {}) {
-  if (!v.refuse && !v.report) return;
-  process.stderr.write((v.refuse || v.report) + "\n");
+export function tell(
+  reg: Registry, ctx: GuardContext & { id: string }, v: Verdict, details: Bag = {},
+  warn: (message: string) => void = (message) => { process.stderr.write(message + "\n"); },
+) {
+  const message = v.refuse || v.report;
+  if (!message) return;
+  warn(message);
   try {
     record({ name: reg.effort, state: reg.state }, "guard", {
       block: ctx.id,
@@ -130,7 +135,10 @@ export function decide(hook: string, reg: Registry, ctx: GuardContext, args: str
  * A harness edit of `path` (Claude's or Codex's PreToolUse) by `block`, or by the block whose conversation is
  * `session`: the verdict, or null when no guard covers that file.
  */
-export function editCheck(path: string, block: string | undefined, session?: string): { reg: Registry; ctx: GuardContext & { id: string }; verdict: Verdict; rel: string } | null {
+export type EditGuard = (directory: string, checkout: string) => boolean;
+export function editCheck(
+  path: string, block: string | undefined, session?: string, accept?: EditGuard,
+): { reg: Registry; ctx: GuardContext & { id: string }; verdict: Verdict; rel: string } | null {
   let dir = dirname(path);
   let top: string | null = null;
   for (let i = 0; i < 64 && !top; i++) {
@@ -148,7 +156,7 @@ export function editCheck(path: string, block: string | undefined, session?: str
   } catch {
     /* keep the path as given */
   }
-  const gdir = guardOf(top);
+  const gdir = guardOf(top, accept);
   const reg = gdir && readRegistry(gdir);
   if (!reg) return null;
   const ctx = load(reg, block, session);
