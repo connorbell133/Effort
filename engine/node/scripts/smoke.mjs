@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,10 @@ try {
   const env = { HOME: temp, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: join(temp, "config"), REX_EFFORT_STATE: state };
   const profiles = execFileSync(process.execPath, [entry, "profiles", "--json"], { cwd: temp, env, encoding: "utf8" });
   assert.ok(JSON.parse(profiles).length > 0, "packaged defaults are readable");
+  const trace = join(temp, "trace.jsonl");
+  execFileSync(process.execPath, [entry, "settings", "--global", "--json"], { cwd: temp, env: { ...env, REX_EFFORT_TRACE_FILE: trace }, encoding: "utf8" });
+  const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
   host = spawn(process.execPath, [entry, "serve", "--daemon"], { cwd: temp, env, stdio: ["ignore", "ignore", "inherit"] });
   const socketPath = join(state, "serve.sock");
   const deadline = Date.now() + 10_000;
