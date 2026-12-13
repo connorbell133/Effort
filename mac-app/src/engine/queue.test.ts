@@ -1,20 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { promisify } from "node:util";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Bag } from "./core.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "effort-queue-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
-const { actions, defaults, loadConfig, loadState, record, root, successor, updateState, workRound } = await import("./core.ts");
+const { actions, defaults, loadConfig, loadState, record, root, serveLockPath, serveSocketPath, stateDir, successor, tryAcquireLock, updateState, workRound } = await import("./core.ts");
 const { putVerdict } = await import("./verdicts.ts");
-const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, finishHostQueueClaim, moveQueued, queueBurst, queueLines, queueRows, recoverHostQueue, resolveAfter, startQueued, startStandaloneQueueWhenReady } = await import("./queue.ts");
 const { autoAct, detachMemo } = await import("./acting.ts");
 const { address } = await import("./supervisor.ts");
 const until = async (ok: () => boolean) => {
@@ -42,6 +44,14 @@ const state = (): Bag => ({
   queue: [entry("B", "block:a"), entry("C", "block:a"), entry("D", "B")],
 });
 
+async function holdLegacyStateLock(cfg: Bag) {
+  const program = 'open(my $f, ">>", $ARGV[0]) or die $!; flock($f, 2) or die $!; $|=1; print "ready"; alarm 4; <STDIN>;';
+  const writer = spawn("/usr/bin/perl", ["-e", program, cfg.state + ".lock"]);
+  const exited = once(writer, "exit");
+  await once(writer.stdout, "data");
+  return async () => { writer.stdin.end(); await exited; };
+}
+
 test("a queued burst is due once the block it waits for is accepted, first in line only", () => {
   const st = state();
   assert.deepEqual(dueQueued(st), []);
@@ -60,6 +70,82 @@ test("an acceptance written before work rounds requires one fresh acceptance", (
   assert.deepEqual(dueQueued(st), []);
   assert.equal(putVerdict(st, "block:a", "accepted", "", null, null).round, 0);
   assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+});
+
+test("a new host epoch recovers only claims from its own prior epoch", async () => {
+  const cfg = { state: join(scratch, "epochs/state.json") };
+  const scope = join(scratch, "state");
+  const prior = { scope, epoch: "previous" };
+  const owner = { scope, epoch: "current" };
+  const start = (name: string, claim?: Bag) => entry(name, "block:a", {
+    status: "starting", started_at: new Date().toISOString(),
+    ...(claim ? { claim: { token: name, predecessor: "block:a", running: true, ...claim } } : {}),
+  });
+  const dispatched = start("Dispatched", { owner: prior, dispatching: true, resources: { block: "block:sent" } });
+  const unaffected = [
+    start("Legacy"), start("Manual", { round: null }), start("Detached", { round: 0 }), start("Current", { owner }),
+    start("OtherHost", { owner: { scope: "/different", epoch: "previous" } }),
+  ];
+  updateState(cfg, st => {
+    st.queue = [start("Undispatched", { owner: prior }), dispatched, ...unaffected];
+  });
+  const release = await holdLegacyStateLock(cfg);
+  const recovered = recoverHostQueue(cfg, owner);
+  try { assert.equal(loadState(cfg).queue[0].status, "starting"); }
+  finally { await release(); }
+  await recovered;
+  const [resumed, unresolved, ...rest] = loadState(cfg).queue;
+  assert.equal(resumed.status, "queued");
+  assert.equal(resumed.claim, undefined);
+  assert.equal(unresolved.status, "failed");
+  assert.deepEqual(unresolved.claim, dispatched.claim);
+  assert.deepEqual(rest, unaffected);
+});
+
+test("queue worker exit and standalone scheduling wait for legacy state without holding the host lease", async () => {
+  const cfg = { state: join(scratch, "legacy-writer/state.json"), _path: join(scratch, "legacy-writer/effort.json") };
+  const owner = { scope: stateDir, epoch: "active" };
+  updateState(cfg, st => {
+    st.verdicts["block:a"] = { verdict: "accepted", round: 0 };
+    st.queue = [entry("B", "block:a", { status: "starting", claim: { token: "latest", owner } })];
+  });
+  let release = await holdLegacyStateLock(cfg);
+  const finish = finishHostQueueClaim(cfg, "B", "latest", true);
+  try { assert.equal(loadState(cfg).queue[0].status, "starting"); }
+  finally { await release(); }
+  await finish;
+  assert.equal(loadState(cfg).queue[0].status, "queued");
+  assert.deepEqual(await startStandaloneQueueWhenReady(cfg, ["block:a"]), []);
+
+  release = await holdLegacyStateLock(cfg);
+  const lease = tryAcquireLock(serveLockPath);
+  try {
+    assert.ok(lease, "the daemon can take the lease while standalone waits");
+    const listener = createServer(peer => peer.end());
+    listener.listen(serveSocketPath);
+    await once(listener, "listening");
+    assert.equal(loadState(cfg).queue[0].status, "queued");
+    try {
+      assert.deepEqual(await startStandaloneQueueWhenReady(cfg), [], "the daemon took ownership before standalone could claim");
+    } finally {
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+    }
+  } finally {
+    lease?.();
+    await release();
+  }
+
+  release = await holdLegacyStateLock(cfg);
+  const transient = tryAcquireLock(serveLockPath);
+  assert.ok(transient);
+  let settled = false;
+  const standalone = startStandaloneQueueWhenReady(cfg).finally(() => { settled = true; });
+  try {
+    await delay(80);
+    assert.equal(settled, false, "a transient lease holder has no daemon socket");
+  } finally { transient(); }
+  await release();
+  assert.deepEqual(await standalone, ["B"], "a one-shot standalone command still dispatches after contention clears");
 });
 
 test("an unresolved start blocks another launch after the same predecessor even when reordered", async () => {
@@ -365,10 +451,10 @@ test("the engine's tick starts due bursts, and one whose block turned out to be 
   const cfg = loadConfig(path);
   updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", round: 0, at: "2026-03-01T00:00:00Z" } } }));
   const tick = (aState: string) => autoAct(cfg, { agent_blocks: [], blocks: [{ id: "block:a", state: aState }], conf: {} }, detachMemo(), false);
-  tick("working");
+  await tick("working");
   assert.equal(loadState(cfg).queue[0].status, "queued");
   // The engine saw A idle; the process it started finds A working: nothing starts and the burst is queued again.
-  tick("idle");
+  await tick("idle");
   assert.equal(loadState(cfg).queue[0].status, "starting");
   await until(() => loadState(cfg).queue[0].status !== "starting");
   assert.equal(loadState(cfg).queue[0].status, "queued");

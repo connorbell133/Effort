@@ -1519,6 +1519,8 @@ rounds were recorded need fresh acceptance before automatic release.
 The engine checks the accepted round again when a worker claims the queue entry and before it starts the successor.
 A working predecessor keeps the successor queued. Typing directly in Rex does not advance the Effort round, so
 under those conditions the engine can only check whether the block is currently working.
+The host resumes an interrupted automatic start when it can verify Rex dispatch had yet to begin. When Rex may
+have received the request, use **Check request** in the dashboard and inspect the Board and Rex before retrying.
 
 Bursts waiting for the same block start in order. Each subsequent burst waits for acceptance of the one that started
 before it. A failed or stalled start holds its place. `queue start NAME` can retry a known failure or deliberately override

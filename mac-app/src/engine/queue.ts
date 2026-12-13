@@ -3,7 +3,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
   engineOf,
@@ -13,9 +15,14 @@ import {
   record,
   root,
   run,
+  serveLockPath,
+  serveSocketPath,
   sessionId,
   successor,
+  tryAcquireLock,
+  tryUpdateState,
   updateState,
+  updateStateWhenUnlocked,
   workLockPath,
   workRound,
   type Bag,
@@ -29,12 +36,19 @@ import { roles } from "./model.ts";
 import { runtimeCommand } from "./supervisor.ts";
 
 export type QueueStatus = "queued" | "starting" | "failed";
+export type QueueScheduler = (cfg: Bag, working?: string[]) => string[] | Promise<string[]>;
+interface QueueOwner {
+  scope: string;
+  epoch: string;
+}
 interface QueueClaim {
   token: string;
   predecessor: string;
   round: number | null;
   running?: boolean;
   dispatching?: boolean;
+  owner?: QueueOwner;
+  resources?: { session: string; checkout: string; block?: string };
 }
 export interface QueueEntry {
   request_id?: string; // stable identity across the wait and the launch
@@ -260,17 +274,23 @@ export function queueBurst(
 }
 
 const cli = join(root, "bin/rex-effort");
-/** The engine's part: mark due entries as starting and start each in a process of its own (a burst waits for its
- * harness to settle, which the engine must not). */
-export function autoQueue(cfg: Bag, start = startDetached, working: string[] = []): string[] {
+/** Claim an eligible batch without waiting on standalone state writers. The worker waits for the harness. */
+export function autoQueue(cfg: Bag, start = startDetached, working: string[] = [], owner?: QueueOwner, limit?: number): string[] {
+  return tryStartQueue(cfg, start, working, owner, limit) ?? [];
+}
+function tryStartQueue(cfg: Bag, start: typeof startDetached, working?: string[], owner?: QueueOwner, limit?: number) {
   if (!cfg._path) return [];
-  const due = updateState(cfg, (st) => dueQueued(st, working).map((entry) => {
-    const predecessor = afterId(st, entry.after)!;
-    entry.claim = { token: randomUUID(), predecessor, round: acceptedRound(st, predecessor) };
-    entry.status = "starting";
-    entry.started_at = new Date().toISOString();
-    return { name: entry.name, token: entry.claim.token };
-  }));
+  const due = tryUpdateState(cfg, (st) => {
+    if (owner) recoverPriorOwner(st, owner);
+    return dueQueued(st, working).slice(0, limit).map((entry) => {
+      const predecessor = afterId(st, entry.after)!;
+      entry.claim = { token: randomUUID(), predecessor, round: acceptedRound(st, predecessor), ...(owner ? { owner } : {}) };
+      entry.status = "starting";
+      entry.started_at = new Date().toISOString();
+      return { name: entry.name, token: entry.claim.token };
+    });
+  });
+  if (!due) return;
   for (const { name, token } of due) {
     try {
       start(cfg, name, token);
@@ -280,6 +300,40 @@ export function autoQueue(cfg: Bag, start = startDetached, working: string[] = [
   }
   return due.map((entry) => entry.name);
 }
+/** Standalone automation may publish claims only while it can hold the daemon's own lease. */
+function tryStandaloneQueue(cfg: Bag, working?: string[]) {
+  const release = tryAcquireLock(serveLockPath);
+  if (!release) return;
+  try { return tryStartQueue(cfg, startDetached, working); }
+  finally { release(); }
+}
+export const startStandaloneQueue: QueueScheduler = (cfg, working) => tryStandaloneQueue(cfg, working) ?? [];
+
+/** A held serve.lock may be another standalone command publishing claims. */
+function serveListening(): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(serveSocketPath);
+    const finish = (listening: boolean) => { socket.destroy(); resolve(listening); };
+    socket.once("connect", () => finish(true));
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ECONNREFUSED") finish(false);
+      else { socket.destroy(); reject(error); }
+    });
+    socket.setTimeout(250, () => finish(false));
+  });
+}
+
+/** Unlike the Board, a one-shot command has no next tick to see the eligible queue. */
+export async function startStandaloneQueueWhenReady(cfg: Bag, working?: string[], signal?: AbortSignal): Promise<string[]> {
+  for (;;) {
+    signal?.throwIfAborted();
+    const started = tryStandaloneQueue(cfg, working);
+    if (started) return started;
+    if (await serveListening()) return [];
+    await delay(50, undefined, { signal });
+  }
+}
+
 const claimEnv = "REX_EFFORT_QUEUE_CLAIM";
 function startDetached(cfg: Bag, name: string, token: string) {
   const [cmd, ...args] = runtimeCommand(cli, "-e", cfg._path, "queue", "start", name);
@@ -301,6 +355,37 @@ function failQueued(cfg: Bag, name: string, token: string, error: string) {
   });
   if (changed) record(cfg, "queue_failed", { name, text: error.slice(0, 300) });
 }
+function recoverPriorOwner(st: Bag, owner: QueueOwner) {
+  for (const entry of queueOf(st)) {
+    const prior = entry.claim?.owner;
+    if (entry.status === "starting" && prior?.scope === owner.scope && prior.epoch !== owner.epoch)
+      recoverQueueClaim(entry, "The engine stopped before the queue start was confirmed.");
+  }
+}
+
+/** Recover lost daemon claims even before the Rex link reconnects. */
+export async function recoverHostQueue(cfg: Bag, owner: QueueOwner, signal?: AbortSignal) {
+  if (existsSync(cfg.state)) await updateStateWhenUnlocked(cfg, (st) => recoverPriorOwner(st, owner), signal);
+}
+
+function recoverQueueClaim(entry: QueueEntry, message: string) {
+  if (entry.claim?.dispatching) Object.assign(entry, { status: "failed", error: message });
+  else requeue(entry);
+}
+
+/** Only the daemon's exact in-progress claim may be recovered when its worker exits. */
+export async function finishHostQueueClaim(
+  cfg: Bag, name: string, token: string, interrupted: boolean, error?: string, signal?: AbortSignal,
+) {
+  await updateStateWhenUnlocked(cfg, (st) => {
+    const entry = findQueued(st, name);
+    if (entry?.status !== "starting" || entry.claim?.token !== token || !entry.claim.owner) return;
+    const message = error || "The launch worker stopped before the queue start was confirmed.";
+    if (interrupted) recoverQueueClaim(entry, message);
+    else Object.assign(entry, { status: "failed", error: message.slice(0, 300) });
+  }, signal);
+}
+
 function requeue(entry: QueueEntry) {
   entry.status = "queued";
   delete entry.claim;
@@ -316,7 +401,7 @@ function takenClaim(st: Bag, name: string, token: string) {
 }
 
 /** Manual queue start still overrides acceptance. A detached automatic worker must prove its exact claim. */
-export async function startQueued(cfg: Bag, name: string, automaticToken?: string): Promise<string> {
+export async function startQueued(cfg: Bag, name: string, automaticToken?: string, signal?: AbortSignal): Promise<string> {
   const initial = loadState(cfg);
   const candidate = findQueued(initial, name);
   if (!candidate) throw Error("no queued burst named " + name);
@@ -329,7 +414,7 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
   if (waitingFor) throw Error(candidate.name + " waits for " + waitingFor.name + ", which has not started yet");
   const predecessor = afterId(initial, candidate.after);
   if (!predecessor) throw Error("no block " + candidate.after_name + " to start after");
-  const release = (await acquireLock(workLockPath(cfg, predecessor)))!;
+  const release = (await acquireLock(workLockPath(cfg, predecessor), false, signal))!;
   const token = automaticToken ?? randomUUID();
   const owned = (st: Bag) => takenClaim(st, candidate.name, token);
   try {
@@ -373,10 +458,14 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
       const live = blocks.find((b) => b.id === id);
       if ((wait = live?.state === "working"))
         throw Error(live!.name + " is working: " + e.name + " stays queued. The engine starts it once " + live!.name + " stops; with no engine, accept " + live!.name + " again then, or rex-effort queue start " + e.name);
-      const dir: string = live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "";
-      const checkout = dir && existsSync(dir) ? topLevel(dir) || dir : null;
-      if (!checkout) throw Error("the checkout of " + e.after_name + " (" + (dir || "unknown") + ") is gone");
+      const checkoutOf = (state: Bag, active?: Bag) => {
+        const dir: string = active?.cwd || state.spawned[id]?.dir || state.archived[id]?.cwd || "";
+        return dir && existsSync(dir) ? topLevel(dir) || dir : null;
+      };
+      const checkout = checkoutOf(st, live);
+      if (!checkout) throw Error("the checkout of " + e.after_name + " (" + (live?.cwd || st.spawned[id]?.dir || st.archived[id]?.cwd || "unknown") + ") is gone");
       const rec = st.spawned[id] ?? st.archived[id] ?? {};
+      const currentBranch = branch(checkout);
       const a: Bag = {
         ...parse("burst", []),
         ...e.args,
@@ -385,25 +474,38 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
         dir: checkout,
         takeover: live ? [id] : [],
         deferredFrom: e.deferredFrom,
-        follows: { after: e.after_name, checkout, branch: branch(checkout) || rec.branch || "-", report: rec.report || "-" },
+        follows: { after: e.after_name, checkout, branch: currentBranch || rec.branch || "-", report: rec.report || "-" },
       };
       if (a.parent && !blocks.some((b) => b.id === a.parent)) delete a.parent;
       const { launchCommand } = await import("./launch.ts");
       const made = await launchCommand("burst", a, cfg, true, {
-        beforeCreate: () => {
-          const working = liveBlocks(cfg, loadState(cfg)).some(b => b.id === id && b.state === "working");
+        signal,
+        beforeCreate: (resources) => {
+          const current = loadState(cfg);
+          const active = liveBlocks(cfg, current).find(b => b.id === id);
+          const changed = active?.state === "working" || Boolean(active) !== Boolean(live)
+            || checkoutOf(current, active) !== checkout || branch(checkout) !== currentBranch;
           updateState(cfg, (s) => {
             const claim = owned(s);
             const entry = findQueued(s, e.name)!;
-            if (working || afterId(s, entry.after) !== id || blockingClaim(s, id, entry)
+            if (changed || afterId(s, entry.after) !== id || blockingClaim(s, id, entry)
               || (claim.round !== null && (claim.round !== acceptedRound(s, id) || firstAfter(s, id) !== entry))) {
               wait = true;
               throw Error(e.name + " stays queued because its predecessor, work round or place in line changed.");
             }
             claim.dispatching = true;
+            claim.resources = resources;
           });
         },
-        removed: () => updateState(cfg, (s) => { delete owned(s).dispatching; }),
+        created: (block) => updateState(cfg, (s) => {
+          const claim = owned(s);
+          if (claim.resources) claim.resources.block = block;
+        }),
+        removed: () => updateState(cfg, (s) => {
+          const claim = owned(s);
+          delete claim.dispatching;
+          if (claim.resources) delete claim.resources.block;
+        }),
         complete: (s, block) => {
           owned(s);
           const queue = queueOf(s);
@@ -422,7 +524,7 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
         const entry = findQueued(s, e.name);
         if (entry?.claim?.token === token) requeue(entry);
       });
-      else failQueued(cfg, e.name, token, (error as Error).message);
+      else if (!signal?.aborted) failQueued(cfg, e.name, token, (error as Error).message);
       throw error;
     }
   } finally {

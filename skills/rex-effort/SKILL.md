@@ -192,10 +192,11 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Several bursts after one block start one after another, each once the previous is accepted. `rex-effort queue` lists
   the queue; `queue move NAME N`, `queue cancel NAME`, `queue start NAME` (now). If a start may have reached Rex, other starts after the same predecessor wait even if reordered. Check the Board and
   Rex before cancelling. Treat an older starting entry without a claim as uncertain even after its timer expires.
-  Automatic release then needs fresh acceptance. An older verdict without a recorded round also
+  Automatic release after cancelling an uncertain start needs fresh acceptance. An older verdict without a recorded round also
   needs fresh acceptance for automatic release. Changed your mind about a burst that has
   not started its work (no commits, no changes)? `rex-effort queue defer BLOCK --after OTHER` closes it and queues the
   same burst (brief, profile, skills, level, holds). The engine starts queued bursts; with no engine, `accept` starts them itself.
+  After an engine restart, its automatic starts resume when Rex dispatch had yet to begin.
 - If the dashboard cannot confirm a burst launch, use **Check request** before retrying. The Effort engine can read the
   saved launch result while Rex is disconnected. Live block evidence may be unavailable until Rex reconnects.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in

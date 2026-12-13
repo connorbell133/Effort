@@ -5,7 +5,8 @@ import {
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
-import { createBurstInWorker, stopBurstWorkers } from "./burstCreateWorker.ts";
+import { hostBurstWorkers } from "./burstCreateWorker.ts";
+import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -44,6 +45,8 @@ import {
   projectBlocks,
   root,
   run,
+  serveLockPath,
+  serveSocketPath,
   stateDir,
   type Bag,
 } from "./core.ts";
@@ -422,8 +425,8 @@ class Live {
     if (acts) {
       if (fromLog) {
         autoNotify(cfg, d);
-        startDue(cfg, d.blocks);
-      } else autoAct(cfg, d, this.detach, full);
+        await startDue(cfg, d.blocks, this.model.scheduleQueue);
+      } else await autoAct(cfg, d, this.detach, full, this.model.scheduleQueue);
     }
     if (d.blocks.some((b: Bag) => b.role === "agent" && b.done && b.done !== prev.get(b.id))) {
       this.poked = true;
@@ -468,9 +471,11 @@ export class ServiceModel {
   private readonly boardEpoch = randomUUID();
   private readonly boards = new Map<string, EffortHome>();
   private readonly readingPlainBoards = new Map<string, Promise<EffortHome>>();
-  constructor(link: Link, push: (update: EngineUpdate) => void) {
+  readonly scheduleQueue: QueueScheduler;
+  constructor(link: Link, push: (update: EngineUpdate) => void, scheduleQueue: QueueScheduler = startStandaloneQueue) {
     this.link = link;
     this.push = push;
+    this.scheduleQueue = scheduleQueue;
   }
   publishBoard(next: EffortHome): EffortHome {
     const previous = this.boards.get(next.name) ?? null;
@@ -721,13 +726,11 @@ export class ServiceModel {
     await Promise.all([...this.lives.values()].map((lv) => lv.running));
   }
 }
-const socketPath = () => join(stateDir, "serve.sock");
-const lockPath = () => join(stateDir, "serve.lock");
 const executable = () => join(root, "bin", "rex-effort");
 
 async function connect(): Promise<Socket | null> {
   return new Promise((resolve, reject) => {
-    const socket = createConnection({ path: socketPath(), allowHalfOpen: true });
+    const socket = createConnection({ path: serveSocketPath, allowHalfOpen: true });
     const fail = (e: NodeJS.ErrnoException) => {
       socket.destroy();
       if (e.code === "ECONNREFUSED" || e.code === "ENOENT") resolve(null);
@@ -826,7 +829,7 @@ async function connectDaemon() {
   try {
     socket = await connect();
     if (!socket) {
-      const probe = await acquireLock(lockPath(), true);
+      const probe = await acquireLock(serveLockPath, true);
       if (probe) {
         probe();
         const fd = openSync(join(stateDir, "serve.log"), "a", 0o600);
@@ -923,7 +926,7 @@ export async function serveCommand(args: string[]) {
       const socket = await connect();
       if (socket) return relay(socket);
     }
-    lease = await acquireLock(lockPath(), true);
+    lease = await acquireLock(serveLockPath, true);
     if (!lease) {
       if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
       await delay(100);
@@ -947,7 +950,11 @@ export async function serveCommand(args: string[]) {
       if (up) model.resync();
     },
   );
-  model = new ServiceModel(link, broadcast);
+  const bursts = hostBurstWorkers(() => {
+    if (link.up) for (const live of model.lives.values())
+      if (live.lease) void live.mark(false, false, undefined, true);
+  }, log);
+  model = new ServiceModel(link, broadcast, bursts.schedule);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
     finish = resolve;
@@ -998,7 +1005,7 @@ export async function serveCommand(args: string[]) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, () =>
           request.op === "burst.check" ? checkBurstInWorker(request.params)
-            : request.op === "burst.create" ? createBurstInWorker(request.params)
+            : request.op === "burst.create" ? bursts.create(request.params)
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
@@ -1043,7 +1050,7 @@ export async function serveCommand(args: string[]) {
     socket.once("close", () => sockets.delete(socket));
     void client(socket, socket, socket);
   });
-  const path = socketPath();
+  const path = serveSocketPath;
   let bound = false;
   try {
     const prior = lstatSync(path, { throwIfNoEntry: false });
@@ -1069,6 +1076,9 @@ export async function serveCommand(args: string[]) {
       log(e);
       finish();
     });
+    for (const file of configFiles()) {
+      try { bursts.recover(loadConfig(file)); } catch (error) { log(error); }
+    }
     link.start();
     model.wake();
     if (!daemon) void client(process.stdin, process.stdout).finally(finish);
@@ -1076,10 +1086,11 @@ export async function serveCommand(args: string[]) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
+    const workersStopped = bursts.stop();
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
-    await Promise.all([model.close(), link.close(), stopBurstWorkers()]);
-    lease();
+    const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);
+    if (drained) lease();
     if (!daemon) process.stdin.pause();
   }
 }

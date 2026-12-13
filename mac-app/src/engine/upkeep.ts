@@ -20,7 +20,8 @@ import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { removeGuards } from "./sharedCheckouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, ticketRows } from "./model.ts";
-import { autoAct, detachMemo, holdEngine } from "./acting.ts";
+import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
+import { startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
 import { ignoredIn, ignoredNote, sweepForks } from "./forks.ts";
 
@@ -66,6 +67,7 @@ export function archiveEntry(b: Bag, st: Bag, screen: string | null = null, at?:
     report: sp.report && existsSync(sp.report) ? sp.report : null,
     prs: (b.prs || []).map((p: Bag) => ({ repo: p.repo, n: p.n, url: p.url, state: p.state.toLowerCase() })),
     branch: sp.branch ?? null,
+    ...(sp.request_id ? { request_id: sp.request_id, label: sp.label } : {}),
     closed_at: at || new Date().toISOString(),
   };
 }
@@ -461,7 +463,8 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     const release = values.dry_run ? null : await holdEngine(cfg, "board");
     try {
       const d = await collect(cfg, { writeSignals: !!release });
-      if (release) autoAct(cfg, d, detachMemo());
+      if (release) await autoAct(cfg, d, detachMemo(), true, startStandaloneQueueWhenReady);
+      else if (!values.dry_run) await startDue(cfg, d.blocks, startStandaloneQueueWhenReady);
       console.log(boardText(d));
     } finally {
       release?.();

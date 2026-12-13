@@ -452,7 +452,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
               d = patchBlocks(cfg, d, bl, loadState(cfg), acts);
             }
             if (closed) break;
-            if (acts && (await owner())) autoAct(cfg, d, memo, all);
+            if (acts && (await owner())) await autoAct(cfg, d, memo, all);
             d.engine = lease ? "board" : engineOf(cfg);
             const win = d.blocks.find((b: Bag) => b.placed && b.wlabel?.startsWith("Board"));
             const n = d.asks.length + d.merge.length + d.done.length,
