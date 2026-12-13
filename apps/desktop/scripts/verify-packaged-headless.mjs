@@ -4,13 +4,15 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const [runtime, resourcePath] = process.argv.slice(2);
 assert.ok(runtime && resourcePath, "Supply the runtime executable and the installed Resources directory");
 const exe = resolve(runtime);
-const entry = join(realpathSync(resourcePath), "bin/rex-effort");
+const resources = realpathSync(resourcePath);
+const entry = join(resources, "bin/rex-effort");
 const home = mkdtempSync(join(tmpdir(), "effort-headless-"));
 const state = join(home, "state");
 const env = {
@@ -46,6 +48,11 @@ try {
     cwd: home, env, encoding: "utf8", timeout: 10_000,
   }).trim();
   assert.ok(/^[\w-]{32}$/.test(password), "The installed CLI must print a generated bridge password");
+
+  const dictationModule = execFileSync(exe, ["--input-type=module", "-e", 'console.log(import.meta.resolve("transcribe-cpp"))'], {
+    cwd: resources, env, encoding: "utf8", timeout: 10_000,
+  }).trim();
+  assert.ok(fileURLToPath(dictationModule).startsWith(resources + sep), "The installed bridge must resolve its optional dictation module");
 
   // Own the daemon explicitly so this smoke can stop it even if bridge startup fails.
   const daemon = start(["serve", "--daemon"]);

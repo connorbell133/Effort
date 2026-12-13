@@ -9,6 +9,7 @@ module.exports = function retainEnginePaths({ appOutDir, electronPlatformName, p
   const aliases = {
     // Raw headless bridge modules resolve bare imports from Resources, beside the app tree.
     "node_modules/undici": "app/node_modules/undici",
+    "node_modules/transcribe-cpp": "app/node_modules/transcribe-cpp",
     // A daemon from the previous layout may still have lazy worker URLs in this bundle.
     "mac-app/src/engine": "engine/node/src/engine",
     "mac-app/src/node": "engine/node/src/node",
