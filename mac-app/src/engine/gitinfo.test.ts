@@ -21,7 +21,7 @@ test("relative worktree gitfiles resolve nested folders to the shared repository
   }
 });
 
-test("paged GitHub results include body-owned tickets, proofs and stale shared caches after an outage", async () => {
+test("paged GitHub results include body-owned tickets, proofs and stale shared caches after an outage", async t => {
   const { fetchPrs } = await import("./gitinfo.ts");
   const { chmodSync, readFileSync, readdirSync } = await import("node:fs");
   const temp = mkdtempSync(join(tmpdir(), "effort-gh-")),
@@ -49,7 +49,8 @@ if (query.includes('query($b:')) {
   if (query.includes('headRefOid')) item.headRefOid='b'.repeat(40)
   if (query.includes('updatedAt')) item.updatedAt='2026-12-09T02:00:00Z'
  }
- console.log(JSON.stringify([{data:{search:{nodes:[]}}},{data:{search:{nodes:[item]}}}]))
+ const closed={...node,id:'P2',number:2,url:url.replace(/1$/,'2'),title:'DEV-77 closed',state:'CLOSED'}
+ console.log(JSON.stringify([{data:{search:{nodes:[]}}},{data:{search:{nodes:open?[item]:[item,closed]}}}]))
 }`,
     );
     chmodSync(fake, 0o755);
@@ -58,7 +59,7 @@ if (query.includes('query($b:')) {
     const memo = {};
     const lookup = () =>
       fetchPrs(new Set(["owner/r"]), "[A-Z]+-[0-9]+", 7, "attachment!", new Set(), cache, new Set(["DEV-77"]), memo);
-    const [pr] = await lookup();
+    const [pr, closed] = await lookup();
     assert.deepEqual(pr.tickets, ["DEV-77"]);
     assert.equal(pr.ci, "SUCCESS");
     assert.equal(pr.updated, "2026-12-09T01:00:00Z");
@@ -73,14 +74,18 @@ if (query.includes('query($b:')) {
       const path = join(cacheDir, f);
       writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), at }));
     }
-    assert.deepEqual(await lookup(), [pr]);
+    assert.deepEqual(await lookup(), [{ ...pr, observedAt: at }, closed]);
     assert.equal(cache.at, at);
     assert.match(cache.stale!, /PRs from 60m ago/);
     rmSync(join(temp, "down"));
     writeFileSync(join(temp, "updated"), "");
     cache.ttl = 0;
-    const [updated] = await lookup();
+    const later = Date.now() + 10_000;
+    t.mock.method(Date, "now", () => later);
+    const [updated, memoizedClosed] = await lookup();
     assert.deepEqual([updated.head, updated.updated], ["b".repeat(40), "2026-12-09T02:00:00Z"]);
+    assert.equal(updated.observedAt, later / 1000);
+    assert.equal(memoizedClosed.observedAt, closed.observedAt);
     assert.equal(readFileSync(join(temp, "calls"), "utf8").match(/repository\{nameWithOwner\}/g)?.length, 1);
   } finally {
     process.env.PATH = oldPath;

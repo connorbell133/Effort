@@ -116,6 +116,7 @@ export interface ObservedPr {
   branch?: string;
   head?: string;
   state?: string;
+  observedAt?: number | null;
   closed?: string | null;
   crossRepository?: boolean;
   ci?: string;
@@ -280,6 +281,11 @@ export function rememberCompletedWork(cfg: Bag, work: CurrentWork, text: string,
 export function observeBoardWork(cfg: Bag, snapshot: Bag, blocks: Bag[], checkouts: Bag[], prs: ObservedPr[], commands: Bag, prObservedAt?: string) {
   if (!Object.keys(snapshot.work_outcomes ?? {}).length) return;
   const at = new Date().toISOString();
+  const observations = !prObservedAt ? [] : prs.flatMap(pr => {
+    // PRs from a memoized list keep its time even when the separate open poll succeeded again.
+    const observedAt = pr.observedAt === undefined ? prObservedAt : pr.observedAt && new Date(pr.observedAt * 1000).toISOString();
+    return observedAt ? [{ pr, observedAt }] : [];
+  });
   const byPath = new Map(checkouts.map(row => [row.path, row]));
   const rows = blocks.flatMap(block => {
     const work = currentWork(snapshot, block.id);
@@ -290,14 +296,15 @@ export function observeBoardWork(cfg: Bag, snapshot: Bag, blocks: Bag[], checkou
       branch: checkout.branch || null, repository: repoOf(checkout.main)[1]?.toLowerCase() ?? null,
     } : { head: null, branch: null, repository: null };
     const done = !!work.doneAt && block.signal?.action === "done" && block.signal.at === work.doneAt;
-    const candidates = prObservedAt && done ? prs.filter(pr => exactPrMatch(work, local, pr)) : [];
+    const candidates = done ? observations.filter(({ pr, observedAt }) =>
+      (!work.launchedAt || observedAt >= work.launchedAt) && exactPrMatch(work, local, pr)) : [];
     return [{ work, block, local, candidates, done }];
   });
   if (!rows.length && !prObservedAt) return;
   persist(cfg, state => {
     if (prObservedAt) {
-      const fresh = new Map(prs.flatMap(pr => {
-        const observed = prEvidence(pr, prObservedAt, "exact_head");
+      const fresh = new Map(observations.flatMap(({ pr, observedAt }) => {
+        const observed = prEvidence(pr, observedAt, "exact_head");
         return observed ? [[observed.id, observed] as const] : [];
       }));
       for (const launch of Object.values<StoredLaunch>(state.work_outcomes ?? {})) {
@@ -314,17 +321,17 @@ export function observeBoardWork(cfg: Bag, snapshot: Bag, blocks: Bag[], checkou
       const sawDone = done && block.left && !block.verdict;
       if (!stillCurrent(state, work) || (!candidates.length && !sawDone)) continue;
       const round = roundEvidence(stored(state, work.block)!, work.round);
-      const candidateIds = new Set(candidates.map(pr => prId(pr.repo!, pr.n!)));
+      const candidateIds = new Set(candidates.map(({ pr }) => prId(pr.repo!, pr.n!)));
       if (candidateIds.size > 1) round.ambiguous = true;
-      const pr = candidateIds.size === 1 ? candidates[0]! : null;
-      if (pr && prObservedAt) {
-        const evidence = prEvidence(pr, prObservedAt, "exact_head");
+      const candidate = candidateIds.size === 1 ? candidates[0] : undefined;
+      if (candidate) {
+        const evidence = prEvidence(candidate.pr, candidate.observedAt, "exact_head");
         if (evidence) putPr(round, evidence);
       }
       if (!sawDone || (work.finish.intent === "pr" && !prObservedAt)) continue;
       const verification = verify(work, {
-        at: work.finish.intent === "pr" ? prObservedAt! : at, checkout: local, pr,
-        report: block.spawn?.report, commands, left: block.left,
+        at: work.finish.intent === "pr" ? candidate?.observedAt ?? prObservedAt! : at,
+        checkout: local, pr: candidate?.pr ?? null, report: block.spawn?.report, commands, left: block.left,
       });
       putVerification(round, verification);
     }

@@ -234,8 +234,17 @@ export async function fetchPrs(
     if (!proofMarker) c = [];
     return b.length || c.length ? (await gql(DETAILS, { b: b.sort(), c: c.sort() }, cache))[0].data : { b: [], c: [] };
   }
+  async function observedSearch(query: string, filter: string) {
+    const own: Bag = { dir: cache?.dir, ttl: cache?.ttl ?? 0 };
+    const nodes = await search(query, filter, own);
+    if (cache) {
+      if (own.at) cache.at = Math.min(cache.at ?? own.at, own.at);
+      if (own.stale) cache.stale = own.stale;
+    }
+    return { nodes, observedAt: own.at as number | undefined };
+  }
   async function openDetails() {
-    const opened = await search(OPEN, q + " is:open", cache);
+    const { nodes: opened, observedAt } = await observedSearch(OPEN, q + " is:open");
     const undecided = opened.filter((n) => !named(n).length && !branches.has(n.headRefName));
     const d = await details(
       undecided.map((n) => n.id),
@@ -248,24 +257,24 @@ export async function fetchPrs(
     );
     return {
       opened: new Map(opened.map((n) => [n.url, n])),
+      observedAt,
       bodies,
       comments: new Map<string, Bag[]>([...d.c, ...late.c].filter(Boolean).map((n) => [n.url, n.comments.nodes])),
     };
   }
   let kept = memo?.q === q && now() - (memo?.at || 0) < (memo?.full ?? 600);
-  const [list, { opened, bodies, comments }] = await Promise.all([
-    kept ? Promise.resolve(memo!.nodes as Bag[]) : search(LIST, q, cache),
+  let [list, { opened, observedAt: openObservedAt, bodies, comments }] = await Promise.all([
+    kept ? Promise.resolve({ nodes: memo!.nodes as Bag[], observedAt: memo!.observedAt as number | undefined }) : observedSearch(LIST, q),
     openDetails(),
   ]);
-  let nodes = list;
-  const openedList = nodes.filter((n) => n.state === "OPEN");
+  const openedList = list.nodes.filter((n) => n.state === "OPEN");
   if (kept && (openedList.length !== opened.size || openedList.some((n) => !opened.has(n.url)))) {
-    nodes = await search(LIST, q, cache);
+    list = await observedSearch(LIST, q);
     kept = false;
   }
-  if (memo && !kept) Object.assign(memo, { q, nodes, at: now() });
+  if (memo && !kept) Object.assign(memo, { q, ...list, at: now() });
   const result: Bag[] = [];
-  for (const n of nodes) {
+  for (const n of list.nodes) {
     const found = named(n, bodies.get(n.url));
     if (!found.length && !branches.has(n.headRefName)) continue;
     const o = opened.get(n.url);
@@ -276,6 +285,7 @@ export async function fetchPrs(
       url: n.url,
       title: n.title,
       state: n.state,
+      observedAt: (o ? openObservedAt : list.observedAt) ?? null,
       crossRepository: n.isCrossRepository,
       draft: o?.isDraft ?? n.isDraft,
       closed: n.closedAt ?? null,

@@ -58,6 +58,9 @@ test("work rounds distinguish a shared PR from its confirmed creator, stale head
     rememberWorkVerdict(state, helper, { round: 2, at: now, verdict: "rejected" });
   });
   observeBoardWork(cfg, { work_outcomes: { [creator]: true } }, [], [], [{ ...pr, state: "MERGED" }], {}, afterWindow);
+  // A subsequent host poll still carrying an old list row cannot replace the last direct observation.
+  observeBoardWork(cfg, { work_outcomes: { [creator]: true } }, [], [],
+    [{ ...pr, state: "CLOSED", observedAt: Date.parse(deliveredAt) / 1000 }], {}, "2026-01-02T12:00:00.000Z");
   const result = workRoundOutcomes(readWorkOutcomeEvidence(cfg), Date.parse(afterWindow));
   assert.equal(result.distinctPrs, 1);
   assert.deepEqual(result.conversion24h, { converted: 2, notConverted: 0, immature: 1, unknown: 2, localOnly: 0, knownMatured: 2, unknownMatured: 1 });
@@ -66,6 +69,7 @@ test("work rounds distinguish a shared PR from its confirmed creator, stale head
   assert.deepEqual([first.association, shared.association, shared.verification], ["new", "shared", "verified"]);
   assert.equal(first.pullRequests[0]?.id, shared.pullRequests[0]?.id);
   assert.equal(shared.pullRequests[0]?.state, "merged");
+  assert.equal(shared.pullRequests[0]?.observedAt, afterWindow);
   assert.equal(result.rounds.find(row => row.launchId === helper && row.current)?.verification, "rejected");
   assert.equal(result.rounds.find(row => row.launchId === later && row.current)?.verification, "unknown");
   assert.equal(result.rounds.find(row => row.launchId === `legacy:${legacy}`)?.incomplete, true);
