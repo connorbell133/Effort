@@ -159,6 +159,7 @@ One effort can start another with its kickoff already in place: `rex-effort new 
 | --- | --- |
 | Global harnesses, profiles, and voice model | `~/.rex-effort/burst.json` stores your overrides to the [starter defaults](starter/burst.json). |
 | Proof recording request | `texts.record_request` in burst settings sets the recorder prompt line. An effort's existing `recorder.request` takes precedence. [Recorders](docs/reference.md#use) |
+| PR rules in a burst's brief | `texts.pr_conventions` in burst settings fills the `{pr}` line of the brief's conventions (`{name}` is the block). A burst in a repo with no GitHub remote gets no such line. [All settings](docs/reference.md#config-all-keys-optional) |
 | Project name, context folders, profiles, Linear mappings, and checkout bootstrap | Effort stores these by host and checkout root outside the repository. [Project settings](docs/reference.md#project-settings-and-dedicated-leads), [Checkout bootstrap](docs/reference.md#checkout-bootstrap) |
 | Effort ownership, harness overrides, and lifecycle | `~/.rex-effort/efforts/<name>.json` stores effort settings, including `project` and the engine-managed `project_lead`. [All settings](docs/reference.md#config-all-keys-optional) |
 
