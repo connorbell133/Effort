@@ -126,6 +126,10 @@ async function execute(cmd: string, raw: string[], effort: string) {
       /* Offline effort commands can read state and archives. */
     }
   }
+  if (cmd === "burst" && a.check) {
+    const { burstCheck } = await import("./burstCheck.ts");
+    return console.log(JSON.stringify(await burstCheck(cfg, a)));
+  }
   if (["open", "new", "project-lead", "supervise", "burst", "recorder-add", "switch", "settings", "profiles", "prompt"].includes(cmd))
     return (await import("./launch.ts")).launchCommand(cmd, a, cfg, !!effort);
   if (["fork", "checkpoint", "merge-back", "catch-up", "abandon"].includes(cmd))

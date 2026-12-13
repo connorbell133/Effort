@@ -52,6 +52,7 @@ import {
   ignored,
   kind,
   loadBurst,
+  modelChoice,
   modelOf,
   nextName,
   profiles,
@@ -59,12 +60,11 @@ import {
   promptInfo,
   resolveProfile,
   settings,
-  modelChoice,
   shellJoin,
   splitArgs,
   writePrompt,
 } from "./burst.ts";
-import { discoverable, recorded, requireAvailable, selectSkills } from "./skills.ts";
+import { recorded, requireAvailable, selectSkills } from "./skills.ts";
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, noRemote, PR_CHECKS, roles } from "./model.ts";
 import { recorderConf } from "./recorder.ts";
@@ -72,6 +72,7 @@ import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff
 import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
+import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun } from "./burstCheck.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -851,41 +852,6 @@ async function ticketText(cfg: Bag, id: string) {
   if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
-/** The blocks of every Rex session but this effort's own, as a pinned checkout's other possible writers. */
-const otherBlocks = (cfg: Bag, sid: string) => () =>
-  sessions().filter((s) => s.session_id !== sid).flatMap((s) => rawBlocks(s.session_id, cfg));
-/** `--in CHECKOUT`: a checkout path, or the name of a block working in one. */
-function checkoutNamed(spec: string, blocks: () => Bag[]): string {
-  const path = expand(spec);
-  if (directory(path)) return resolve(path);
-  const b = blocks().find((b) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id.endsWith(spec)));
-  if (!b?.cwd) throw Error("--in " + spec + ": no folder or block of that name");
-  return topLevel(b.cwd) || b.cwd;
-}
-function burstLocation(p: Bag, a: Bag, blocks: () => Bag[]) {
-  if ([a.dir, a.repo, a.in].filter(Boolean).length > 1) throw Error("give one of --in, --dir or --repo");
-  const path = a.in ? checkoutNamed(a.in, blocks) : expand(a.dir || a.repo || p.dir || "");
-  const useDir = a.in || a.dir || (!a.repo && (p.dir || p.place === "dir"));
-  let source: string | null;
-  if (a.from_orchestrator && !isAbsolute(path)) {
-    const guidance = "Choose a Repo or Directory for this burst.";
-    let cwd: string | undefined;
-    try {
-      cwd = blocks().find((b) => b.role === "orchestrator")?.cwd;
-    } catch (error) {
-      throw Error(guidance + " Could not read the orchestrator checkout: " + (error as Error).message);
-    }
-    if (!cwd || !isAbsolute(cwd) || !directory(cwd)) throw Error(guidance + " The orchestrator has no usable directory.");
-    const checkout = topLevel(cwd);
-    if (!checkout && !path && !useDir) throw Error(guidance + " The orchestrator is outside a Git checkout.");
-    source = resolve(checkout || cwd, path);
-  } else {
-    source = path ? resolve(path) : a.check ? null : process.cwd();
-  }
-  if (source && !useDir && jjOnly(source)) throw Error("Use --dir for an existing non-colocated jj workspace.");
-  return { source, useDir };
-}
-
 export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false) {
   if (cmd === "supervise") return supervise(a.command);
   const name = a.name;
@@ -945,7 +911,8 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     );
     return;
   }
-  if (cmd === "burst" && !a.check && !explicitEffort && !cfg._path) {
+  if (cmd === "burst" && a.check) return burstCheck(cfg, a);
+  if (cmd === "burst" && !explicitEffort && !cfg._path) {
     cfg = standing();
     scope(cfg);
   }
@@ -992,65 +959,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     if (clash) throw Error(clash);
   }
   const replacing = cmd === "burst" && a.replace ? await replaced(cfg, c, a) : null;
-  const modelOverride = a.model ?? replacing?.run?.model;
-  const levelOverride = a.level ?? replacing?.run?.level;
-  const skillsExtra = a.skill?.length ? a.skill : replacing?.run?.skills ?? [];
-  const skillsWithout = a.without_skill?.length ? a.without_skill : replacing?.run?.without ?? [];
-  const p = resolveProfile(
-    c,
-    a.profile || replacing?.profile || (isRecorder ? "recorder" : undefined),
-    skillsExtra,
-    { agent: a.agent ?? replacing?.run?.agent, model: modelOverride, effort: levelOverride, until: a.until ?? replacing?.run?.until, shared: a.shared },
-    skillsWithout,
-  );
-  if (a.check) {
-    const fallback = cfg.agent_cmd || "claude";
-    let live: Bag[] | undefined;
-    const blocksNow = () => (live ??= roles(cfg, rawBlocks(sessionId(cfg.session), cfg)));
-    let after: string | undefined;
-    if (a.after) {
-      const { queueRows, resolveAfter } = await import("./queue.ts");
-      const st = loadState(cfg);
-      const blocks = blocksNow();
-      const [id, name] = resolveAfter(st, blocks, a.after);
-      after = blocks.find((b) => b.id === id)?.cwd ?? queueRows(st, blocks).find((row) => row.name === name)?.checkout
-        ?? st.spawned[id]?.dir ?? st.archived[id]?.cwd;
-      if (!after || !directory(after)) throw Error(name + " has no available checkout");
-      after = topLevel(after) || after;
-    }
-    const located = after ? { source: after, useDir: true }
-      : replacing ? { source: replacing.checkout, useDir: true } : burstLocation(p, a, blocksNow),
-      where = located.source,
-      list = selectSkills(c, p, where, fallback);
-    let layout: Bag | null = null;
-    // As the burst itself would: with no place named, the directory it is run from.
-    const at = where ?? (a.from_orchestrator ? null : process.cwd());
-    if (at && cfg._path)
-      try {
-        const st = loadState(cfg),
-          blocks = blocksNow();
-        const { useDir: _u, src: _s, ...plan } = planCheckout({
-          c, p, a: after ? { ...a, dir: after } : replacing ? { ...a, dir: replacing.checkout, replaces: replacing.replaces } : a, src: at, useDir: located.useDir, blocks, elsewhere: otherBlocks(cfg, sessionId(cfg.session)), spawned: st.spawned,
-          name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)), worktrees: expand(c.worktrees), fetch: false,
-        });
-        layout = plan;
-      } catch (e) {
-        layout = { refused: null, error: (e as Error).message };
-      }
-    // The Start a burst dialog warns when the profile's finish needs a PR and the checkout has no GitHub origin.
-    const source = layout?.checkout && directory(layout.checkout) ? layout.checkout : at;
-    return json({
-      layout,
-      pr_without_remote: burstChecks(c, p).some((k) => PR_CHECKS.includes(k)) && noRemote(source),
-      agent: p.agent || fallback,
-      kind: kind(c, p, fallback),
-      ...modelChoice(c, p, modelOverride, fallback),
-      checkout: where,
-      skills: list,
-      unavailable: list.filter((s) => !s.available).map((s) => s.name),
-      discoverable: discoverable(c, p.agent || fallback, where, list),
-    });
-  }
+  const { p, modelOverride, levelOverride, skillsExtra, skillsWithout } = resolveBurstRun(c, a, replacing, isRecorder ? "recorder" : undefined);
   let task = a.prompt || "",
     blockName = a.name,
     text: string | undefined;
@@ -1174,18 +1083,7 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
   const { retireBlock } = await import("./upkeep.ts");
   const d = await collect(cfg);
   const st = loadState(cfg);
-  const old = findBlock(d.blocks.filter((b: Bag) => st.spawned[b.id] || b.role === "agent"), successor(st, a.replace));
-  // Closing the block this command runs in would end the command before the successor exists.
-  if (old.id === successor(st, process.env.REX_BLOCK || ""))
-    throw Error(old.name + " can't replace itself: this command runs in it. Ask the orchestrator to run burst --replace " + old.name + ".");
-  const sp = st.spawned[old.id];
-  if (!sp) throw Error(old.name + " was not started by burst: nothing to replace it from");
-  const checkout = sp.dir || old.cwd;
-  if (!checkout || !directory(checkout)) throw Error(old.name + ": its checkout " + (checkout || "?") + " is gone");
-  const from = topLevel(checkout) || realpathSync(checkout);
-  const target = a.move_to ? checkoutNamed(a.move_to, () => d.blocks) : checkout;
-  const to = topLevel(target) || realpathSync(target);
-  if (a.move_to && to === from) throw Error("The block already works in " + from);
+  const { old, sp, checkout, from, target, to, profile, run: replacementRun } = replacementTarget(d.blocks, st, a.replace, a.move_to);
   const read = (path?: string) => {
     try {
       return path ? readFileSync(path, "utf8") : "";
@@ -1206,13 +1104,10 @@ async function replaced(cfg: Bag, c: Bag, a: Bag) {
   const origin = Object.fromEntries(["base", "base_commit", "parent_checkout"].filter((k) => sp[k] != null).map((k) => [k, sp[k]]));
   return {
     name: old.name,
-    profile: sp.profile || undefined,
+    profile,
     checkout: target,
     brief,
-    run: a.move_to ? {
-      agent: sp.agent, model: sp.model_source === "override" ? sp.model : undefined, level: sp.level,
-      until: sp.until, skills: sp.skills_extra, without: sp.skills_without,
-    } : undefined,
+    run: replacementRun,
     notifyMove: a.move_to ? async (bid: string) => {
       const { sendGuard } = await import("./blockControl.ts");
       const text = fill(c.texts.move_checkout_notice, { name: old.name, from, to });

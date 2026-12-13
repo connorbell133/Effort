@@ -1465,8 +1465,10 @@ A refused burst fails with `texts.checkout_refused` (the mode and the reason fro
 `manual`, `ask`, `cap`, each saying what is allowed). A burst's state record carries `base` (the ref), `base_commit`,
 `parent_checkout`, and `approved` or `pinned` when they applied. `burst --check` prints `layout`: `policy`, `checkout`
 (a new worktree's path before it exists), `new`, `role` (`writer` or `helper`), `branch`, `base`, `base_commit`, `others`
-(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`); it does not fetch. A burst the
-policy refuses whatever the layout (`ask` without `--approved`, or at the cap with nothing pinned) does not fetch either.
+(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`). The check reads live Rex
+snapshots, existing effort state and local Git refs. On a fresh setup it uses the starter defaults before a settings
+file exists. A burst the policy refuses whatever the layout (`ask` without `--approved`, or at the cap with nothing
+pinned) also skips fetching.
 
 **With the other burst flags.** A burst names its checkout one way: `--in`, `--dir` or `--repo`, else `--fork`, else
 `--replace` (the replaced block's checkout) or `--after` (the checkout of the block it waits for); two of them are
