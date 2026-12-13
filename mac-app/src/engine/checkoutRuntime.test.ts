@@ -31,16 +31,18 @@ const blocks = [
 test("checkout claims protect the canonical destination across processes and cancel only their own lock", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "effort-checkout-claim-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const real = join(dir, "real");
+  const real = join(dir, "branch", "real");
   const alias = join(dir, "alias");
-  mkdirSync(real);
+  mkdirSync(real, { recursive: true });
   symlinkSync(real, alias);
   const first = join(real, "first");
   const second = join(real, "second");
+  const dangling = join(alias, "pending");
+  symlinkSync("../real/first", dangling);
   const source = new URL("./checkoutRuntime.ts", import.meta.url).href;
   const child = spawn(process.execPath, ["--input-type=module", "-e", `
     import { claimCheckout } from ${JSON.stringify(source)};
-    const release = await claimCheckout(${JSON.stringify(first)});
+    const release = await claimCheckout(${JSON.stringify(dangling)});
     process.once("SIGTERM", () => { release(); process.exit(0); });
     console.log("claimed");
     setInterval(() => {}, 1_000);
@@ -52,8 +54,6 @@ test("checkout claims protect the canonical destination across processes and can
     stopped.then(() => "exited"),
   ]);
   assert.match(ready, /claimed/);
-  // The first holder claimed a missing path. A second caller sees a directory through a symlink.
-  mkdirSync(first);
   const probe = `
     import assert from "node:assert/strict";
     import { claimCheckout } from ${JSON.stringify(source)};
@@ -63,6 +63,9 @@ test("checkout claims protect the canonical destination across processes and can
   const check = (program: string) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", probe + program], {
     env: { ...process.env, REX_EFFORT_STATE: dir }, timeout: 5000,
   });
+  // The holder reached the future worktree through a dangling relative link under a symlinked parent.
+  await check(`await assert.rejects(claimCheckout(alias), /Another launch/);`);
+  mkdirSync(first);
   await check(`
     await assert.rejects(claimCheckout(alias), /Another launch/);
     const free = await claimCheckout(second);

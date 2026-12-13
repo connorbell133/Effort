@@ -2,7 +2,7 @@ import { withCommandDeadline } from "./commandDeadline.ts";
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, globSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -29,11 +29,21 @@ import { dropInheritedGuard } from "./ownership.ts";
 export function canonicalCheckoutPath(path: string): string {
   let parent = resolve(path);
   const suffix: string[] = [];
+  const followed = new Set<string>();
   for (;;) {
     try {
       return join(realpathSync(parent), ...suffix);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // realpath cannot traverse a dangling link, but its future target is the checkout we must claim now.
+      if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        const directory = realpathSync(dirname(parent));
+        const link = join(directory, basename(parent));
+        if (followed.has(link)) throw Error("Checkout path contains a symbolic link cycle: " + path);
+        followed.add(link);
+        parent = resolve(directory, readlinkSync(link));
+        continue;
+      }
       suffix.unshift(basename(parent));
       parent = dirname(parent);
     }
