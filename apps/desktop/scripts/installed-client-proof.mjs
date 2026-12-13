@@ -66,7 +66,7 @@ export async function installedClientProof(layout, kit, options) {
 
 async function runCycle(layout, fixture, kit, options) {
   const { effort, task, eventual, request, burstArgs, post, observeSubmit, traceCommand,
-    tracedCli, stop, waitForFixtureBoard, burstRequestKey } = kit;
+    tracedCli, tracedExecutables, stop, waitForFixtureBoard, burstRequestKey } = kit;
   const { artifacts } = layout;
   const socket = join(fixture.env.REX_EFFORT_STATE, "serve.sock");
   const paths = { ...fixture.env, REX_EFFORT_ENGINE_SOCKET: socket, REX_EFFORT_WEB_ROOT: dirname(artifacts.web.entry) };
@@ -202,8 +202,17 @@ async function runCycle(layout, fixture, kit, options) {
       assert.equal([...desktopCli, ...gatewayCli].filter(startsBurst).length, 0);
       const relays = tracedCli(fixture.dir, "installed-desktop", "rex-effort-engine");
       assert.equal([...relays, ...desktopCli].filter(args => args[0] === "serve" && args.includes("--connect")).length, 1);
-      connectedProcesses = { desktopPublicCli: desktopCli.length, gatewayPublicCli: gatewayCli.length,
-        desktopPrivateRelays: relays.filter(args => args.includes("--connect")).length };
+      const tracedProcesses = prefix => tracedExecutables(fixture.dir, prefix, true).length;
+      connectedProcesses = {
+        desktopPublicCli: desktopCli.length, gatewayPublicCli: gatewayCli.length,
+        desktopPrivateRelays: relays.filter(args => args.includes("--connect")).length,
+        firstExecutions: {
+          engine: tracedProcesses("installed-engine"),
+          desktop: tracedProcesses("installed-desktop"),
+          gateway: tracedProcesses("installed-gateway"),
+          queuedCli: tracedProcesses("installed-queue"),
+        },
+      };
     }
 
     const hook = await cli(["-e", effort, "transcript"], {

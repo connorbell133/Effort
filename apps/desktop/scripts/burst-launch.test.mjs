@@ -1157,7 +1157,7 @@ if (installedArtifacts) {
   const previous = installedBaseline ? await readInstalledArtifacts(installedBaseline, root) : null;
   if (previous) assert.equal(previous.mode, "milestone-8");
   const kit = { withFixture, effort, task, eventual, request, burstArgs, post, observeSubmit,
-    traceCommand, tracedCli, stop, waitForFixtureBoard, burstRequestKey };
+    traceCommand, tracedCli, tracedExecutables, stop, waitForFixtureBoard, burstRequestKey };
   const baseline = previous ? await installedClientProof(previous, kit, { samples, trace, recovery: false }) : null;
   const candidate = await installedClientProof(current, kit, { samples, trace, recovery: installedRecovery });
   let skew = null;

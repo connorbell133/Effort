@@ -26,6 +26,6 @@ xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --installed-artifact
 
 The trace run checks the owner, matching Board and receipts, the installed CLI hook, queue state, CLI exit codes and absent intermediary CLI bursts. Recovery exercises a stale Board patch, changed approval, a dropped reply, Rex outage, client exit, engine restart and rejection before dispatch to an incompatible peer.
 
-The serial timing run measures cold desktop confirmation, warm Chromium confirmation, and the queued CLI command and Chromium row. Compare each phase on the same surface and runner. Reports give sample sizes, medians and p95. Collect strace counts independently from formal timings.
+The serial timing run measures cold desktop confirmation, warm Chromium confirmation, and the queued CLI command and Chromium row. Compare each phase on the same surface and runner. Reports give sample sizes, medians and p95. Collect strace counts independently from formal timings. The trace captures each process's first successful exec for the engine, desktop, gateway and queued CLI during the connected launch phase. Chromium runs as an independent browser process tree, outside these counts. To compare process counts across versions, add the same baseline manifest to a separate `--trace` run.
 
 The skew run crosses the two client layouts with the opposite engine builds. Attach results from exact artifacts before closing EFT-199. The Linux fixture and signed macOS rehearsal provide separate evidence.
