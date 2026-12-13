@@ -17,6 +17,7 @@ import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
+import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
 import { clearLinearCaches } from "./tickets.ts";
 import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
@@ -36,7 +37,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { createConnection, createServer, type Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
@@ -821,84 +822,8 @@ export class ServiceModel {
   }
 }
 
-async function connect(): Promise<Socket | null> {
-  return new Promise((resolve, reject) => {
-    const socket = createConnection({ path: serveSocketPath, allowHalfOpen: true });
-    const fail = (e: NodeJS.ErrnoException) => {
-      socket.destroy();
-      if (e.code === "ECONNREFUSED" || e.code === "ENOENT") resolve(null);
-      else reject(e);
-    };
-    socket.once("error", fail);
-    socket.once("connect", () => {
-      socket.removeListener("error", fail);
-      resolve(socket);
-    });
-  });
-}
-
-// The Mac app requires a TypeScript owner. Ping also identifies older listeners
-// that wait until Rex connects before announcing link state.
-const foreign = (message: string) => Object.assign(new Error(message), { exitCode: 78 });
-async function identify(socket: Socket) {
-  const id = "rex-effort-runtime-" + process.pid;
-  const answer = await new Promise<{ runtime?: string; buffered: string }>((resolve, reject) => {
-    let buffered = "",
-      carry = "";
-    const timer = setTimeout(
-      () => finish(foreign("The running rex-effort service did not identify itself. Restart it and reconnect.")),
-      7000,
-    );
-    const cleanup = () => {
-      clearTimeout(timer);
-      socket.pause();
-      socket.off("data", read);
-      socket.off("error", finish);
-      socket.off("end", end);
-    };
-    function finish(e: Error) {
-      cleanup();
-      reject(e);
-    }
-    function end() {
-      finish(foreign("The running rex-effort service closed during startup."));
-    }
-    function read(chunk: string) {
-      carry += chunk;
-      for (let ix = carry.indexOf("\n"); ix >= 0; ix = carry.indexOf("\n")) {
-        const line = carry.slice(0, ix + 1);
-        carry = carry.slice(ix + 1);
-        let msg: Bag;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          finish(foreign("The rex-effort service returned invalid JSON"));
-          return;
-        }
-        if (msg.id === id) {
-          cleanup();
-          resolve({ runtime: msg.result?.runtime, buffered: buffered + carry });
-          return;
-        }
-        buffered += line;
-      }
-    }
-    socket.setEncoding("utf8");
-    socket.on("data", read);
-    socket.once("error", finish);
-    socket.once("end", end);
-    socket.write(JSON.stringify({ id, op: "ping" }) + "\n");
-  });
-  if (answer.runtime !== "typescript")
-    throw foreign(
-      "A legacy rex-effort service owns the socket. Restart that service with the TypeScript CLI and reconnect.",
-    );
-  return answer.buffered;
-}
-
-async function relay(socket: Socket) {
+async function relay({ socket, buffered }: EngineConnection) {
   try {
-    const buffered = await identify(socket);
     if (buffered) process.stdout.write(buffered);
     await new Promise<void>((resolve, reject) => {
       socket.once("error", reject);
@@ -913,45 +838,6 @@ async function relay(socket: Socket) {
     process.stdin.pause();
     socket.destroy();
   }
-}
-
-async function connectDaemon() {
-  let socket = await connect();
-  if (socket) return relay(socket);
-  const release = await acquireLock(join(stateDir, "serve.start.lock"));
-  try {
-    socket = await connect();
-    if (!socket) {
-      const probe = await acquireLock(serveLockPath, true);
-      if (probe) {
-        probe();
-        const fd = openSync(join(stateDir, "serve.log"), "a", 0o600);
-        try {
-          const child = spawn(process.execPath, [engineExecutable, "serve", "--daemon"], {
-            detached: true,
-            stdio: ["ignore", fd, fd],
-            env: { ...process.env, REX_EFFORT_CONNECT_DAEMON: "1" },
-          });
-          await new Promise<void>((resolve, reject) => {
-            child.once("spawn", resolve);
-            child.once("error", reject);
-          });
-          child.unref();
-        } finally {
-          closeSync(fd);
-        }
-      }
-      const until = Date.now() + 10000;
-      while (!socket && Date.now() < until) {
-        await delay(75);
-        socket = await connect();
-      }
-    }
-  } finally {
-    release?.();
-  }
-  if (!socket) throw new Error("The rex-effort service did not open its socket. See " + join(stateDir, "serve.log"));
-  return relay(socket);
 }
 
 const launchLabel = "com.rex-effort.serve";
@@ -1016,20 +902,25 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
     const http = args.includes("--http");
     return install(args.includes("--uninstall"), http, http ? bridge?.entry : undefined);
   }
-  mkdirSync(stateDir, { recursive: true });
   delete process.env.REX_BLOCK;
   delete process.env.REX_SESSION;
   if (args.includes("--http")) {
     if (!bridge) throw Error("The HTTP bridge requires an Effort client");
+    mkdirSync(stateDir, { recursive: true });
     return bridge.http();
   }
-  if (args.includes("--connect")) return connectDaemon();
+  if (args.includes("--connect") || args.includes("--connect-only")) {
+    const connection = await openEngineConnection({ mode: args.includes("--connect-only") ? "connect-only" : "start-if-needed", target: "local" });
+    if (!connection) throw Error("No local Effort engine is listening. Run rex-effort-engine serve --daemon to start it.");
+    return relay(connection);
+  }
+  mkdirSync(stateDir, { recursive: true });
   const daemon = args.includes("--daemon");
   let lease: (() => void) | null = null;
   while (!lease) {
     if (!daemon) {
-      const socket = await connect();
-      if (socket) return relay(socket);
+      const connection = await openEngineConnection({ mode: "connect-only", target: "local" });
+      if (connection) return relay(connection);
     }
     lease = await acquireLock(serveLockPath, true);
     if (!lease) {
