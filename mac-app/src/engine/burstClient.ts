@@ -19,6 +19,6 @@ export async function tryHostBurst(a: Bag, cfg: Bag): Promise<BurstCreateReceipt
     });
     return response?.result;
   } catch (error) {
-    throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".");
+    throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
   }
 }

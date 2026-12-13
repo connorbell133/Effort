@@ -33,6 +33,8 @@ extraResources:
       - mac-app/src/node/engineClient.ts
       - mac-app/src/node/linearCredential.ts
       - mac-app/src/node/telemetry.ts
+      - mac-app/src/node/telemetryConsent.ts
+      - mac-app/src/node/telemetryExport.ts
       - '!**/*.test.ts'
 publish:
   provider: github

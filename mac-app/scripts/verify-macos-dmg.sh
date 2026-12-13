@@ -46,7 +46,7 @@ if [[ ${1:-} != --local ]]; then
   done < "$temp/machos"
 fi
 for resource in starter/prompts/backend.md rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
-  mac-app/src/node/engineClient.ts \
+  mac-app/src/node/engineClient.ts mac-app/src/engine/commandMetrics.ts \
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }
 done
@@ -56,6 +56,8 @@ done
   REX_EFFORT_TRACE_FILE="$temp/trace.jsonl" "$exe" "$res/bin/rex-effort" settings --global --json > "$temp/settings.json"
   jq -e 'length > 0' "$temp/settings.json" >/dev/null
   jq -e '.name == "effort.cli.settings" and (.traceId | length == 32)' "$temp/trace.jsonl" >/dev/null
+  jq -se 'length == 1 and .[0].command == "settings" and .[0].outcome == "succeeded"' \
+    "$temp/state/command-outcomes/"*.jsonl >/dev/null
   "$exe" "$res/bin/rex-effort-read" --help
   "$exe" --input-type=module -e 'await import("undici"); const t = await import("transcribe-cpp"); console.log("Native dictation library", t.version());'
 )

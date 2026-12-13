@@ -356,6 +356,18 @@ arguments, responses, terminal content, error messages and baggage. Each process
 SDK once when tracing is enabled. Export is local and best-effort. On orderly CLI exit, the SDK has up to
 250 ms to flush. Export failures leave command output and exit status intact.
 
+Remote diagnostic logs and usage events have separate local opt-ins. [Telemetry and privacy](effort-telemetry-privacy.md)
+
+##### Local command outcomes
+
+The CLI keeps unsampled outcomes for settled commands in `command-outcomes/` under the local Effort state directory.
+Each row holds the registered command name, start and settlement times, release, coarse origin and outcome, and a random
+local ID. These counts omit help, read-only burst preflight, dry runs, hooks, long-running services, and commands that end
+before the CLI can record a result.
+`REX_EFFORT_BY=automation` identifies an automated caller. App calls and terminal invocations are interactive. Invocations
+without a reliable origin stay unknown. The files have owner-only permissions, rotate by UTC day, and retain six weeks.
+If a file reaches its size limit or part of its history is unreadable, the reader reports incomplete coverage.
+
 The host shares one live `rex do --all rex_effort/link.lua` connection for reads and event delivery. Clients use
 host operations for supported workflows, including send, burst creation and sweep. Terminal key input and opening
 in Rex can still run directly. If the host is unavailable before dispatch, clients may use their compatibility path.

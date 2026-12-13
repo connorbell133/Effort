@@ -2,7 +2,9 @@ import { burstResultLine } from "../shared/burstResult.ts";
 import { projectConfig, projectConfigUpdate, withProjectResolution } from "./projectConfig.ts";
 import { readFileSync } from "node:fs";
 import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
+import { recordRemoteUsage, type RemoteUsageOutcome } from "../node/telemetryExport.ts";
 import { help, parse, schema } from "./args.ts";
+import { commandFailure, recordCommandOutcome, shouldCountCommand, type CommandOutcome } from "./commandMetrics.ts";
 import {
   api,
   defaults,
@@ -18,6 +20,10 @@ import {
 } from "./core.ts";
 import { blockCommand, config, note } from "./localCommands.ts";
 
+const exportOutcome: Record<CommandOutcome["outcome"], RemoteUsageOutcome> = {
+  succeeded: "success", failed: "failure", denied: "failure", cancelled: "cancelled", uncertain: "unknown", unknown: "unknown",
+};
+
 export async function main(argv: string[]) {
   let effort = "";
   if (argv[0]?.startsWith("--effort=")) argv = ["-e", argv[0].slice(9), ...argv.slice(1)];
@@ -31,10 +37,21 @@ export async function main(argv: string[]) {
   const [cmd, ...raw] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") return console.log(help());
   if (!Object.hasOwn(schema, cmd)) throw Error("unknown command: " + cmd);
+  const started = shouldCountCommand(cmd, raw) ? Date.now() : null;
+  let outcome: CommandOutcome["outcome"] = "succeeded";
   try {
     if (["serve", "tui", "supervise", "live"].includes(cmd)) return await execute(cmd, raw, effort);
-    return await traceOperation("cli", cmd, () => withProjectResolution(() => execute(cmd, raw, effort)));
+    const output = await traceOperation("cli", cmd, () => withProjectResolution(() => execute(cmd, raw, effort)));
+    if (process.exitCode) outcome = commandFailure({ exitCode: Number(process.exitCode) });
+    return output;
+  } catch (error) {
+    outcome = commandFailure(error);
+    throw error;
   } finally {
+    if (started !== null) {
+      recordCommandOutcome(cmd, started, outcome);
+      recordRemoteUsage(cmd, exportOutcome[outcome]);
+    }
     await flushTelemetry();
   }
 }
@@ -130,7 +147,9 @@ async function execute(cmd: string, raw: string[], effort: string) {
     const { tryHostBurst } = await import("./burstClient.ts");
     const result = await tryHostBurst(a, cfg);
     if (result) {
-      if ("message" in result) throw Error(result.message + " Request " + result.requestId + ".");
+      if ("message" in result) throw Object.assign(Error(result.message + " Request " + result.requestId + "."), {
+        commandOutcome: result.phase === "failed" ? "failed" : "uncertain",
+      });
       return console.log(burstResultLine(result));
     }
   }
