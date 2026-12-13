@@ -1075,6 +1075,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       branch: a.branch,
       fromLastCommit: a.from_last_commit,
       askWriter: a.ask_writer,
+      caller: { cwd: context.cwd, block: context.callerBlock, actor: context.actor },
     });
     if (!a.until) p.until = "report";
     for (const line of forks.forkLines(forked)) context.report?.("progress", line);
