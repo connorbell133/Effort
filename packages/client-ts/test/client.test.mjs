@@ -68,12 +68,16 @@ test("inventory, capability flags and examples agree with the portable contracts
       const { client, sent, ping, receive } = fixture(t);
       const pending = client.requestEngine(op, request.params);
       assert.deepEqual(sent, [wire.discovery[0]]);
-      await ping();
+      // The discovery example is deliberately a subset. Exercise every manifest
+      // example against a peer that advertises the full v1 operation inventory.
+      await ping({ ...current, protocol: { ...current.protocol, operations } });
       const id = sent[1].id;
       assert.deepEqual(sent[1], { ...request, id });
       receive({ ...reply, id });
       assert.deepEqual(await pending, reply.result);
     }
+    // Other operations rely on the host validator for full parameter checks.
+    if (op !== "board" && op !== "operation.lookup") continue;
     for (const { request, code } of rejected) {
       // The SDK creates the envelope itself. Feed it only parameter failures.
       if (request.version !== 1 || request.op !== op || "extra" in request) continue;
