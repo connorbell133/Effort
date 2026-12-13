@@ -16,6 +16,8 @@ Open `~/.rex-effort/telemetry-consent.json` in a local text editor. Use the equi
 
 Use `"eu"` for a PostHog EU Cloud project. The default is US Cloud. Supply the project's `phc_` token to the sending process through `REX_EFFORT_POSTHOG_PROJECT_TOKEN`. Configure it on the machine that runs the process and restart that process to pick up an environment change. Use the local consent file for approvals and the environment variable for the token.
 
+For a PostHog instance already running on the same machine, set `"region": "local"` and add an `"origin"` such as `"http://127.0.0.1:8000"`. An IPv6 loopback address also works. Use the locally running project's token. Each permission applies independently to the selected destination. Product events use the Capture API. Diagnostic logs require the instance's OTLP log endpoint. Native trace spans continue to use the local trace sink described above.
+
 To revoke a permission, set it to `false` or remove the file. Each new item and each send rechecks consent. While a request or queue exists, a 50 ms check watches for removal. Effort discards queued records for a revoked destination and aborts its active request. Data the destination already received may still be there. Removing one permission leaves the other permission in place.
 
 ## Exported fields

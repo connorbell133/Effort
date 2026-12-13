@@ -36,12 +36,13 @@ const newQueue = (): Queue => ({
 });
 const tokenPattern = /^phc_[a-zA-Z0-9_-]{1,200}$/;
 
-function authorize(channel: Channel): Authorization {
+export function telemetryAuthorization(channel: Channel): Authorization {
   const token = process.env.REX_EFFORT_POSTHOG_PROJECT_TOKEN;
   if (!token || !tokenPattern.test(token)) return "not_configured";
   const consent = readTelemetryConsent();
   if (!consent[channel]) return "no_consent";
-  return { origin: consent.region === "eu" ? "https://eu.i.posthog.com" : "https://us.i.posthog.com", token };
+  const origin = consent.region === "local" ? consent.origin : `https://${consent.region}.i.posthog.com`;
+  return { origin, token };
 }
 
 function logPayload(row: Extract<Row, { channel: "diagnostics" }>) {
@@ -76,7 +77,7 @@ function usagePayload(row: Extract<Row, { channel: "usage" }>, token: string, di
 }
 
 // The response provides acknowledgement only. Bound its size and never retain its text in diagnostics.
-async function smallJson(response: Response): Promise<unknown> {
+export async function readTelemetryAcknowledgement(response: Response): Promise<unknown> {
   if (!response.body) return {};
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -170,7 +171,7 @@ export class TelemetryDelivery {
     const queue = this.queues[channel];
     let grant: Authorization;
     try {
-      grant = (this.options.authorize ?? authorize)(channel);
+      grant = (this.options.authorize ?? telemetryAuthorization)(channel);
     } catch {
       grant = "no_consent";
     }
@@ -258,7 +259,7 @@ export class TelemetryDelivery {
         if (!active.dropped) queue.dropped.rejected++;
         return;
       }
-      const result = await smallJson(response) as { status?: unknown; partialSuccess?: { rejectedLogRecords?: unknown } };
+      const result = await readTelemetryAcknowledgement(response) as { status?: unknown; partialSuccess?: { rejectedLogRecords?: unknown } };
       if (active.dropped) return;
       const accepted = diagnostics ? !(Number(result?.partialSuccess?.rejectedLogRecords) > 0) : result?.status === 1;
       if (accepted) queue.sent++;
