@@ -9,6 +9,7 @@ import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
+import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
@@ -1019,6 +1020,17 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, (): Promise<unknown> => {
           switch (request.op) {
+            case "effort.create":
+            case "effort.init":
+            case "project.lead.open":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
+              });
+            case "provisioning.lookup":
+            case "project.inspect":
+            case "provisioning.resume":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
+                { pool: "configuration", signal: disconnected.signal });
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "terminal.history": return history.query(request.params);

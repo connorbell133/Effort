@@ -1,10 +1,14 @@
+import type { ProvisioningOperations } from "./provisioning.js";
+export * from "./provisioning.js";
+
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "terminal.capture", "terminal.history", "terminal.key", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
-  "settings", "settings.global", "project.config", "notes", "burst.check",
+  "settings", "settings.global", "project.config", "notes",
+  "effort.create", "effort.init", "project.inspect", "project.lead.open", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "checkout.hold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",
@@ -21,6 +25,7 @@ export const legacyOperations = [
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
+  "project.inspect", "provisioning.lookup", "provisioning.resume",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
 
@@ -131,7 +136,7 @@ export interface TerminalOperations {
 }
 
 // Keep opaque results unknown until the corresponding contract is published.
-type Contracts = TerminalOperations & {
+type Contracts = TerminalOperations & ProvisioningOperations & {
   board: [BoardParams, Board];
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.create": [BurstParams, BurstCreateReceipt];

@@ -1,0 +1,56 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 40,
+        "op": "effort.create",
+        "params": {
+          "host": "local",
+          "requestId": "create-1",
+          "name": "Fixture",
+          "checkout": "/tmp/fixture",
+          "expectedProject": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 40,
+        "result": {
+          "requestId": "create-1",
+          "operation": "effort.create",
+          "phase": "complete",
+          "effort": {
+            "host": "local",
+            "name": "Fixture",
+            "session": "Fixture",
+            "path": "/tmp/config/efforts/Fixture.json",
+            "orchestrator": "block:abc"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 40,
+        "op": "effort.create",
+        "params": {
+          "host": "remote",
+          "requestId": "create-1",
+          "name": "Fixture",
+          "checkout": "/tmp/fixture",
+          "expectedProject": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    }
+  ]
+}
