@@ -496,13 +496,15 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
         agent = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : effectiveAgent(lost, conf));
       checkLeadHarness(conf, agent, project.root);
       if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
-      if (provisioning) {
-        provisioning.onDispatch();
-        writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true, reopening: true });
-      }
-      const r = await (await import("./reopen.ts")).reopen(lost, block, undefined, provisioning?.requestId);
+      const attempt = provisioning && {
+        requestId: provisioning.requestId,
+        onDispatch() {
+          provisioning.onDispatch();
+          writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true, reopening: true });
+        },
+      };
+      const r = await (await import("./reopen.ts")).reopen(lost, block, provisioning?.signal, attempt);
       // Reopen records the request together with the replacement Rex IDs before readiness is checked.
-      if (provisioning && !r.reopened) rmSync(journal, { force: true });
       await checkNewLead(loadConfig(lost._path));
       if (provisioning) rmSync(journal, { force: true });
       const reopened = { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
