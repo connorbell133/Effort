@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withCommandDeadline } from "./commandDeadline.ts";
+import type { Policy } from "./ownership.ts";
 
 // Machine-independent settings and state: the guard's wording comes from the starter, never ~/.rex-effort.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "shared-checkouts-test-")));
@@ -16,7 +18,11 @@ const { dueCheckoutNotices } = await import("./acting.ts");
 const { guardOf, installGuard } = await import("./ownership.ts");
 const { editHooks, starter } = await import("./burst.ts");
 const { actions, updateState, loadState } = await import("./core.ts");
-const { changedRows, editedFiles, keepCheckouts, readTouches, syncGuard, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
+const { changedRows, editedFiles, keepCheckouts, readTouches, runTouch, timeline, touchedCommand } = await import("./sharedCheckouts.ts");
+
+function installFixtureGuard(cfg: { name: string; state: string }, checkout: string, members: Policy) {
+  return installGuard({ stateDir: dirname(cfg.state), checkout, effort: cfg.name, state: cfg.state, texts: starter.texts, members });
+}
 
 test("the timeline puts a changed file down to the one block working there, never to a guess", () => {
   const at = new Date("2026-01-01T00:10:00Z");
@@ -45,6 +51,12 @@ test("changed: what a block touched and still has open, its area, and its commit
     changedRows({ ids: ["H"], owns: [], alone: true, checkout: "/c", dirty: ["q"], touches: [], commits: [] }).map((r) => r.how),
     [["checkout"]],
   );
+});
+
+test("an expired host edit check cannot interpret a timed-out Git lookup as permission to edit", () => {
+  const touch = { files: [join(scratch, "file")], block: "block:worker", tool: "edit", check: true, failed: false };
+  assert.throws(() => withCommandDeadline(Date.now() - 1, () =>
+    runTouch(touch, { guard: () => true, warn() {} })), /deadline expired/);
 });
 
 test("a shared checkout shows each writer's area, two blocks changing one file, and a change outside an area", () => {
@@ -151,7 +163,7 @@ test("supervised Git refuses a helper before touching HEAD, index or working fil
   git("add", "file");
   git("commit", "-qm", "add file");
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
-  syncGuard(cfg, repo, { H: { role: "helper", name: "helper", owns: [] }, W: { role: "writer", name: "writer", owns: [] } });
+  installFixtureGuard(cfg, repo, { H: { role: "helper", name: "helper", owns: [] }, W: { role: "writer", name: "writer", owns: [] } });
   writeFileSync(join(repo, "file"), "staged");
   git("add", "file");
   writeFileSync(join(repo, "file"), "uncommitted");
@@ -176,7 +188,7 @@ test("an edit reservation stops an overlapping edit and notifies both blocks", (
   const tmp = mkdtempSync(join(scratch, "collision-"));
   const repo = repoIn(tmp);
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
-  syncGuard(cfg, repo, { A: { role: "writer", name: "first", owns: [] }, B: { role: "helper", name: "second", owns: [] } });
+  installFixtureGuard(cfg, repo, { A: { role: "writer", name: "first", owns: [] }, B: { role: "helper", name: "second", owns: [] } });
   const file = join(repo, "shared.txt");
   const hook = (id: string, stage: string) => JSON.stringify({ tool_use_id: id, hook_event_name: stage, tool_input: { file_path: file } });
   const old = process.env.REX_BLOCK;
@@ -214,7 +226,7 @@ for (const scenario of ["clean handoff", "successor identity"]) {
     const cfg = { name: "t", state: join(tmp, "state", "state.json") };
     const first = { role: "writer" as const, name: "first", owns: [] };
     const second = { role: "helper" as const, name: "second", owns: [] };
-    syncGuard(cfg, repo, { A: first, B: second });
+    installFixtureGuard(cfg, repo, { A: first, B: second });
     const file = join(repo, "shared.txt");
     const runHook = (block: string, id: string, check: boolean) => {
       process.env.REX_BLOCK = block;
@@ -237,7 +249,7 @@ for (const scenario of ["clean handoff", "successor identity"]) {
         assert.equal(runHook("B", "b2", true), "");
       } else {
         updateState(cfg, (st) => { st.predecessors.A2 = "A"; });
-        syncGuard(cfg, repo, { A2: first, B: second });
+        installFixtureGuard(cfg, repo, { A2: first, B: second });
         assert.equal(runHook("A2", "a2", true), "");
         assert.match(runHook("B", "b1", true), /permissionDecision.*deny/);
       }
@@ -250,7 +262,7 @@ for (const scenario of ["clean handoff", "successor identity"]) {
 
 const members = (dir: string) => JSON.parse(readFileSync(join(dir, "policy.json"), "utf8")).members;
 
-test("keepCheckouts drops blocks that left a checkout, rewrites its guard, and removes it when nothing is left to guard", () => {
+test("keepCheckouts drops blocks that left a checkout, rewrites its guard, and removes it when nothing is left to guard", async () => {
   const tmp = realpathSync(mkdtempSync(join(scratch, "keep-")));
   const repo = repoIn(tmp);
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
@@ -260,21 +272,21 @@ test("keepCheckouts drops blocks that left a checkout, rewrites its guard, and r
     C: { name: "c", role: "helper" as const, owns: [] },
   };
   updateState(cfg, (s) => void (s.checkout_policy = { [repo]: pol }));
-  syncGuard(cfg, repo, pol);
+  installFixtureGuard(cfg, repo, pol);
   const dir = guardOf(repo)!;
   assert.ok(dir);
   const look = (...ids: string[]) =>
     keepCheckouts(cfg, [{ path: repo, blocks: ids }], ids.map((id) => ({ id, name: id.toLowerCase(), state: "idle" })), new Map([[repo, []]]));
-  look("A", "B", "C");
+  await look("A", "B", "C");
   assert.deepEqual(Object.keys(loadState(cfg).checkout_policy[repo]), ["A", "B", "C"], "no one left: nothing changes");
-  look("A", "B");
+  await look("A", "B");
   assert.deepEqual(loadState(cfg).checkout_policy[repo], { A: pol.A, B: pol.B });
   assert.equal(guardOf(repo), dir, "two blocks still share it: the guard stays");
   assert.deepEqual(Object.keys(members(dir)), ["A", "B"]);
-  look("A");
+  await look("A");
   assert.deepEqual(loadState(cfg).checkout_policy[repo], { A: pol.A });
   assert.equal(guardOf(repo), null, "one writer of the whole checkout: no guard");
-  look();
+  await look();
   assert.equal(loadState(cfg).checkout_policy[repo], undefined, "everyone left: the policy goes");
 });
 
@@ -344,27 +356,27 @@ test("the plugin's edit hooks start Node only in a checkout with a guard", () =>
   assert.equal(readFileSync(ran, "utf8"), `${guarded} --check\n${guarded} \n${plain} --check\n`);
 });
 
-test("keepCheckouts keeps a part only the policy records while its block is away: an orchestrator made a helper stays one", () => {
+test("keepCheckouts keeps a part only the policy records while its block is away: an orchestrator made a helper stays one", async () => {
   const tmp = realpathSync(mkdtempSync(join(scratch, "away-")));
   const repo = repoIn(tmp);
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
   const pol = { O: { name: "Lead", role: "helper" as const, owns: [] }, A: { name: "a", role: "writer" as const, owns: [] } };
   updateState(cfg, (s) => void (s.checkout_policy = { [repo]: pol }));
-  syncGuard(cfg, repo, pol);
+  installFixtureGuard(cfg, repo, pol);
   const all = [{ id: "O", name: "Lead", role: "orchestrator", state: "idle" }, { id: "A", name: "a", role: "agent", state: "idle" }, { id: "V", name: "v", role: "agent", state: "idle" }];
   const look = (...ids: string[]) => keepCheckouts(cfg, [{ path: repo, blocks: ids }], all, new Map([[repo, []]]));
-  look("O", "A", "V");
-  look("A");
+  await look("O", "A", "V");
+  await look("A");
   assert.deepEqual(loadState(cfg).checkout_policy[repo], pol, "the helper part stays; a visitor with a default part drops");
-  look("O", "A");
+  await look("O", "A");
   assert.deepEqual(loadState(cfg).checkout_policy[repo], pol);
   assert.equal(members(guardOf(repo)!).O.role, "helper");
-  keepCheckouts(cfg, [{ path: repo, blocks: ["A"] }], [all[1]!], new Map([[repo, []]]));
+  await keepCheckouts(cfg, [{ path: repo, blocks: ["A"] }], [all[1]!], new Map([[repo, []]]));
   assert.deepEqual(loadState(cfg).checkout_policy[repo], { A: pol.A }, "its block is gone: it drops");
 });
 
 
-test("keepCheckouts forgets the parts and the guard of a checkout that is gone, and keeps one it only cannot see", () => {
+test("keepCheckouts forgets the parts and the guard of a checkout that is gone, and keeps one it only cannot see", async () => {
   const tmp = realpathSync(mkdtempSync(join(scratch, "gone-")));
   const repo = repoIn(tmp);
   const wt = join(tmp, "wt");
@@ -372,15 +384,15 @@ test("keepCheckouts forgets the parts and the guard of a checkout that is gone, 
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
   const pol = { A: { name: "a", role: "writer" as const, owns: ["src"] }, B: { name: "b", role: "writer" as const, owns: ["docs"] } };
   updateState(cfg, (s) => void (s.checkout_policy = { [wt]: pol }));
-  syncGuard(cfg, wt, pol);
+  installFixtureGuard(cfg, wt, pol);
   const dir = guardOf(wt)!;
   assert.ok(existsSync(join(dir, "policy.json")));
   // No row for it (Rex could not be read): nothing is forgotten while the checkout stands.
-  keepCheckouts(cfg, [], [], new Map());
+  await keepCheckouts(cfg, [], [], new Map());
   assert.deepEqual(loadState(cfg).checkout_policy[wt], pol);
   // Merged back, abandoned or swept: the worktree is removed, and its parts and guard go with it.
   execFileSync("git", ["-C", repo, "worktree", "remove", "--force", wt]);
-  keepCheckouts(cfg, [], [], new Map());
+  await keepCheckouts(cfg, [], [], new Map());
   assert.equal(loadState(cfg).checkout_policy[wt], undefined);
   assert.equal(existsSync(dir), false);
 });
@@ -408,7 +420,7 @@ test("Codex's apply_patch hook: the block is found by its thread, a collision st
   const tmp = mkdtempSync(join(scratch, "codex-edit-"));
   const repo = repoIn(tmp);
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
-  syncGuard(cfg, repo, { A: { role: "writer", name: "claude", owns: [] }, C: { role: "writer", name: "codex", owns: ["src"] } });
+  installFixtureGuard(cfg, repo, { A: { role: "writer", name: "claude", owns: [] }, C: { role: "writer", name: "codex", owns: ["src"] } });
   updateState(cfg, (st) => {
     st.transcripts.C = { session_id: "thread-c", kind: "codex" };
   });
@@ -462,7 +474,7 @@ test("the Codex edit hook rex-effort passes runs `touched` for real, without $RE
   const plain = repoIn(join(tmp, "plain"));
   const guarded = repoIn(join(tmp, "guarded"));
   const cfg = { name: "t", state: join(tmp, "state", "state.json") };
-  syncGuard(cfg, guarded, { C: { role: "writer", name: "codex", owns: ["src"] }, A: { role: "writer", name: "other", owns: ["docs"] } });
+  installFixtureGuard(cfg, guarded, { C: { role: "writer", name: "codex", owns: ["src"] }, A: { role: "writer", name: "other", owns: ["docs"] } });
   updateState(cfg, (st) => void (st.transcripts.C = { session_id: "thread-c", kind: "codex" }));
   const command = editHooks(starter.agents.codex)!.PreToolUse[0].hooks[0].command as string;
   const { REX_BLOCK: _, ...env } = process.env;

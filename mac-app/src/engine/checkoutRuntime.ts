@@ -10,6 +10,7 @@ import {
   acquireLock,
   api,
   configFiles,
+  findBlock,
   loadConfig,
   loadState,
   rawBlocks,
@@ -24,6 +25,7 @@ import {
 } from "./core.ts";
 import { folder } from "./model.ts";
 import { dropInheritedGuard } from "./ownership.ts";
+import type { CheckoutHold } from "../shared/engineProtocol.ts";
 
 /** Resolve aliases to an existing checkout or the closest existing parent of a future worktree. */
 export function canonicalCheckoutPath(path: string): string {
@@ -155,6 +157,42 @@ export async function hold(cfg: Bag, live: () => Bag[], self: string, items: str
     }
   }
 }
+
+export function holdsIn(cfg: Bag): CheckoutHold[] {
+  const blocks = rawBlocks(sessionId(cfg.session), cfg);
+  const { holds } = loadState(cfg);
+  return blocks.flatMap((b) => {
+    const items = [...b.ports.map((n: number) => ":" + n), ...(holds[b.id] ?? [])];
+    return items.length ? [{ block: b.name, items }] : [];
+  });
+}
+
+export function holdLines(rows: CheckoutHold[]): string {
+  return rows.map(({ block, items }) => block.padEnd(22) + " " + items.join(" ")).join("\n") || "nothing held";
+}
+
+export async function changeHold(
+  cfg: Bag, cmd: "hold" | "release", words: string[], forBlock?: string, caller?: string, wait?: boolean,
+): Promise<CheckoutHold> {
+  const sid = sessionId(cfg.session);
+  const blocks = rawBlocks(sid, cfg);
+  const st = loadState(cfg);
+  const target = (cmd === "hold" ? holdTarget : releaseTarget)(blocks, words, caller, forBlock);
+  const b = findBlock(blocks, successor(st, target.spec));
+  const items = cmd === "hold"
+    ? await hold(cfg, () => (wait ? rawBlocks(sid, cfg) : blocks), b.id, target.items, wait)
+    : updateState(cfg, (s) => {
+        const old: string[] = s.holds[b.id] ?? [];
+        const left = old.filter((k) => target.items.length && !target.items.includes(k));
+        if (left.length) s.holds[b.id] = left;
+        else delete s.holds[b.id];
+        return left;
+      });
+  return { block: b.name, items };
+}
+
+export const holdMessage = ({ block, items }: CheckoutHold): string =>
+  block + " holds " + (items.join(" ") || "nothing declared");
 
 /** Ports other efforts on this machine have leased, so two efforts never hand out the same one. */
 function leasedElsewhere(cfg: Bag): Set<number> {
