@@ -62,14 +62,10 @@ import {
   modelChoice,
   modelOf,
   nextName,
-  profiles,
   promptFile,
-  promptInfo,
   resolveProfile,
-  settings,
   shellJoin,
   splitArgs,
-  writePrompt,
 } from "./burst.ts";
 import { recorded, requireAvailable, selectSkills } from "./skills.ts";
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
@@ -111,10 +107,10 @@ function standing() {
   } else if (!existsSync(path)) initConfig(name, name);
   return loadConfig(path);
 }
-type ProvisioningAttempt = { requestId: string; onDispatch(): void; dispatched(): boolean };
+type ProvisioningAttempt = { requestId: string; signal?: AbortSignal; onDispatch(): void; dispatched(): boolean };
 const effortSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-export function holdEffortName(name: string) {
-  return acquireLock(join(effortHome, "effort-creation", effortSlug(name) + ".lock"));
+export function holdEffortName(name: string, signal?: AbortSignal) {
+  return acquireLock(join(effortHome, "effort-creation", effortSlug(name) + ".lock"), false, signal);
 }
 const identityFields = (requestId: string | undefined, session: string, block: string | null) =>
   requestId ? { _provisioning: { requestId, session, block } } : {};
@@ -169,9 +165,12 @@ async function reconcileCreation(path: string, project: string, live: Bag[]) {
 export async function newEffort(name: string, a: Bag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
     throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
-  const release = await holdEffortName(name);
-  try { return await newEffortLocked(name, a); }
-  finally { release!(); }
+  const signal = (a.provisioning as ProvisioningAttempt | undefined)?.signal;
+  const release = await holdEffortName(name, signal);
+  try {
+    signal?.throwIfAborted();
+    return await newEffortLocked(name, a);
+  } finally { release!(); }
 }
 
 async function newEffortLocked(name: string, a: Bag) {
@@ -485,8 +484,9 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
   if (expectedKey !== undefined && expectedKey !== project.key)
     throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again to confirm its working root.");
   const journal = leadJournalPath(project.key);
-  const release = await acquireLock(journal.replace(/\.json$/, ".lock"));
+  const release = await acquireLock(journal.replace(/\.json$/, ".lock"), false, provisioning?.signal);
   try {
+    provisioning?.signal?.throwIfAborted();
     invalidateResolution();
     if (selectedOwner(cfg, host, checkout).key !== project.key)
       throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again.");
@@ -512,13 +512,15 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
         agent = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : effectiveAgent(lost, conf));
       checkLeadHarness(conf, agent, project.root);
       if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
-      if (provisioning) {
-        provisioning.onDispatch();
-        writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true, reopening: true });
-      }
-      const r = await (await import("./reopen.ts")).reopen(lost, block, provisioning?.requestId);
+      const attempt = provisioning && {
+        requestId: provisioning.requestId,
+        onDispatch() {
+          provisioning.onDispatch();
+          writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true, reopening: true });
+        },
+      };
+      const r = await (await import("./reopen.ts")).reopen(lost, block, provisioning?.signal, attempt);
       // Reopen records the request together with the replacement Rex IDs before readiness is checked.
-      if (provisioning && !r.reopened) rmSync(journal, { force: true });
       await checkNewLead(loadConfig(lost._path));
       if (provisioning) rmSync(journal, { force: true });
       const reopened = { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
@@ -1109,73 +1111,12 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     console.log(result.block);
     return;
   }
-  if (cmd === "settings") {
-    const rows = settings(a.glob ? { ...defaults, session: "", name: "" } : cfg).filter(
-      (r) => (!a.filter || r.key.includes(a.filter)) && (!a.problems || r.problem),
-    );
-    if (a.json) return json(rows);
-    for (const [i, r] of rows.entries()) {
-      if (!i || r.area !== rows[i - 1]!.area) console.log("\n" + r.area);
-      const v = typeof r.value === "string" ? r.value : JSON.stringify(r.value);
-      console.log(
-        "  " +
-          r.key.padEnd(44) +
-          " " +
-          r.source.padEnd(9) +
-          " " +
-          v.slice(0, 90) +
-          (r.problem ? "\n  " + " ".repeat(44) + " !! " + r.problem : ""),
-      );
-    }
-    console.log(
-      rows.length +
-        " settings, " +
-        rows.filter((r) => r.problem).length +
-        " with a problem. Change one: rex-effort config set KEY VALUE (--global for every effort)",
-    );
-    return;
-  }
   if (cmd === "burst" && a.check) return burstCheck(cfg, a);
   if (cmd === "burst" && !explicitEffort && !cfg._path) {
     cfg = standing();
     scope(cfg);
   }
-  if (cmd === "profiles" && a.json) return json(profiles(cfg));
   const c = loadBurst(cfg);
-  if (cmd === "prompt") {
-    if (a.text !== undefined || a.unset) console.log(writePrompt(c, name!, a.unset ? null : a.text));
-    else {
-      const info = promptInfo(c, name!);
-      if (a.json) json(info);
-      else console.log(info.text);
-    }
-    return;
-  }
-  if (cmd === "profiles") {
-    for (const n of Object.keys(c.profiles)) {
-      const p = resolveProfile(c, n);
-      console.log(
-        (c.default === n ? "* " : "  ") +
-          n.padEnd(12) +
-          " until " +
-          p.until.padEnd(9) +
-          " " +
-          p.place.padEnd(9) +
-          " " +
-          shellJoin(command(c, p)) +
-          (p.skills.length ? "  skills: " + p.skills.join(", ") : ""),
-      );
-    }
-    console.log(
-      "harnesses: " +
-        Object.keys(c.agents).join(", ") +
-        "\nfinish modes: " +
-        Object.keys(c.finish).join(", ") +
-        "\nglobal: " +
-        join(effortHome, "burst.json"),
-    );
-    return;
-  }
   const context: BurstCreateContext = {
     requestId: a.request_id ?? randomUUID(),
     queueLaunch,

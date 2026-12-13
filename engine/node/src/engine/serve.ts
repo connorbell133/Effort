@@ -4,9 +4,11 @@ import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
+import { archivedScreen } from "../adapters/transcriptHistory.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
@@ -19,10 +21,12 @@ import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
+import { manageLaunchAgent } from "./launchAgent.ts";
+export { plist } from "./launchAgent.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
 import { clearLinearCaches } from "./tickets.ts";
 import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   closeSync,
@@ -40,7 +44,7 @@ import {
 } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -51,7 +55,6 @@ import {
   configFiles,
   effortHome,
   engineOf,
-  engineExecutable,
   loadConfig,
   loadState,
   projectBlocks,
@@ -841,56 +844,6 @@ async function relay({ socket, buffered }: EngineConnection) {
   }
 }
 
-const launchLabel = "com.rex-effort.serve";
-const bridgeLabel = "com.rex-effort.bridge"; // serve --http: the bridge for browsers and other hosts
-export function plist(argv: string[], pathEnv: string, workdir: string, logPath: string, electron = false, label = launchLabel) {
-  const element = (s: string) =>
-    "<string>" + s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</string>";
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0"><dict>',
-    "<key>Label</key>" + element(label),
-    "<key>ProgramArguments</key><array>" + argv.map(element).join("") + "</array>",
-    "<key>RunAtLoad</key><true/>",
-    "<key>KeepAlive</key><true/>",
-    "<key>EnvironmentVariables</key><dict><key>PATH</key>" +
-      element(pathEnv) +
-      (electron ? "<key>ELECTRON_RUN_AS_NODE</key><string>1</string>" : "") +
-      "</dict>",
-    "<key>StandardErrorPath</key>" + element(logPath),
-    "<key>StandardOutPath</key>" + element(logPath),
-    "<key>WorkingDirectory</key>" + element(workdir),
-    "</dict></plist>",
-    "",
-  ].join("\n");
-}
-
-function install(remove: boolean, http: boolean, entry = engineExecutable) {
-  if (process.platform !== "darwin") throw new Error("launchd requires macOS");
-  const label = http ? bridgeLabel : launchLabel,
-    mode = http ? "--http" : "--daemon",
-    log = join(stateDir, http ? "bridge.log" : "serve.log");
-  const file = join(homedir(), "Library", "LaunchAgents", label + ".plist"),
-    domain = "gui/" + process.getuid!();
-  spawnSync("launchctl", ["bootout", domain + "/" + label], { stdio: "ignore" });
-  if (remove) {
-    rmSync(file, { force: true });
-    console.log("removed " + file);
-    return;
-  }
-  const args = [process.execPath, entry, "serve", mode];
-  if (existsSync(join(effortHome, ".env.onepass"))) args.unshift(run("/usr/bin/which", "dev-env").trim(), "--");
-  mkdirSync(dirname(file), { recursive: true });
-  mkdirSync(effortHome, { recursive: true });
-  mkdirSync(stateDir, { recursive: true });
-  writeFileSync(file, plist(args, process.env.PATH || "", effortHome, log, !!process.versions.electron, label), {
-    mode: 0o600,
-  });
-  run("launchctl", "bootstrap", domain, file);
-  console.log(file + ": rex-effort serve " + mode + " runs now and at every login");
-}
-
 export type ServeBridge = { entry: string; http: () => Promise<void>; password: (action?: string) => unknown };
 
 export async function serveCommand(args: string[], bridge?: ServeBridge) {
@@ -901,7 +854,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   if (args.includes("--install") || args.includes("--uninstall")) {
     if (args.includes("--http") && !bridge) throw Error("The HTTP bridge requires an Effort client");
     const http = args.includes("--http");
-    return install(args.includes("--uninstall"), http, http ? bridge?.entry : undefined);
+    return console.log(manageLaunchAgent(args.includes("--uninstall"), http, http ? bridge?.entry : undefined));
   }
   delete process.env.REX_BLOCK;
   delete process.env.REX_SESSION;
@@ -953,6 +906,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   }, log);
   model = new ServiceModel(link, broadcast, bursts.schedule);
   const delivery = hostDelivery(link);
+  const history = createTerminalHistoryReader();
   const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -1035,7 +989,20 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
                 { pool: "configuration", signal: disconnected.signal });
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
+            case "terminal.history": return history.query(request.params);
+            case "terminal.capture":
+
+            case "terminal.key":
+            case "terminal.place":
+            case "terminal.detach":
+            case "terminal.reopen":
+            case "port.lease":
+            case "service.start":
+              return runWorkflowInWorker(new URL("./terminalOperations.ts", import.meta.url), request.op, request.params, {
+                timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
+              });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "settings.set":
             case "settings.patch":
             case "settings.unset":
@@ -1184,7 +1151,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
-    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop()]);
+    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop(), history.close().then(() => true)]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);

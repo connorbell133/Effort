@@ -1,25 +1,5 @@
-import { captureRendererFailure, installRendererIncidentCapture, previewIncidents } from "./lib/incidents";
+import { startRenderer } from "@effort/ui";
+import { httpBridge } from "@effort/ui/http";
+import { version } from "../package.json";
 
-installRendererIncidentCapture(window);
-void import("./main").catch(error => {
-  captureRendererFailure("renderer.bootstrap", error, "renderer.bootstrap");
-  const root = document.getElementById("root") ?? document.body;
-  if (!root) return;
-  const title = document.createElement("h1");
-  title.textContent = "Effort could not start";
-  const reload = document.createElement("button");
-  reload.textContent = "Reload Effort";
-  reload.onclick = () => location.reload();
-  const details = document.createElement("details");
-  const summary = document.createElement("summary");
-  summary.textContent = "View local incident history";
-  const preview = document.createElement("pre");
-  details.append(summary, preview);
-  details.ontoggle = () => {
-    if (details.open) void previewIncidents().then(
-      history => { preview.textContent = JSON.stringify(history, null, 2); },
-      () => { preview.textContent = "Incident history is unavailable."; },
-    );
-  };
-  root.replaceChildren(title, reload, details);
-});
+startRenderer(httpBridge(), version);

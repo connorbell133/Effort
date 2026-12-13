@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -9,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serveLink } from "../node/engineClient.ts";
 import type { EngineOperation, EngineParams, EngineResult } from "../shared/engineProtocol.ts";
+import { acquireLock } from "./core.ts";
 
 async function send<K extends EngineOperation>(peer: ReturnType<typeof serveLink>, op: K, params: EngineParams<K>): Promise<EngineResult<K>> {
   for (let attempt = 0; ; attempt++) {
@@ -101,7 +103,24 @@ test("typed provisioning deduplicates effort and project ownership and never res
   peer.stop();
   assert.equal(await pending, true);
   writeFileSync(join(dir, "release-create"), "");
-  const after = await start();
+  let after = await start();
+  async function cancelWhileLocked<K extends EngineOperation>(
+    op: K, params: EngineParams<K> & { requestId: string }, lock: string, ready: () => boolean = () => true,
+  ) {
+    const release = (await acquireLock(lock))!;
+    try {
+      const waiting = send(after, op, params).catch(() => null);
+      const saved = join(dir, "state", "provisioning-receipts", params.requestId + ".json");
+      await waitFor(() => existsSync(saved) && ready());
+      const cleanExit = once(daemon!, "exit", { signal: AbortSignal.timeout(5000) });
+      daemon!.kill("SIGTERM");
+      assert.deepEqual(await cleanExit, [0, null], "shutdown drains the worker with the lock still held");
+      after.stop();
+      await waiting;
+      after = await start();
+      assert.equal((await send(after, "provisioning.lookup", { requestId: params.requestId }))?.phase, "failed");
+    } finally { release(); }
+  }
   assert.equal((await send(after, "provisioning.lookup", { requestId: interrupted.requestId }))?.phase, "uncertain");
   assert.equal((await send(after, "provisioning.resume", { requestId: interrupted.requestId }))?.phase, "uncertain");
   assert.equal((await send(after, "effort.create", interrupted)).phase, "uncertain");
@@ -115,6 +134,11 @@ test("typed provisioning deduplicates effort and project ownership and never res
   state.transcripts[oldLead.block] = { session_id: "fixture-conversation", kind: "opencode" };
   writeFileSync(statePath, JSON.stringify(state));
   writeFileSync(rexDB, JSON.stringify(rows().filter(row => row.session_id !== oldLead.session_id)));
+
+  const projectLock = createHash("sha256").update(project.key).digest("hex") + ".lock";
+  await cancelWhileLocked("project.lead.open", { ...lead, requestId: "cancel-lead-reopen" },
+    statePath + ".reopen.lock", () => existsSync(join(dir, "project-leads", projectLock)));
+  assert.equal(rows().some(row => row.label === oldLead.label), false, "cancelled reopen does not start another Rex session");
 
   const reopened = { ...lead, requestId: "lead-reopen" };
   writeFileSync(join(dir, "delay-lead"), "");
@@ -137,4 +161,10 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal(registered.phase, "complete", JSON.stringify(registered));
   assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
   assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
+
+  const blocked = { label: "Blocked Effort", session_id: "session:blocked-fixture", block: "block:blocked-fixture" };
+  writeFileSync(rexDB, JSON.stringify([...rows(), blocked]));
+  await cancelWhileLocked("effort.init", { host: "local", requestId: "cancel-registration", session: blocked.session_id },
+    join(dir, "effort-creation", "Blocked-Effort.lock"));
+  assert.equal(existsSync(join(dir, "efforts", "Blocked-Effort.json")), false);
 });

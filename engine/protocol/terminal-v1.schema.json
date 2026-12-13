@@ -1,0 +1,741 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 private terminal and service operation contracts",
+  "$defs": {
+    "terminal-captureParams": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "block",
+        "effort",
+        "lines"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-captureResult": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "text": {
+          "type": "string",
+          "x-effort-maxUtf16CodeUnits": 65536
+        }
+      },
+      "required": [
+        "block",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-historyParams": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "query": {
+          "type": "object",
+          "properties": {
+            "log": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 2048
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "before": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "continuity": {
+              "type": "object",
+              "properties": {
+                "history": {
+                  "type": "string",
+                  "pattern": "^[^\\u0000]*$",
+                  "x-effort-maxUtf16CodeUnits": 2048
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[^\\u0000]*$",
+                  "x-effort-maxUtf16CodeUnits": 2048
+                }
+              },
+              "required": [
+                "history",
+                "offset",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "block",
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-historyResult": {
+      "type": "object",
+      "properties": {
+        "log": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "binding": {
+          "type": "object",
+          "properties": {
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            },
+            "session": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "block",
+            "session",
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "continuity": {
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 2048
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 2048
+            }
+          },
+          "required": [
+            "history",
+            "offset",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "restored": {
+          "const": true
+        }
+      },
+      "required": [
+        "log",
+        "rev",
+        "total",
+        "start",
+        "messages",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-keyParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$",
+            "x-effort-maxUtf16CodeUnits": 128,
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "effort",
+        "requestId",
+        "block",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-keyResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "keys": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "block",
+                "name",
+                "keys"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "terminal-placeParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        }
+      },
+      "required": [
+        "effort",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-placeResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "moved": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "moved"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "terminal-detachParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        }
+      },
+      "required": [
+        "effort",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-detachResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "moved": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "moved"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "terminal-reopenParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "effort",
+        "requestId",
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-reopenResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+                },
+                "effort": {
+                  "type": "string",
+                  "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+                  "x-effort-maxUtf16CodeUnits": 8192
+                },
+                "session": {
+                  "type": "string"
+                },
+                "agent": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+                },
+                "reopened": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "block",
+                "effort",
+                "session",
+                "agent",
+                "reopened"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "port-leaseParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "effort",
+        "requestId",
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "port-leaseResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "required": [
+                "block",
+                "name",
+                "port"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "service-startParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^/\\u0000]*\\S[^/\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 128
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$",
+            "x-effort-maxUtf16CodeUnits": 8192,
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "effort",
+        "requestId",
+        "name",
+        "words",
+        "cwd"
+      ],
+      "additionalProperties": false
+    },
+    "service-startResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "label": {
+                  "type": "string"
+                },
+                "cwd": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "block",
+                "name",
+                "port",
+                "label",
+                "cwd"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

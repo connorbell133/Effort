@@ -1,3 +1,4 @@
+import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
@@ -14,7 +15,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
@@ -35,7 +36,7 @@ export type CheckoutTouchResult = { status: "done"; output: string; warnings: st
 type SettingTarget = { scope: SettingsScope; key: string };
 type PromptTarget = { effort: string; name: string };
 export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
-type Operations = FinishOperations & SignalOperations & ProvisioningOperations & {
+type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -68,6 +69,7 @@ type Operations = FinishOperations & SignalOperations & ProvisioningOperations &
   "checkout.changed": [Effort & { block: string }, CheckoutChanges];
   "checkout.list": [Effort, Checkout[]];
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
+  "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -79,7 +81,8 @@ export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-ch
   | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply">;
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
+  | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -229,6 +232,7 @@ const editFields = (v: unknown, unset: boolean) => engineRecord(v) && Object.key
 
 const validators: Validators = {
   ...signalValidators,
+  ...terminalValidators,
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },
@@ -292,6 +296,7 @@ const validators: Validators = {
   "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
   "switch.check": switchFields,
   "switch.harness": switchFields,
+  "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },

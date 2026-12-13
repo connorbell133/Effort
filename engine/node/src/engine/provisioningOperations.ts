@@ -94,12 +94,13 @@ async function existing(id: string, resume: boolean): Promise<ProvisioningReceip
   } finally { release(); }
 }
 
-async function initialize(intent: Extract<Intent, { operation: "effort.init" }>, requestId: string): Promise<ProvisionedEffort> {
-  const release = await holdEffortName(intent.label);
+async function initialize(intent: Extract<Intent, { operation: "effort.init" }>, requestId: string, signal?: AbortSignal): Promise<ProvisionedEffort> {
+  const release = await holdEffortName(intent.label, signal);
   try {
     const matches = sessions().filter(session => session.session_id === intent.session);
     if (matches.length !== 1 || matches[0]!.label !== intent.label)
       throw Error("The selected Rex session changed. Inspect it again.");
+    signal?.throwIfAborted();
     const path = initConfig(intent.label, intent.effort, { _provisioning: { requestId, session: intent.session, block: null } });
     return { host: "local", name: intent.effort, session: intent.label, path };
   } finally { release!(); }
@@ -124,6 +125,7 @@ async function provision(work: Work, signal?: AbortSignal): Promise<Provisioning
     journal.save(saved);
     const provisioning = {
       requestId,
+      signal,
       dispatched: () => outcome.dispatched,
       onDispatch: () => {
         signal?.throwIfAborted();
@@ -138,7 +140,7 @@ async function provision(work: Work, signal?: AbortSignal): Promise<Provisioning
         effort = await newEffort(name, { repo: checkout, expectedProject, selectedAgent: agent, agent, model, level, quiet: true, provisioning }) as ProvisionedEffort;
       } else if (work.op === "effort.init") {
         if (intent.operation !== "effort.init") throw Error("Missing session identity");
-        effort = await initialize(intent, requestId);
+        effort = await initialize(intent, requestId, signal);
       } else {
         const { effort: name, host, checkout, agent, expectedProject } = work.params;
         effort = await openProjectLead(name ? loadConfig(name, { allowPath: false }) : {}, host, checkout, agent, expectedProject, provisioning) as ProvisionedEffort;

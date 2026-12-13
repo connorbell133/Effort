@@ -82,6 +82,8 @@ when a late rejection carries an otherwise eligible fallback code.
   Neither a missing receipt nor missing Rex evidence proves a launch failed.
   Surface uncertainty for reconciliation without starting another burst.
 
+- [Archived screen](archived-screen-v1.fixtures.json) takes a block ID. A host can return its saved terminal tail even when Rex is down. A null result means it has no saved screen for that block.
+
 ### Remaining gaps
 
 Every v1 operation now has parameter and result examples. Board row
@@ -151,6 +153,13 @@ Conformance checks require a portable contract for every advertised operation. A
 
 Run `node --test engine/protocol/portable.test.mjs` with only the protocol files present. The Node conformance suite runs this corpus plus the engine validator and inventory checks. Shape, authorization and retry behavior have separate coverage.
 
+## Terminal and service operations
+
+[Terminal contracts](terminal-v1.schema.json) cover exactly scoped terminal capture, paged conversation history, key presses, placement, reopen, service startup and port leasing. Capture can read archived scrollback and history can be inspected while Rex is unavailable. Both use the configured effort's state and never accept a client-supplied file path. Capture returns up to 64 Ki characters. The host caps requested transcript pages at 100 messages.
+
+These operations are for authorized local engine clients. A gateway must separately enforce its existing method and host policies. In particular, service startup accepts the local service command and lease context. It must not become a generic command route. Keep terminal rendering, shell formatting and native actions at the client.
+
+Use one durable requestId for a terminal mutation. A recorded result can be read again by repeating the exact parameters with the same ID. A pending intent after an interruption returns uncertain, without making another key press, service start, relocation or lease. On an older engine, use a supported compatibility path only when capability negotiation failed before dispatch.
 
 ## Scoped edits
 
@@ -176,3 +185,5 @@ current list without adding a second entry. A different payload for that
 ID fails. The host saves ID and input hashes in the same locked atomic
 state write as the note. Receipts survive note removal and remain with
 the effort state. They do not survive deletion of that state.
+
+`settings.patch` preserves literal text for string fields. Boolean, numeric, and list fields use their JSON form inside the wire field string. The engine validates the whole patch before applying it.

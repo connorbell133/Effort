@@ -161,6 +161,22 @@ inherited `LINEAR_API_KEY` for CLI and engine. Never put a key into config, prom
 **Remove saved key** does not revoke it and may reveal an environment fallback. Browser/mobile shows status only;
 other platforms use the environment. Saving while disconnected works; engine refresh stays pending until reconnect.
 
+## Browser gateway
+
+On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. A separate
+gateway uses the installed `rex-effort-gateway` executable and a running `rex-effort-engine serve --daemon`.
+To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-effort-gateway.mjs`, set
+`REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
+the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
+desktop. Stopping the gateway leaves the engine running.
+
+On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
+`rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
+
+The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
+saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
+for chat history, review actions, file and attachment access, dictation and native setup.
+
 ## Switching harnesses
 
 Use the model picker beside Send or `rex-effort switch BLOCK --agent codex --model MODEL`.
@@ -322,7 +338,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
-  If `rex-effort pr` times out during the push, check the current branch and PR before retrying. The remote may have accepted the push.
+  Proof files are read relative to the directory where you run `rex-effort proof post`. If the push times out or the
+  engine loses its reply, check the current branch and PR before retrying. The remote may already have accepted the write.
   In a checkout with no GitHub origin there is no PR: its `pr`, `green` and `proof` checks are dropped, so commit, write
   your report and run `rex-effort done`. Do not add a remote or ask for one.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
@@ -341,6 +358,10 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   report and PRs, readable in the Mac app.
 
 ## Commands
+
+An engine-only installation starts the owner with `rex-effort-engine serve --daemon`. Install the public `rex-effort` CLI separately if you use its workflow commands.
+
+Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|
 | `rex-effort new NAME --repo PATH [--base REF \| --in-place] [--agent HARNESS] [--model M] [--effort-level L] [--kickoff FILE\|TEXT [--from BLOCK]]` | new session + config + Orchestrator (with `--kickoff`, its kickoff and source in its state before it starts), a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
