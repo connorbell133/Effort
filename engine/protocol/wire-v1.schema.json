@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort Engine private socket protocol v1",
+  "description": "Canonical envelopes for the local engine socket and serve --connect relay. Legacy discovery is outside the versioned request family.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/result"
+    },
+    {
+      "$ref": "#/$defs/rejection"
+    },
+    {
+      "$ref": "#/$defs/link"
+    },
+    {
+      "$ref": "#/$defs/event"
+    },
+    {
+      "$ref": "#/$defs/patch"
+    }
+  ],
+  "$defs": {
+    "requestId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "version": {
+      "const": 1
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "op": {
+          "enum": [
+            "block.send",
+            "block.sendLocal",
+            "signal.ask",
+            "signal.done",
+            "signal.wait",
+            "portfolio",
+            "board",
+            "archived",
+            "handoff",
+            "profiles",
+            "settings",
+            "settings.global",
+            "project.config",
+            "notes",
+            "burst.check",
+            "upkeep.preview",
+            "upkeep.apply",
+            "operation.lookup",
+            "checkout.hold",
+            "checkout.release",
+            "checkout.holds",
+            "checkout.writer",
+            "checkout.changed",
+            "checkout.list",
+            "checkout.touched",
+            "burst.create",
+            "pr.open",
+            "pr.checks",
+            "proof.post",
+            "recorder.request",
+            "recorder.answer",
+            "checkout.action",
+            "checkout.run",
+            "switch.check",
+            "switch.harness",
+            "screen",
+            "call",
+            "block",
+            "poll",
+            "linear-credential-changed",
+            "verdict.accept",
+            "verdict.reject",
+            "queue.defer",
+            "queue.start",
+            "queue.cancel",
+            "queue.move"
+          ]
+        },
+        "params": {
+          "type": "object"
+        },
+        "traceparent": {}
+      },
+      "required": [
+        "version",
+        "id",
+        "op",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "result": {}
+      },
+      "required": [
+        "version",
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "rejection": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/requestId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unsupported_version",
+            "unsupported_operation",
+            "operation_failed"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "code",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "link": {
+          "enum": [
+            "up",
+            "down"
+          ]
+        },
+        "engine": {
+          "const": "typescript"
+        }
+      },
+      "required": [
+        "version",
+        "link",
+        "engine"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "event": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "block": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "version",
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    "patch": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "patch": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "version",
+        "patch"
+      ],
+      "additionalProperties": false
+    },
+    "discoveryRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "op": {
+          "const": "ping"
+        }
+      },
+      "required": [
+        "id",
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "traceContext": {
+          "const": "w3c"
+        }
+      },
+      "required": [
+        "version",
+        "operations"
+      ],
+      "additionalProperties": true
+    },
+    "discoveryResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "runtime": {
+              "const": "typescript"
+            },
+            "protocol": {
+              "$ref": "#/$defs/capabilities"
+            }
+          },
+          "required": [
+            "runtime"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

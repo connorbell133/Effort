@@ -15,6 +15,7 @@ jobs:
         with: { node-version: 24 }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with: { version: '10.26.2' }
+      - run: node --test engine/protocol/node-conformance.test.mjs
       - run: pnpm --dir mac-app install --frozen-lockfile
       - run: pnpm --dir mac-app typecheck
       - run: pnpm --dir mac-app build
