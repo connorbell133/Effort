@@ -17,6 +17,8 @@ const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
 const exec = promisify(execFile);
 const block = "block:abc";
 const marked = "block:def";
+const spawnedShell = "block:123";
+const ordinaryShell = "block:456";
 const effort = "Fixture";
 
 async function eventually(check: () => unknown | Promise<unknown>, expectation: string) {
@@ -36,6 +38,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const typing = join(dir, "typing");
   const captures = join(dir, "captures");
   const markers = join(dir, "markers");
+  const shellMarkers = join(dir, "shell-markers");
   const observedMarker = join(dir, "observed-marker");
   const pausedSend = join(dir, "paused-send");
   const releaseSend = join(dir, "release-send");
@@ -48,35 +51,43 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     session: effort, state, interval: 1, auto_detach: false, notify_orchestrator: false, nudge_max: 0,
   }));
   writeFileSync(state, JSON.stringify({
-    spawned: { [block]: { name: "Caller", dir }, [marked]: { name: "Recipient", dir } },
+    spawned: { [block]: { name: "Caller", dir }, [marked]: { name: "Recipient", dir }, [spawnedShell]: { name: "Plain command", dir } },
   }));
   writeFileSync(join(dir, "rex"), `#!${node}
     const fs = require("node:fs");
     const a = process.argv.slice(2);
     const sid = "session:fixture";
-    const blocks = [${JSON.stringify(block)}, ${JSON.stringify(marked)}];
+    const blocks = [${JSON.stringify(block)}, ${JSON.stringify(marked)}, ${JSON.stringify(spawnedShell)}, ${JSON.stringify(ordinaryShell)}];
+    const names = ["Caller", "Recipient", "Plain command", "Ordinary shell"];
     const sessions = { sessions: [{ label: ${JSON.stringify(effort)}, session_id: sid }] };
     const proc = { argv0: "opencode", name: "opencode", cwd: ${JSON.stringify(dir)} };
-    const marker = () => {
-      try { return fs.readFileSync(${JSON.stringify(markers)}, "utf8"); }
+    const marker = (path = ${JSON.stringify(markers)}) => {
+      try { return fs.readFileSync(path, "utf8"); }
       catch (error) { if (error.code !== "ENOENT") throw error; return ""; }
     };
+    const shellMarker = () => marker(${JSON.stringify(shellMarkers)});
     const snap = query => query?.name !== undefined ? { sid, here: sid } : { sid, view: { windows: [] },
       blocks: blocks.filter(id => !query?.only || id === query.only).map((id) => ({
-        block: { block_id: id, creator_name: "com.superlogical.terminal", label: id === blocks[0] ? "agents/Caller" : "agents/Recipient", placement: "detached" },
-        process: { foreground: proc },
-        screen: { content: id === blocks[1] ? marker() : "" },
-        status: { records: [{ app: "opencode", state: "working" }] },
+        block: { block_id: id, creator_name: "com.superlogical.terminal", label: names[blocks.indexOf(id)], placement: "detached" },
+        process: { foreground: blocks.indexOf(id) < 2 ? proc : { ...proc, argv0: "bash", name: "bash" } },
+        screen: { content: id === blocks[1] ? marker() : blocks.indexOf(id) >= 2 ? shellMarker() : "" },
+        status: { records: blocks.indexOf(id) < 2 ? [{ app: "opencode", state: "working" }] : [] },
       })),
     };
     if (a.includes("--all")) {
       const { fifo } = JSON.parse(a.at(-1));
       let announced = "";
+      let announcedShell = "";
       setInterval(() => {
         const current = marker();
         if (current !== announced) {
           announced = current;
           console.log(JSON.stringify({ event: "terminal.program_status_changed", session: sid, block: blocks[1] }));
+        }
+        const currentShell = shellMarker();
+        if (currentShell !== announcedShell) {
+          announcedShell = currentShell;
+          for (const block of blocks.slice(2)) console.log(JSON.stringify({ event: "terminal.program_status_changed", session: sid, block }));
         }
       }, 20).unref();
       require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
@@ -226,6 +237,17 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   writeFileSync(markers, "DONE: Genuine completion after delivery");
   assert.match((await run("wait", "Recipient", "--until", "done", "--timeout", "4")).stdout, /Genuine completion after delivery/);
   assert.equal(actions().filter(row => row.action === "done" && row.text === "Genuine completion after delivery").length, 1);
+
+  writeFileSync(shellMarkers, "DONE: Plain command finished");
+  assert.match((await run("wait", "Plain command", "--until", "done", "--timeout", "4")).stdout, /Plain command finished/);
+  await assert.rejects(run("wait", "Ordinary shell", "--until", "done", "--timeout", "0"), { code: 124 });
+  writeFileSync(shellMarkers, "NEEDS YOU: Plain command needs input");
+  assert.match((await run("wait", "Plain command", "--until", "ask", "--timeout", "4")).stdout, /Plain command needs input/);
+  await assert.rejects(run("wait", "Ordinary shell", "--until", "ask", "--timeout", "0"), { code: 124 });
+  assert.deepEqual(actions().filter(row => row.block === spawnedShell).map(row => row.action), ["done", "ask"]);
+  assert.equal(actions().some(row => row.block === ordinaryShell), false);
+  const board = await connection.requestEngine("board", { effort });
+  assert.deepEqual(board.blocks.filter(row => [spawnedShell, ordinaryShell].includes(row.id)).map(row => row.role), ["shell", "shell"]);
 
   assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key", "send", "send-key"]);
   assert.equal(sent().filter(row => row.args.includes("Paused host send")).length, 1);
