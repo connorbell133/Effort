@@ -47,11 +47,51 @@ test("a queued burst is due once the block it waits for is accepted, first in li
   assert.deepEqual(dueQueued(st), []);
   st.verdicts["block:a"] = { verdict: "rejected" };
   assert.deepEqual(dueQueued(st), []);
-  st.verdicts["block:a"] = { verdict: "accepted" };
+  st.verdicts["block:a"] = { verdict: "accepted", round: 0 };
   assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
   // While B starts, C keeps waiting behind it.
   st.queue[0].status = "starting";
   assert.deepEqual(dueQueued(st), []);
+});
+
+test("an acceptance written before work rounds requires one fresh acceptance", () => {
+  const st: Bag = { ...state(), done_seen: {}, nudged: {} };
+  st.verdicts["block:a"] = { verdict: "accepted", at: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(dueQueued(st), []);
+  assert.equal(putVerdict(st, "block:a", "accepted", "", null, null).round, 0);
+  assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+});
+
+test("an unresolved start blocks another launch after the same predecessor even when reordered", async () => {
+  const cfg: Bag = { ...defaults, name: "claims", session: "claims", _path: join(scratch, "claims.json"), state: join(scratch, "claims/state.json") };
+  updateState(cfg, (st) => {
+    Object.assign(st, state());
+    st.predecessors["block:a2"] = "block:a";
+    st.spawned["block:a2"] = st.spawned["block:a"];
+    st.verdicts["block:a2"] = { verdict: "accepted", round: 0 };
+    st.queue[0].claim = { token: "first", predecessor: "block:a", round: 0, running: true };
+    st.queue[0].status = "starting";
+    st.queue[0].started_at = new Date().toISOString();
+    st.queue.push(entry("Unrelated", "block:x"));
+    st.verdicts["block:x"] = { verdict: "accepted", round: 0 };
+    moveQueued(st, "C", 1);
+  });
+  const released: string[] = [];
+  assert.deepEqual(autoQueue(cfg, (_cfg, name) => released.push(name)), ["Unrelated"]);
+  await assert.rejects(startQueued(cfg, "C"), /B is starting or may already have started in Rex/);
+
+  updateState(cfg, (st) => {
+    const blocker = st.queue.find((e: Bag) => e.name === "B");
+    blocker.claim.dispatching = true;
+    blocker.status = "failed";
+  });
+  assert.deepEqual(autoQueue(cfg, (_cfg, name) => released.push(name)), []);
+  assert.deepEqual(released, ["Unrelated"]);
+  await assert.rejects(startQueued(cfg, "C"), /B is starting or may already have started in Rex/);
+  updateState(cfg, (st) => cancelQueued(st, "B"));
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  updateState(cfg, (st) => putVerdict(st, "block:a2", "accepted", "", null, null));
+  assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["C"]);
 });
 
 test("a queued name resolves to the block it became; a block id follows switches", () => {
@@ -68,8 +108,8 @@ test("a queued name is no block yet, even when an older closed block had that na
   // `queue defer` queues a burst under the name of the block it closed: what waits for it must not see the old block.
   const st = state();
   st.archived["block:b-old"] = { name: "B", cwd: "/w/gone", closed_at: "2025-12-02T00:00:00Z" };
-  st.verdicts["block:b-old"] = { verdict: "accepted" };
-  st.verdicts["block:a"] = { verdict: "accepted" };
+  st.verdicts["block:b-old"] = { verdict: "accepted", round: 0 };
+  st.verdicts["block:a"] = { verdict: "accepted", round: 0 };
   assert.equal(afterId(st, "B"), null);
   assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
   st.queue[0].status = "starting";
@@ -103,7 +143,7 @@ test("cancel hands a burst's followers to what it waited for; move reorders the 
   moveQueued(st, "D", 9);
   assert.deepEqual(st.queue.map((e: Bag) => e.name), ["C", "D"]);
   assert.throws(() => moveQueued(st, "C", 0), /position/);
-  st.verdicts["block:a"] = { verdict: "accepted" };
+  st.verdicts["block:a"] = { verdict: "accepted", round: 0 };
   assert.deepEqual(dueQueued(st).map((e) => e.name), ["C"]);
 });
 
@@ -139,7 +179,7 @@ test("a block that handed its checkout to a queued burst is no longer its writer
 
 test("the engine marks a due burst starting once, and a failed start is kept with its error", () => {
   const cfg: Bag = { ...defaults, name: "q", session: "q", _path: join(scratch, "q.json"), state: join(scratch, "q/state.json") };
-  updateState(cfg, (st) => Object.assign(st, state(), { verdicts: { "block:a": { verdict: "accepted" } } }));
+  updateState(cfg, (st) => Object.assign(st, state(), { verdicts: { "block:a": { verdict: "accepted", round: 0 } } }));
   const started: string[] = [];
   assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), ["B"]);
   assert.deepEqual(autoQueue(cfg, (_c, name) => started.push(name)), []);
@@ -221,7 +261,7 @@ test("enqueue racing a handoff follows the new writer even after the predecessor
   const snapshot = join(dir, "snapshot.json");
   const old = state();
   old.queue = [];
-  old.verdicts["block:a"] = { verdict: "accepted" };
+  old.verdicts["block:a"] = { verdict: "accepted", round: 0 };
   updateState(cfg, s => Object.assign(s, old));
   fakeRex(join(dir, "bin"), snapshot, calls);
   writeFileSync(snapshot, JSON.stringify([block("block:a", "A", dir)]));
@@ -276,7 +316,7 @@ test("a queued burst waits while the accepted block is working, and starts once 
   writeFileSync(live, JSON.stringify([block("block:a", "A", dir, "working")]));
   writeFileSync(calls, "");
   const cfg: Bag = { ...defaults, name: "busy", session: "session:busy", _path: join(dir, "busy.json"), state: join(dir, "s/state.json") };
-  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } } }));
+  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", round: 0, at: "2026-03-01T00:00:00Z" } } }));
   updateState(cfg, (s) => (s.spawned["block:a"].dir = dir));
   await assert.rejects(startQueued(cfg, "B"), /A is working: B stays queued/);
   assert.equal(loadState(cfg).queue[0].status, "queued");
@@ -295,7 +335,7 @@ test("the engine's tick starts due bursts, and one whose block turned out to be 
   writeFileSync(live, JSON.stringify([block("block:a", "A", dir, "working")]));
   writeFileSync(path, JSON.stringify({ session: "session:tick", state: join(dir, "s/state.json") }));
   const cfg = loadConfig(path);
-  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", at: "2026-03-01T00:00:00Z" } } }));
+  updateState(cfg, (s) => Object.assign(s, state(), { verdicts: { "block:a": { verdict: "accepted", round: 0, at: "2026-03-01T00:00:00Z" } } }));
   const tick = (aState: string) => autoAct(cfg, { agent_blocks: [], blocks: [{ id: "block:a", state: aState }], conf: {} }, detachMemo(), false);
   tick("working");
   assert.equal(loadState(cfg).queue[0].status, "queued");
@@ -380,7 +420,7 @@ test("--after takes no place of its own", () => {
 test("a harness switch carries the acceptance to the block's new id", async () => {
   const { move } = await import("./switch.ts");
   const st: Bag = { ...state(), holds: {}, waited: {}, nudged: {}, answered: {}, done_seen: {}, pushed: {} };
-  st.verdicts["block:a"] = { verdict: "accepted", at: "2026-03-01T00:00:00Z" };
+  st.verdicts["block:a"] = { verdict: "accepted", round: 0, at: "2026-03-01T00:00:00Z" };
   move(st, "block:a", "block:a2");
   assert.equal(afterId(st, "block:a"), "block:a2");
   assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);

@@ -71,7 +71,7 @@ export function afterId(st: Bag, after: string): string | null {
 const acceptedRound = (st: Bag, id: string): number | null => {
   const round = workRound(st, id).number;
   const verdict = st.verdicts?.[id];
-  return verdict?.verdict === "accepted" && !verdict.stale_at && (verdict.round ?? 0) === round ? round : null;
+  return verdict?.verdict === "accepted" && !verdict.stale_at && verdict.round === round ? round : null;
 };
 
 /** Entries due to start: queued, the block they wait for accepted, and first in line among those waiting for it. An
@@ -80,12 +80,13 @@ const acceptedRound = (st: Bag, id: string): number | null => {
 export function dueQueued(st: Bag, working: string[] = []): QueueEntry[] {
   const out: QueueEntry[] = [];
   const lined = new Set<string>();
+  const claimed = new Set(queueOf(st).map(entry => activeClaimPredecessor(st, entry)));
   for (const e of queueOf(st)) {
     const id = afterId(st, e.after);
     const key = id ?? "name:" + e.after;
     if (lined.has(key)) continue;
     lined.add(key);
-    if (e.status !== "queued" || !id || working.includes(id) || (e.deferredFrom && !st.archived?.[e.deferredFrom.block])) continue;
+    if (e.status !== "queued" || !id || claimed.has(id) || working.includes(id) || (e.deferredFrom && !st.archived?.[e.deferredFrom.block])) continue;
     if (acceptedRound(st, id) !== null) out.push(e);
   }
   return out;
@@ -94,6 +95,17 @@ export function dueQueued(st: Bag, working: string[] = []): QueueEntry[] {
 // A burst still `starting` after this long lost the process that was starting it.
 const STARTING_MS = 10 * 60_000;
 const stuck = (e: QueueEntry) => e.status === "starting" && Date.now() - Date.parse(e.started_at ?? "") > STARTING_MS;
+
+// A dispatched claim can still own the handoff even if its worker stopped or the entry was reordered.
+function activeClaimPredecessor(st: Bag, entry: QueueEntry): string | null {
+  const claim = entry.claim;
+  if (!claim || (!claim.dispatching && !(claim.running && entry.status === "starting" && !stuck(entry)))) return null;
+  return successor(st, claim.predecessor);
+}
+
+const firstAfter = (st: Bag, id: string) => queueOf(st).find(entry => afterId(st, entry.after) === id);
+const blockingClaim = (st: Bag, id: string, entry: QueueEntry) =>
+  queueOf(st).find(other => other !== entry && activeClaimPredecessor(st, other) === id);
 
 export function cancelQueued(st: Bag, name: string): QueueEntry {
   const q = queueOf(st),
@@ -104,8 +116,8 @@ export function cancelQueued(st: Bag, name: string): QueueEntry {
     throw Error(entry.name + " is already starting. Wait for the result before cancelling.");
   if (entry.claim?.dispatching) {
     // Cancelling an ambiguous start does not authorize a different successor.
-    const id = afterId(st, entry.after);
-    const verdict = id && st.verdicts?.[id];
+    const id = successor(st, entry.claim.predecessor);
+    const verdict = st.verdicts?.[id];
     if (verdict?.verdict === "accepted") verdict.stale_at ??= new Date().toISOString();
   }
   const [gone] = q.splice(i, 1);
@@ -328,8 +340,8 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
         const claim = entry.claim;
         if (entry.status !== "starting" || claim?.token !== token || claim.running || stuck(entry))
           throw Error(entry.name + " no longer has this queue claim.");
-        const first = queueOf(st).find(other => afterId(st, other.after) === id);
-        if (id !== predecessor || claim.predecessor !== id || claim.round !== acceptedRound(st, id) || first !== entry) {
+        if (id !== predecessor || claim.predecessor !== id || claim.round !== acceptedRound(st, id)
+          || firstAfter(st, id) !== entry || blockingClaim(st, id, entry)) {
           requeue(entry);
           return null;
         }
@@ -337,6 +349,8 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
         if (entry.claim?.dispatching) throw Error(entry.name + " may have started in Rex. Check the Board before cancelling its queue entry.");
         if (entry.status === "starting" && !stuck(entry)) throw Error(entry.name + " is starting (since " + entry.started_at + ")");
         if (id !== predecessor) throw Error(entry.name + " has a different predecessor. Check the queue and try again.");
+        const blocker = blockingClaim(st, id, entry);
+        if (blocker) throw Error(blocker.name + " is starting or may already have started in Rex. Check the Board before starting " + entry.name + ".");
         entry.claim = { token, predecessor, round: null };
         entry.status = "starting";
         entry.started_at = new Date().toISOString();
@@ -375,10 +389,11 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
           const working = liveBlocks(cfg, loadState(cfg)).some(b => b.id === id && b.state === "working");
           updateState(cfg, (s) => {
             const claim = owned(s);
-            if (working || afterId(s, findQueued(s, e.name)!.after) !== id
-              || (claim.round !== null && claim.round !== acceptedRound(s, id))) {
+            const entry = findQueued(s, e.name)!;
+            if (working || afterId(s, entry.after) !== id || blockingClaim(s, id, entry)
+              || (claim.round !== null && (claim.round !== acceptedRound(s, id) || firstAfter(s, id) !== entry))) {
               wait = true;
-              throw Error(e.name + " stays queued because its predecessor or work round changed.");
+              throw Error(e.name + " stays queued because its predecessor, work round or place in line changed.");
             }
             claim.dispatching = true;
           });
