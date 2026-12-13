@@ -5,6 +5,8 @@ import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
+import type { ProvisioningOperations } from "./provisioning.ts";
+
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
 export const BURST_WORKER_TIMEOUT_MS = 120_000;
@@ -12,7 +14,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
     "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
-    "verdict.accept", "queue.cancel", "queue.move",
+    "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "provisioning.lookup", "provisioning.resume",
   ].includes(operation);
 }
 
@@ -28,7 +30,7 @@ export type CheckoutChange = { path: string; how: string[]; committed: boolean }
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
 export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
-type Operations = FinishOperations & SignalOperations & {
+type Operations = FinishOperations & SignalOperations & ProvisioningOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -62,6 +64,7 @@ type Operations = FinishOperations & SignalOperations & {
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
+  | "effort.create" | "effort.init" | "project.lead.open" | "provisioning.resume"
   | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
@@ -210,6 +213,22 @@ const validators: Validators = {
   "settings.global": {},
   "project.config": { effort: validEffort },
   notes: { effort: validEffort },
+  "effort.create": {
+    host: value => value === "local", requestId: validOperationId, checkout: exactPath,
+    name: value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(value) && value === value.trim(),
+    expectedProject: nonempty, agent: optional(nonempty), model: optional(nonempty), level: optional(nonempty),
+  },
+  "effort.init": {
+    host: value => value === "local", requestId: validOperationId,
+    session: value => typeof value === "string" && /^session:[A-Za-z0-9_-]{1,128}$/.test(value),
+  },
+  "project.inspect": { host: value => value === "local", checkout: optional(exactPath), effort: optional(validEffort) },
+  "project.lead.open": {
+    host: value => value === "local", requestId: validOperationId, expectedProject: nonempty,
+    checkout: optional(exactPath), effort: optional(validEffort), agent: optional(nonempty),
+  },
+  "provisioning.lookup": { requestId: validOperationId },
+  "provisioning.resume": { requestId: validOperationId },
   "burst.check": burstFields,
   "upkeep.preview": upkeepFields,
   "upkeep.apply": {
@@ -277,7 +296,8 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
     throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const fields: Record<string, Field> = validators[value.op as EngineOperation];
   const params = value.params;
-  if (!matchesFields(params, fields))
+  const projectSelection = value.op === "project.inspect" || value.op === "project.lead.open";
+  if (!matchesFields(params, fields) || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;
 }

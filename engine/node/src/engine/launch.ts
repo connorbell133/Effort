@@ -111,6 +111,19 @@ function standing() {
   } else if (!existsSync(path)) initConfig(name, name);
   return loadConfig(path);
 }
+type ProvisioningAttempt = { requestId: string; onDispatch(): void; dispatched(): boolean };
+const effortSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "-");
+export function holdEffortName(name: string) {
+  return acquireLock(join(effortHome, "effort-creation", effortSlug(name) + ".lock"));
+}
+const identityFields = (requestId: string | undefined, session: string, block: string | null) =>
+  requestId ? { _provisioning: { requestId, session, block } } : {};
+const leadJournalPath = (key: string) => join(effortHome, "project-leads", createHash("sha256").update(key).digest("hex") + ".json");
+
+function validateProvisioningAgent(config: Bag, agent: string | undefined) {
+  if (agent && !Object.hasOwn(config.agents ?? {}, agent)) throw Error("Choose a configured Effort harness.");
+}
+
 /** Complete only the exact Rex creation saved in this project’s journal. A label by itself
  * cannot establish ownership of a session someone else might have created concurrently. */
 function persistLead(receipt: Bag) {
@@ -119,7 +132,7 @@ function persistLead(receipt: Bag) {
   const path = join(effortHome, "efforts", slug + ".json");
   if (!existsSync(path)) initConfig(label, slug, {
     orchestrator: "Orchestrator", project: { host: project.host, root: project.root }, project_lead: project.key,
-    project_lead_generation: generation, agent_cmd: agent,
+    project_lead_generation: generation, agent_cmd: agent, ...identityFields(receipt.requestId, session, block),
   });
   const cfg = loadConfig(path);
   if (cfg.project_lead !== project.key || cfg.project_lead_generation !== generation)
@@ -139,16 +152,22 @@ async function reconcileCreation(path: string, project: string, live: Bag[]) {
   const pending = readJson(path);
   if (pending.project?.key !== project) throw new ProjectLeadError("lead_identity", "The saved project launch needs inspection in Rex.");
   if (pending.session && pending.block) persistLead(pending);
-  else if (live.some(s => s.label === pending.label))
+  else if (pending.dispatched || live.some(s => s.label === pending.label))
     throw new ProjectLeadError("lead_identity", "Rex has a session with the reserved Team Lead name, but its creation was interrupted before the block ID was recorded. Inspect the session in Rex before retrying.", { session: pending.label });
   else if (pending.thread?.session_id) await interruptThread(pending.thread.session_id, true);
   rmSync(path, { force: true });
 }
 
-async function newEffort(name: string, a: Bag) {
-  const repo = resolve(expand(a.repo || process.cwd()));
+export async function newEffort(name: string, a: Bag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
     throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
+  const release = await holdEffortName(name);
+  try { return await newEffortLocked(name, a); }
+  finally { release!(); }
+}
+
+async function newEffortLocked(name: string, a: Bag) {
+  const repo = resolve(expand(a.repo || process.cwd()));
   if (sessions().some((s) => s.label === name)) throw Error("a Rex session named " + name + " exists");
   const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
   if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
@@ -157,6 +176,8 @@ async function newEffort(name: string, a: Bag) {
   const checkout = realpathSync(repo),
     project = a.project || projectIdentity({ checkout }),
     c = loadBurst({ project });
+  if (a.expectedProject !== undefined && project?.key !== a.expectedProject) throw Error("Project ownership changed. Inspect the folder again.");
+  if (a.provisioning) validateProvisioningAgent(c, a.selectedAgent);
   if (a.from !== undefined && a.kickoff === undefined) throw Error("--from goes with --kickoff");
   // The project's checkout stays untouched: under the automatic Checkout policy the orchestrator gets a worktree of its own.
   // It gets the project's bootstrap, as every new checkout does.
@@ -168,7 +189,7 @@ async function newEffort(name: string, a: Bag) {
     return await startEffort(name, slug, a, c, project, path, own);
   } catch (e) {
     // Only while no session was made in it.
-    if (own && !sessions().some((s) => s.label === name)) removeEffortCheckout(own);
+    if (own && !a.provisioning?.dispatched() && !sessions().some((s) => s.label === name)) removeEffortCheckout(own);
     throw e;
   }
 }
@@ -191,7 +212,11 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
   }
   const leadKind = a.projectLead && kind(c, p);
   if (leadKind === "claude" && harness(c, p, "claude").plugin) p.plugin = root;
-  const receipt = a.journal && { label: name, project, generation: a.generation, agent: a.agent, thread: null as Bag | null };
+  const provisioning = a.provisioning as ProvisioningAttempt | undefined;
+  const receipt = a.journal && {
+    label: name, project, generation: a.generation, agent: a.agent, thread: null as Bag | null,
+    requestId: provisioning?.requestId, dispatched: false,
+  };
   if (receipt) writeJson(a.journal, receipt);
   const unwrite = () => madeState && rmSync(madeState, { recursive: true, force: true });
   let thread: Bag | null, cmd: string[];
@@ -201,6 +226,13 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
   } catch (error) {
     unwrite();
     throw error;
+  }
+  if (provisioning) {
+    provisioning.onDispatch();
+    if (receipt) {
+      receipt.dispatched = true;
+      writeJson(a.journal, receipt);
+    }
   }
   let created: Bag;
   try {
@@ -227,11 +259,13 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
       ),
     );
   } catch (error) {
-    if (thread) await interruptThread(thread.session_id);
+    if (thread && !provisioning) await interruptThread(thread.session_id);
     unwrite();
     throw error;
   }
   const orchestrator = created.initial_windows?.[0]?.block_ids?.[0] ?? null;
+  if (provisioning && (!created.session_id || !orchestrator))
+    throw Error("Rex did not return exact session and orchestrator IDs. Inspect it before retrying.");
   let made: Bag;
   if (receipt) {
     if (!orchestrator || !created.session_id) throw new ProjectLeadError("lead_identity", "Rex did not return the new Team Lead's session and block IDs.");
@@ -241,7 +275,8 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     rmSync(a.journal, { force: true });
   } else {
     const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
-      ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }) });
+      ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }),
+      ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
     made = loadConfig(path);
     if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
   }
@@ -259,7 +294,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
       /* outside an effort */
     }
   record(here, "new", { effort: made.name, session: name, path: config, repo: own?.parent_checkout ?? path, ...(own && { checkout: path }), ...(kickoff && { kickoff }) });
-  const result = { name: basename(config, ".json"), session: name, path: config, host: "local", ...(a.projectLead ? { orchestrator } : {}) };
+  const result = { name: basename(config, ".json"), session: name, path: config, host: "local", ...(a.projectLead || provisioning ? { orchestrator } : {}) };
   if (a.json) json(result);
   else if (!a.quiet) console.log(config);
   return result;
@@ -417,18 +452,17 @@ export function inspectProject(cfg: Bag, host: unknown, checkout?: string): Proj
 }
 
 /** All callers for one canonical project serialize, including separate windows and CLI processes. */
-export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string, expectedKey?: string) {
+export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string, requestedAgent?: string, expectedKey?: string, provisioning?: ProvisioningAttempt) {
   const project = selectedOwner(cfg, host, checkout);
   if (expectedKey !== undefined && expectedKey !== project.key)
     throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again to confirm its working root.");
-  const digest = createHash("sha256").update(project.key).digest("hex");
-  const release = await acquireLock(join(effortHome, "project-leads", digest + ".lock"));
+  const journal = leadJournalPath(project.key);
+  const release = await acquireLock(journal.replace(/\.json$/, ".lock"));
   try {
     invalidateResolution();
     if (selectedOwner(cfg, host, checkout).key !== project.key)
       throw new ProjectLeadError("folder_unavailable", "Folder ownership changed. Choose the folder again.");
     const live = sessions();
-    const journal = join(effortHome, "project-leads", digest + ".json");
     await reconcileCreation(journal, project.key, live);
     const configs = configFiles().map(file => loadConfig(file));
     const leads = ownedLeads(configs, project.key);
@@ -450,8 +484,13 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
         agent = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : effectiveAgent(lost, conf));
       checkLeadHarness(conf, agent, project.root);
       if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
+      if (provisioning) {
+        provisioning.onDispatch();
+        writeJson(journal, { project, label: lost.session, requestId: provisioning.requestId, dispatched: true });
+      }
       const r = await (await import("./reopen.ts")).reopen(lost, block);
       await checkNewLead(loadConfig(lost._path));
+      if (provisioning) rmSync(journal, { force: true });
       const reopened = { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
       return expectedKey ? { ...reopened, terminalOnly: kind(conf, { agent }) === "opencode", disposition: "reused" as const } : reopened;
     }
@@ -467,7 +506,8 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const conf = loadBurst({ project });
     const agent = requestedAgent || latest[0]?.agent_cmd || effectiveAgent(cfg, conf);
     checkLeadHarness(conf, agent, project.root);
-    const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1, agent, quiet: true, journal });
+    const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1,
+      agent, selectedAgent: requestedAgent, quiet: true, journal, provisioning });
     await checkNewLead(loadConfig(made.path));
     return expectedKey ? { ...made, terminalOnly: kind(conf, { agent }) === "opencode", disposition: "created" as const } : made;
   } catch (error) {
@@ -479,6 +519,26 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     release!();
   }
 }
+/** Finish a project journal only when it contains exact Rex IDs from the same request. */
+export async function resumeProvisionedLead(project: string, requestId: string) {
+  const journal = leadJournalPath(project);
+  const release = await acquireLock(journal.replace(/\.json$/, ".lock"), true);
+  if (!release) return;
+  try {
+    if (existsSync(journal)) {
+      const pending = readJson(journal);
+      if (pending.requestId !== requestId || pending.project?.key !== project || !pending.session || !pending.block) return;
+      persistLead(pending);
+      rmSync(journal, { force: true });
+    }
+    const cfg = configFiles().map(path => loadConfig(path)).find(config =>
+      config.project_lead === project && config._provisioning?.requestId === requestId);
+    const lead = cfg && loadState(cfg).project_lead;
+    if (lead?.starting && lead.session === cfg!._provisioning.session && lead.block === cfg!._provisioning.block)
+      await checkNewLead(cfg!);
+  } finally { release(); }
+}
+
 // The conventions file's `{pr}` line is the PR rules; a checkout with no GitHub origin has none, so the line goes.
 export function conventions(template: string, pr: string, values: Bag) {
   return fill(pr ? template : template.replace(/^.*\{pr\}.*(\n|$)/gm, ""), { pr, ...values }).trimEnd();

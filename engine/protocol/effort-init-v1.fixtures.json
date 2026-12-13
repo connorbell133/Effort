@@ -1,0 +1,52 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 41,
+        "op": "effort.init",
+        "params": {
+          "host": "local",
+          "requestId": "init-1",
+          "session": "session:session-1"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 41,
+        "result": {
+          "requestId": "init-1",
+          "operation": "effort.init",
+          "phase": "complete",
+          "effort": {
+            "host": "local",
+            "name": "Fixture",
+            "session": "Fixture",
+            "path": "/tmp/config/efforts/Fixture.json",
+            "orchestrator": null
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 41,
+        "op": "effort.init",
+        "params": {
+          "host": "remote",
+          "requestId": "init-1",
+          "session": "session:session-1"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    }
+  ]
+}

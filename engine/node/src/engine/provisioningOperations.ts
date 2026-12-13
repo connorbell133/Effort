@@ -1,0 +1,162 @@
+import { basename, join } from "node:path";
+import { EngineError } from "../shared/engineProtocol.ts";
+import type {
+  EffortCreate, EffortInit, LocalProjectSelection, ProjectLeadOpen, ProvisionedEffort,
+  ProvisioningId, ProvisioningOperation, ProvisioningReceipt,
+} from "../shared/provisioning.ts";
+import { configFiles, effortHome, initConfig, loadConfig, loadState, sessions } from "./core.ts";
+import { holdEffortName, inspectProject, newEffort, openProjectLead, resumeProvisionedLead } from "./launch.ts";
+import { operationFingerprint, operationJournal } from "./operationJournal.ts";
+import { ProjectLeadError } from "./projectLeadError.ts";
+
+type Intent =
+  | { operation: "effort.create"; effort: string; project: string }
+  | { operation: "effort.init"; effort: string; session: string; label: string }
+  | { operation: "project.lead.open"; project: string };
+type Outcome = { intent: Intent; dispatched: boolean; result?: ProvisioningReceipt };
+const journal = operationJournal<"provisioning", Outcome>("provisioning", "provisioning-receipts");
+type Saved = NonNullable<ReturnType<typeof journal.read>>;
+type Work =
+  | { op: "effort.create"; params: EffortCreate }
+  | { op: "effort.init"; params: EffortInit }
+  | { op: "project.lead.open"; params: ProjectLeadOpen };
+
+const slug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "-");
+const unknown = (saved: Saved, message = "The host cannot confirm this provisioning request. Inspect the same effort or session before retrying."): ProvisioningReceipt =>
+  ({ phase: "uncertain", operation: saved.outcome.intent.operation, requestId: saved.requestId, message });
+const complete = (saved: Saved, effort: ProvisionedEffort): ProvisioningReceipt =>
+  ({ phase: "complete", operation: saved.outcome.intent.operation, requestId: saved.requestId, effort });
+
+function projectOf(params: LocalProjectSelection) {
+  return inspectProject(params.effort ? loadConfig(params.effort, { allowPath: false }) : {}, params.host, params.checkout);
+}
+
+function intentOf(work: Work): Intent {
+  if (work.op === "effort.init") {
+    const found = sessions().filter(session => session.session_id === work.params.session);
+    if (found.length !== 1 || typeof found[0]!.label !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(found[0]!.label.trim()))
+      throw new EngineError("invalid_request", "Choose a live Rex session with an effort name.");
+    return { operation: work.op, session: work.params.session, effort: slug(found[0]!.label), label: found[0]!.label };
+  }
+  const project = work.op === "effort.create"
+    ? projectOf({ host: work.params.host, checkout: work.params.checkout })
+    : projectOf(work.params);
+  if (project.key !== work.params.expectedProject)
+    throw new EngineError("invalid_request", "Project ownership changed. Inspect the folder again.");
+  return work.op === "effort.create"
+    ? { operation: work.op, project: project.key, effort: slug(work.params.name) }
+    : { operation: work.op, project: project.key };
+}
+
+function evidence(saved: Saved) {
+  if (saved.outcome.result?.phase === "complete" || saved.outcome.result?.phase === "failed") return saved.outcome.result;
+  const { intent } = saved.outcome;
+  const files = "effort" in intent ? [join(effortHome, "efforts", intent.effort + ".json")] : configFiles();
+  for (const file of files) {
+    const config = loadConfig(file);
+    const mark = config._provisioning;
+    if (!config._path || mark?.requestId !== saved.requestId || typeof mark.session !== "string") continue;
+    if (intent.operation === "effort.init" && mark.session !== intent.session) continue;
+    if (intent.operation === "project.lead.open") {
+      if (config.project_lead !== intent.project) continue;
+      const lead = loadState(config).project_lead;
+      if (lead?.session !== mark.session || lead?.block !== mark.block || lead?.starting || lead?.failed_start) continue;
+    }
+    return complete(saved, { host: "local", name: basename(config._path, ".json"), session: config.session, path: config._path,
+      ...(mark.block && { orchestrator: mark.block }) });
+  }
+  return saved.outcome.result ?? unknown(saved);
+}
+
+async function existing(id: string, resume: boolean): Promise<ProvisioningReceipt | null> {
+  const prior = journal.read(id);
+  if (!prior) return null;
+  const release = await journal.lock(id);
+  if (!release) return { phase: "in_progress", operation: prior.outcome.intent.operation, requestId: id, message: "The host is still provisioning this request." };
+  try {
+    const saved = journal.read(id)!;
+    if (!resume) return evidence(saved);
+    const provisional = evidence(saved);
+    if (provisional.phase === "complete" || provisional.phase === "failed") return provisional;
+    if (saved.outcome.intent.operation === "project.lead.open") {
+      try { await resumeProvisionedLead(saved.outcome.intent.project, id); }
+      catch (error) { return unknown(saved, error instanceof Error ? error.message : String(error)); }
+    }
+    const result = evidence(saved);
+    if (result.phase === "complete") journal.save({ ...saved, outcome: { ...saved.outcome, result } });
+    return result;
+  } finally { release(); }
+}
+
+async function initialize(intent: Extract<Intent, { operation: "effort.init" }>, requestId: string): Promise<ProvisionedEffort> {
+  const release = await holdEffortName(intent.label);
+  try {
+    const matches = sessions().filter(session => session.session_id === intent.session);
+    if (matches.length !== 1 || matches[0]!.label !== intent.label)
+      throw Error("The selected Rex session changed. Inspect it again.");
+    const path = initConfig(intent.label, intent.effort, { _provisioning: { requestId, session: intent.session, block: null } });
+    return { host: "local", name: intent.effort, session: intent.label, path };
+  } finally { release!(); }
+}
+
+async function provision(work: Work, signal?: AbortSignal): Promise<ProvisioningReceipt> {
+  const { requestId } = work.params;
+  const fingerprint = operationFingerprint({ operation: work.op, ...work.params });
+  const release = await journal.lock(requestId);
+  if (!release) return { phase: "in_progress", operation: work.op, requestId, message: "The host is still provisioning this request." };
+  try {
+    const prior = journal.read(requestId);
+    if (prior) {
+      if (prior.fingerprint !== fingerprint)
+        throw new EngineError("invalid_request", "This request ID already belongs to different provisioning parameters.");
+      return evidence(prior);
+    }
+    signal?.throwIfAborted();
+    const intent = intentOf(work);
+    const outcome: Outcome = { intent, dispatched: false };
+    const saved = journal.create(requestId, "effort" in intent ? intent.effort : "", fingerprint, outcome);
+    journal.save(saved);
+    const provisioning = {
+      requestId,
+      dispatched: () => outcome.dispatched,
+      onDispatch: () => {
+        signal?.throwIfAborted();
+        outcome.dispatched = true;
+        journal.save(saved);
+      },
+    };
+    try {
+      let effort: ProvisionedEffort;
+      if (work.op === "effort.create") {
+        const { name, checkout, expectedProject, agent, model, level } = work.params;
+        effort = await newEffort(name, { repo: checkout, expectedProject, selectedAgent: agent, agent, model, level, quiet: true, provisioning }) as ProvisionedEffort;
+      } else if (work.op === "effort.init") {
+        if (intent.operation !== "effort.init") throw Error("Missing session identity");
+        effort = await initialize(intent, requestId);
+      } else {
+        const { effort: name, host, checkout, agent, expectedProject } = work.params;
+        effort = await openProjectLead(name ? loadConfig(name, { allowPath: false }) : {}, host, checkout, agent, expectedProject, provisioning) as ProvisionedEffort;
+      }
+      outcome.result = complete(saved, effort);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      outcome.result = {
+        phase: outcome.dispatched ? "uncertain" : "failed",
+        operation: work.op, requestId, message,
+        ...(error instanceof ProjectLeadError && { problem: error.projectLead }),
+      };
+    }
+    journal.save(saved);
+    return evidence(saved);
+  } finally { release(); }
+}
+
+export function runWorkflowOperation(op: Work["op"] | "project.inspect" | "provisioning.lookup" | "provisioning.resume",
+  params: Work["params"] | LocalProjectSelection | ProvisioningId, signal?: AbortSignal) {
+  switch (op) {
+    case "project.inspect": return projectOf(params as LocalProjectSelection);
+    case "provisioning.lookup": return existing((params as ProvisioningId).requestId, false);
+    case "provisioning.resume": return existing((params as ProvisioningId).requestId, true);
+    default: return provision({ op, params } as Work, signal);
+  }
+}

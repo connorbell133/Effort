@@ -1,3 +1,4 @@
+import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import type { BoardPatch, BoardRevision, EffortHome, EffortSummary } from "../shared/effort.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -1124,6 +1125,17 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, (): Promise<unknown> => {
           switch (request.op) {
+            case "effort.create":
+            case "effort.init":
+            case "project.lead.open":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
+              });
+            case "provisioning.lookup":
+            case "project.inspect":
+            case "provisioning.resume":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
+                { pool: "configuration", signal: disconnected.signal });
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
