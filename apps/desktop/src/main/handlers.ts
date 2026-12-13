@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EngineError, checkDependentPlacement, validOperationId } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { EngineError, checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../../../../engine/node/src/shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
 import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
@@ -7,15 +7,14 @@ import { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } from "../../../../engin
 import { withCommandDeadline } from "../../../../engine/node/src/engine/commandDeadline.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../../engine/node/src/shared/upkeep.ts";
 import type { EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
+import { leadFailureMessage, recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
 import { engineResources, loadConfig, terminalPrompt } from "../../../../engine/node/src/engine/core.ts";
 import { lockDeliveryWork } from "../../../../engine/node/src/engine/signalDelivery.ts";
 import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
-import { loadBurst } from "../../../../engine/node/src/engine/burst.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
-import { collectSetup } from "./setup.ts";
+import { collectSetup, setupHarnessConfig, setupHarnessKind } from "./setup.ts";
 import type { GlossarySource } from "../../../../packages/gateway/index.ts";
 import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
@@ -29,6 +28,8 @@ import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortAr
 import { createBlockSender } from "../../../../engine/node/src/adapters/blockSend.ts";
 import { resolveLeadBinding } from "../../../../engine/node/src/adapters/leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../../../../engine/node/src/shared/projectOpen.ts";
+import type { LocalProjectSelection } from "@effort/client-ts";
+import { setupRequests } from "./setupRequests.ts";
 import { TERMINAL_KEYS } from "../../../../engine/node/src/shared/effort.ts";
 import type {
   BlockDiff,
@@ -40,6 +41,7 @@ import type {
   BurstRequest,
   SkillCheck,
   NewEffort,
+  NewEffortRequest,
   Note,
   TranscriptQuery,
   Profile,
@@ -69,9 +71,37 @@ import { boardTerms, dispose as disposeModel, dictationState, glossary, transcri
 let openPath: ((file: string) => Promise<string>) | null = null;
 export const setOpenPath = (open: (file: string) => Promise<string>) => { openPath = open; };
 
-export async function launchProjectLead(...args: string[]): Promise<NewEffort> {
-  const output = await cli("rex-effort", ...args);
-  const result: NewEffort = JSON.parse(output.trim().split("\n").at(-1)!);
+const setupWrites = setupRequests(rex.viaEngineMutation, undefined,
+  problem => leadFailureMessage(JSON.stringify(problem)));
+export const setSetupJournal = (directory: string) => setupWrites.useJournal(directory);
+const folderSelection = (checkout: string): LocalProjectSelection => ({ host: "local", checkout });
+const effortSelection = (effort: string): LocalProjectSelection => ({ host: "local", effort: effortArg(effort) });
+const selectionArgs = (selection: LocalProjectSelection) => selection.checkout === undefined
+  ? effortArgs(selection.effort, "project-lead", "--json")
+  : ["project-lead", "--repo=" + selection.checkout, "--json"];
+
+const legacyProject = async <T>(selection: LocalProjectSelection, ...opts: string[]): Promise<T> =>
+  JSON.parse((await cli("rex-effort", ...selectionArgs(selection), ...opts)).trim().split("\n").at(-1)!);
+
+export const inspectSetupProject = (selection: LocalProjectSelection): Promise<ProjectSelection> =>
+  rex.viaServe("project.inspect", selection, () => legacyProject(selection, "--inspect"), "compatibility");
+
+export const setupProjectProvider = (selection: LocalProjectSelection) =>
+  rex.viaServe("project.provider", selection, () => legacyProject(selection, "--provider"), "compatibility");
+
+export function setupProjectGit(effort: string, expectedProject?: string) {
+  const selection = effortSelection(effort);
+  return rex.viaEngineMutation("project.git", { host: "local", effort: effortArg(effort), expectedProject },
+    () => legacyProject<EngineResult<"project.git">>(selection,
+      ...(expectedProject ? ["--initialize-git", "--project-key=" + expectedProject] : ["--git-state"])));
+}
+
+export async function launchProjectLead(selection: LocalProjectSelection, agent?: string, expectedProject?: string): Promise<NewEffort> {
+  const recovery = recoveryAgentArgs(agent);
+  const intent = { ...selection, expectedProject, agent: recovery[1] };
+  const result = await setupWrites.provision("project.lead.open", intent, async () => ({
+    ...intent, expectedProject: expectedProject ?? (await inspectSetupProject(selection)).key,
+  }), () => legacyProject(selection, "--host", "local", ...recovery, ...(expectedProject ? ["--project-key=" + expectedProject] : [])));
   rex.changed({ portfolio: true });
   return result;
 }
@@ -99,7 +129,7 @@ async function setupStatus(explicit = false) {
   if (setupLoad && (setupRunning || Date.now() - setupLoadedAt < 2000)) return setupLoad;
   setupLoadedAt = Date.now();
   setupRunning = true;
-  setupLoad = refreshCredentialEngine().then(() => collectSetup(rex.up(), credentialRefreshPending)).then(snapshot => ({
+  setupLoad = refreshCredentialEngine().then(() => collectSetup(rex.up(), credentialRefreshPending, globalSettings)).then(snapshot => ({
     ...snapshot,
     items: snapshot.items.map(item => item.id === "rex-link" && !rex.up() ? {...item, state: "unknown" as const, detail: "Effort link disconnected. Check again after reconnecting."} : item),
   })).finally(() => { setupRunning = false; });
@@ -113,10 +143,18 @@ async function changeLinearKey(key: unknown, remove: boolean) {
   rex.changed({setup:true});
 }
 /** Every setting with no effort's own: what a new effort starts with, and the global ones (model favourites). */
-const globalSettings = (): Promise<SettingRow[]> => rex.viaServe("settings.global", {},
+export const globalSettings = (): Promise<SettingRow[]> => rex.viaServe("settings.global", {},
   async () => JSON.parse(await cli("rex-effort", "settings", "--global", "--json")), "compatibility");
-const dictationSelection = () => {
-  const saved: unknown = loadBurst({}).dictation_model;
+export const setGlobalPreference = (key: string, value: string) =>
+  rex.viaEngineMutation("settings.set", { scope: { kind: "global" }, key: "burst." + key, value },
+    () => cli("rex-effort", "config", "set", key, value, "--global"));
+const settingsScope = (effort: string, global: boolean | undefined): SettingsScope => {
+  const name = effortArg(effort);
+  return global ? { kind: "global" } : { kind: "effort", effort: name };
+};
+const dictationSelection = async () => {
+  const rows = await globalSettings().catch(() => []);
+  const saved = rows.find(row => row.key === "burst.dictation_model")?.value;
   return typeof saved === "string" && saved.startsWith(OLLAMA_DICTATION_PREFIX) ? saved : DEFAULT_DICTATION_MODEL;
 };
 let favoriteWrites: Promise<unknown> = Promise.resolve();
@@ -143,9 +181,12 @@ async function harnessIn(blockId: string, board?: unknown) {
 }
 
 async function leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult> {
-  const cfg = loadConfig(checkEffort(effort));
-  if (!cfg._path || typeof project !== "string") return null;
-  return resolveLeadBinding(effort, block, project, cfg, JSON.parse(await readFile(cfg.state, "utf8")), () => foregroundOf(block));
+  if (typeof project !== "string") return null;
+  const name = effortArg(effort);
+  return rex.viaServe("project.lead.binding", { host: "local", effort: name, block, project }, async () => {
+    const cfg = loadConfig(checkEffort(name));
+    return cfg._path ? resolveLeadBinding(name, block, project, cfg, JSON.parse(await readFile(cfg.state, "utf8")), () => foregroundOf(block)) : null;
+  }, "compatibility");
 }
 
 /** session (a thread) → the block it is recorded for: whose chat a server's live change is. */
@@ -327,8 +368,8 @@ async function effortGlossary(effort: string, blockId: string | null, from: Glos
   return glossary([general!, others!, Array.isArray(vocab) ? vocab.map(String) : [], own!, (diff?.files ?? []).slice(0, 40).map((f) => f.path)]);
 }
 /** Speech to text on this machine, whichever host the effort is on: only the glossary is read from `from`. */
-export const dictateWith = (from: GlossarySource, effort: string, blockId: string | null, pcm: string): ReturnType<typeof transcribe> =>
-  transcribe(pcm, () => effortGlossary(effort, blockId, from), undefined, dictationSelection());
+export const dictateWith = async (from: GlossarySource, effort: string, blockId: string | null, pcm: string): ReturnType<typeof transcribe> =>
+  transcribe(pcm, () => effortGlossary(effort, blockId, from), undefined, await dictationSelection());
 
 const standaloneSend = createBlockSender({
   foreground: foregroundOf,
@@ -352,9 +393,7 @@ export const handlers = {
   openSetupTerminal: async (id: string) => {
     const open = openPath;
     if (!open) throw new Error("Setup actions open a Terminal window: use the Effort desktop app on this Mac.");
-    const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
-    const selected = harness.kind || profile.agent || "claude";
-    const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
+    const kind = setupHarnessKind(setupHarnessConfig(await globalSettings().catch(() => [])));
     await openSetupTerminal(setupAction(id,kind,effortRoot(),effortHome(),process.env.GH_HOST || "github.com"),file => open(file));
   },
   saveLinearKey: (key: string) => changeLinearKey(key, false),
@@ -505,7 +544,9 @@ export const handlers = {
       async () => JSON.parse(await cli("rex-effort", ...projectConfigArgs(name, host))), "compatibility");
   },
   projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string) => {
-    const result = JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host, changes)));
+    if (host !== undefined && host !== "local") throw Error("Project configuration on remote hosts is not supported yet");
+    const result = await rex.viaEngineMutation("project.config.update", { effort: effortArg(effort), changes },
+      async () => JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host, changes))));
     rex.changed({});
     return result;
   },
@@ -515,22 +556,34 @@ export const handlers = {
       async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "profiles", "--json"))), "compatibility");
   },
   configPatch: async (effort: string, key: string, fields: Record<string, string>, global: boolean) => {
-    await cli("rex-effort", ...effortArgs(effort, "config", "patch", key, JSON.stringify(fields), ...(global ? ["--global"] : [])));
+    const scope = settingsScope(effort, global);
+    const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "patch", key, JSON.stringify(fields), ...(global ? ["--global"] : [])));
+    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.patch", { scope, key, fields }, direct);
+    else await direct();
     setupLoad = null; rex.changed({setup:true});
   },
   configSet: async (effort: string, key: string, value: string, global?: boolean) => {
-    await cli("rex-effort", ...effortArgs(effort, "config", "set", key, value, ...(global ? ["--global"] : [])));
+    const scope = settingsScope(effort, global);
+    const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "set", key, value, ...(global ? ["--global"] : [])));
+    if (scopedSettingSetEditable(key, value, scope.kind === "global"))
+      await rex.viaEngineMutation("settings.set", { scope, key, value }, direct);
+    else await direct();
     setupLoad = null; rex.changed({setup:true});
   },
   configUnset: async (effort: string, key: string, global?: boolean) => {
-    await cli("rex-effort", ...effortArgs(effort, "config", "unset", key, ...(global ? ["--global"] : [])));
+    const scope = settingsScope(effort, global);
+    const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "unset", key, ...(global ? ["--global"] : [])));
+    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.unset", { scope, key }, direct);
+    else await direct();
     setupLoad = null; rex.changed({setup:true});
   },
   prompt: async (effort: string, name: string): Promise<PromptFile> =>
-    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "prompt", "--json", "--", name))),
+    rex.viaServe("prompt.read", { effort: effortArg(effort), name },
+      async () => JSON.parse(await cli("rex-effort", ...effortArgs(effort, "prompt", "--json", "--", name))), "compatibility"),
   promptSet: async (effort: string, name: string, text: string | null) => {
     // Options before "--", so neither name nor text can become a flag; --set=TEXT keeps a text starting with "-" whole.
-    await cli("rex-effort", ...effortArgs(effort, "prompt", ...(text === null ? ["--unset"] : [`--set=${text}`]), "--", name));
+    await rex.viaEngineMutation("prompt.write", { effort: effortArg(effort), name, text },
+      () => cli("rex-effort", ...effortArgs(effort, "prompt", ...(text === null ? ["--unset"] : [`--set=${text}`]), "--", name)));
   },
   which,
   folders: (path?: string | null) => listFolders(path),
@@ -606,30 +659,37 @@ export const handlers = {
     return rex.viaServe("notes", { effort: name },
       async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "note", "--json"))), "compatibility");
   },
-  addNote: async (effort: string, text: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...noteArgs(effort, text))),
+  addNote: async (effort: string, text: string): Promise<Note[]> => {
+    const args = noteArgs(effort, text);
+    return setupWrites.note(effort, text.trim(), async () => JSON.parse(await cli("rex-effort", ...args)));
+  },
   newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, homedir(), null, null),
   newEffort: async (req: unknown): Promise<NewEffort> => {
     const args = newEffortArgs(req, (req as { agent?: unknown } | null)?.agent === undefined ? [] : await handlers.newTargets());
-    const dir = (req as { dir: string }).dir;
+    const { name, dir, agent, model, effort: level } = req as NewEffortRequest;
     if (!(await stat(dir).then((s) => s.isDirectory(), () => false))) throw new Error(`${dir} is not a directory`);
-    const out: NewEffort = JSON.parse(await cli("rex-effort", ...args));
-    rex.changed({ portfolio: true }); // serve's model takes the new config within a second; its {summary} patch follows
+    const selection = folderSelection(dir);
+    const intent = { host: "local" as const, name, checkout: dir, agent, model, level };
+    const legacy = async (): Promise<NewEffort> => JSON.parse(await cli("rex-effort", ...args));
+    const out = await setupWrites.provision("effort.create", intent, async () => {
+      const project = await rex.viaEngineMutation("project.inspect", selection, async () => null);
+      return project ? { ...intent, expectedProject: project.key } : null;
+    }, legacy);
+    rex.changed({ portfolio: true });
     return out;
   },
-  inspectProject: async (effort: string): Promise<ProjectSelection> =>
-    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "project-lead", "--inspect", "--json"))),
-  projectProvider: async (effort: string): Promise<{ agent: string; existing: boolean }> =>
-    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "project-lead", "--provider", "--json"))),
+  inspectProject: (effort: string): Promise<ProjectSelection> => inspectSetupProject(effortSelection(effort)),
+  projectProvider: (effort: string) => setupProjectProvider(effortSelection(effort)),
   openProjectLead: async (effort: string, host: string, agent?: string, expectedProject?: string): Promise<NewEffort> => {
     if (host !== "local") throw new Error("Project leads on remote hosts are not supported yet");
-    return launchProjectLead(...effortArgs(effort, "project-lead", "--host", host, ...recoveryAgentArgs(agent), ...(expectedProject ? ["--project-key=" + expectedProject] : []), "--json"));
+    return launchProjectLead(effortSelection(effort), agent, expectedProject);
   },
   favorites: async (): Promise<string[]> => favoritesFrom(await globalSettings()),
   // One write at a time, each on the list as the last one left it: two quick stars both land.
   favorite: (kind: unknown, model: unknown, on: unknown): Promise<string[]> => {
     const next = favoriteWrites.then(async () => {
       const list = toggleFavorite(favoritesFrom(await globalSettings()), kind, model, on);
-      await cli("rex-effort", "config", "set", "model_favorites", JSON.stringify(list), "--global");
+      await setGlobalPreference("model_favorites", JSON.stringify(list));
       return list;
     });
     favoriteWrites = next.catch(() => {});
@@ -641,18 +701,25 @@ export const handlers = {
     checkEffort(effort);
     return dictateWith({ board: handlers.board, settings: handlers.settings, diff: blockDiff }, effort, blockId, pcm);
   },
-  dictation: (start?: boolean) => dictationState(start === true, undefined, dictationSelection()),
+  dictation: async (start?: boolean) => dictationState(start === true, undefined, await dictationSelection()),
   dictationModels: async (select?: string) => {
-    if (select === undefined) return { selected: dictationSelection(), ollama: await ollamaModels() };
+    if (select === undefined) return { selected: await dictationSelection(), ollama: await ollamaModels() };
     const ollama = await ollamaModels();
     if (select !== DEFAULT_DICTATION_MODEL && !ollama.names.some((name) => select === OLLAMA_DICTATION_PREFIX + name))
       throw Error("That local dictation model is unavailable. Refresh the model list and try again.");
-    await cli("rex-effort", "config", "set", "dictation_model", JSON.stringify(select), "--global");
+    await setGlobalPreference("dictation_model", JSON.stringify(select));
     rex.changed({ dictation: true });
     return { selected: select, ollama };
   },
   init: async (session: string) => {
-    await cli("rex-effort", ...effortArgs(session, "init"));
+    const name = effortArg(session);
+    await setupWrites.provision("effort.init", { name }, async () => {
+      const sessions = await rex.viaEngineMutation("call", { method: "session.list" }, async () => null);
+      if (!sessions) return null;
+      const matches = sessions.sessions.filter(item => item.session_id === name || item.label === name);
+      if (matches.length !== 1) throw Error("Choose an exact Rex session to register.");
+      return { host: "local", session: matches[0]!.session_id };
+    }, async () => ({ name, session: name, path: (await cli("rex-effort", ...effortArgs(name, "init"))).trim() }));
     rex.changed({});
   },
 } satisfies Required<Omit<Bridge, "onChange" | "onPatch" | HostMethod>>;
@@ -673,5 +740,5 @@ export function stopHandlers() {
 /** A project's Team lead for a checkout on this host, named by its path. */
 export async function addLocalProject(path: string, agent?: string): Promise<NewEffort> {
   if (!(await stat(path).then((s) => s.isDirectory(), () => false))) throw new Error(`${path} is not a directory on this host`);
-  return launchProjectLead("project-lead", `--repo=${path}`, ...recoveryAgentArgs(agent), "--json");
+  return launchProjectLead(folderSelection(path), agent);
 }

@@ -34,6 +34,12 @@ extraResources:
       - packages/gateway/src/**/*.ts
       - '!packages/gateway/src/standalone.ts'
       - '!**/*.test.ts'
+  # Headless handlers run from Resources and resolve the same public SDK as Electron.
+  - from: ../../packages/client-ts
+    to: node_modules/@effort/client-ts
+    filter:
+      - package.json
+      - dist/**/*
   - from: ../../engine/node/dist
     to: engine/node
     filter:

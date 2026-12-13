@@ -635,5 +635,35 @@
     "params": "config-v1.schema.json#/$defs/append",
     "result": "reads-v1.schema.json#/$defs/notes",
     "fixtures": "config-notes-append-v1.fixtures.json"
+  },
+  "project.provider": {
+    "version": 1,
+    "advertise": "project.provider",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/inspectParams",
+    "result": "provisioning-v1.schema.json#/$defs/provider",
+    "fixtures": "setup-project-provider-v1.fixtures.json"
+  },
+  "project.git": {
+    "version": 1,
+    "advertise": "project.git",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/gitParams",
+    "result": "provisioning-v1.schema.json#/$defs/gitStatus",
+    "fixtures": "setup-project-git-v1.fixtures.json"
+  },
+  "project.lead.binding": {
+    "version": 1,
+    "advertise": "project.lead.binding",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/bindingParams",
+    "result": "provisioning-v1.schema.json#/$defs/binding",
+    "fixtures": "setup-project-lead-binding-v1.fixtures.json"
   }
 }
