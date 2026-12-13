@@ -324,39 +324,42 @@ async function browserTests(browser) {
         r.url() === url + "/bridge/" + method && r.request().method() === "POST");
       if (clientRecovery) {
         const launchUrl = url + "/bridge/burst";
+        const boardUrl = url + "/bridge/board";
         const showDialog = () => page.getByRole("button", { name: "Burst", exact: true }).click();
         const submit = () => dialog.getByRole("button", { name: "Start burst", exact: true }).click();
         const stored = () => page.evaluate(key => localStorage.getItem(key), burstRequestKey(effort));
+        const pending = page.getByRole("region", { name: "Pending burst request" });
         // Send the first launch to the real fixture host and drop the browser's acknowledgement.
-        await page.route(launchUrl, async route => {
-          try { await route.fetch(); } finally { await route.abort().catch(() => {}); }
+        let hostReply;
+        await page.route(launchUrl, route => {
+          // The test process forwards the request so navigation cannot cancel the host-side fetch.
+          hostReply = post(url, "burst", ...route.request().postDataJSON()).catch(error => ({ status: 0, body: { error: String(error) } }));
+          return route.abort();
         });
         await open("Cold");
         const [sent] = await Promise.all([page.waitForRequest(launchUrl), submit()]);
         const requestId = sent.postDataJSON()[1].requestId;
         assert.equal(await stored(), requestId);
+        assert.ok(hostReply, "the original browser request reached the fixture relay");
+        // A browser restart can coincide with the Board being unavailable, even with a saved receipt.
+        await page.route(boardUrl, route => route.fulfill({ status: 503, json: { error: "Fixture Board unavailable" } }));
         await page.reload();
-        await showDialog();
-        await dialog.getByRole("status").filter({ hasText: requestId }).waitFor();
-        await dialog.getByLabel("Task", { exact: true }).fill(task);
-        assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());
+        await page.getByRole("main").getByText("Fixture Board unavailable", { exact: true }).waitFor();
+        await pending.getByRole("status").filter({ hasText: requestId }).waitFor();
         assert.equal(await stored(), requestId);
 
-        let recovered;
-        for (let i = 0; i < 100; i++) {
-          recovered = (await post(url, "operationLookup", effort, requestId)).body?.result;
-          if (recovered?.phase === "started") break;
-          await delay(80);
-        }
-        assert.equal(recovered?.block, f.ids.Cold);
+        const recovered = (await hostReply).body;
+        assert.equal(recovered.block, f.ids.Cold, JSON.stringify(recovered));
         const [lookedUp] = await Promise.all([
-          waitForCall("operationLookup"), dialog.getByRole("button", { name: "Check request" }).click(),
+          waitForCall("operationLookup"), pending.getByRole("button", { name: "Check request" }).click(),
         ]);
         assert.deepEqual(lookedUp.request().postDataJSON(), [effort, requestId]);
-        await dialog.waitFor({ state: "hidden" });
+        await pending.waitFor({ state: "hidden" });
         assert.equal(await stored(), null);
 
         await page.unroute(launchUrl);
+        await page.unroute(boardUrl);
+        await page.reload();
         await open("Lost");
         const [lost] = await Promise.all([waitForCall("burst"), submit()]);
         const ambiguous = await lost.json();
@@ -364,13 +367,28 @@ async function browserTests(browser) {
         await dialog.getByRole("status").filter({ hasText: ambiguous.requestId }).waitFor();
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
         await showDialog();
+        await dialog.getByRole("status").filter({ hasText: ambiguous.requestId }).waitFor();
+        await dialog.getByLabel("Task", { exact: true }).fill(task);
+        assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());
         assert.equal(await stored(), ambiguous.requestId);
-        await dialog.getByRole("button", { name: "Dismiss after checking" }).click();
-        await dialog.getByRole("button", { name: "Check request" }).waitFor({ state: "hidden" });
+        await page.route(url + "/bridge/portfolio", async route => {
+          const response = await route.fetch();
+          const rows = await response.json();
+          await route.fulfill({ response, json: rows.map(row => row.name === effort ? { ...row, live: false } : row) });
+        });
+        await page.reload();
+        await page.getByRole("heading", { name: "Session gone" }).waitFor();
+        await pending.getByRole("status").filter({ hasText: ambiguous.requestId }).waitFor();
+        const [closedLookup] = await Promise.all([
+          waitForCall("operationLookup"), pending.getByRole("button", { name: "Check request" }).click(),
+        ]);
+        assert.deepEqual(closedLookup.request().postDataJSON(), [effort, ambiguous.requestId]);
+        await pending.getByRole("button", { name: "Dismiss after checking" }).click();
+        await pending.waitFor({ state: "hidden" });
         assert.equal(await stored(), null);
         assert.deepEqual(submitted.map(req => req.requestId), [requestId, ambiguous.requestId]);
         assert.deepEqual(errors, []);
-        return { rendererReload: recovered.phase, acknowledgedWithoutRetry: true, explicitDismissal: true };
+        return { rendererReloadWithoutBoard: recovered.phase, acknowledgedWithoutRetry: true, closedEffortLookup: true, explicitDismissal: true };
       }
       const submit = async ({ name, button = "Start burst", toast, description, row, phase }) => {
         await observeSubmit(page, toast, description, row, name);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, blockCheckout, checkoutLines, changedPaths, checkoutsOf, parseWorktrees } from "./checkouts.ts";
@@ -108,6 +108,32 @@ test("a helper started --dir in a worktree later does not take over what made it
   }
   // A --dir burst alone (into another effort's worktree, or one made by hand) made nothing: abandon must not name it.
   assert.deepEqual([rows([h]).made_by, rows([h]).base], [null, null]);
+});
+
+test("checkout status reads leave the Git index untouched", async () => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "effort-read-checkout-")));
+  const previousLocks = process.env.GIT_OPTIONAL_LOCKS;
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { stdio: "pipe" });
+  try {
+    git("init", "-q", "-b", "main");
+    const tracked = join(repo, "tracked.txt");
+    writeFileSync(tracked, "unchanged");
+    git("add", "tracked.txt");
+    git("commit", "-qm", "initial");
+    const index = join(repo, ".git", "index");
+    const before = readFileSync(index);
+    // Git can refresh the index even when the tracked content has not changed.
+    utimesSync(tracked, 1_000_000_000, 1_000_000_000);
+    process.env.GIT_OPTIONAL_LOCKS = "1";
+    const rows = await checkoutsOf([], [], { forks: { a: { main: repo } } });
+    assert.equal(rows.find(row => row.path === repo)?.changes, 0);
+    assert.ok(readFileSync(index).equals(before), "a checkout snapshot must not rewrite the Git index");
+  } finally {
+    if (previousLocks === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+    else process.env.GIT_OPTIONAL_LOCKS = previousLocks;
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test("a real repository lists its worktrees with their uncommitted changes", async () => {

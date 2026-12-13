@@ -1,16 +1,16 @@
 // The dashboard's session actions: the header buttons (burst, doctor, sweep, retire) and the burst form. Each runs
 // through the bridge's EffortActions; a method the bridge does not have yet leaves its button disabled.
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { burstResultLine } from "../../../../shared/burstResult";
-import type { BurstCreateReceipt, EffortActions, EffortHome, Profile } from "../../../../shared/effort";
+import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
-import { burstRequests, subscribeBurstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
+import { burstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepPlan, type PlanSection } from "./dashboard.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
+import { BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -58,21 +58,27 @@ export function noRemoteWarning(until: string): string {
   return `This checkout has no GitHub remote, so "until ${until}" cannot open a pull request. The burst finishes on its commits and report instead, with no PR.`;
 }
 
-export function BurstDialog({
-  home,
-  profiles,
-  profile,
-  open,
-  onOpenChange,
-  onProposal,
-}: {
+type BurstDialogProps = {
   home: Pick<EffortHome, "name" | "session"> & Partial<Pick<EffortHome, "blocks" | "checkouts" | "queue">>;
   profiles: Profile[];
   profile: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onProposal?: (proposal: CheckoutProposal | null) => void;
-}) {
+};
+
+export function BurstDialog(props: BurstDialogProps) {
+  return <BurstDialogForEffort key={props.home.name} {...props} />;
+}
+
+function BurstDialogForEffort({
+  home,
+  profiles,
+  profile,
+  open,
+  onOpenChange,
+  onProposal,
+}: BurstDialogProps) {
   const fallback = profile ?? profiles.find((p) => p.default)?.name ?? profiles[0]?.name ?? "";
   const [picked, setPicked] = useState<string | null>(null);
   const name = picked ?? fallback;
@@ -84,10 +90,6 @@ export function BurstDialog({
   const [blockName, setBlockName] = useState("");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const pendingRequest = useSyncExternalStore(subscribeBurstRequests, () => burstRequests.get(home.name));
-  const [recoveryMessage, setRecoveryMessage] = useState<{ id: string; message: string } | null>(null);
-  const pendingMessage = recoveryMessage?.id === pendingRequest ? recoveryMessage.message : "The host has not confirmed this burst.";
-  const showRecovery = (id: string, message: string) => setRecoveryMessage({ id, message });
   // Run-only: skills left out (names) and added (paths). The profile is never edited from here.
   const [omitted, setOmitted] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
@@ -132,57 +134,10 @@ export function BurstDialog({
     }
     onOpenChange(o);
   };
-  const presentReceipt = (requestId: string, result: string | BurstCreateReceipt) => {
-    if (burstRequests.get(home.name) !== requestId) return;
-    if (typeof result !== "string" && result.requestId !== requestId) {
-      showRecovery(requestId, "The host replied with a different request ID.");
-      return;
-    }
-    if (typeof result !== "string" && "message" in result && result.phase !== "failed") {
-      showRecovery(requestId, result.message);
-      return;
-    }
-    burstRequests.clear(home.name, requestId);
-    if (typeof result === "string") {
-      toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: result });
-    } else if ("message" in result) {
-      toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
-      return;
-    } else {
-      const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
-      toastManager.add({ type: "success", title: waiting ? "Burst starting" : result.phase === "queued" ? "Burst submitted" : "Burst started", description: burstResultLine(result) });
-    }
-    close(false);
-  };
-  const checkRequest = async () => {
-    if (!pendingRequest || !api.operationLookup || submitting.current) return;
-    submitting.current = true;
-    setBusy(true);
-    try {
-      const receipt = await api.operationLookup(home.name, pendingRequest);
-      if (receipt?.result.phase === "uncertain" && receipt.evidence?.rexBlock === "present") {
-        showRecovery(pendingRequest, "Rex still shows the block from this request. Its launch did not finish confirming.");
-      } else if (receipt) presentReceipt(pendingRequest, receipt.result);
-      else showRecovery(pendingRequest, "The host has no saved result for this request yet.");
-    } catch (error) {
-      showRecovery(pendingRequest, String(error));
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
-  };
-  const dismissRequest = async () => {
-    if (!pendingRequest || submitting.current) return;
-    try {
-      const dismissed = await withBurstRequestLock(home.name, () => burstRequests.clear(home.name, pendingRequest));
-      if (!dismissed) showRecovery(pendingRequest, "Another app window is still waiting for this request.");
-    } catch (error) {
-      showRecovery(pendingRequest, String(error));
-    }
-  };
+  const recovery = useBurstRecovery(home.name, () => close(false));
   const submit = async () => {
     const launch = api.burst;
-    if (!launch || !task.trim() || !ready || submitting.current || pendingRequest) return;
+    if (!launch || !task.trim() || !ready || submitting.current || recovery.requestId) return;
     submitting.current = true;
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
     setBusy(true);
@@ -194,10 +149,10 @@ export function BurstDialog({
           task: task.trim(),
           ...(plan.without.length ? { without: plan.without } : {}),
         });
-        presentReceipt(requestId, result);
+        recovery.present(requestId, result, after);
       });
     } catch (e) {
-      if (burstRequests.get(home.name) === requestId) showRecovery(requestId, String(e));
+      if (burstRequests.get(home.name) === requestId) recovery.report(requestId, String(e));
       else toastManager.add({ type: "error", title: "Could not start the burst", description: String(e) });
     } finally {
       submitting.current = false;
@@ -311,17 +266,11 @@ export function BurstDialog({
                 onAdd={(path) => setAdded((a) => [...a, path])}
               />
             ) : null}
-            {pendingRequest && <div className="space-y-2">
-              <p role="status" className="text-xs text-muted-foreground">
-                {pendingMessage} Check the Board or Rex for the burst. Request {pendingRequest}.
-              </p>
-              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void dismissRequest()}>Dismiss after checking</Button>
-            </div>}
+            <BurstRecoveryNotice recovery={recovery} busy={busy} />
           </DialogPanel>
           <DialogFooter>
             <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
-            {pendingRequest && api.operationLookup && <Button type="button" variant="outline" disabled={busy} onClick={() => void checkRequest()}>Check request</Button>}
-            <Button type="submit" disabled={!task.trim() || busy || !!pendingRequest || !api.burst || !ready}>
+            <Button type="submit" disabled={!task.trim() || busy || !!recovery.requestId || !api.burst || !ready}>
               <ZapIcon />
               {runLabel(after ? "Approve and queue" : layout?.policy === "ask" ? "Approve and start" : "Start burst", plan)}
             </Button>

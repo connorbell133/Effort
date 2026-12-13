@@ -15,6 +15,7 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem, WorkspaceBreadcrumbSepara
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { HandoffSection } from "./HandoffSection";
 import { UpkeepDialog } from "./DashboardActions";
+import { EffortBurstRecovery } from "./BurstRecovery";
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -46,6 +47,7 @@ export function ClosedEffortPage({ host, effort, label, home, summary }: {
           </WorkspaceBreadcrumb>
         </WorkspacePageHeader>
         <SettingsPageContainer width="expanded">
+          <EffortBurstRecovery effort={effort} />
           <SettingsSection
             title={label}
             description={

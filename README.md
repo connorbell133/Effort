@@ -171,7 +171,7 @@ The checkout commands also work in native Jujutsu workspaces. A native fork runs
 
 The dashboard Burst dialog previews the Automatic checkout before you approve it. Choose **Run → After…** to queue a burst in the preceding burst’s checkout. The checkout map shows queued work under that checkout.
 
-If a burst reply is interrupted, reopen Burst for the same effort on the same app or browser. **Check request** looks up its original request ID. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text.
+If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text.
 
 | Setting | What it does |
 | --- | --- |
