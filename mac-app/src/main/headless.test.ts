@@ -37,6 +37,46 @@ test("checkout actions: only the commands this CLI's commands.json has, refused 
   await assert.rejects(() => handlers.checkoutActions("-e"), /a name, not a path/);
 });
 
+test("bridge checkout actions send exact typed selections and do not replay a mutation after disconnect", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-checkout-route-");
+  const requests: unknown[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const { op, id, params } = JSON.parse(line);
+      if (op === "ping") {
+        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["checkout.action"] } } }) + "\n");
+        return;
+      }
+      requests.push({ op, params });
+      if (params.action === "abandon") socket.destroy();
+      else socket.write(JSON.stringify({ id, version: 1, result: { text: "fork created", exitCode: 0 } }) + "\n");
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const script = `
+    import assert from "node:assert/strict";
+    import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
+    import { start, stop } from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    start();
+    try {
+      assert.equal(await handlers.checkoutAction("Fixture", "fork", "/repo", "Side"), "fork created");
+      await assert.rejects(() => handlers.checkoutAction("Fixture", "abandon", "/repo/side"), { code: "disconnected_after_dispatch" });
+    } finally { stop(); }
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 12_000 });
+  assert.deepEqual(requests, [
+    { op: "checkout.action", params: { effort: "Fixture", path: "/repo", action: "fork", name: "Side" } },
+    { op: "checkout.action", params: { effort: "Fixture", path: "/repo/side", action: "abandon" } },
+  ]);
+});
+
 test("the app path and version are read without Electron", async () => {
   const { appPath, appVersion, setAppPath } = await import("./appPath.ts");
   assert.match(appPath(), /mac-app$/);

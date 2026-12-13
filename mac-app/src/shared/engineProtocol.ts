@@ -1,4 +1,5 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -21,6 +22,10 @@ type Operations = {
   handoff: [Effort, Handoff];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
+  "checkout.action": [Effort & { action: CheckoutActionName; path: string; name?: string; expected?: CheckoutIdentity }, CheckoutResult];
+  "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
+  "switch.check": [SwitchOperation, SkillCheck];
+  "switch.harness": [SwitchOperation, SwitchResult];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
@@ -29,7 +34,7 @@ type Operations = {
   "linear-credential-changed": [Empty, { ok: true }];
 };
 export type EngineOperation = keyof Operations;
-export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create">;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create" | "checkout.action" | "checkout.run" | "switch.harness">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -91,6 +96,39 @@ const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-
 const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 type Field = (value: unknown) => boolean;
 type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Field } };
+const textValue = (value: unknown) => typeof value === "string" && value.trim().length > 0 && optionalText(value);
+const optionalBoolean = (value: unknown) => value === undefined || typeof value === "boolean";
+const exactPath = (value: unknown) => typeof value === "string" && value.startsWith("/") && optionalText(value);
+const checkoutOptions = {
+  fork: { name: textValue, from: optionalText, base: optionalText, branch: optionalText, fromLastCommit: optionalBoolean, askWriter: optionalBoolean },
+  checkpoint: { what: (value: unknown) => typeof value === "string" && optionalText(value) },
+  "merge-back": { name: textValue, resolve: (value: unknown) => value === undefined || value === "parent" || value === "fork" },
+  "catch-up": { checkout: optionalText, allowConflicts: optionalBoolean },
+  abandon: { name: textValue, force: optionalBoolean },
+} satisfies Record<CheckoutCommand["command"], Record<string, Field>>;
+function matchesFields(value: Record<string, unknown>, fields: Record<string, Field>): boolean {
+  return Object.keys(value).every(key => Object.hasOwn(fields, key))
+    && Object.entries(fields).every(([key, valid]) => valid(Object.hasOwn(value, key) ? value[key] : undefined));
+}
+function validCheckoutCommand(value: unknown): boolean {
+  if (!engineRecord(value)) return false;
+  const { command, ...fields } = value;
+  return typeof command === "string" && Object.hasOwn(checkoutOptions, command)
+    && matchesFields(fields, checkoutOptions[command as keyof typeof checkoutOptions]);
+}
+const validCheckoutCaller = (value: unknown) => engineRecord(value) && matchesFields(value, {
+  cwd: exactPath, block: value => value === undefined || validBlock(value), actor: optionalText,
+});
+const nullableText = (value: unknown) => value === null || textValue(value);
+const validCheckoutIdentity = (value: unknown) => value === undefined || engineRecord(value) && matchesFields(value, {
+  main: exactPath, branch: nullableText, head: nullableText, parent: value => value === null || exactPath(value),
+  baseCommit: nullableText, fork: nullableText,
+});
+const switchFields = {
+  effort: validEffort, target: textValue, agent: textValue, model: optionalText, level: optionalText,
+  without: validSkillList, interrupt: optionalBoolean, exact: optionalBoolean,
+  caller: (value: unknown) => value === undefined || validCheckoutCaller(value),
+};
 
 // The private socket also accepts unversioned requests from existing clients. Version 1 advertises only the operations
 // with checked parameters. In particular, its Rex adapters accept the read methods the app uses.
@@ -108,6 +146,10 @@ const validators: Validators = {
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },
+  "checkout.action": { effort: validEffort, action: value => value !== "checkpoint" && typeof value === "string" && Object.hasOwn(checkoutOptions, value), path: exactPath, name: optionalText, expected: validCheckoutIdentity },
+  "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
+  "switch.check": switchFields,
+  "switch.harness": switchFields,
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },
@@ -134,8 +176,7 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
     throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const fields: Record<string, Field> = validators[value.op as EngineOperation];
   const params = value.params;
-  if (Object.keys(params).some(key => !Object.hasOwn(fields, key))
-    || Object.entries(fields).some(([key, valid]) => !valid(Object.hasOwn(params, key) ? params[key] : undefined)))
+  if (!matchesFields(params, fields))
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;
 }

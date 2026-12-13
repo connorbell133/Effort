@@ -249,6 +249,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - Checkouts change only through rex-effort, so it knows each one's parent and base. **Never run `git worktree add` /
   `remove`, or switch branches (`git checkout BRANCH`, `git switch`) in a checkout yourself.** A checkout made outside
   Effort still shows in `checkouts`, marked `not made by Effort`, but has no parent or base to merge back to.
+  The host engine runs these checkout commands for the dashboard and CLI when available. The CLI can run them independently during service repair. `rex-effort handoff` records the Rex session, current block IDs and their predecessors so work can resume in the right checkout after a harness switch.
   - `rex-effort fork NAME [--from CHECKOUT | --base REF]` makes a new worktree and branch from a known commit; `burst
     --fork[=FROM] "task"` makes the fork and starts the burst in it (finish mode `report`: no PR for a fork). CHECKOUT
     is a path, a fork's name or a block working there; default yours. A parent with uncommitted changes and a working

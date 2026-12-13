@@ -4,9 +4,12 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expand, fill, loadBurst } from "./burst.ts";
 import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
-import { withCommandDeadline } from "./commandDeadline.ts";
+import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
+import { ADVANCED_WORKFLOW_TIMEOUT_MS, type CheckoutCaller, type CheckoutCommand, type CheckoutResult } from "../shared/advancedWorkflow.ts";
+import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
@@ -19,7 +22,8 @@ const isDir = (p: string) => !!statSync(p, { throwIfNoEntry: false })?.isDirecto
 const short = (sha: string) => (sha || "").slice(0, 9);
 const git = (path: string, ...args: string[]) => run("git", "-C", path, ...args).trim();
 function tryGit(path: string, ...args: string[]) {
-  const p = spawnSync("git", ["-C", path, ...args], { encoding: "utf8", maxBuffer: 64 << 20 });
+  const p = spawnSync("git", ["-C", path, ...args], { encoding: "utf8", maxBuffer: 64 << 20, ...commandTimeout() });
+  if (p.error) throw p.error;
   return { status: p.status ?? -1, out: (p.stdout || "").trim(), err: (p.stderr || "").trim() };
 }
 export const slugOf = (name: string) =>
@@ -186,9 +190,9 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
   const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
 }
-const callerId = () => process.env.REX_BLOCK || "";
-type ForkCaller = { cwd: string; block?: string; actor?: string };
-const currentCaller = (): ForkCaller => ({ cwd: process.cwd(), block: callerId(), actor: process.env.REX_EFFORT_BY });
+type ForkCaller = CheckoutCaller;
+export const currentCheckoutCaller = (): ForkCaller => ({ cwd: process.cwd(), block: process.env.REX_BLOCK || undefined, actor: process.env.REX_EFFORT_BY });
+const currentCaller = currentCheckoutCaller;
 function callerCheckout(ctx: Context, caller = currentCaller()): string | null {
   const b = ctx.blocks.find((b) => b.id === caller.block);
   return topLevel(b?.cwd || caller.cwd);
@@ -378,7 +382,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
       const until = Date.now() + seconds * 1000;
       let landed = "";
       while (!landed && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, o.pollMs ?? 2000));
+        await delay(o.pollMs ?? 2000, undefined, { signal: o.signal });
         const cp = loadState(cfg).checkpoints?.[parent];
         if (cp && cp.at >= asked) landed = cp.commit;
         else if (git(parent, "rev-parse", "HEAD") !== head && !uncommitted(parent).length)
@@ -472,13 +476,13 @@ export function forkBrief(conf: Bag, f: Bag): string {
 }
 
 /** `checkpoint`: commit everything in the caller's checkout as a safe point others can fork from. */
-export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise<Bag> {
+export async function checkpoint(cfg: Bag, what: string, ctx?: Context, caller = currentCaller()): Promise<Bag> {
   ctx ??= await context(cfg);
   if (!what.trim()) throw Error('say what this state is: rex-effort checkpoint "what this state is"');
-  const path = callerCheckout(ctx);
+  const path = callerCheckout(ctx, caller);
   if (!path) throw Error("not in a checkout");
   const row = rowOf(ctx, path),
-    me = ctx.blocks.find((b) => b.id === callerId());
+    me = ctx.blocks.find((b) => b.id === caller.block);
   if (me && row?.helpers.includes(me.name))
     throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} commits there`);
   // A writer of one area of a shared checkout commits its area only: the rest is another writer's, left as it is.
@@ -492,7 +496,7 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
       return { path, backend: "jj", commit: null, what: whatTrimmed, files: 0, left };
     const paths = area.length ? ["--", ...dirty.map(jjExactFile)] : [];
     jj(path, "commit", "--message", fill(ctx.conf.texts.checkpoint_commit, { what: whatTrimmed }), ...paths);
-    const cp = { commit: revision(path, "@-"), what: whatTrimmed, at: new Date().toISOString(), by: callerId() || null, files: dirty.length, ...(left.length ? { left } : {}) };
+    const cp = { commit: revision(path, "@-"), what: whatTrimmed, at: new Date().toISOString(), by: caller.block || null, files: dirty.length, ...(left.length ? { left } : {}) };
     updateState(cfg, (s) => (s.checkpoints ??= {})[path] = cp);
     record(cfg, "checkpoint", { path, backend: "jj", ...cp });
     return { path, backend: "jj", ...cp };
@@ -511,7 +515,7 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
     }
   }
   const commit = git(path, "rev-parse", "HEAD");
-  const cp = { commit, what: what.trim(), at: new Date().toISOString(), by: callerId() || null, files: dirty.length, ...(left.length ? { left } : {}) };
+  const cp = { commit, what: what.trim(), at: new Date().toISOString(), by: caller.block || null, files: dirty.length, ...(left.length ? { left } : {}) };
   updateState(cfg, (s) => {
     (s.checkpoints ??= {})[path] = cp;
   });
@@ -521,33 +525,35 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context): Promise
 
 export interface MergeBackOptions {
   resolve?: "parent" | "fork";
+  expectedPath?: string;
 }
 /** `merge-back`: merge a fork's branch into its parent's branch locally. Never a PR. */
-export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}, ctx?: Context): Promise<Bag> {
+export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}, ctx?: Context, caller = currentCaller()): Promise<Bag> {
   const c = ctx ?? (await context(cfg));
   // One merge at a time in a repository: a second rex-effort waits, then merges onto the first one's result. By
   // repository, not parent: a fork's parent changes when its parent fork merges back while this one waits.
   const key = createHash("sha1").update(String(forkNamed(c, name).main)).digest("hex").slice(0, 12);
   return withLock(join(dirname(cfg.state), "merge-" + key + ".lock"), () => {
-    Object.assign(c.forks, loadState(cfg).forks); // what a merge-back we waited for recorded
-    return merge(cfg, name, o, c);
+    c.forks = loadState(cfg).forks; // what a merge-back we waited for recorded
+    return merge(cfg, name, o, c, caller);
   });
 }
-function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context): Bag {
+function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Bag {
   const f = forkNamed(ctx, name);
+  if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
   if (f.abandoned) throw Error(`${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`);
   if (f.removed) throw Error(`${name} already merged back into ${f.merged?.into ?? f.base} and its worktree is gone`);
   const parent: string | null = f.parent;
   if (!parent || !isDir(parent))
     throw Error(`${name} has no parent checkout to merge back into (it was forked from ${f.base}); its branch ${f.branch} goes up as a PR instead`);
   // The merge is a commit in the parent (or, with --resolve fork, in the fork): a helper there never makes one.
-  const me = ctx.blocks.find((b) => b.id === callerId());
+  const me = ctx.blocks.find((b) => b.id === caller.block);
   for (const path of [parent, ...(o.resolve === "fork" ? [f.path] : [])]) {
     const row = rowOf(ctx, path);
     if (me && row?.helpers.includes(me.name))
       throw Error(`you are a helper in ${path}: only its writer${row.writer ? " " + row.writer : ""} merges ${name} back there. Nothing was changed`);
   }
-  if (f.backend === "jj") return mergeJjFork(cfg, f, parent, o, ctx);
+  if (f.backend === "jj") return mergeJjFork(cfg, f, parent, o, ctx, caller);
   requireGit(parent);
   const into = branch(parent);
   if (!into) throw Error(parent + " has no branch checked out: merge-back needs one to merge into");
@@ -645,12 +651,12 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context): Bag {
   return out;
 }
 
-function mergeJjFork(cfg: Bag, f: Bag, parent: string, o: MergeBackOptions, ctx: Context): Bag {
+function mergeJjFork(cfg: Bag, f: Bag, parent: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Bag {
   if (backendOf(parent) !== "jj" || repoOf(parent)[0] !== repoOf(f.path)[0]) {
     throw Error("Choose a parent workspace in the same Jujutsu repository.");
   }
-  if (ctx.blocks.some((b) => inside(f.path, b.cwd) && b.id !== callerId() && b.state === "working") ||
-      ctx.blocks.some((b) => inside(parent, b.cwd) && b.id !== callerId() && b.state === "working")) {
+  if (ctx.blocks.some((b) => inside(f.path, b.cwd) && b.id !== caller.block && b.state === "working") ||
+      ctx.blocks.some((b) => inside(parent, b.cwd) && b.id !== caller.block && b.state === "working")) {
     throw Error("A block is still working in the parent or fork. Wait for it to stop before merging back.");
   }
   refreshJjWorkspace(f.path);
@@ -713,11 +719,11 @@ export function baseOf(path: string, forks: Bag, spawned: Bag): { ref: string; s
   return ref ? { ref, since: sp?.base_commit ?? null } : null;
 }
 /** `catch-up`: merge what the checkout's base gained into it. */
-export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConflicts?: boolean } = {}, ctx?: Context): Promise<Bag> {
+export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConflicts?: boolean } = {}, ctx?: Context, caller = currentCaller()): Promise<Bag> {
   ctx ??= await context(cfg);
-  const path = spec ? checkoutSpec(spec, ctx) : callerCheckout(ctx);
+  const path = spec ? checkoutSpec(spec, ctx, caller.cwd) : callerCheckout(ctx, caller);
   if (!path) throw Error("not in a checkout: name one");
-  const me = ctx.blocks.find((b) => b.id === callerId()),
+  const me = ctx.blocks.find((b) => b.id === caller.block),
     row = rowOf(ctx, path);
   if (me && row?.helpers.includes(me.name)) throw Error(`you are a helper in ${path}: its writer ${row.writer} catches it up`);
   if (backendOf(path) === "jj") {
@@ -801,7 +807,7 @@ function archiveJjWorkspace(f: Bag): Bag {
 }
 
 /** `abandon`: remove a fork's worktree and keep its branch (uncommitted work committed to it first). */
-export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {}, ctx?: Context): Promise<Bag> {
+export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expectedPath?: string } = {}, ctx?: Context): Promise<Bag> {
   ctx ??= await context(cfg);
   let f: Bag | undefined = ctx.forks[name];
   if (!f) {
@@ -819,6 +825,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean } = {
   }
   if (!f) forkNamed(ctx, name);
   f = f!;
+  if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
   const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
@@ -956,83 +963,99 @@ export function forkLines(f: Bag): string[] {
     ...(f.bootstrap ? [bootstrapLine(f.bootstrap)] : []),
   ];
 }
-const asJson = (v: unknown) => console.log(JSON.stringify(v));
-export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
-  if (cmd === "fork") {
-    const f = await makeFork(cfg, { name: a.name, from: a.from, base: a.base, branch: a.branch, fromLastCommit: a.from_last_commit, askWriter: a.ask_writer });
-    if (a.json) return asJson(f);
-    for (const line of forkLines(f)) console.log(line);
-    return;
-  }
+function checkoutText(request: CheckoutCommand, r: Bag): string {
+  const cmd = request.command;
+  if (cmd === "fork") return forkLines(r).join("\n");
   if (cmd === "checkpoint") {
-    const r = await checkpoint(cfg, a.text.join(" "));
-    if (a.json) return asJson(r);
     if (r.backend === "jj") {
       const result = r.commit ? `checkpoint (jj) ${short(r.commit)} in ${r.path}: ${r.what}` : `no changes in your area in ${r.path}`;
-      return console.log(result + (r.left?.length ? `; left outside your area: ${listPaths(r.left)}` : ""));
+      return result + (r.left?.length ? `; left outside your area: ${listPaths(r.left)}` : "");
     }
-    return console.log(`checkpoint ${short(r.commit)} in ${r.path}: ${r.what}` + (r.files ? ` (${r.files} files committed)` : " (nothing new to commit)"));
+    return `checkpoint ${short(r.commit)} in ${r.path}: ${r.what}` + (r.files ? ` (${r.files} files committed)` : " (nothing new to commit)");
   }
   if (cmd === "merge-back") {
-    const r = await mergeBack(cfg, a.name, { resolve: a.resolve });
-    if (a.json) return asJson(r);
+    const { name } = request;
     if (r.backend === "jj") {
-      if (r.state === "conflicts") {
-        process.exitCode = 1;
-        return console.log(`${a.name} (jj) would conflict. Run rex-effort merge-back ${a.name} --resolve fork (or --resolve parent), then jj resolve there.`);
-      }
-      return console.log(`${a.name} (jj): ${r.state} in ${r.parent}`);
+      return r.state === "conflicts"
+        ? `${name} (jj) would conflict. Run rex-effort merge-back ${name} --resolve fork (or --resolve parent), then jj resolve there.`
+        : `${name} (jj): ${r.state} in ${r.parent}`;
     }
     if (r.state === "conflicts") {
-      process.exitCode = 1;
-      return console.log(
-        [
-          `${a.name} would conflict with ${r.into} in: ${r.conflicts.join(", ")}`,
-          "Nothing was changed. Choose who resolves:",
-          `  rex-effort merge-back ${a.name} --resolve fork     # merge ${r.into} into the fork; its agent resolves, then merge-back again`,
-          `  rex-effort merge-back ${a.name} --resolve parent   # start the merge in ${r.parent}; its writer resolves and commits, then merge-back again`,
-        ].join("\n"),
-      );
+      return [
+        `${name} would conflict with ${r.into} in: ${r.conflicts.join(", ")}`,
+        "Nothing was changed. Choose who resolves:",
+        `  rex-effort merge-back ${name} --resolve fork     # merge ${r.into} into the fork; its agent resolves, then merge-back again`,
+        `  rex-effort merge-back ${name} --resolve parent   # start the merge in ${r.parent}; its writer resolves and commits, then merge-back again`,
+      ].join("\n");
     }
-    if (r.state !== "merged") return console.log(`${a.name}: ${r.state} (${r.conflicts.join(", ")})` + (r.told.length ? "; told " + r.told.join(", ") : ""));
-    return console.log(
-      [
-        `merged ${a.name} (${r.branch}) into ${r.into} in ${r.parent}: ${r.paths.length} files changed`,
-        r.removed ? `removed its worktree and branch` : r.kept ? `kept its worktree: ${r.kept}` : "",
-        r.ignored.length ? `ignored files are not kept, deleted with the worktree: ${listPaths(r.ignored, 10)}` : "",
-        r.told.length ? "told " + r.told.join(", ") : "",
-      ].filter(Boolean).join("\n"),
-    );
+    if (r.state !== "merged") return `${name}: ${r.state} (${r.conflicts.join(", ")})` + (r.told.length ? "; told " + r.told.join(", ") : "");
+    return [
+      `merged ${name} (${r.branch}) into ${r.into} in ${r.parent}: ${r.paths.length} files changed`,
+      r.removed ? `removed its worktree and branch` : r.kept ? `kept its worktree: ${r.kept}` : "",
+      r.ignored.length ? `ignored files are not kept, deleted with the worktree: ${listPaths(r.ignored, 10)}` : "",
+      r.told.length ? "told " + r.told.join(", ") : "",
+    ].filter(Boolean).join("\n");
   }
   if (cmd === "catch-up") {
-    const r = await catchUp(cfg, a.checkout, { allowConflicts: a.allow_conflicts });
-    if (a.json) return asJson(r);
     if (r.backend === "jj") {
-      if (r.state === "conflicts") process.exitCode = 1;
-      return console.log(`${r.path} (jj): ${r.state}` + (r.state === "conflicts" ? ". Retry with --allow-conflicts to resolve them in the workspace." : ""));
+      return `${r.path} (jj): ${r.state}` + (r.state === "conflicts" ? ". Retry with --allow-conflicts to resolve them in the workspace." : "");
     }
     const moved = r.moved == null ? "" : `${r.base} moved ${r.moved} commit${r.moved === 1 ? "" : "s"} since this checkout was made; `;
-    if (r.state === "conflicts") {
-      process.exitCode = 1;
-      return console.log(`${moved}catching up would conflict in: ${r.conflicts.join(", ")}\nNothing was changed. --allow-conflicts starts the merge for you to resolve and commit.`);
-    }
-    return console.log(
-      r.state === "up to date"
-        ? `${moved}${r.path} is up to date with ${r.base}`
-        : `${moved}${r.state}: ${r.behind} commit${r.behind === 1 ? "" : "s"} of ${r.base} merged into ${r.path}` +
-            (r.paths.length ? ` (${r.paths.length} files)` : "") + (r.state === "resolving" ? `; resolve ${r.conflicts.join(", ")} and commit` : ""),
-    );
+    if (r.state === "conflicts") return `${moved}catching up would conflict in: ${r.conflicts.join(", ")}\nNothing was changed. --allow-conflicts starts the merge for you to resolve and commit.`;
+    return r.state === "up to date"
+      ? `${moved}${r.path} is up to date with ${r.base}`
+      : `${moved}${r.state}: ${r.behind} commit${r.behind === 1 ? "" : "s"} of ${r.base} merged into ${r.path}` +
+          (r.paths.length ? ` (${r.paths.length} files)` : "") + (r.state === "resolving" ? `; resolve ${r.conflicts.join(", ")} and commit` : "");
   }
-  if (cmd === "abandon") {
-    const r = await abandon(cfg, a.name, { force: a.force });
-    if (a.json) return asJson(r);
-    if (r.backend === "jj") return console.log(`forgot ${r.path} (jj); bookmark ${r.branch} keeps ${short(r.commit)}. Files saved at ${r.recoveryPath}.`);
-    return console.log(
-      `removed ${r.path}; branch ${r.branch} keeps the work at ${short(r.commit)}` +
-        (r.saved ? ` (${r.saved} uncommitted files committed to it)` : "") +
-        `. Bring it back: rex-effort fork NAME --base ${r.branch}` +
-        (r.ignored.length ? `\nignored files are not kept, deleted with the worktree: ${listPaths(r.ignored, 10)}` : ""),
-    );
+  if (r.backend === "jj") return `forgot ${r.path} (jj); bookmark ${r.branch} keeps ${short(r.commit)}. Files saved at ${r.recoveryPath}.`;
+  return `removed ${r.path}; branch ${r.branch} keeps the work at ${short(r.commit)}` +
+    (r.saved ? ` (${r.saved} uncommitted files committed to it)` : "") +
+    `. Bring it back: rex-effort fork NAME --base ${r.branch}` +
+    (r.ignored.length ? `\nignored files are not kept, deleted with the worktree: ${listPaths(r.ignored, 10)}` : "");
+}
+
+export async function runCheckoutCommand(cfg: Bag, request: CheckoutCommand, ctx: Context, caller: CheckoutCaller, options: {
+  expectedPath?: string;
+  signal?: AbortSignal;
+} = {}): Promise<CheckoutResult> {
+  const { command } = request;
+  const { expectedPath, signal } = options;
+  signal?.throwIfAborted();
+  let output: Bag;
+  switch (command) {
+    case "fork": output = await makeFork(cfg, { ...request, caller, signal }, ctx); break;
+    case "checkpoint": output = await checkpoint(cfg, request.what, ctx, caller); break;
+    case "merge-back": output = await mergeBack(cfg, request.name, { resolve: request.resolve, expectedPath }, ctx, caller); break;
+    case "catch-up": output = await catchUp(cfg, request.checkout, { allowConflicts: request.allowConflicts }, ctx, caller); break;
+    case "abandon": output = await abandon(cfg, request.name, { force: request.force, expectedPath }, ctx); break;
   }
-  throw Error("unknown command " + cmd);
+  const fork = command === "merge-back" ? ctx.forks[request.name] : null;
+  return {
+    command, path: output.path ?? fork?.path ?? null, parent: output.parent ?? null,
+    branch: output.branch ?? null, commit: output.commit ?? output.base_commit ?? null,
+    state: output.state ?? null, conflicts: output.conflicts ?? [], output,
+    text: checkoutText(request, output), exitCode: output.state === "conflicts" ? 1 : 0,
+  };
+}
+
+export function cliCheckoutCommand(cmd: string, a: Bag): CheckoutCommand {
+  switch (cmd) {
+    case "fork": return { command: cmd, name: a.name, from: a.from, base: a.base, branch: a.branch, fromLastCommit: a.from_last_commit, askWriter: a.ask_writer };
+    case "checkpoint": return { command: cmd, what: a.text.join(" ") };
+    case "merge-back": return { command: cmd, name: a.name, resolve: a.resolve };
+    case "catch-up": return { command: cmd, checkout: a.checkout, allowConflicts: a.allow_conflicts };
+    case "abandon": return { command: cmd, name: a.name, force: a.force };
+    default: throw Error("unknown command " + cmd);
+  }
+}
+
+export async function forkCommand(cmd: string, a: Bag, cfg: Bag) {
+  const request = cliCheckoutCommand(cmd, a);
+  const caller = currentCaller();
+  const hosted = await requestLocalOperation(cfg, "checkout.run", { effort: cfg.name, request, caller }, undefined,
+    { timeoutMs: ADVANCED_WORKFLOW_TIMEOUT_MS + 5000 });
+  const result = hosted?.result ?? await runCheckoutCommand(cfg, request, await context(cfg), caller);
+  if (a.json) return console.log(JSON.stringify(result.output));
+  if (result.exitCode) process.exitCode = result.exitCode;
+  console.log(result.text);
 }

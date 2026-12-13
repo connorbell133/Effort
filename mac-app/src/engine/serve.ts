@@ -6,7 +6,8 @@ import {
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
-import { stopWorkflowWorkers } from "./workflowWorker.ts";
+import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { ADVANCED_WORKFLOW_TIMEOUT_MS } from "../shared/advancedWorkflow.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -57,7 +58,6 @@ import {
   collect,
   doctor,
   handoff,
-  handoffText,
   home,
   patchBlocks,
   roles,
@@ -697,12 +697,12 @@ export class ServiceModel {
         const cfg = loadConfig(q.effort),
           lv = this.find(cfg.session);
         if (!this.link.up || this.offline.some((c) => c.session === cfg.session)) return handoff(cfg, false);
-        if (lv?.d) return { text: await handoffText(cfg, lv.d), at: new Date().toISOString(), final: false };
+        if (lv?.d) return handoff(cfg, true, lv.d);
         const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
         if (!sid) return handoff(cfg, false);
         const raw = await this.link.request("snap", { args: { sid } });
         const data = await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) });
-        return { text: await handoffText(cfg, data), at: new Date().toISOString(), final: false };
+        return handoff(cfg, true, data);
       }
       case "archived": {
         const cfg = loadConfig(q.effort),
@@ -1008,6 +1008,9 @@ export async function serveCommand(args: string[]) {
           request.op === "burst.check" ? checkBurstInWorker(request.params)
             : request.op === "burst.create" ? bursts.create(request.params)
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
+            : request.op === "checkout.run" || request.op === "checkout.action" || request.op === "switch.harness" || request.op === "switch.check"
+              ? runWorkflowInWorker(new URL("./advancedOperations.ts", import.meta.url), request.op, request.params,
+                { timeoutMs: request.op === "switch.check" ? 25_000 : ADVANCED_WORKFLOW_TIMEOUT_MS })
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {

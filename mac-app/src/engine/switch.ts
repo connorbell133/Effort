@@ -22,6 +22,8 @@ import { branch } from "./gitinfo.ts";
 import { collect, handoffText, roles } from "./model.ts";
 import { serverStart, interruptThread, threadHold } from "./codex.ts";
 import { replace, running, supervisorCommand } from "./supervisor.ts";
+import { withCommandDeadline } from "./commandDeadline.ts";
+import type { SwitchResult } from "../shared/advancedWorkflow.ts";
 
 const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
 function idle(b: Bag, interrupt: boolean) {
@@ -34,11 +36,11 @@ function call(sid: string, bid: string, method: string, args: Bag = {}) {
     return {};
   }
 }
-export async function settle(sid: string, bid: string, dialogs: Bag) {
+export async function settle(sid: string, bid: string, dialogs: Bag, signal?: AbortSignal) {
   const answered = new Set<string>();
   let quiet = 0;
   for (let i = 0; i < 8; i++) {
-    await sleep(1000);
+    await sleep(1000, undefined, { signal });
     if (!Object.keys(call(sid, bid, "process")).length || !(await running(bid))) return false;
     const screen = call(sid, bid, "format", { scrollback: false }).content || "";
     const hits = Object.keys(dialogs).filter((s) => screen.includes(s) && !answered.has(s));
@@ -143,12 +145,21 @@ async function prepare(
 }
 
 /** `switch --check`: what the switch would run with, and which skills the new harness cannot use. Changes nothing. */
-export function switchCheck(cfg: Bag, sid: string, spec: string, agent: string, model?: string, level?: string, without: string[] = []) {
+export function switchCheck(cfg: Bag, sid: string, spec: string, agent: string, model?: string, level?: string, without: string[] = [], exact = false) {
   const st = loadState(cfg),
     c = loadBurst(cfg);
-  const old = findBlock(roles(cfg, rawBlocks(sid, cfg)), successor(st, spec));
+  const old = switchTarget(cfg, sid, st, spec, exact);
   const { p: _, ...out } = selection(cfg, c, { ...old, spawn: st.spawned[old.id] || {} }, agent, model, level, without);
   return { agent, ...out, unavailable: out.skills.filter((s) => !s.available).map((s) => s.name) };
+}
+
+function switchTarget(cfg: Bag, sid: string, st: Bag, spec: string, exact: boolean): Bag {
+  const blocks = roles(cfg, rawBlocks(sid, cfg));
+  if (!exact) return findBlock(blocks, successor(st, spec));
+  const block = blocks.find((b) => b.id === spec);
+  if (!block || !["agent", "orchestrator", "recorder"].includes(block.role))
+    throw Error("switch: no live agent with this id in this effort");
+  return block;
 }
 
 export async function switchHarness(
@@ -160,12 +171,13 @@ export async function switchHarness(
   level?: string,
   interrupt = false,
   without: string[] = [],
-) {
-  const unlock = await acquireLock(cfg.state + ".switch.lock", true);
+  { exact = false, signal }: { exact?: boolean; signal?: AbortSignal } = {},
+): Promise<SwitchResult> {
+  const unlock = await acquireLock(cfg.state + ".switch.lock", true, signal);
   if (!unlock) throw Error("another harness switch is in progress");
   try {
     const st = loadState(cfg);
-    const old = findBlock(roles(cfg, rawBlocks(sid, cfg)), successor(st, spec)),
+    const old = switchTarget(cfg, sid, st, spec, exact),
       bid = old.id;
     idle(old, interrupt);
     const c = loadBurst(cfg);
@@ -178,8 +190,9 @@ export async function switchHarness(
     const snapshot = await collect(cfg, { sid }),
       b = findBlock(snapshot.blocks, bid);
     idle(b, interrupt);
+    const warnings: string[] = [];
     if (chosen.from === "profile")
-      console.error(`note: ${b.name} has no recorded skills (started before rex-effort recorded them): it gets profile ${b.spawn.profile}'s current skills`);
+      warnings.push(`note: ${b.name} has no recorded skills (started before rex-effort recorded them): it gets profile ${b.spawn.profile}'s current skills`);
     const oldKind = b.spawn?.kind || harnessOf(b);
     if (oldKind === "codex" && !st.transcripts[bid]) await recordRollouts(cfg, [b]);
     if (interrupt && b.state === "working") {
@@ -187,7 +200,7 @@ export async function switchHarness(
       let stopped = false;
       for (let i = 0; i < 30 && !stopped; i++) {
         stopped = ["idle", "blocked", "done"].includes(rawBlocks(sid, cfg).find((x) => x.id === bid)?.state);
-        if (!stopped) await sleep(200);
+        if (!stopped) await sleep(200, undefined, { signal });
       }
       if (!stopped) throw Error("the current agent did not acknowledge the interrupt; switch stopped");
     }
@@ -197,8 +210,9 @@ export async function switchHarness(
     let candidate = bid,
       swapped = false;
     const verify = async () => {
-      if (!(await settle(sid, candidate, c.agents[agent].dialogs || {}))) return false;
+      if (!(await settle(sid, candidate, c.agents[agent].dialogs || {}, signal))) return false;
       for (let i = 0; i < 20; i++) {
+        signal?.throwIfAborted();
         const records: Bag[] = call(sid, candidate, "program_status").records || [];
         if (
           (await running(candidate)) &&
@@ -206,7 +220,7 @@ export async function switchHarness(
           (next.kind !== "claude" || loadState(cfg).starting[token]?.transcript_path)
         )
           return true;
-        await sleep(250);
+        await sleep(250, undefined, { signal });
       }
       return false;
     };
@@ -229,6 +243,7 @@ export async function switchHarness(
         (s.generation ??= {})[candidate] = token;
       });
     try {
+      signal?.throwIfAborted();
       updateState(cfg, (s) => {
         (s.starting ??= {})[token] = null;
       });
@@ -269,26 +284,35 @@ export async function switchHarness(
     } catch (e) {
       // State is the decision. A caller losing the final reply after fsync must not undo a committed trial.
       if (loadState(cfg).generation?.[candidate] !== token) {
-        if (next.thread) await interruptThread(next.thread.session_id);
-        try {
+        const cleanup: string[] = [];
+        const restore = async (run: () => unknown) => {
+          try { await run(); } catch (error) { cleanup.push(error instanceof Error ? error.message : String(error)); }
+        };
+        await withCommandDeadline(Date.now() + 10_000, async () => {
           if (candidate !== bid) {
-            if (swapped) api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate });
-            rex("block", "close", "-s", sid, candidate);
+            if (swapped) await restore(() => api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate }));
+            // If restoring placement failed, keep both block IDs available to recover it manually.
+            if (!cleanup.length) await restore(() => rex("block", "close", "-s", sid, candidate));
           }
-        } finally {
-          updateState(cfg, (s) => {
+          if (next.thread) await restore(() => interruptThread(next.thread!.session_id));
+          await restore(() => updateState(cfg, (s) => {
             delete s.starting?.[token];
-          });
-        }
+          }));
+        });
+        if (cleanup.length) throw Error(`Switch failed. Check original block ${bid} in ${sid}: ${cleanup.join(". ")}`, { cause: e });
         throw e;
       }
     }
     try {
       record(cfg, "switch", { at, block: candidate, name: b.name, from: oldKind, to: next.kind, model: next.model });
-    } finally {
-      if (candidate !== bid) rex("block", "close", "-s", sid, bid);
+    } catch (error) {
+      warnings.push(`The switch committed, but its action could not be logged: ${error instanceof Error ? error.message : String(error)}`);
     }
-    return candidate;
+    if (candidate !== bid) {
+      try { rex("block", "close", "-s", sid, bid); }
+      catch (error) { warnings.push(`The switch committed, but previous block ${bid} remains: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    return { block: candidate, previousBlock: bid, session: sid, checkout: next.path ?? null, ...(warnings.length ? { warnings } : {}) };
   } finally {
     unlock();
   }

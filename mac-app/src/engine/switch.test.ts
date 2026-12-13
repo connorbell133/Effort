@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { unframe } from "../main/harness/appserver.ts";
+import { serveLink } from "../main/serve.ts";
 import type { Bag } from "./core.ts";
 import { address } from "./supervisor.ts";
 import { actions, record, updateState } from "./core.ts";
@@ -79,26 +83,31 @@ test("a switch to a harness that cannot use a launched skill is refused before a
   }
 });
 
-for (const [agent, orchestrator] of [
+for (const [agent, orchestrator, hosted] of [
   ["codex", false], ["codex", true], ["claude", true], ["claude-lean", true], ["opencode", true],
+  ["opencode", true, true],
 ] as const) {
-test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orchestrator" : "agent"} prompt`, async () => {
+test(hosted ? "a failed hosted switch leaves the original terminal recoverable from CLI and desktop"
+  : `switch to ${agent} preserves skills and delivers the ${orchestrator ? "orchestrator" : "agent"} prompt`, async () => {
   // A short root: a Unix socket path is limited to about 104 bytes.
   const dir = realpathSync(mkdtempSync("/tmp/rxsw-")),
     home = join(dir, "h"),
     work = join(dir, "work"),
     skill = join(home, ".claude/skills/proof"),
     bid = "block:" + randomUUID(),
-    config = join(dir, "effort.json"),
+    config = hosted ? join(home, ".rex-effort", "efforts", "fixture.json") : join(dir, "effort.json"),
     state = join(dir, "state.json"),
     rexLog = join(dir, "rex-calls");
   const daemonSeen: { method: string; params: Bag }[] = [],
     started: string[][] = [],
     stubs: ChildProcess[] = [];
   const servers: Server[] = [];
+  let stopHost: (() => Promise<void>) | undefined;
+  let failTrial = Boolean(hosted), rollbacks = 0;
   try {
     mkdirSync(skill, { recursive: true });
     mkdirSync(work);
+    if (hosted) mkdirSync(join(home, ".rex-effort", "efforts"), { recursive: true });
     writeFileSync(join(skill, "SKILL.md"), "---\nname: proof\ndescription: prove it\n---\n");
     mkdirSync(join(home, ".agents/skills"), { recursive: true });
     symlinkSync(skill, join(home, ".agents/skills/proof")); // the user's explicit, shared install
@@ -130,11 +139,11 @@ test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orc
             buf = buf.slice(i + 1);
             const reply = (o: Bag) => peer.write(JSON.stringify(o) + "\n");
             if (m === "status") reply({ running: true });
-            else if (m === "prepare") reply({ prepared: agent !== "codex" || !!trial && trial.exitCode === null });
+            else if (m === "prepare") reply({ prepared: !failTrial && (agent !== "codex" || !!trial && trial.exitCode === null) });
             else if (m === "commit") {
               const st = JSON.parse(readFileSync(decision[0]!, "utf8"));
               reply({ committed: st.generation?.[bid] === decision[1] });
-            } else if (m === "rollback") reply({ committed: false });
+            } else if (m === "rollback") { rollbacks++; reply({ committed: false }); }
             else if (m.argv) {
               started.push(m.argv);
               if (agent.startsWith("claude")) {
@@ -192,11 +201,22 @@ test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orc
       fake,
       `#!${process.execPath}
       const args=process.argv.slice(2);
-      require("node:fs").appendFileSync(${JSON.stringify(rexLog)},JSON.stringify(args)+"\\n");
+      const fs=require("node:fs");
+      fs.appendFileSync(${JSON.stringify(rexLog)},JSON.stringify(args)+"\\n");
       const block={block:{block_id:${JSON.stringify(bid)},creator_name:"com.superlogical.terminal",label:"bursts/blk",placement:"detached"},
         status:{records:[{app:"claude",state:"idle"}]},process:{foreground:{name:"claude",cwd:${JSON.stringify(work)}}}};
       let out={};
-      if(args[0]==="do") out={blocks:[block],view:{windows:[]}};
+      if(args.includes("--all")) {
+        const {fifo}=JSON.parse(args.at(-1));
+        require("node:readline").createInterface({input:fs.createReadStream(fifo)}).on("line",line=>{
+          const q=JSON.parse(line);
+          const result=q.method==="session.list" ? {sessions:[{session_id:"session:fixture",label:"session:fixture"}]}
+            : q.op==="snap" ? {sid:"session:fixture",blocks:[block],view:{windows:[]}} : {};
+          console.log(JSON.stringify({id:q.id,result}));
+        });
+        return;
+      }
+      if(args[0]==="do") out={sid:"session:fixture",blocks:[block],view:{windows:[]}};
       else if(args.includes("process")) out={foreground:{name:"sh"}};
       else if(args.includes("format")) out={content:""};
       else if(args.includes("program_status")) out={records:[{app:${JSON.stringify(agent.startsWith("claude") ? "claude" : agent)},state:"idle"}]};
@@ -206,11 +226,40 @@ test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orc
     const program = `import {launchCommand} from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
       import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
       await launchCommand("switch",{name:"blk",agent:${JSON.stringify(agent)}},loadConfig(${JSON.stringify(config)}),true);`;
-    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
-      env: { PATH: dir, HOME: home, REX_EFFORT_HOME: join(home, ".rex-effort"), REX_EFFORT_STATE: dir },
-    });
-
-    assert.equal(stdout.trim(), bid); // the same Rex block: supervised, swapped in place
+    const env = { PATH: hosted ? `${dir}:/usr/bin:/bin` : dir, HOME: home, REX_EFFORT_HOME: join(home, ".rex-effort"), REX_EFFORT_STATE: dir };
+    if (hosted) {
+      const bin = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+      const daemon = spawn(process.execPath, [bin, "serve", "--daemon"], { env, stdio: ["ignore", "ignore", "pipe"] });
+      const exited = once(daemon, "exit");
+      let stderr = "";
+      daemon.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+      const sock = join(dir, "serve.sock");
+      const desktop = serveLink({ start: () => createConnection(sock), engine: "typescript", onState() {}, onEvent() {} });
+      stopHost = async () => { desktop.stop(); daemon.kill("SIGTERM"); await exited; };
+      const deadline = Date.now() + 8000;
+      while (!existsSync(sock) && Date.now() < deadline) await delay(20);
+      assert.ok(existsSync(sock), stderr);
+      desktop.start();
+      while (!desktop.ready("switch.harness") && Date.now() < deadline) await delay(20);
+      assert.ok(desktop.ready("switch.harness"), stderr);
+      const request = { effort: "fixture", target: bid, exact: true, agent };
+      const check = await desktop.requestEngine("switch.check", request);
+      assert.equal(check.agent, agent);
+      await assert.rejects(() => promisify(execFile)(process.execPath,
+        [bin, "-e", "fixture", "switch", "--agent", agent, "--", bid], { env }), /new harness exited before commit/);
+      await assert.rejects(() => desktop.requestEngine("switch.harness", request), /new harness exited before commit/);
+      const retained = JSON.parse(readFileSync(state, "utf8"));
+      assert.equal(retained.transcripts[bid].session_id, "old-claude");
+      assert.equal(retained.spawned[bid].dir, work);
+      assert.equal(retained.generation?.[bid], undefined);
+      assert.equal(rollbacks, 2);
+      failTrial = false;
+      const resumed = await desktop.requestEngine("switch.harness", request);
+      assert.deepEqual(resumed, { block: bid, previousBlock: bid, session: "session:fixture", checkout: work });
+    } else {
+      const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env });
+      assert.equal(stdout.trim(), bid); // the same Rex block: supervised, swapped in place
+    }
     const st = JSON.parse(readFileSync(state, "utf8"));
     const sp = st.spawned[bid];
     const expectedKind = agent.startsWith("claude") ? "claude" : agent;
@@ -261,6 +310,7 @@ test(`switch to ${agent} preserves skills and delivers the ${orchestrator ? "orc
     const action = readFileSync(join(dir, "actions.jsonl"), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)).find((a) => a.action === "switch");
     assert.deepEqual([action.block, action.from, action.to], [bid, "claude", expectedKind]);
   } finally {
+    await stopHost?.();
     for (const c of stubs) c.kill();
     for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
     rmSync(dir, { recursive: true, force: true });

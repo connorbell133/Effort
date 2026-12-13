@@ -1,11 +1,12 @@
-// What a lane of the checkout map offers: the CLI's checkout commands. An action appears only when the CLI on the
-// effort's host has its command (commands.json), so the app never offers what the CLI cannot do, and runs it through
-// the CLI, so app and CLI make one operation with the same refusals. The checkout is named by its path; the bridge
-// looks it up in the effort's own checkouts and builds the arguments, never the caller.
+// What a lane of the checkout map offers: the commands the host can execute. Both engine and legacy CLI look up the
+// checkout by its exact path in the effort's own map before deriving the request.
 import type { Checkout } from "./effort.ts";
+import type { CheckoutActionName, CheckoutCommand, CheckoutIdentity } from "./advancedWorkflow.ts";
+
+type ActionRequest = Exclude<CheckoutCommand, { command: "checkpoint" }>;
 
 export interface CheckoutAction {
-  id: string; // the CLI command
+  id: CheckoutActionName;
   label: string;
   description: string;
   /** Asks for a name first (a new fork's). */
@@ -18,16 +19,14 @@ export interface CheckoutAction {
   maker?: boolean;
   /** Whether it applies to this checkout at all. */
   applies: (c: Checkout) => boolean;
-  /** The CLI arguments after `-e EFFORT`; null when this checkout does not give what the command needs. */
-  args: (c: Checkout, name?: string) => string[] | null;
+  /** Null when this checkout does not give what the command needs. */
+  request: (c: Checkout, name?: string) => ActionRequest | null;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 /** The name `abandon` takes: the fork's, else the burst's that made the worktree. The effort's own checkout has none. */
 const removable = (c: Checkout) => (c.kind === "main" || c.own ? null : c.fork || c.made_by || null);
 
-// Each entry's arguments are the ones cli.ts parses for that command (commands.json): `fork NAME --from CHECKOUT`,
-// `merge-back FORK`, `catch-up CHECKOUT`, `abandon FORK-OR-BURST`.
 export const CHECKOUT_ACTIONS: CheckoutAction[] = [
   {
     id: "fork",
@@ -35,7 +34,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     description: "Make a new checkout and branch from this one's last commit. Start a burst there with burst --dir.",
     needsName: true,
     applies: (c) => !c.missing && c.kind !== "folder",
-    args: (c, name) => (name && NAME.test(name) ? ["fork", name, `--from=${c.path}`] : null),
+    request: (c, name) => (name && NAME.test(name) ? { command: "fork", name, from: c.path } : null),
   },
   {
     id: "catch-up",
@@ -45,7 +44,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     confirm: true,
     // Something to catch up with that Effort knows: a fork's parent, or the base a burst or the effort recorded.
     applies: (c) => !c.missing && (c.kind === "worktree" || c.kind === "jj") && !!c.base,
-    args: (c) => ["catch-up", c.path],
+    request: (c) => ({ command: "catch-up", checkout: c.path }),
   },
   {
     id: "merge-back",
@@ -55,7 +54,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     confirm: true,
     // Only a fork merges back: a burst's own worktree goes up as a PR.
     applies: (c) => !!c.fork && !!c.parent && !c.missing,
-    args: (c) => (c.fork && NAME.test(c.fork) ? ["merge-back", c.fork] : null),
+    request: (c) => (c.fork && NAME.test(c.fork) ? { command: "merge-back", name: c.fork } : null),
   },
   {
     id: "abandon",
@@ -65,10 +64,10 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
     confirm: true,
     destructive: true,
     applies: (c) => !c.missing && (!!removable(c) || (c.orphan && c.path !== c.main && !c.own)),
-    args: (c) => {
+    request: (c) => {
       const name = removable(c);
-      if (!name && c.orphan && c.path !== c.main && !c.own) return ["abandon", c.path];
-      return name && NAME.test(name) ? ["abandon", name] : null;
+      if (!name && c.orphan && c.path !== c.main && !c.own) return { command: "abandon", name: c.path };
+      return name && NAME.test(name) ? { command: "abandon", name } : null;
     },
   },
 ];
@@ -85,20 +84,41 @@ export const laneActions = (c: Checkout, available: readonly string[]): Checkout
  * The CLI arguments for `action` on the checkout at `path` among `checkouts` (the effort's own), or an error saying why
  * not. The CLI then refuses what it refuses, as it does from a terminal.
  */
-export function checkoutActionArgs(
+export function checkoutActionRequest(
   action: unknown,
   path: unknown,
   checkouts: Checkout[],
   available: readonly string[],
   name?: unknown,
-): string[] {
+  expected?: CheckoutIdentity,
+): ActionRequest {
   const a = CHECKOUT_ACTIONS.find((x) => x.id === action);
   if (!a || !available.includes(a.id)) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
   const c = checkouts.find((x) => x.path === path);
   if (!c) throw new Error(`${String(path)}: not a checkout of this effort`);
+  if (expected) {
+    const current = checkoutIdentity(c);
+    if ((Object.keys(current) as (keyof CheckoutIdentity)[]).some(key => current[key] !== expected[key]))
+      throw new Error(`${c.path} changed since the Board showed it. Reload the Board before retrying.`);
+  }
   if (!a.applies(c)) throw new Error(`${a.id} does not apply to ${c.path}`);
   if (name !== undefined && typeof name !== "string") throw new Error(`${a.id}: a name`);
-  const args = a.args(c, name as string | undefined);
-  if (!args) throw new Error(a.needsName ? `${a.id}: a name of letters, digits, _ . -` : `${a.id}: no fork or burst made ${c.path}`);
-  return args;
+  const request = a.request(c, name as string | undefined);
+  if (!request) throw new Error(a.needsName ? `${a.id}: a name of letters, digits, _ . -` : `${a.id}: no fork or burst made ${c.path}`);
+  return request;
+}
+
+export function checkoutIdentity(c: Checkout): CheckoutIdentity {
+  return { main: c.main, branch: c.branch ?? null, head: c.head ?? null, parent: c.parent ?? null, baseCommit: c.base_commit ?? null, fork: c.fork ?? null };
+}
+
+/** The standalone/legacy CLI command for a checked Board selection. */
+export function checkoutActionArgs(...args: Parameters<typeof checkoutActionRequest>): string[] {
+  const request = checkoutActionRequest(...args);
+  switch (request.command) {
+    case "fork": return [request.command, request.name, `--from=${request.from}`];
+    case "catch-up": return [request.command, request.checkout!];
+    case "merge-back":
+    case "abandon": return [request.command, request.name];
+  }
 }
