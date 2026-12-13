@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate as tick, setTimeout as delay } from "node:timers/promises";
 import {
-  createClient, canUseLegacyPath, EngineError, ENGINE_PROTOCOL_VERSION, operations, legacyOperations,
+  createClient, configuration, canUseLegacyPath, EngineError, ENGINE_PROTOCOL_VERSION, operations, legacyOperations,
   rejections, engineOperationNeedsRex,
 } from "@effort/client-ts";
 
@@ -179,4 +179,23 @@ test("deadline and malformed answer both preserve dispatch uncertainty", async t
   await tick();
   receive({ version: 2, id: sent.at(-1).id, result: "ignored" });
   await assert.rejects(malformed, failure("disconnected_after_dispatch", true));
+});
+
+test("configuration writes use host capabilities and preserve the note identity across a lost reply", async t => {
+  const { client, sent, ping, link, peers, receive } = fixture(t);
+  link("down");
+  const edits = configuration(client);
+  const note = { effort: "Fixture", text: "one\\ntwo", requestId: "note-1" };
+  const first = edits.appendNote(note);
+  await ping({ runtime: "typescript", protocol: { version: 1, operations: ["notes.append"] } });
+  peers[0].closed();
+  await assert.rejects(first, failure("disconnected_after_dispatch", true));
+  await delay(10);
+  link("down");
+  assert.deepEqual(sent.map(m => m.op), ["ping", "notes.append"]);
+  const recovery = edits.appendNote(note);
+  await ping({ runtime: "typescript", protocol: { version: 1, operations: ["notes.append"] } });
+  assert.deepEqual(sent.at(-1).params, sent[1].params);
+  receive({ version: 1, id: sent.at(-1).id, result: [{ n: 1, at: null, text: note.text }] });
+  assert.equal((await recovery).length, 1);
 });

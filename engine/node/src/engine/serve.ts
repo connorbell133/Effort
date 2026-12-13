@@ -998,6 +998,17 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
               });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
+            case "settings.set":
+            case "settings.patch":
+            case "settings.unset":
+            case "project.config.update":
+            case "prompt.read":
+            case "prompt.write":
+            case "notes.append":
+              // Once dispatched, a lost transport must not cancel a committed change.
+              return runWorkflowInWorker(new URL("./configEdits.ts", import.meta.url), request.op, request.params, {
+                pool: "configuration",
+              });
             case "profiles":
             case "settings":
             case "settings.global":

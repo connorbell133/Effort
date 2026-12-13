@@ -102,7 +102,14 @@
             "queue.defer",
             "queue.start",
             "queue.cancel",
-            "queue.move"
+            "queue.move",
+            "settings.set",
+            "settings.patch",
+            "settings.unset",
+            "project.config.update",
+            "prompt.read",
+            "prompt.write",
+            "notes.append"
           ]
         },
         "params": {
