@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { stagePeer } from "./node-driver.mjs";
 
@@ -51,7 +51,7 @@ try {
   stagePeer(peer);
   mkdirSync(consumer);
   writeFileSync(join(consumer, "package.json"), '{"type":"module","private":true}\n');
-  copyFileSync(new URL("./sdk-client.mjs", import.meta.url), join(consumer, "sdk-client.mjs"));
+  copyFileSync(new URL("test/fixtures/independent-peer.mjs", pathToFileURL(sdk)), join(consumer, "sdk-client.mjs"));
   execFileSync("pnpm", ["--dir", sdk, "pack", "--pack-destination", consumer], { stdio: "inherit" });
   const packs = readdirSync(consumer).filter(name => name.endsWith(".tgz"));
   assert.equal(packs.length, 1);
