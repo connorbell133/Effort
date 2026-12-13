@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { Harness } from "../adapters/harness/index.ts";
 
 test("terminal operations scope reads and persist only one effect for a mutation ID", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-terminal-"));
@@ -93,7 +94,7 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   const answers: unknown[][] = [];
   let listener: (thread: string) => void = () => {};
   let subscribed: string | undefined;
-  const live = createTerminalLive(block => changed.push(block), () => ({
+  const harnessServer: NonNullable<Harness["server"]> = {
     readiness: async () => "ready",
     send: async () => false,
     onChange: f => { listener = f; },
@@ -107,7 +108,8 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
       answers.push([thread, id, decision]);
       return true;
     },
-  }));
+  };
+  const live = createTerminalLive(block => changed.push(block), () => harnessServer);
   assert.deepEqual(await approveTerminal(otherEffortApproval, live.approve), { status: "done", value: { applied: false } });
   const approval = { ...scope, block: "block:second", requestId: "confirmed-approval", approvalId: 43, decision: "accept" };
   assert.deepEqual(await approveTerminal({ ...approval, requestId: "before-subscribe" }, live.approve),
