@@ -386,6 +386,9 @@ function advanceWork(st: Bag, block: string, at: string, done?: string): boolean
 export function staleAcceptance(cfg: Bag, block: string, at = new Date().toISOString()) {
   updateState(cfg, (st) => advanceWork(st, block, at));
 }
+export function staleAcceptanceWhenUnlocked(cfg: Bag, block: string, signal?: AbortSignal) {
+  return updateStateWhenUnlocked(cfg, st => advanceWork(st, block, new Date().toISOString()), signal);
+}
 
 /** Invalidate before delivering a message that could start work. Engine nudges use sendText directly. */
 export function sendWork(cfg: Bag, block: string, text: string, app: string) {

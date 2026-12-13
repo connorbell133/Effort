@@ -33,6 +33,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const calls = join(dir, "rex-calls.jsonl");
   const reads = join(dir, "reads");
   const typing = join(dir, "typing");
+  const captures = join(dir, "captures");
   const markers = join(dir, "markers");
   const port = join(dir, "serve.sock");
   const daemonPid = join(dir, "daemon-pid");
@@ -78,7 +79,11 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
       if (a.includes("Host reply lost")) {
         process.kill(Number(fs.readFileSync(${JSON.stringify(daemonPid)}, "utf8")), "SIGKILL");
       }
-    } else if (a.includes("capture")) console.log(fs.existsSync(${JSON.stringify(typing)}) ? "❯ draft text" : "");
+    } else if (a.includes("capture")) {
+      const draft = fs.existsSync(${JSON.stringify(typing)});
+      fs.appendFileSync(${JSON.stringify(captures)}, "capture\\n");
+      console.log(draft ? "❯ draft text" : "");
+    }
     else console.log("{}");
   `, { mode: 0o700 });
 
@@ -128,7 +133,24 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     code: 124, message: /unsent text.*nothing sent/,
   });
   assert.equal(sent().length, 0);
+  let checkpoint = lines(captures).length;
+  const queued = spawn(node, args("send", "Recipient", "--queue", "--timeout", "30", "Cancelled send"), {
+    env: agentEnv, stdio: "ignore",
+  });
+  const cancelled = once(queued, "exit");
+  await eventually(() => lines(captures).length > checkpoint, "the queue's draft guard");
+  queued.kill("SIGINT");
+  assert.deepEqual(await cancelled, [130, null]);
   rmSync(typing);
+  await delay(2200);
+  assert.equal(sent().length, 0, "clearing the old draft cannot dispatch a cancelled send");
+
+  writeFileSync(typing, "");
+  checkpoint = lines(captures).length;
+  const messages = run("send", "Recipient", "--queue", "--timeout", "30", "Typed CLI message");
+  await eventually(() => lines(captures).length > checkpoint, "the next send's draft guard");
+  rmSync(typing);
+  assert.match((await messages).stdout, /sent to Recipient/);
 
   // Observing the same screen in consecutive snapshots produces one logical signal.
   writeFileSync(markers, "");
@@ -137,7 +159,6 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   await delay(2200);
   assert.equal(actions().filter(row => row.block === marked && row.action === "done").length, 1);
 
-  await run("send", "Recipient", "--force", "--", "Typed CLI message");
   assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key"]);
   assert.ok(sent().every(row => row.parent === daemon.pid), "the CLI let the host own delivery");
   assert.deepEqual(actions().find(row => row.action === "send")?.source, { host: "local", effort, block });

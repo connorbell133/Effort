@@ -5,11 +5,11 @@ import { signal as recordSignal } from "./localCommands.ts";
 import { rexOutput } from "./signalDelivery.ts";
 
 type SignalCommand = "signal.ask" | "signal.done" | "signal.wait";
-type SignalParams<K extends SignalCommand = SignalCommand> = SignalOperations[K][0];
+type SignalParams = SignalOperations[SignalCommand][0];
 type Result = { text: string; exitCode?: 124 };
 
-export async function runSignal<K extends SignalCommand>(
-  cfg: Bag, op: K, params: SignalParams<K>, abort?: AbortSignal,
+export async function runSignal(
+  cfg: Bag, op: SignalCommand, params: SignalParams, abort?: AbortSignal,
   snapshot?: () => Promise<Bag[]>,
 ): Promise<Result> {
   abort?.throwIfAborted();

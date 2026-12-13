@@ -5,7 +5,8 @@ import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { acquireLock, loadConfig, staleAcceptance, terminalPrompt, workLockPath } from "../engine/core.ts";
+import { loadConfig, terminalPrompt } from "../engine/core.ts";
+import { lockDeliveryWork } from "../engine/signalDelivery.ts";
 import { jjDiffProject } from "../engine/projectConfig.ts";
 import { loadBurst } from "../engine/burst.ts";
 import { effortHome } from "./effortPaths.ts";
@@ -325,17 +326,9 @@ const standaloneSend = createBlockSender({
   recordedLog: (block) => recordedLog(STATE_DIR, block),
   rex: (...args) => cli("rex", ...args),
   changed: () => {},
-  beforeSend: async (effort, block) => {
+  lockWork: async (effort, block, signal) => {
     const cfg = loadConfig(checkEffort(effort));
-    if (!cfg._path) return;
-    const release = (await acquireLock(workLockPath(cfg, block)))!;
-    try {
-      staleAcceptance(cfg, block);
-      return release;
-    } catch (error) {
-      release();
-      throw error;
-    }
+    if (cfg._path) return lockDeliveryWork(cfg, block, signal);
   },
 });
 

@@ -6,7 +6,7 @@ export type Until = (typeof untils)[number];
 type Effort = { effort: string };
 type Target = Effort & { target: string; timeout: number };
 export type SendBinding = LeadBinding | TerminalLead;
-export type LocalCaller = { block?: string; codexThread?: string };
+export type LocalCaller = { block?: string; codexThread?: string; actor?: "app" | "engine" };
 export type DeliveryResult = { status: "delivered" | "unknown" | "timeout"; message: string };
 type SignalResult = { text: string; exitCode?: 124 };
 
@@ -43,8 +43,9 @@ const binding = (value: unknown) => {
     && keysAre(value, ["effort", "block", "project", "kind", "session", "terminal"])
     && (value.terminal === undefined || (value.kind === "codex" && value.terminal === true));
 };
-const caller = (value: unknown) => value === undefined || (object(value) && keysAre(value, ["block", "codexThread"])
-  && (value.block === undefined || block(value.block)) && optionalText(value.codexThread));
+const caller = (value: unknown) => value === undefined || (object(value) && keysAre(value, ["block", "codexThread", "actor"])
+  && (value.block === undefined || block(value.block)) && optionalText(value.codexThread)
+  && (value.actor === undefined || value.actor === "app" || value.actor === "engine"));
 
 export const signalValidators = {
   "block.send": { effort, block, text: string, binding },

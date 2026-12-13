@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
 import { sameBinding, type LeadBindingResult } from "../shared/projectOpen.ts";
-import { terminalDelivery } from "../engine/signalDelivery.ts";
+import { terminalDelivery, type lockDeliveryWork } from "../engine/signalDelivery.ts";
 import { sendArgs } from "./args.ts";
 import { harnessOf } from "./commands.ts";
 import { harnessFor } from "./harness/index.ts";
@@ -17,7 +17,7 @@ type SendIO = {
   recordedLog(block: string): Promise<{ kind: string; session?: string | null } | null>;
   rex(...args: string[]): Promise<unknown>;
   changed(effort: string, block: string): void;
-  beforeSend?(effort: string, block: string, signal?: AbortSignal): Promise<(() => void) | undefined>;
+  lockWork?(effort: string, block: string, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof lockDeliveryWork>> | undefined>;
 };
 
 export function createBlockSender(io: SendIO) {
@@ -28,10 +28,19 @@ export function createBlockSender(io: SendIO) {
     if (typeof block !== "string" || !/^block:[\w-]{1,64}$/.test(block)) throw Error("send: a block id");
     if (typeof text !== "string") throw Error("send: text");
 
-    let releaseWork: (() => void) | undefined;
-    const prepare = async () => {
+    let work: Awaited<ReturnType<typeof lockDeliveryWork>> | undefined;
+    let locked = false;
+    let marked = false;
+    const lock = async () => {
       signal?.throwIfAborted();
-      releaseWork ??= await io.beforeSend?.(effort, block, signal);
+      if (!locked) work = await io.lockWork?.(effort, block, signal);
+      locked = true;
+      signal?.throwIfAborted();
+    };
+    const prepare = async () => {
+      await lock();
+      if (!marked) await work?.mark();
+      marked = true;
       signal?.throwIfAborted();
     };
     const sendToHarness = async (send: (home: string, session: string, text: string) => Promise<boolean>, session: string) => {
@@ -44,6 +53,7 @@ export function createBlockSender(io: SendIO) {
       let terminalCodex = false;
       if (binding !== undefined) {
         if (!binding || binding.effort !== effort || binding.block !== block) throw changed();
+        await lock();
         if (binding.kind === "opencode") {
           const lead = await io.projectLead(effort);
           if (!lead || !ownsActiveLead(block, binding.project, lead.config, lead.state) ||
@@ -85,7 +95,7 @@ export function createBlockSender(io: SendIO) {
       await terminalDelivery(io.rex, [...session, ...args], [...session, "-b", block, "enter"], pause);
       io.changed(effort, block);
     }).finally(() => {
-      releaseWork?.();
+      work?.release();
       if (sending.get(block) === done) sending.delete(block);
     });
     sending.set(block, done);

@@ -24,9 +24,10 @@ export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Ba
       };
       let hosted;
       try {
-        hosted = await requestLocalOperation(cfg, "block.sendLocal", params, abort, {
-          ...timeoutOptions(a.queue ? a.timeout : 60), disconnectOnAbort: a.queue,
-        });
+        if (!process.env.REX_EFFORT_BY || params.caller.actor)
+          hosted = await requestLocalOperation(cfg, "block.sendLocal", params, abort, {
+            ...timeoutOptions(a.queue ? a.timeout : 60), disconnectOnAbort: a.queue,
+          });
       } catch (error) {
         if (error instanceof EngineError && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code))
           throw new UnknownDelivery(error);
