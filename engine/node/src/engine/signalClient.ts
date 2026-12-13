@@ -9,13 +9,15 @@ const timeoutOptions = (timeout: number) => ({
   timeoutMs: Math.min(2_147_483_647, Math.max(0, timeout) * 1000 + 10_000),
 });
 
-export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Bag, cfg: Bag): Promise<string> {
-  const cancel = new AbortController();
-  const interrupt = () => cancel.abort(Object.assign(Error("Cancelled."), { exitCode: 130 }));
-  const terminate = () => cancel.abort(Object.assign(Error("Cancelled."), { exitCode: 143 }));
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", terminate);
-  const abort = cancel.signal;
+export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Bag, cfg: Bag, external?: AbortSignal): Promise<string> {
+  const cancel = external ? undefined : new AbortController();
+  const interrupt = () => cancel?.abort(Object.assign(Error("Cancelled."), { exitCode: 130 }));
+  const terminate = () => cancel?.abort(Object.assign(Error("Cancelled."), { exitCode: 143 }));
+  if (cancel) {
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", terminate);
+  }
+  const abort = external ?? cancel!.signal;
   try {
     if (cmd === "send") {
       const params = {
@@ -63,7 +65,9 @@ export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Ba
     }
     throw error;
   } finally {
-    process.removeListener("SIGINT", interrupt);
-    process.removeListener("SIGTERM", terminate);
+    if (cancel) {
+      process.removeListener("SIGINT", interrupt);
+      process.removeListener("SIGTERM", terminate);
+    }
   }
 }
