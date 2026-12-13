@@ -17,7 +17,7 @@ type SendIO = {
   recordedLog(block: string): Promise<{ kind: string; session?: string | null } | null>;
   rex(...args: string[]): Promise<unknown>;
   changed(effort: string, block: string): void;
-  beforeSend?(effort: string, block: string): Promise<(() => void) | undefined>;
+  beforeSend?(effort: string, block: string, signal?: AbortSignal): Promise<(() => void) | undefined>;
 };
 
 export function createBlockSender(io: SendIO) {
@@ -31,7 +31,7 @@ export function createBlockSender(io: SendIO) {
     let releaseWork: (() => void) | undefined;
     const prepare = async () => {
       signal?.throwIfAborted();
-      releaseWork ??= await io.beforeSend?.(effort, block);
+      releaseWork ??= await io.beforeSend?.(effort, block, signal);
       signal?.throwIfAborted();
     };
     const sendToHarness = async (send: (home: string, session: string, text: string) => Promise<boolean>, session: string) => {

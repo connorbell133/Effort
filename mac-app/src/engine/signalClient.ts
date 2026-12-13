@@ -24,7 +24,9 @@ export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Ba
       };
       let hosted;
       try {
-        hosted = await requestLocalOperation(cfg, "block.sendLocal", params, abort, timeoutOptions(a.queue ? a.timeout : 60));
+        hosted = await requestLocalOperation(cfg, "block.sendLocal", params, abort, {
+          ...timeoutOptions(a.queue ? a.timeout : 60), disconnectOnAbort: a.queue,
+        });
       } catch (error) {
         if (error instanceof EngineError && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code))
           throw new UnknownDelivery(error);
@@ -36,7 +38,9 @@ export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Ba
     }
     if (cmd === "wait") {
       const params = { effort: cfg.name, target: a.name, until: a.until, timeout: a.timeout };
-      const hosted = await requestLocalOperation(cfg, "signal.wait", params, abort, timeoutOptions(a.timeout));
+      const hosted = await requestLocalOperation(cfg, "signal.wait", params, abort, {
+        ...timeoutOptions(a.timeout), disconnectOnAbort: true,
+      });
       const result = hosted?.result ?? await runSignal(cfg, "signal.wait", params, abort);
       if (result.exitCode) throw Object.assign(Error(result.text), { exitCode: result.exitCode });
       return result.text;
@@ -52,8 +56,10 @@ export async function signalCommand(cmd: "send" | "ask" | "done" | "wait", a: Ba
     const hosted = block && await requestLocalOperation(cfg, "signal.ask", params, abort);
     return (hosted ? hosted.result : await runSignal(cfg, "signal.ask", params, abort)).text;
   } catch (error) {
-    if (abort.aborted && cmd !== "send") throw abort.reason;
-    if (abort.aborted && !(error instanceof UnknownDelivery)) throw abort.reason;
+    if (abort.aborted) {
+      if (error instanceof UnknownDelivery) throw Object.assign(error, { exitCode: abort.reason.exitCode });
+      throw abort.reason;
+    }
     throw error;
   } finally {
     process.removeListener("SIGINT", interrupt);

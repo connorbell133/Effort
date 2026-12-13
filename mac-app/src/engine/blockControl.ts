@@ -9,8 +9,6 @@ import type { Until } from "../shared/signalProtocol.ts";
 
 export { untils, type Until } from "../shared/signalProtocol.ts";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 /** Whether the last prompt line of a VT capture holds typed text (a placeholder is styled, so it starts with ESC). */
 export function typingIn(vt: string, marker: string): boolean {
   const prefix = new RegExp("^(?:" + marker + ")");
@@ -50,7 +48,8 @@ export async function waitFor(
   signal?: AbortSignal, snapshot?: () => Promise<Bag[]>,
 ) {
   const { roles, signals } = await import("./model.ts");
-  const read = snapshot ?? (() => { const sid = sessionId(cfg.session); return async () => rawBlocks(sid, cfg); })();
+  const sid = snapshot ? undefined : sessionId(cfg.session);
+  const read = snapshot ?? (async () => rawBlocks(sid!, cfg));
   const deadline = Date.now() + timeoutS * 1000;
   let working = false,
     id = "";

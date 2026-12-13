@@ -210,6 +210,10 @@ An agent says it is finished with `rex-effort done [REPORT-or-line]` and asks th
 run in its own block (`$REX_BLOCK`; its name from its burst, else from Rex, which also checks it is a block of the
 effort's session). Each records a `done` / `ask` action, and that record is what makes the block done or asking in
 `collect`, the inbox, `board --json`, the dashboard and the sidebar: the same for every harness, with no screen read.
+The host runs these commands when connected. Standalone commands work from the same effort data when no compatible
+host is available. A send whose delivery cannot be confirmed shows that result without sending the message again.
+Check the target conversation before retrying. Cancelling a queued CLI send before delivery removes its wait, and
+`rex-effort wait` returns exit 124 if its deadline passes.
 A block's signal is its last `done` / `ask`. It stops standing when:
 
 - the block signals again (an ask replaced by a done, or the reverse);

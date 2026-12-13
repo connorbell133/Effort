@@ -13,8 +13,10 @@ type Send = SignalOperations["block.sendLocal"][0];
 type Origin = { session: string; block: string };
 type Shell = (...args: string[]) => Promise<string>;
 const run = promisify(execFile);
-export const hostRex: Shell = async (...args) =>
-  (await run("rex", args, { encoding: "utf8", timeout: 30_000, maxBuffer: 64 << 20 })).stdout;
+export async function rexOutput(args: string[], signal?: AbortSignal) {
+  return (await run("rex", args, { signal, encoding: "utf8", timeout: 30_000, maxBuffer: 64 << 20 })).stdout;
+}
+export const hostRex: Shell = (...args) => rexOutput(args);
 
 /** Once input may have reached Rex, keep the message and Enter together and surface ambiguous delivery. */
 export async function terminalDelivery(io: (...args: string[]) => Promise<unknown>, send: string[], enter: string[], pause = 0) {
@@ -94,7 +96,8 @@ export async function sendFromCli(
     staleAcceptance(cfg, block.id);
     await terminalDelivery(shell, ["-b", block.id, "--", input.text], ["-b", block.id, "enter"],
       String(block.app).toLowerCase() === "codex" ? 300 : 0);
-    recordDelivery(cfg, block, input.text, actor, by);
+    try { recordDelivery(cfg, block, input.text, actor, by); }
+    catch (error) { console.warn("Message delivered. Could not record the recipient's chat card:", String(error)); }
     return { status: "delivered", message: "sent to " + block.name };
   } catch (error) {
     if (error instanceof UnknownDelivery) return { status: "unknown", message: error.message };

@@ -1,7 +1,8 @@
 import type { SignalOperations } from "../shared/signalProtocol.ts";
 import { waitFor } from "./blockControl.ts";
-import { loadConfig, type Bag } from "./core.ts";
+import { loadConfig, projectBlocks, snapshotArgs, type Bag } from "./core.ts";
 import { signal as recordSignal } from "./localCommands.ts";
+import { rexOutput } from "./signalDelivery.ts";
 
 type SignalCommand = "signal.ask" | "signal.done" | "signal.wait";
 type SignalParams<K extends SignalCommand = SignalCommand> = SignalOperations[K][0];
@@ -9,10 +10,11 @@ type Result = { text: string; exitCode?: 124 };
 
 export async function runSignal<K extends SignalCommand>(
   cfg: Bag, op: K, params: SignalParams<K>, abort?: AbortSignal,
+  snapshot?: () => Promise<Bag[]>,
 ): Promise<Result> {
   abort?.throwIfAborted();
   if (op === "signal.wait" && "until" in params) {
-    try { return { text: await waitFor(cfg, params.target, params.until, params.timeout, undefined, abort) }; }
+    try { return { text: await waitFor(cfg, params.target, params.until, params.timeout, undefined, abort, snapshot) }; }
     catch (error) {
       if (error instanceof Error && (error as Error & { exitCode?: number }).exitCode === 124)
         return { text: error.message, exitCode: 124 };
@@ -31,5 +33,10 @@ export async function runSignal<K extends SignalCommand>(
 export async function runWorkflowOperation(
   op: SignalCommand, params: SignalParams, abort: AbortSignal,
 ) {
-  return runSignal(loadConfig(params.effort, { allowPath: false }), op, params, abort);
+  const cfg = loadConfig(params.effort, { allowPath: false });
+  if (op !== "signal.wait") return runSignal(cfg, op, params, abort);
+  const snap = async (query: Bag) => JSON.parse(await rexOutput(snapshotArgs(query), abort));
+  const sid = cfg.session.startsWith("session:") ? cfg.session : (await snap({ name: cfg.session })).sid;
+  if (!sid) throw Error("no Rex session named " + cfg.session);
+  return runSignal(cfg, op, params, abort, async () => projectBlocks(await snap({ sid }), cfg));
 }

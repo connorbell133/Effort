@@ -289,6 +289,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   start in CHECKOUT itself). The project's main checkout is left untouched, and the effort still belongs to its project.
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
   someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
+  When Effort cannot confirm delivery, check the target conversation before sending again.
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
   Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.

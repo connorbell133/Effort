@@ -6,7 +6,8 @@ import {
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
-import { stopWorkflowWorkers } from "./workflowWorker.ts";
+import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { hostDelivery } from "./hostDelivery.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -956,6 +957,8 @@ export async function serveCommand(args: string[]) {
       if (live.lease) void live.mark(false, false, undefined, true);
   }, log);
   model = new ServiceModel(link, broadcast, bursts.schedule);
+  const delivery = hostDelivery(link);
+  const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
     finish = resolve;
@@ -983,6 +986,10 @@ export async function serveCommand(args: string[]) {
     }
   }
   async function client(input: Readable, output: Writable, socket?: Socket) {
+    const disconnected = new AbortController();
+    const cancel = () => disconnected.abort();
+    input.once("end", cancel);
+    input.once("close", cancel);
     const write = (m: Bag) => {
       if (output.destroyed || output.writableEnded) return;
       if (output.writableLength > 16 * 1024 * 1024) {
@@ -1008,6 +1015,12 @@ export async function serveCommand(args: string[]) {
           request.op === "burst.check" ? checkBurstInWorker(request.params)
             : request.op === "burst.create" ? bursts.create(request.params)
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
+            : request.op === "block.send" ? delivery.app(request.params, disconnected.signal)
+            : request.op === "block.sendLocal" ? delivery.local(request.params, disconnected.signal)
+            : request.op === "signal.wait" ? runWorkflowInWorker(signalEntry, request.op, request.params,
+              { signal: disconnected.signal, pool: "wait", timeoutMs: Math.min(2_147_480_000, Math.max(0, request.params.timeout) * 1000 + 7_000) })
+            : request.op === "signal.ask" || request.op === "signal.done" ? runWorkflowInWorker(signalEntry, request.op, request.params,
+              { signal: disconnected.signal, timeoutMs: 120_000 })
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
@@ -1041,6 +1054,9 @@ export async function serveCommand(args: string[]) {
     } catch (e) {
       if (!socket?.destroyed) log(e);
     } finally {
+      cancel();
+      input.removeListener("end", cancel);
+      input.removeListener("close", cancel);
       writers.delete(write);
       socket?.end();
     }
@@ -1087,7 +1103,7 @@ export async function serveCommand(args: string[]) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
-    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers()]);
+    const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop()]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);
