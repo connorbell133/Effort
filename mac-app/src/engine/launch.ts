@@ -1133,6 +1133,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
         fromLastCommit: a.from_last_commit,
         askWriter: a.ask_writer,
         caller: { cwd: context.cwd, block: context.callerBlock, actor: context.actor },
+        signal: context.signal,
         claimDestination: async (path) => {
           context.signal?.throwIfAborted();
           if (configuredPin(c, path))

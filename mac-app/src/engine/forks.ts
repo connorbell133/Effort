@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { expand, fill, loadBurst } from "./burst.ts";
-import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, type Bootstrap } from "./checkoutRuntime.ts";
+import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
+import { withCommandDeadline } from "./commandDeadline.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
@@ -241,6 +242,7 @@ export interface ForkOptions {
   askWriter?: boolean;
   pollMs?: number;
   caller?: ForkCaller;
+  signal?: AbortSignal;
   /** A burst owns the destination claim from preparation through launch and cleanup. */
   claimDestination?: (path: string) => Promise<void>;
   /** The checkout bootstrap to run in the fork; default the project's own (projectConfig bootstrapSettings). */
@@ -271,20 +273,27 @@ async function makeJjFork(
   const parent = recovered?.parent ?? source;
   const left_out = o.fromLastCommit ? jjPaths(source, base_commit, snapshot(source)) : [];
   const settings = o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main);
+  o.signal?.throwIfAborted();
   mkdirSync(dirname(path), { recursive: true });
   jj(source, "workspace", "add", "--name", slug, `--revision=${base_commit}`, "--", path);
-  let boot: Awaited<ReturnType<typeof bootstrapCheckout>>;
-  try {
-    boot = await bootstrapCheckout(isDir(parent) ? parent : source, path, settings);
-  } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e);
+  const boot = await withCheckoutSignals(async (signal) => {
     try {
-      jj(source, "--ignore-working-copy", "workspace", "forget", "--", slug);
-    } catch {
-      throw Error(`checkout bootstrap failed: ${reason}. Could not unregister the workspace at ${path}.`);
+      signal.throwIfAborted();
+      const boot = await bootstrapCheckout(isDir(parent) ? parent : source, path, settings, undefined, signal);
+      signal.throwIfAborted();
+      return boot;
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      try {
+        const forget = () => jj(source, "--ignore-working-copy", "workspace", "forget", "--", slug);
+        if (o.signal) withCommandDeadline(Date.now() + 10_000, forget);
+        else forget();
+      } catch {
+        throw Error(`checkout bootstrap failed: ${reason}. Could not unregister the workspace at ${path}.`);
+      }
+      throw Error(`checkout bootstrap failed: ${reason}. The workspace was unregistered and its files remain at ${path}.`);
     }
-    throw Error(`checkout bootstrap failed: ${reason}. The workspace was unregistered and its files remain at ${path}.`);
-  }
+  }, o.signal);
   const f = {
     name: o.name, backend: "jj", path: realpathSync(path), main, branch: slug, workspace: slug,
     parent, base, base_commit, how: "snapshot", left_out,
@@ -394,9 +403,11 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
   if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
   if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
     throw Error("branch " + br + " exists: give --branch for another");
+  o.signal?.throwIfAborted();
   git(main, "worktree", "add", "-q", "-b", br, path, commit);
   // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
-  const { boot } = await bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit, o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main));
+  const { boot } = await bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit,
+    o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main), o.signal);
   const real = realpathSync(path);
   const f: Bag = {
     name,
