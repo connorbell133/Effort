@@ -239,6 +239,8 @@ A working predecessor keeps the successor queued. Typing directly in Rex does no
 under those conditions the engine can only check whether the block is currently working.
 The host resumes an interrupted automatic start when it can verify Rex dispatch had yet to begin. When Rex may
 have received the request, use **Check request** in the dashboard and inspect the Board and Rex before retrying.
+
+The CLI uses the engine client for approved `--from-orchestrator` and `--after` preflight and launch modes. An interrupted launch reports its request ID on stderr. Keep the original request identity while checking the Board and Rex.
 An interrupted manual start records a failure in the queue. Retry a confirmed failure with `queue start NAME`.
 
 Bursts waiting for the same block start in order. Each subsequent burst waits for acceptance of the one that started

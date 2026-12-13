@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
-import { runBurstPreflight, supportsBurstPreflight } from "./burstPreflight.ts";
+import { runBurst, supportsBurst } from "./burst.ts";
 
 const legacy = async (invocation: ShellInvocation) => (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand(invocation, {
   live: async args => (await import("./read.ts")).readMain(args),
@@ -20,7 +20,7 @@ export const main = (args: string[]) => runShell(args, commandMetadata, async in
   }
   const options = invocation.options();
   if (!options) return;
-  if (burst && !supportsBurstPreflight(options)) return legacy(invocation);
+  if (burst && !supportsBurst(options)) return legacy(invocation);
   let engine: typeof import("./localEngine.ts");
   try {
     engine = await import("./localEngine.ts");
@@ -36,7 +36,10 @@ export const main = (args: string[]) => runShell(args, commandMetadata, async in
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
       enteredWorkflow = true;
       if (!selected) return legacy(invocation);
-      if (burst) return runBurstPreflight(invocation, options, client, selected.effort);
+      if (burst) {
+        if (!await runBurst(invocation, options, client, selected.effort)) return legacy(invocation);
+        return;
+      }
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,
       });

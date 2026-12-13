@@ -339,6 +339,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 
 ## Commands
 
+An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
+
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|
