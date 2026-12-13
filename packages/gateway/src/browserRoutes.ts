@@ -1,0 +1,212 @@
+import { hostOf, validHostName } from "./hostIds.ts";
+
+type HostArgument = "effort" | "block";
+type Route = {
+  min: number;
+  max: number;
+  first?: HostArgument;
+  host?: number;
+  extra?: "burst" | "send" | "history" | "newEffort";
+};
+
+const effortRead = { min: 1, max: 1, first: "effort" } as const;
+const writes = {
+  burst: { min: 2, max: 2, first: "effort", extra: "burst" },
+  send: { min: 3, max: 4, first: "effort", extra: "send" },
+  addNote: { min: 2, max: 3, first: "effort" },
+  configSet: { min: 3, max: 4, first: "effort" },
+  configPatch: { min: 3, max: 4, first: "effort" },
+  configUnset: { min: 2, max: 3, first: "effort" },
+  projectConfigUpdate: { min: 2, max: 3, first: "effort", host: 2 },
+  promptSet: { min: 3, max: 3, first: "effort" },
+  init: effortRead,
+  newEffort: { min: 1, max: 1, extra: "newEffort" },
+  openProjectLead: { min: 2, max: 5, first: "effort", host: 1 },
+} as const satisfies Record<string, Route>;
+
+const routes = {
+  ...writes,
+  portfolio: { min: 0, max: 0 },
+  hosts: { min: 0, max: 0 },
+  board: effortRead,
+  archived: effortRead,
+  handoff: effortRead,
+  profiles: effortRead,
+  notes: effortRead,
+  settings: { min: 1, max: 2, first: "effort" },
+  projectConfig: { min: 1, max: 2, first: "effort", host: 1 },
+  inspectProject: effortRead,
+  prompt: { min: 2, max: 2, first: "effort" },
+  capture: { min: 1, max: 1, first: "block" },
+  transcriptSlice: { min: 1, max: 2, first: "block", extra: "history" },
+  poll: { min: 0, max: 1, first: "effort" },
+  operationLookup: { min: 2, max: 2, first: "effort" },
+  burstCheck: { min: 1, max: 2, first: "effort", extra: "burst" },
+} as const satisfies Record<string, Route>;
+
+export type BrowserMethod = keyof typeof routes;
+
+export function isBrowserMethod(name: string): name is BrowserMethod {
+  return Object.hasOwn(routes, name);
+}
+
+export const isBrowserWrite = (name: BrowserMethod): boolean => Object.hasOwn(writes, name);
+
+const localOnly = new Set<BrowserMethod>(["newEffort", "init", "projectConfig", "projectConfigUpdate", "inspectProject", "openProjectLead"]);
+export const canForwardBrowserCall = (name: BrowserMethod): boolean => !localOnly.has(name);
+
+export function isGlobalBrowserEdit(method: BrowserMethod, args: readonly unknown[]): boolean {
+  if (method === "configUnset") return args[2] === true;
+  return (method === "configSet" || method === "configPatch") && args[3] === true;
+}
+
+const effortId = /^[^/\\\-\0][^/\\\0]*$/;
+const blockId = /^block:[\w-]{1,64}$/;
+const requestKey = /^[a-z0-9_-]{1,128}$/i;
+const burstFields = ["profile", "repo", "dir", "base", "name", "parent", "after", "skills", "without", "task", "requestId"];
+const historyFields = ["log", "rev", "before", "start", "limit", "continuity"];
+const prototypeFields = ["__proto__", "constructor", "prototype"];
+
+const invalid = (method: string) => Error("Invalid parameters for " + method + ".");
+
+function record(value: unknown, method: string, fields?: readonly string[]): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid(method);
+  const entries = Object.keys(value);
+  if (entries.some(name => prototypeFields.includes(name) || fields && !fields.includes(name))) throw invalid(method);
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, method: string): asserts value is string {
+  if (typeof value !== "string" || value.includes("\0")) throw invalid(method);
+}
+
+function requestId(value: unknown, method: string) {
+  if (typeof value !== "string" || !requestKey.test(value)) throw invalid(method);
+}
+
+export function browserCall(method: BrowserMethod, raw: readonly unknown[], hosts: readonly string[]) {
+  const route: Route = routes[method];
+  if (raw.length < route.min || raw.length > route.max) throw invalid(method);
+  const args = [...raw];
+  let host = "local";
+  let scopeEstablished = false;
+
+  function select(next: string) {
+    if ((scopeEstablished || host !== "local") && host !== next) throw Error("The operation names more than one host.");
+    host = next;
+  }
+
+  function identity(value: unknown, kind: HostArgument): string {
+    const matches = kind === "block" ? blockId : effortId;
+    text(value, method);
+    const at = value.lastIndexOf("@");
+    const suffix = at < 0 ? "" : value.slice(at + 1);
+    const candidate = hostOf(value, hosts);
+    if (candidate) {
+      select(candidate);
+      value = value.slice(0, at);
+    } else if (validHostName(suffix) || suffix === "local") {
+      throw Error("No connection named " + suffix + ".");
+    }
+    if (!matches.test(value)) throw invalid(method);
+    return value;
+  }
+
+  if (route.host !== undefined && args[route.host] !== undefined) {
+    const requested = args[route.host];
+    text(requested, method);
+    if (requested !== "local") {
+      if (!hosts.includes(requested)) throw Error("No connection named " + requested + ".");
+      select(requested);
+      args[route.host] = "local";
+    }
+  }
+  const legacyGlobal = method === "settings" && args[1] === true
+    || (method === "configSet" || method === "configPatch") && args[3] === true
+    || method === "configUnset" && args[2] === true;
+  if (route.first && args[0] !== undefined && !(legacyGlobal && args[0] === ""))
+    args[0] = identity(args[0], route.first);
+  scopeEstablished = true;
+  if (host !== "local" && !canForwardBrowserCall(method)) throw Error("This operation is available on the local host.");
+
+  if (route.extra === "send") {
+    args[1] = identity(args[1], "block");
+    text(args[2], method);
+    if (args[3] !== undefined && args[3] !== null) {
+      const binding = record(args[3], method, ["block", "session", "kind"]);
+      const block = identity(binding.block, "block");
+      if (block !== args[1]) throw invalid(method);
+      text(binding.session, method);
+      text(binding.kind, method);
+      args[3] = { block, session: binding.session, kind: binding.kind };
+    }
+  } else if (route.extra === "burst") {
+    if (args[1] !== undefined) {
+      const options = { ...record(args[1], method, burstFields) };
+      if (method === "burst") text(options.task, method);
+      else if (options.task !== undefined) text(options.task, method);
+      for (const key of ["profile", "repo", "dir", "base", "name"]) {
+        if (options[key] !== undefined) text(options[key], method);
+      }
+      if (options.parent !== undefined) options.parent = identity(options.parent, "block");
+      if (options.after !== undefined) {
+        text(options.after, method);
+        options.after = identity(options.after, options.after.startsWith("block:") ? "block" : "effort");
+      }
+      for (const key of ["skills", "without"]) {
+        const values = options[key];
+        if (values === undefined) continue;
+        if (!Array.isArray(values)) throw invalid(method);
+        for (const value of values) text(value, method);
+      }
+      if (options.requestId !== undefined) requestId(options.requestId, method);
+      args[1] = options;
+    }
+  } else if (route.extra === "history" && args[1] !== undefined) {
+    const query = record(args[1], method, historyFields);
+    if (query.continuity !== undefined) record(query.continuity, method, ["history", "offset", "digest"]);
+  } else if (route.extra === "newEffort") {
+    const options = record(args[0], method, ["name", "dir", "agent", "model", "effort", "requestId"]);
+    for (const key of ["name", "dir"]) text(options[key], method);
+    for (const key of ["agent", "model", "effort"]) if (options[key] !== undefined) text(options[key], method);
+    if (options.requestId !== undefined) requestId(options.requestId, method);
+  }
+
+  switch (method) {
+    case "operationLookup":
+      requestId(args[1], method);
+      break;
+    case "addNote":
+      text(args[1], method);
+      if (args[2] !== undefined) requestId(args[2], method);
+      break;
+    case "settings":
+      if (args[1] !== undefined && typeof args[1] !== "boolean") throw invalid(method);
+      break;
+    case "configSet":
+    case "configPatch":
+    case "configUnset":
+      text(args[1], method);
+      if (method === "configSet") text(args[2], method);
+      if (method === "configPatch") for (const value of Object.values(record(args[2], method))) text(value, method);
+      const glob = args[method === "configUnset" ? 2 : 3];
+      if (glob !== undefined && typeof glob !== "boolean") throw invalid(method);
+      if (glob && host !== "local") throw Error("Change global settings on the host you are using.");
+      break;
+    case "projectConfigUpdate":
+      for (const value of Object.values(record(args[1], method))) if (value !== null) text(value, method);
+      break;
+    case "prompt":
+    case "promptSet":
+      text(args[1], method);
+      if (method === "promptSet" && args[2] !== null) text(args[2], method);
+      break;
+    case "openProjectLead":
+      if (args[2] !== undefined && args[2] !== null) text(args[2], method);
+      if (args[3] !== undefined) text(args[3], method);
+      if (args[4] !== undefined) requestId(args[4], method);
+      break;
+  }
+
+  return { host, args };
+}

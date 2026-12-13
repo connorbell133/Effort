@@ -11,6 +11,8 @@ function patchSummaries(rows: EffortSummary[], summary: EffortSummary): EffortSu
 }
 
 /** Reads the effort's glossary before using the local speech model. */
+export type RoutedEvent = BridgeEvent;
+
 export type GlossarySource = Required<Pick<Bridge, "board" | "settings" | "diff">>;
 
 export interface HostPeer {
@@ -44,6 +46,7 @@ export interface RouterOptions {
   dictate: (from: GlossarySource, effort: string, blockId: string | null, pcm: string) => Promise<unknown>;
   connect(config: HostConfig, options: PeerOptions): HostPeer;
   checkPassword(name: string, url: string, password?: string): Promise<void>;
+  selectHost?(method: string, args: readonly unknown[], hosts: readonly string[]): string;
 }
 
 /**
@@ -110,8 +113,9 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     if (!c) throw new Error(`no connection named ${host}`);
     return c;
   };
+  const target = (method: string, args: readonly unknown[]) => (opts.selectHost ?? callHost)(method, args, names());
   const route = (method: string) => async (...args: unknown[]) => {
-    const host = callHost(method, args, names());
+    const host = target(method, args);
     if (host === "local") return local[method]!(...args);
     const connection = on(host);
     const value = await connection.call(method, args);
@@ -219,12 +223,13 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
 
   sync();
   return {
+    hostNames: names,
     handlers: handlers as T & typeof handlers,
     own: own as T & typeof own,
     /** The browser can keep using reachable hosts while this bridge's own engine is starting. */
     offlineReads: {
       portfolio: offlinePortfolio,
-      board: (effort: string) => hostOf(effort, names()) ? route("board")(effort) : PENDING,
+      board: (effort: string) => target("board", [effort]) !== "local" ? route("board")(effort) : PENDING,
     },
     subscribe: (cb: (event: BridgeEvent) => void) => {
       subscribers.add(cb);

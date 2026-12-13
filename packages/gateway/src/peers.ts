@@ -70,12 +70,20 @@ export interface ConnectionOptions {
   fetch?: typeof fetch;
   retryMs?: readonly number[];
   fork?: { timeoutMs: number; dispatcher: object };
+  /** A public client can restrict transport rewriting to the method's known identities. */
+  forwardArgs?(method: string, args: readonly unknown[], host: string): unknown[];
+  /** Report a missing or incomplete reply after HTTP dispatch. */
+  preserveUncertainty?: boolean;
+  /** Strings such as a standalone terminal screen can be forwarded unmodified. */
+  forwardResult?(method: string, result: unknown, host: string): unknown;
   /** The host's bridge password, when one is saved for this connection. */
   password?: string;
 }
 
 /** The host refused the password, or asks for one this connection has not got. */
 class Locked extends Error {}
+
+export class PeerReplyUncertain extends Error {}
 
 export class HostConnection {
   readonly name: string;
@@ -291,7 +299,8 @@ export class HostConnection {
       });
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause;
-      throw new Error(`${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`);
+      const message = `${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`;
+      throw this.opts.preserveUncertainty ? new PeerReplyUncertain(message, { cause: e }) : Error(message);
     }
     if (res.status === 401) {
       // Its password changed under an open connection: say so now, and let the connection find out the rest.
@@ -299,7 +308,10 @@ export class HostConnection {
       throw new Error(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
     }
     if (res.status === 202) return null;
-    const out = (await res.json().catch(() => null)) as { error?: string } | null;
+    const out = (await res.json().catch(error => {
+      if (res.ok && this.opts.preserveUncertainty) throw new PeerReplyUncertain(`${this.name} did not return a complete ${method} reply.`, { cause: error });
+      return null;
+    })) as { error?: string } | null;
     if (!res.ok) throw new Error(out?.error ?? `${this.name}: ${method} answered HTTP ${res.status}`);
     return out;
   }
@@ -307,7 +319,9 @@ export class HostConnection {
   /** One bridge call on the host: `args` and the answer are named for this app. */
   async call(method: string, args: readonly unknown[]): Promise<unknown> {
     if (this.state === "down" || this.state === "locked") throw new Error(this.error ?? `${this.name} is not reachable`);
-    return resultFromHost(method, await this.request(method, argsToHost(method, args, this.name)), this.name);
+    const forwarded = (this.opts.forwardArgs ?? argsToHost)(method, args, this.name);
+    const result = await this.request(method, forwarded);
+    return (this.opts.forwardResult ?? resultFromHost)(method, result, this.name);
   }
 }
 
