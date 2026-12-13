@@ -4,7 +4,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-T3_NOTICE = Path("apps/web/src/components/ui/LICENSE-t3code")
+T3_NOTICE = Path("packages/ui/src/components/ui/LICENSE-t3code")
 
 
 class ProjectLicense(unittest.TestCase):

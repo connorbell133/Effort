@@ -1,6 +1,8 @@
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
+  "terminal.capture", "terminal.history", "terminal.key", "terminal.place",
+  "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "checkout.hold", "checkout.release",
@@ -17,7 +19,7 @@ export const legacyOperations = [
 ] as const satisfies readonly EngineOperation[];
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
-  "operation.lookup", "archived.screen", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "archived.screen", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -89,8 +91,47 @@ export interface OperationReceipt {
   result: BurstCreateReceipt;
 }
 
+
+export interface TranscriptQuery {
+  log?: string;
+  rev?: number;
+  before?: number;
+  start?: number;
+  limit?: number;
+  continuity?: { history: string; offset: number; digest: string };
+}
+export interface TranscriptSlice {
+  log: string;
+  rev: number;
+  total: number;
+  start: number;
+  messages: WireObject[];
+  changed: Array<[number, WireObject]>;
+  binding?: { block: string; session: string; kind: string };
+  continuity?: TranscriptQuery["continuity"];
+  restored?: true;
+}
+type Effort = { effort: string };
+type Block = Effort & { block: string };
+type Mutation = Effort & { requestId: string };
+type Receipt<T> =
+  | { status: "done"; value: T }
+  | { status: "in_progress" | "uncertain"; message: string };
+
+export interface TerminalOperations {
+  "terminal.capture": [Block & { lines: number }, { block: string; text: string }];
+  "terminal.history": [Block & { query?: TranscriptQuery }, TranscriptSlice];
+  "terminal.key": [Block & Mutation & { keys: string[] }, Receipt<{ block: string; name: string; keys: string[] }>];
+  "terminal.place": [Mutation, Receipt<{ moved: string[] }>];
+  "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];
+  "terminal.reopen": [Block & Mutation, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
+  "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
+  "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
+    Receipt<{ block: string; name: string; port: number; label: string; cwd: string }>];
+}
+
 // Keep opaque results unknown until the corresponding contract is published.
-type Contracts = {
+type Contracts = TerminalOperations & {
   board: [BoardParams, Board];
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.create": [BurstParams, BurstCreateReceipt];

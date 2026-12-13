@@ -1,0 +1,43 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.capture",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "lines": 60
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "block": "block:agent",
+          "text": "Fixture output"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.capture",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "lines": 60,
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

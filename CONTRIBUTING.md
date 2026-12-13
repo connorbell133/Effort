@@ -14,6 +14,7 @@ From the repository root:
 
 ```sh
 pnpm --dir engine/node install --frozen-lockfile
+pnpm --dir packages/ui install --frozen-lockfile
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/desktop install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
@@ -89,7 +90,8 @@ In the PR, say exactly what you ran and what remains unverified. For example, te
 | CLI entry point | `bin/rex-effort` |
 | Engine, model, config, launches, supervision | `engine/node/src/engine/` |
 | Bridge handlers, HTTP bridge, host connections, harness readers | `apps/desktop/src/main/` (`handlers.ts`, `bridgeServer.ts`, `hosts.ts` and `headless.ts` load no Electron; `bridge.ts` and `index.ts` are the desktop app) |
-| React interface | `apps/web/` |
+| React interface and public assets | `packages/ui/` |
+| Browser and Electron entry points | `apps/web/src/bootstrap.ts` and `apps/desktop/renderer/src/bootstrap.ts` |
 | Shared app and CLI contract | `engine/node/src/shared/effort.ts` |
 | Rex scripting and terminal integration | `rex/`, `rex_effort/*.lua` |
 | Built-in profiles, prompts, and finish modes | `starter/` |
