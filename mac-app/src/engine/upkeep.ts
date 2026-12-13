@@ -66,6 +66,7 @@ export function archiveEntry(b: Bag, st: Bag, screen: string | null = null, at?:
     report: sp.report && existsSync(sp.report) ? sp.report : null,
     prs: (b.prs || []).map((p: Bag) => ({ repo: p.repo, n: p.n, url: p.url, state: p.state.toLowerCase() })),
     branch: sp.branch ?? null,
+    ...(sp.request_id ? { request_id: sp.request_id, label: sp.label } : {}),
     closed_at: at || new Date().toISOString(),
   };
 }

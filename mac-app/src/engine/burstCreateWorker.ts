@@ -1,90 +1,154 @@
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
 import { BURST_WORKER_TIMEOUT_MS, EngineError, engineRejection } from "../shared/engineProtocol.ts";
 import { burstFingerprint, receiptBeforeAdmissionFailure, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
+import { stateDir, type Bag } from "./core.ts";
+import { autoQueue, finishHostQueueClaim, recoverHostQueue, startQueued, type QueueScheduler } from "./queue.ts";
 
-type Reply = { result: BurstCreateReceipt } | { error: string; code?: string };
-type Work = { params: BurstSubmission; deadline: number };
-const running = new Map<string, {
-  fingerprint: string;
-  result: Promise<BurstCreateReceipt>;
-  stopped: Promise<void>;
-  cancel: () => void;
-}>();
+type Work = (
+  | { kind: "burst"; params: BurstSubmission }
+  | { kind: "queue"; cfg: Bag; name: string; token: string }
+) & { deadline: number };
+type Reply = { result: BurstCreateReceipt } | { error: string; code?: string } | { schedule: Bag };
+type Command = "stop" | { starting: string[] };
+type RunningWorker = { stopped: Promise<void>; cancel: () => void };
 
-/** On a graceful engine stop, let owned worktrees and setup subprocesses clean themselves up. */
-export async function stopBurstWorkers(): Promise<void> {
-  const workers = [...running.values()];
-  if (!workers.length) return;
-  for (const worker of workers) worker.cancel();
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([
-      Promise.all(workers.map(worker => worker.stopped)),
-      new Promise<void>(resolve => { timer = setTimeout(resolve, 10_000); }),
-    ]);
-  } finally { clearTimeout(timer); }
-}
+const MAX_MUTATIONS = 2;
 
-/** A connection can disappear while its worker is running. The receipt belongs to the host. */
-export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreateReceipt> {
-  const { requestId, effort } = params;
-  const fingerprint = burstFingerprint(params);
-  const existing = running.get(requestId);
-  if (existing) {
-    if (existing.fingerprint !== fingerprint)
-      return Promise.reject(new EngineError("invalid_request", "This request ID was already used for different burst settings."));
-    return existing.result;
-  }
-  const admissionFailure = async (message: string): Promise<BurstCreateReceipt> =>
-    await receiptBeforeAdmissionFailure(params, fingerprint) ?? { phase: "failed", effort, requestId, message };
-  if (running.size >= 2) return admissionFailure("The engine is busy starting bursts. Try again.");
-  const timeoutMs = BURST_WORKER_TIMEOUT_MS;
-  const work: Work = { params, deadline: Date.now() + timeoutMs };
-  let worker: Worker;
-  try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
-  catch (error) {
-    return admissionFailure("Could not start the launch worker: " + (error instanceof Error ? error.message : String(error)));
-  }
-  const stopped = new Promise<void>(resolve => { worker.once("exit", () => resolve()); });
-  const result = new Promise<BurstCreateReceipt>((resolve, reject) => {
-    const uncertain = () => resolve({
-      phase: "uncertain", effort, requestId,
-      message: "The launch worker stopped before confirming the result. Check the Board and Rex before starting another burst.",
+/** Created only while serve owns its host lease. Clients do not own workers or durable queue claims. */
+export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) => void) {
+  const owner = { scope: realpathSync(stateDir), epoch: randomUUID() };
+  const running = new Map<string, RunningWorker & { fingerprint: string; result: Promise<BurstCreateReceipt> }>();
+  const launched = new Map<string, RunningWorker>();
+  let stopping = false;
+  const slots = () => MAX_MUTATIONS - running.size - launched.size;
+  const available = () => { if (!stopping) onCapacity(); };
+  const track = (worker: Worker): RunningWorker => ({
+    stopped: new Promise<void>(resolve => worker.once("exit", () => resolve())),
+    cancel: () => worker.postMessage("stop" satisfies Command),
+  });
+
+  function startQueue(cfg: Bag, name: string, token: string) {
+    const work: Work = { kind: "queue", cfg, name, token, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: work, execArgv: [], stdout: true, stderr: true,
+      env: { ...process.env, REX_EFFORT_BY: "engine" },
     });
-    // The worker owns cancellation and cleanup. Do not terminate it while setup may own a process group.
-    const timer = setTimeout(uncertain, timeoutMs + 1000);
-    timer.unref();
-    worker.once("message", (reply: Reply) => {
-      if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
-      else resolve(reply.result);
-    });
-    worker.once("error", uncertain);
+    worker.stdout.resume();
+    worker.stderr.resume();
+    launched.set(token, track(worker));
+    let problem: string | undefined;
+    worker.once("message", (reply: Reply) => { if ("error" in reply) problem = reply.error; });
+    worker.once("error", error => { problem = error instanceof Error ? error.message : String(error); });
     worker.once("exit", () => {
-      clearTimeout(timer);
-      running.delete(requestId);
-      uncertain();
+      launched.delete(token);
+      try { finishHostQueueClaim(cfg, name, token, stopping, problem); } catch (error) { log(error); }
+      available();
     });
     worker.unref();
-  });
-  running.set(requestId, { fingerprint, result, stopped, cancel: () => worker.postMessage("stop") });
-  return result;
+  }
+
+  const schedule: QueueScheduler = (cfg, working) => stopping ? [] : autoQueue(cfg, startQueue, working, owner, slots());
+
+  /** A connection can disappear while its worker is running. The receipt belongs to the host. */
+  function create(params: BurstSubmission): Promise<BurstCreateReceipt> {
+    const { requestId, effort } = params;
+    const fingerprint = burstFingerprint(params);
+    const existing = running.get(requestId);
+    if (existing) {
+      if (existing.fingerprint !== fingerprint)
+        return Promise.reject(new EngineError("invalid_request", "This request ID was already used for different burst settings."));
+      return existing.result;
+    }
+    const admissionFailure = async (message: string): Promise<BurstCreateReceipt> =>
+      await receiptBeforeAdmissionFailure(params, fingerprint) ?? { phase: "failed", effort, requestId, message };
+    if (stopping || slots() < 1) return admissionFailure("The engine is busy starting bursts. Try again.");
+    const work: Work = { kind: "burst", params, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
+    let worker: Worker;
+    try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
+    catch (error) {
+      return admissionFailure("Could not start the launch worker: " + (error instanceof Error ? error.message : String(error)));
+    }
+    const tracked = track(worker);
+    const result = new Promise<BurstCreateReceipt>((resolve, reject) => {
+      const uncertain = () => resolve({
+        phase: "uncertain", effort, requestId,
+        message: "The launch worker stopped before confirming the result. Check the Board and Rex before starting another burst.",
+      });
+      // The worker owns cancellation and cleanup. Do not terminate it while setup may own a process group.
+      const timer = setTimeout(uncertain, BURST_WORKER_TIMEOUT_MS + 1000);
+      timer.unref();
+      worker.on("message", (reply: Reply) => {
+        if ("schedule" in reply) {
+          let starting: string[] = [];
+          try { starting = schedule(reply.schedule); } catch (error) { log(error); }
+          worker.postMessage({ starting } satisfies Command);
+        } else if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
+        else resolve(reply.result);
+      });
+      worker.once("error", uncertain);
+      worker.once("exit", () => {
+        clearTimeout(timer);
+        running.delete(requestId);
+        uncertain();
+        available();
+      });
+      worker.unref();
+    });
+    running.set(requestId, { fingerprint, result, ...tracked });
+    return result;
+  }
+
+  /** Stop admissions before taking the snapshot and let workers clean up owned setup subprocesses. */
+  async function stop(): Promise<boolean> {
+    stopping = true;
+    const workers = [...running.values(), ...launched.values()];
+    if (!workers.length) return true;
+    for (const worker of workers) worker.cancel();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        Promise.all(workers.map(worker => worker.stopped)).then(() => true),
+        new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 10_000); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  }
+
+  return { create, schedule, recover: (cfg: Bag) => recoverHostQueue(cfg, owner), stop };
 }
 
 if (!isMainThread) {
-  const { params, deadline }: Work = workerData;
+  const work: Work = workerData;
+  const port = parentPort!;
   const cancel = new AbortController();
-  const stop = () => cancel.abort();
-  parentPort!.once("message", stop);
+  const stop = (command: Command) => { if (command === "stop") cancel.abort(); };
+  port.on("message", stop);
+  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(Math.max(0, work.deadline - Date.now()))]);
+  const scheduleQueue = (cfg: Bag): Promise<string[]> => new Promise(resolve => {
+    if (signal.aborted) { resolve([]); return; }
+    const finish = (starting: string[]) => {
+      port.off("message", answer);
+      signal.removeEventListener("abort", aborted);
+      resolve(starting);
+    };
+    const answer = (command: Command) => { if (command !== "stop") finish(command.starting); };
+    const aborted = () => finish([]);
+    port.on("message", answer);
+    signal.addEventListener("abort", aborted, { once: true });
+    port.postMessage({ schedule: cfg } satisfies Reply);
+  });
   try {
-    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(Math.max(0, deadline - Date.now()))]);
-    const result = await withCommandDeadline(deadline, () => submitBurst(params, signal));
-    parentPort!.postMessage({ result } satisfies Reply);
+    await withCommandDeadline(work.deadline, async () => {
+      if (work.kind === "queue") await startQueued(work.cfg, work.name, work.token, signal);
+      else port.postMessage({ result: await submitBurst(work.params, signal, scheduleQueue) } satisfies Reply);
+    });
   } catch (err) {
-    parentPort!.postMessage({
+    port.postMessage({
       error: err instanceof Error ? err.message : String(err),
       ...(err instanceof EngineError ? { code: err.code } : {}),
     } satisfies Reply);
-  } finally { parentPort!.off("message", stop); }
+  } finally { port.off("message", stop); }
 }

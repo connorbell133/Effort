@@ -19,7 +19,7 @@ import {
 } from "./core.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { roles } from "./model.ts";
-import { autoQueue } from "./queue.ts";
+import { startStandaloneQueue } from "./queue.ts";
 
 export type VerdictKind = "accepted" | "rejected";
 export interface Verdict {
@@ -106,7 +106,7 @@ export function verdictCommand(cfg: Bag, cmd: "accept" | "reject", spec: string,
     record(cfg, cmd, { block: id, name: b.name, text, ...(done?.at ? { done: done.at } : {}) });
   });
   // The engine starts what was queued after this block; with nothing acting for the effort, start it from here.
-  const started = cmd === "accept" && !engineOf(cfg) ? autoQueue(cfg) : [];
+  const started = cmd === "accept" && !engineOf(cfg) ? startStandaloneQueue(cfg) : [];
   return kind + " " + b.name + (text ? ": " + text : "") + (cmd === "reject" ? " (sent to the block)" : "") +
     (started.length ? "; starting " + started.join(", ") : "");
 }

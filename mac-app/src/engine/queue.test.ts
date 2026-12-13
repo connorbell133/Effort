@@ -14,7 +14,7 @@ process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { actions, defaults, loadConfig, loadState, record, root, successor, updateState, workRound } = await import("./core.ts");
 const { putVerdict } = await import("./verdicts.ts");
-const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, resolveAfter, startQueued } = await import("./queue.ts");
+const { afterId, attachQueued, autoQueue, cancelQueued, deferBurst, deferKeeps, dueQueued, moveQueued, queueBurst, queueLines, queueRows, recoverHostQueue, resolveAfter, startQueued } = await import("./queue.ts");
 const { autoAct, detachMemo } = await import("./acting.ts");
 const { address } = await import("./supervisor.ts");
 const until = async (ok: () => boolean) => {
@@ -60,6 +60,32 @@ test("an acceptance written before work rounds requires one fresh acceptance", (
   assert.deepEqual(dueQueued(st), []);
   assert.equal(putVerdict(st, "block:a", "accepted", "", null, null).round, 0);
   assert.deepEqual(dueQueued(st).map((e) => e.name), ["B"]);
+});
+
+test("a new host epoch recovers only claims from its own prior epoch", () => {
+  const cfg = { state: join(scratch, "epochs/state.json") };
+  const scope = join(scratch, "state");
+  const prior = { scope, epoch: "previous" };
+  const owner = { scope, epoch: "current" };
+  const start = (name: string, claim?: Bag) => entry(name, "block:a", {
+    status: "starting", started_at: new Date().toISOString(),
+    ...(claim ? { claim: { token: name, predecessor: "block:a", running: true, ...claim } } : {}),
+  });
+  const dispatched = start("Dispatched", { owner: prior, dispatching: true, resources: { block: "block:sent" } });
+  const unaffected = [
+    start("Legacy"), start("Manual", { round: null }), start("Detached", { round: 0 }), start("Current", { owner }),
+    start("OtherHost", { owner: { scope: "/different", epoch: "previous" } }),
+  ];
+  updateState(cfg, st => {
+    st.queue = [start("Undispatched", { owner: prior }), dispatched, ...unaffected];
+  });
+  recoverHostQueue(cfg, owner);
+  const [resumed, unresolved, ...rest] = loadState(cfg).queue;
+  assert.equal(resumed.status, "queued");
+  assert.equal(resumed.claim, undefined);
+  assert.equal(unresolved.status, "failed");
+  assert.deepEqual(unresolved.claim, dispatched.claim);
+  assert.deepEqual(rest, unaffected);
 });
 
 test("an unresolved start blocks another launch after the same predecessor even when reordered", async () => {

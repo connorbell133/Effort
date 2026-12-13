@@ -356,6 +356,53 @@ test("receipt lookup only reconciles an exact request identity", (t) => {
   });
 });
 
+test("a queue retry uses only that attempt's resources and completion survives archive", (t) => {
+  const dir = mkdtempSync("/tmp/effort-queue-receipt-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const state = join(dir, "state.json");
+  const requestId = "retried";
+  mkdirSync(join(dir, "burst-receipts"));
+  writeFileSync(join(dir, "burst-receipts", requestId + ".json"), JSON.stringify({
+    version: 1, requestId, effort: "Fixture", fingerprint: "fingerprint", state: { path: state, effort: "Fixture" },
+    outcome: { phase: "uncertain", block: "block:previous" },
+    resources: { queue: requestId, block: "block:previous", checkout: "/previous", session: "session:previous" },
+  }));
+  const script = `
+    import assert from "node:assert/strict";
+    import { updateState } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+    import { lookupBurstOperation } from ${JSON.stringify(new URL("./burstReceipts.ts", import.meta.url).href)};
+    import { archiveEntry } from ${JSON.stringify(new URL("./upkeep.ts", import.meta.url).href)};
+    const request = ${JSON.stringify(requestId)};
+    const cfg = { state: ${JSON.stringify(state)} };
+    const lookup = () => lookupBurstOperation("Fixture", request);
+    updateState(cfg, st => {
+      st.queue.push({ name: "Dependent", request_id: request, status: "failed", error: "Worker stopped",
+        claim: { dispatching: true, resources: { checkout: "/current", session: "session:current" } } });
+    });
+    const uncertain = await lookup();
+    assert.equal(uncertain.result.phase, "uncertain");
+    assert.equal(uncertain.result.block, undefined);
+    assert.deepEqual(uncertain.resources, { queue: request, checkout: "/current", session: "session:current" });
+    updateState(cfg, st => { st.queue[0].claim = {}; });
+    assert.equal((await lookup()).result.phase, "failed");
+    updateState(cfg, st => {
+      const id = "block:exact";
+      st.spawned[id] = { name: "Dependent", request_id: request, label: "repo/Dependent " + id, dir: "/completed" };
+      st.archived[id] = archiveEntry({ id }, st);
+      delete st.spawned[id];
+      st.queue = [];
+    });
+    const completed = await lookup();
+    assert.equal(completed.result.phase, "started");
+    assert.equal(completed.result.block, "block:exact");
+    assert.equal(completed.result.label, "repo/Dependent block:exact");
+    assert.deepEqual(completed.resources, { queue: request, checkout: "/completed", block: "block:exact" });
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir }, stdio: "pipe",
+  });
+});
+
 test("replay uses the recorded state even after the effort configuration changes", (t) => {
   const dir = mkdtempSync("/tmp/effort-replay-state-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));

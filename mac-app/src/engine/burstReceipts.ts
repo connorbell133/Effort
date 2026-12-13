@@ -1,7 +1,7 @@
 import type { BurstCreateReceipt, OperationReceipt } from "../shared/effort.ts";
 import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
-import { loadConfig, loadState, type Bag } from "./core.ts";
+import { loadConfig, loadState, successor, type Bag } from "./core.ts";
 import { operationFingerprint, operationJournal, type OperationRecord } from "./operationJournal.ts";
 import { createBurst, type BurstCreateContext } from "./launch.ts";
 
@@ -14,16 +14,27 @@ export const burstFingerprint = operationFingerprint;
 
 function recover(cfg: Bag, receipt: Receipt): BurstCreateReceipt | null {
   const st = loadState(cfg);
-  const candidates = Object.entries<Bag>(st.spawned).filter(([, item]) => item.request_id === receipt.requestId);
-  if (candidates.length > 1) return null;
-  if (candidates.length) {
-    const [block, saved] = candidates[0]!;
+  const candidates = new Map(Object.entries<Bag>({ ...st.archived, ...st.spawned })
+    .filter(([, item]) => item.request_id === receipt.requestId)
+    .map(([block, saved]) => [successor(st, block), saved] as const));
+  if (candidates.size > 1) return null;
+  if (candidates.size) {
+    const [block, saved] = candidates.entries().next().value!;
+    if (receipt.resources?.queue) {
+      const { queue, block: previous, session } = receipt.resources;
+      receipt.resources = { queue, checkout: saved.dir || saved.cwd, ...(previous === block ? { session } : {}) };
+    }
     return {
       phase: "started", effort: cfg.name, requestId: receipt.requestId, name: saved.name,
       block, label: saved.label ?? saved.name + " " + block, harness: "waiting",
     };
   }
   const queue = st.queue.find((item: Bag) => item.request_id === receipt.requestId);
+  if (queue) {
+    const current = queue.claim?.resources;
+    receipt.resources = { queue: receipt.requestId, ...current };
+    if (queue.status === "failed" && queue.claim?.dispatching) return uncertain(receipt, current?.block ?? null);
+  }
   if (queue?.status === "failed") return {
     phase: "failed", effort: cfg.name, requestId: receipt.requestId,
     message: queue.error || "The queued burst failed to start.",
@@ -47,8 +58,10 @@ function recoverStored(receipt: Receipt): BurstCreateReceipt | null {
   }
 }
 
-function uncertain(receipt: Receipt): BurstCreateReceipt {
-  const block = "block" in receipt.outcome ? receipt.outcome.block : undefined;
+function uncertain(
+  receipt: Receipt,
+  block: string | null | undefined = receipt.resources?.block ?? ("block" in receipt.outcome ? receipt.outcome.block : undefined),
+): BurstCreateReceipt {
   return {
     phase: "uncertain", effort: receipt.effort, requestId: receipt.requestId, ...(block ? { block } : {}),
     message: "The host could not confirm whether this burst started. Check the Board and Rex before starting another burst.",
@@ -70,7 +83,7 @@ export async function receiptBeforeAdmissionFailure(params: BurstSubmission, fin
 }
 
 /** A receipt exists before any external work. The request lock works across engine restarts and workers. */
-export async function submitBurst(params: BurstSubmission, signal?: AbortSignal): Promise<BurstCreateReceipt> {
+export async function submitBurst(params: BurstSubmission, signal?: AbortSignal, scheduleQueue?: BurstCreateContext["scheduleQueue"]): Promise<BurstCreateReceipt> {
   checkDependentPlacement(params);
   const { requestId, effort, profile, repo, dir, base, name, parent, after, skills, without, task } = params;
   const fingerprint = burstFingerprint(params);
@@ -113,11 +126,12 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
       outcome = await createBurst(cfg, {
         profile, repo, dir, base, name, parent, after, skill: skills, without_skill: without, prompt: task,
         approved: true, from_orchestrator: !after,
-      }, { requestId, cwd: process.cwd(), actor: "app", onResource, onBlockChange, signal });
+      }, { requestId, cwd: process.cwd(), actor: "app", onResource, onBlockChange, signal, scheduleQueue });
     } catch (error) {
       const interrupted = { ...receipt, outcome: pending };
       try {
         const recovered = cfg && recover(cfg, interrupted);
+        receipt.resources = interrupted.resources;
         outcome = recovered ?? (pending.step === "creating" || pending.step === "created" ? uncertain(interrupted) : {
           phase: "failed", effort, requestId, message: String(error instanceof Error ? error.message : error).slice(0, 2000),
         });
@@ -134,7 +148,8 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal)
 }
 
 const needsReconciliation = (record: Receipt) =>
-  ["pending", "uncertain", "queued", "starting"].includes(record.outcome.phase);
+  ["pending", "uncertain", "queued", "starting"].includes(record.outcome.phase)
+  || (record.outcome.phase === "failed" && !!record.resources?.queue);
 
 function receiptView(record: Receipt, result: BurstCreateReceipt): OperationReceipt {
   const { operation, host, createdAt, updatedAt } = record;
@@ -156,9 +171,10 @@ export async function lookupBurstOperation(effort: string, requestId: string): P
     const record = journal.read(requestId);
     if (!record || record.effort !== effort) return null;
     if (!needsReconciliation(record)) return receiptView(record, record.outcome as BurstCreateReceipt);
+    const priorResources = JSON.stringify(record.resources);
     const proven = recoverStored(record);
-    if (!proven) return receiptView(record, uncertain(record));
-    if (proven.phase !== record.outcome.phase) {
+    if (!proven) return receiptView(record, record.outcome.phase === "failed" ? record.outcome : uncertain(record));
+    if (proven.phase !== record.outcome.phase || priorResources !== JSON.stringify(record.resources)) {
       const resources = { ...record.resources, ...("block" in proven && proven.block ? { block: proven.block } : {}) };
       journal.save({ ...record, resources, outcome: proven });
     }

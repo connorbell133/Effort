@@ -5,7 +5,8 @@ import {
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
-import { createBurstInWorker, stopBurstWorkers } from "./burstCreateWorker.ts";
+import { hostBurstWorkers } from "./burstCreateWorker.ts";
+import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -422,8 +423,8 @@ class Live {
     if (acts) {
       if (fromLog) {
         autoNotify(cfg, d);
-        startDue(cfg, d.blocks);
-      } else autoAct(cfg, d, this.detach, full);
+        startDue(cfg, d.blocks, this.model.scheduleQueue);
+      } else autoAct(cfg, d, this.detach, full, this.model.scheduleQueue);
     }
     if (d.blocks.some((b: Bag) => b.role === "agent" && b.done && b.done !== prev.get(b.id))) {
       this.poked = true;
@@ -467,9 +468,11 @@ export class ServiceModel {
   private again = false;
   private readonly boardEpoch = randomUUID();
   private readonly boards = new Map<string, EffortHome>();
-  constructor(link: Link, push: (update: EngineUpdate) => void) {
+  readonly scheduleQueue: QueueScheduler;
+  constructor(link: Link, push: (update: EngineUpdate) => void, scheduleQueue: QueueScheduler = startStandaloneQueue) {
     this.link = link;
     this.push = push;
+    this.scheduleQueue = scheduleQueue;
   }
   publishBoard(next: EffortHome): EffortHome {
     const previous = this.boards.get(next.name) ?? null;
@@ -937,7 +940,11 @@ export async function serveCommand(args: string[]) {
       if (up) model.resync();
     },
   );
-  model = new ServiceModel(link, broadcast);
+  const bursts = hostBurstWorkers(() => {
+    if (link.up) for (const live of model.lives.values())
+      if (live.lease) void live.mark(false, false, undefined, true);
+  }, log);
+  model = new ServiceModel(link, broadcast, bursts.schedule);
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
     finish = resolve;
@@ -988,7 +995,7 @@ export async function serveCommand(args: string[]) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, () =>
           request.op === "burst.check" ? checkBurstInWorker(request.params)
-            : request.op === "burst.create" ? createBurstInWorker(request.params)
+            : request.op === "burst.create" ? bursts.create(request.params)
             : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
@@ -1059,6 +1066,9 @@ export async function serveCommand(args: string[]) {
       log(e);
       finish();
     });
+    for (const file of configFiles()) {
+      try { bursts.recover(loadConfig(file)); } catch (error) { log(error); }
+    }
     link.start();
     model.wake();
     if (!daemon) void client(process.stdin, process.stdout).finally(finish);
@@ -1066,10 +1076,11 @@ export async function serveCommand(args: string[]) {
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
+    const workersStopped = bursts.stop();
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
-    await Promise.all([model.close(), link.close(), stopBurstWorkers()]);
-    lease();
+    const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);
+    if (drained) lease();
     if (!daemon) process.stdin.pause();
   }
 }

@@ -519,7 +519,9 @@ export interface BurstCreateOptions extends BurstCheckOptions {
 }
 
 interface QueueLaunch {
-  beforeCreate(): void;
+  signal?: AbortSignal;
+  beforeCreate(resources: { session: string; checkout: string }): void;
+  created(block: string): void;
   removed(): void;
   complete(st: Bag, block: string): void;
 }
@@ -541,6 +543,7 @@ export interface BurstCreateContext {
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
   queueLaunch?: QueueLaunch;
+  scheduleQueue?: (cfg: Bag) => Promise<string[]>;
   onResource?: (resource: { session?: string; checkout?: string; thread?: string }) => void;
   onBlockChange?: (
     event: "creating" | "created" | "removed", block?: string, resources?: { session: string; checkout: string },
@@ -793,7 +796,7 @@ async function startBlock(
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
     if (thread) context.onResource?.({ thread: thread.session_id });
     context.signal?.throwIfAborted();
-    context.queueLaunch?.beforeCreate();
+    context.queueLaunch?.beforeCreate({ session: sid, checkout: path });
     const supervisor = supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id));
     context.onBlockChange?.("creating", undefined, { session: sid, checkout: path });
     createAttempted = true;
@@ -803,6 +806,7 @@ async function startBlock(
     const block = made?.block_ids?.[0];
     if (typeof block !== "string" || !block) throw Error("Rex did not return the created block ID.");
     bid = block;
+    context.queueLaunch?.created(bid);
     context.onBlockChange?.("created", bid, { session: sid, checkout: path });
     if (!(await settle(sid, bid, h.dialogs || {})))
       throw Error(
@@ -1067,6 +1071,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
   const context: BurstCreateContext = {
     requestId: a.request_id ?? randomUUID(),
     queueLaunch,
+    signal: queueLaunch?.signal,
     cwd: process.cwd(),
     callerBlock: process.env.REX_BLOCK,
     actor: process.env.REX_EFFORT_BY,
@@ -1120,7 +1125,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
   let forked: Bag | null = null;
   const forks = a.fork && !isRecorder ? await import("./forks.ts") : null;
   if (a.after && !isRecorder) {
-    const { queueBurst, autoQueue } = await import("./queue.ts");
+    const { queueBurst, startStandaloneQueue } = await import("./queue.ts");
     // A brief read from stdin is kept beside the effort's briefs until the burst starts.
     const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName ?? null : null,
       undefined, a.brief === "-" ? text : undefined, undefined, context);
@@ -1128,8 +1133,9 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       by: context.callerBlock || context.actor || null, request_id: context.requestId,
       name: entry.name, after: entry.after, text: "after " + entry.after_name,
     });
+    const starting = context.scheduleQueue ? await context.scheduleQueue(cfg) : startStandaloneQueue(cfg);
     const result: BurstCreateResult = {
-      phase: autoQueue(cfg).includes(entry.name) ? "starting" : "queued",
+      phase: starting.includes(entry.name) ? "starting" : "queued",
       requestId: context.requestId, effort: cfg.name, name: entry.name,
       queueId: entry.request_id ?? context.requestId, after: entry.after, afterName: entry.after_name,
     };

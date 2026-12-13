@@ -1,6 +1,20 @@
 # Burst write locks
 
-Direct CLI launches, automatic queue workers and the engine service enter the same burst launch code. A queued start first claims its predecessor’s work lock. Sends and verdicts use that same per-block lock. Locks live on the host that executes the burst. The legacy lock files and kernel `flock` calls continue to coordinate processes that use those files.
+Direct CLI launches, automatic queue workers and the engine service enter the same burst launch code. A queued start first claims its predecessor’s work lock. Sends and verdicts use that same per-block lock. Locks live on the host that executes the burst. Standalone and legacy processes share these kernel `flock` locks.
+
+## State writers
+
+| Module | Write ownership |
+| --- | --- |
+| `core.ts` | `updateState` serializes effort state changes, including standalone notes, verdicts, and transcript metadata. `record` appends action events. Sends and DONE processing advance work rounds through the shared state writer. |
+| `launch.ts` and `burstReceipts.ts` | For typed `burst.create`, the host owns the worker and the request journal. The shared launcher performs Git and Rex effects under the launch locks and publishes the exact block and handoff in effort state. A standalone launch takes the same launch locks. |
+| `queue.ts` | The host publishes automatic queue claims while it holds `serve.lock`. Typed submissions, Board automation and `accept` fallbacks all use this scheduler or check the same host lease before standalone claim publication. Explicit `queue start` still runs as a CLI operation under the same state, work, burst and checkout locks. |
+| `acting.ts` | The per-effort engine lease coordinates automatic notices, nudges and detaches. The host schedules the queue starts these observations make eligible. |
+| `upkeep.ts` | Retire and sweep archive blocks and remove stale state under the effort state lock. Archived records carry the burst request identity so a later receipt lookup can recognize a completed queue handoff. |
+
+The host shares two mutation worker slots across immediate bursts and automatic queue starts. The Board still reconciles Rex snapshots, Git status and changes written by standalone commands while those workers are running. Before creating the successor, the worker rechecks the predecessor’s exact identity, live status, checkout, branch and accepted round.
+
+On restart, the host resumes its prior queue claims that had not reached Rex dispatch. If a dispatched start has no confirmed result, the queue holds its place and the saved operation reports uncertainty. Explicit starts, older rows and claims owned by another host scope keep their existing recovery rules.
 
 | Order | Lock | Scope |
 | --- | --- | --- |

@@ -201,6 +201,7 @@ export function withLock<T>(path: string, fn: () => T): T {
     release();
   }
 }
+export const tryAcquireLock = (path: string): (() => void) | null => lock(path, 6);
 export async function acquireLock(path: string, nonblocking = false, signal?: AbortSignal): Promise<(() => void) | null> {
   signal?.throwIfAborted();
   if (nonblocking) return lock(path, 6);
@@ -255,14 +256,21 @@ export function loadState(cfg: Bag): Bag {
   return st;
 }
 export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
-  return withLock(cfg.state + ".lock", () => {
-    const st = loadState(cfg);
-    const before = JSON.stringify(st);
-    const result = fn(st);
-    if (result instanceof Promise) throw new Error("state updates must be synchronous");
-    if (JSON.stringify(st) !== before) writeJson(cfg.state, st);
-    return result;
-  });
+  return withLock(cfg.state + ".lock", () => editState(cfg, fn));
+}
+export function tryUpdateState<T>(cfg: Bag, fn: (st: Bag) => T): T | undefined {
+  const release = tryAcquireLock(cfg.state + ".lock");
+  if (!release) return;
+  try { return editState(cfg, fn); }
+  finally { release(); }
+}
+function editState<T>(cfg: Bag, fn: (st: Bag) => T): T {
+  const st = loadState(cfg);
+  const before = JSON.stringify(st);
+  const result = fn(st);
+  if (result instanceof Promise) throw new Error("state updates must be synchronous");
+  if (JSON.stringify(st) !== before) writeJson(cfg.state, st);
+  return result;
 }
 /** The current block for any block an agent once ran in (a full id, or its last 6+ characters), across switches and reopens. */
 export function successor(st: Bag, spec: string): string {
