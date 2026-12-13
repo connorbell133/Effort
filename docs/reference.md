@@ -945,6 +945,9 @@ A burst finishes through rex-effort, not raw `git` / `gh` (the starter's finish 
 command runs in the burst's block and reads what the burst recorded: its checkout, branch, base, report and checks.
 The messages for incomplete GitHub replies are configurable under `texts.finish_commands` as `pr_lookup_unavailable`,
 `pr_base_unavailable`, and `pr_create_unconfirmed`.
+Hosted delivery inherits the home directory, executable search path, standard user, locale and temporary-directory variables,
+the default configuration directory override, and Effort's home and state paths. Git and GitHub normally use their on-disk
+configuration. A CLI invocation with explicit Git, GitHub or SSH environment overrides uses its own process environment.
 
 - `rex-effort pr [--draft] [--force] [--title T] [--body B]` pushes the branch the burst was started on (`git push -u origin`)
   and opens its PR on the base the burst was made from when GitHub has that branch (`HEAD`, a commit, a tag or a

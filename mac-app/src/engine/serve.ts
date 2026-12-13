@@ -10,6 +10,7 @@ import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
+import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1041,6 +1042,7 @@ export async function serveCommand(args: string[]) {
             case "recorder.answer":
               return runWorkflowInWorker(new URL("./finishOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "delivery", timeoutMs: request.op === "pr.open" ? PR_OPEN_TIMEOUT_MS : FINISH_OPERATION_TIMEOUT_MS,
+                env: finishWorkerEnvironment(),
               });
             case "block.send": return delivery.app(request.params, disconnected.signal);
             case "block.sendLocal": return delivery.local(request.params, disconnected.signal);
