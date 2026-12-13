@@ -59,6 +59,10 @@ else if (op === "window" && args[0] === "new") {
   if (command !== "fixture-harness" || !prompt.includes(name + ".md"))
     throw new Error("Unexpected fixture harness invocation");
   change("block_created", id, blocks => { blocks[id] = makeBlock(id, name, option("-c")); });
+  if (name === "Lost") {
+    console.error("Fixture Rex disconnected before acknowledging creation");
+    process.exit(1);
+  }
   reply({ block_ids: [id] });
 } else if (op === "api") {
   const method = args[3];

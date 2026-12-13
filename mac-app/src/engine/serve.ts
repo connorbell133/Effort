@@ -4,7 +4,7 @@ import {
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
-import { createBurstInWorker } from "./burstCreateWorker.ts";
+import { createBurstInWorker, stopBurstWorkers } from "./burstCreateWorker.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -911,6 +911,20 @@ export async function serveCommand(args: string[]) {
   const stop = () => finish();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
+  async function lookupOperation(effort: string, requestId: string) {
+    const receipt = await lookupBurstOperation(effort, requestId);
+    if (!receipt || receipt.result.phase !== "uncertain") return receipt;
+    const { block, session } = receipt.resources ?? {};
+    if (!block || !session) return receipt;
+    try {
+      if (!link.up) throw Error("Rex link down");
+      const snapshot = await link.request("snap", { args: { sid: session, only: block, metadata_only: true } });
+      const present = snapshot.blocks?.some((entry: Bag) => entry.block?.block_id === block);
+      return { ...receipt, evidence: { rexBlock: present ? "present" : "absent" } };
+    } catch {
+      return { ...receipt, evidence: { rexBlock: "unavailable" } };
+    }
+  }
   async function client(input: Readable, output: Writable, socket?: Socket) {
     const write = (m: Bag) => {
       if (output.destroyed || output.writableEnded) return;
@@ -936,7 +950,7 @@ export async function serveCommand(args: string[]) {
         const result = await traceOperation("host", request.op, () =>
           request.op === "burst.check" ? checkBurstInWorker(request.params)
             : request.op === "burst.create" ? createBurstInWorker(request.params)
-            : request.op === "operation.lookup" ? lookupBurstOperation(request.params.effort, request.params.requestId)
+            : request.op === "operation.lookup" ? lookupOperation(request.params.effort, request.params.requestId)
             : model.query({ ...request.params, op: request.op }), request.traceparent);
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
@@ -1015,7 +1029,7 @@ export async function serveCommand(args: string[]) {
     process.removeListener("SIGINT", stop);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
-    await Promise.all([model.close(), link.close()]);
+    await Promise.all([model.close(), link.close(), stopBurstWorkers()]);
     lease();
     if (!daemon) process.stdin.pause();
   }
