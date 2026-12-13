@@ -259,12 +259,14 @@ export function finishChecks(sp: Bag): string[] {
 function declaredChecks(sp: Bag): string[] {
   return hasFinishContract(sp.finish_contract) ? sp.finish_contract.checks : sp.checks || [];
 }
-export function unmet(b: Bag, commands: Bag = {}, texts: Bag = starter.texts): [string, string][] {
+export function unmet(
+  b: Bag, commands: Bag = {}, texts: Bag = starter.texts, checks?: readonly string[],
+): [string, string][] {
   const sp = b.spawn || {},
     ps: Bag[] = b.prs || [],
     pr = ps.find((p) => p.state === "OPEN") || ps[0];
   const left: [string, string][] = [];
-  for (const c of finishChecks(sp)) {
+  for (const c of checks ?? finishChecks(sp)) {
     let key = c,
       output = "";
     switch (c) {
