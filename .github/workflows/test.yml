@@ -53,6 +53,11 @@ jobs:
       - run: pnpm --dir engine/node test
       - run: pnpm --dir engine/node build
       - run: pnpm --dir engine/node smoke
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - run: pnpm --dir apps/web install --frozen-lockfile
+      - run: pnpm --dir apps/web build
+      - name: Verify separate gateway, engine, and browser installations
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
   release-scripts:
     runs-on: ubuntu-latest
     steps:

@@ -30,6 +30,7 @@ extraResources:
       - apps/cli/src/**/*.ts
       - apps/cli/package.json
       - packages/gateway/index.ts
+      - packages/gateway/node.ts
       - packages/gateway/src/**/*.ts
       - '!**/*.test.ts'
   - from: ../../engine/node/dist
