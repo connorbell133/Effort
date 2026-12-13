@@ -381,7 +381,8 @@ and At a glance counts, the checkout map, the right panel's Bursts tab and the h
 or merge decision for it is in the inbox; Rex's blocked state alone is not (the engine makes it an ask unless that
 question was answered). Then **Working**, **Accepted** (the orchestrator accepted it and nothing new has happened since),
 **Unfinished** (finish checks unmet), **Done** (Rex's state or a DONE report), **Exited** and idle. **Done** counts Done
-and Accepted bursts; **Live bursts** counts the rest that have not exited. A block row shows its open PR only (a merged
+and Accepted bursts; **Live bursts** counts the rest that have not exited, a burst whose PR waits for your merge
+included, and the portfolio's `live_bursts` counts the same. A block row shows its open PR only (a merged
 one is under Work), and a **Changes** link points only at a block the Blocks table lists. Archive effort is an explicit action
 in More actions, with the existing preview and confirmation. No completion automatically archives an effort.
 
