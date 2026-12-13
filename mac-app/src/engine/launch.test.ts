@@ -4,7 +4,7 @@ credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_A
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,6 +159,7 @@ test("a burst into another worktree of a repository records the branch its new w
       else if(args[0]==="window") {
         const cwd = args[args.indexOf("-c") + 1];
         require("node:child_process").execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "First burst change"]);
+        require("node:fs").writeFileSync(${JSON.stringify(join(dir, "reports", "tester.md"))}, "First burst report");
         result={block_ids:[${JSON.stringify(bid)}]};
       }
       else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
@@ -180,6 +181,9 @@ test("a burst into another worktree of a repository records the branch its new w
     assert.equal(outcome.finish.intent, "pr");
     assert.equal(outcome.initialHead, sp.base_commit);
     assert.notEqual(git(sp.dir, "rev-parse", "HEAD"), outcome.initialHead);
+    const reportedAt = statSync(sp.report).mtimeMs;
+    assert.ok(Date.parse(outcome.launchedAt) <= reportedAt);
+    assert.ok(reportedAt < Date.parse(sp.at));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
