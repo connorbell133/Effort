@@ -18,7 +18,8 @@ type DropReason = "revoked" | "overflow" | "timeout" | "transport" | "rejected";
 type Active = { count: number; abort: AbortController };
 const wireScope = { name: "effort.operations" };
 const registered = {
-  cli: (name: string) => Object.hasOwn(commands, name),
+  // Scorecards publish only through their explicit usage-consent path.
+  cli: (name: string) => name !== "scorecard" && Object.hasOwn(commands, name),
   ipc: isBridgeMethod,
   client: (name: string) => name === "unknown" || engineCapabilities.operations.some(op => op === name),
   host: (name: string) => engineCapabilities.operations.some(op => op === name),
