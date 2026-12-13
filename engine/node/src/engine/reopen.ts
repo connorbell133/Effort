@@ -35,16 +35,18 @@ export function agentBlock(cfg: Bag, st: Bag, spec: string): string {
  * it (Claude session, Codex thread) in a new block, and the agent's state, chat and routes follow it there. An agent
  * whose block is still running is left alone.
  */
-export async function reopen(cfg: Bag, spec: string, signal?: AbortSignal) {
+type ReopenProvisioning = { requestId: string; onDispatch(): void };
+
+export async function reopen(cfg: Bag, spec: string, signal?: AbortSignal, provisioning?: ReopenProvisioning) {
   const release = (await acquireLock(cfg.state + ".reopen.lock", false, signal))!;
   try {
-    return await reopenLocked(cfg, spec);
+    return await reopenLocked(cfg, spec, signal, provisioning);
   } finally {
     release();
   }
 }
 
-async function reopenLocked(cfg: Bag, spec: string) {
+async function reopenLocked(cfg: Bag, spec: string, signal?: AbortSignal, provisioning?: ReopenProvisioning) {
   const st = loadState(cfg),
     id = agentBlock(cfg, st, spec),
     agent = blockChain(st, id)[0]!;
@@ -71,6 +73,8 @@ async function reopenLocked(cfg: Bag, spec: string) {
   const skillsDir = found.length && h.skills ? bundle(found, join(dirname(cfg.state), "skills", name)) : undefined;
   const argv = supervisorCommand(resumeCommand(c, p, conversation.session_id, "claude", skillsDir), k === "claude" ? cfg.name : undefined,
     k === "codex" ? threadHold(h, conversation.session_id) : null);
+  signal?.throwIfAborted();
+  provisioning?.onDispatch();
   let sid: string, bid: string;
   if (live) {
     sid = live.session_id;
@@ -94,7 +98,10 @@ async function reopenLocked(cfg: Bag, spec: string) {
     delete s.transcripts[id];
     delete s.archived[id];
     // A lead is verified the way a new one is (`project-lead` checks a starting lead); a burst settles here.
-    if (lead) s.project_lead = { session: sid, block: bid, starting: true };
+    if (lead) s.project_lead = {
+      session: sid, block: bid, starting: true,
+      ...(provisioning && { reopened_request: provisioning.requestId }),
+    };
   });
   record(cfg, "reopen", { block: bid, from: id, agent, name, conversation: conversation.session_id });
   if (!lead && !(await settle(sid, bid, h.dialogs || {}))) throw Error(`${name} did not start in its new block ${bid}`);

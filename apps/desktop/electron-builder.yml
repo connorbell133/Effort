@@ -30,8 +30,16 @@ extraResources:
       - apps/cli/src/**/*.ts
       - apps/cli/package.json
       - packages/gateway/index.ts
+      - packages/gateway/node.ts
       - packages/gateway/src/**/*.ts
+      - '!packages/gateway/src/standalone.ts'
       - '!**/*.test.ts'
+  # Headless handlers run from Resources and resolve the same public SDK as Electron.
+  - from: ../../packages/client-ts
+    to: node_modules/@effort/client-ts
+    filter:
+      - package.json
+      - dist/**/*
   - from: ../../engine/node/dist
     to: engine/node
     filter:
@@ -50,7 +58,7 @@ publish:
 dmg:
   writeUpdateInfo: false
 mac:
-  icon: ../web/public/icon-512.png
+  icon: ../../packages/ui/public/icon-512.png
   target:
     - target: zip
       arch: [arm64]

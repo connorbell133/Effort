@@ -17,13 +17,20 @@ jobs:
         with: { version: '10.26.2' }
       - run: node --test engine/protocol/node-conformance.test.mjs
       - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir packages/ui install --frozen-lockfile
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/desktop install --frozen-lockfile
       - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs
       - run: node apps/desktop/scripts/check-package-boundaries.mjs
+      - run: pnpm --dir packages/ui typecheck
+      - run: pnpm --dir packages/ui test
+      - run: pnpm --dir apps/web build
       - run: pnpm --dir apps/desktop typecheck
       - run: pnpm --dir apps/desktop build
+      - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs
+      - name: Verify pending burst recovery across browser reload
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
       - name: Verify send and receive navigation in the built renderer
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
@@ -57,6 +64,36 @@ jobs:
       - run: pnpm --dir engine/node test
       - run: pnpm --dir engine/node build
       - run: pnpm --dir engine/node smoke
+      - name: Build and exercise only the engine and its declared integrations
+        run: |
+          isolated="$(mktemp -d)"
+          trap 'rm -rf "$isolated"' EXIT
+          mkdir -p "$isolated/engine/node" "$isolated/bin"
+          cp -a engine/node/{bin,src,starter,rex_effort,scripts,package.json,pnpm-lock.yaml,tsconfig.json} "$isolated/engine/node/"
+          cp -a LICENSE rex skills .claude-plugin hooks "$isolated/"
+          cp -a bin/rex-effort-guard "$isolated/bin/"
+          test ! -e "$isolated/apps"
+          pnpm --dir "$isolated/engine/node" install --frozen-lockfile --offline
+          pnpm --dir "$isolated/engine/node" typecheck
+          pnpm --dir "$isolated/engine/node" build --engine-only
+          pnpm --dir "$isolated/engine/node" smoke
+  standalone-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir engine/node build
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - run: pnpm --dir packages/ui install --frozen-lockfile
+      - run: pnpm --dir apps/web install --frozen-lockfile
+      - run: pnpm --dir apps/web build
+      - name: Verify separate gateway, engine, and browser installations
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
   release-scripts:
     runs-on: ubuntu-latest
     steps:

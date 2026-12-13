@@ -68,6 +68,13 @@ export const recordedScreen = (stateDir: string, blockId: string) =>
     return typeof st.archived?.[id]?.screen === "string" ? st.archived[id].screen as string : null;
   });
 
+export const screenTextTail = (text: string) => text.split("\n").slice(-400).join("\n");
+
+export async function archivedScreen(stateDir: string, blockId: string): Promise<string | null> {
+  const path = await recordedScreen(stateDir, blockId);
+  return path === null ? null : screenTextTail(await readFile(path, "utf8"));
+}
+
 async function recorded<T>(stateDir: string, pick: (st: Json, dir: string) => T): Promise<NonNullable<T> | null> {
   for (const name of await readdir(stateDir).catch(() => [] as string[])) {
     const dir = join(stateDir, name);

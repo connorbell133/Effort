@@ -1,0 +1,55 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 43,
+        "op": "project.lead.open",
+        "params": {
+          "host": "local",
+          "requestId": "lead-1",
+          "checkout": "/tmp/fixture",
+          "expectedProject": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 43,
+        "result": {
+          "requestId": "lead-1",
+          "operation": "project.lead.open",
+          "phase": "complete",
+          "effort": {
+            "host": "local",
+            "name": "Fixture",
+            "session": "Fixture",
+            "path": "/tmp/config/efforts/Fixture.json",
+            "orchestrator": "block:abc",
+            "disposition": "reused"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 43,
+        "op": "project.lead.open",
+        "params": {
+          "host": "remote",
+          "requestId": "lead-1",
+          "checkout": "/tmp/fixture",
+          "expectedProject": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    }
+  ]
+}
