@@ -13,15 +13,27 @@ import { serveLink } from "../main/serve.ts";
 
 const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
 
+async function waitFor(ready: () => boolean, description: string) {
+  for (let i = 0; i < 150; i++) {
+    if (ready()) return;
+    await delay(25);
+  }
+  throw Error("Timed out waiting for " + description);
+}
+
 test("checkout commands share the live host's holds, writer policy and edit evidence with the standalone CLI", { timeout: 35_000 }, async (t) => {
   const dir = realpathSync(mkdtempSync("/tmp/effort-checkout-"));
   const socket = join(dir, "serve.sock");
   const state = join(dir, "state.json");
   const calls = join(dir, "rex-calls.jsonl");
+  const pauseWriter = join(dir, "pause-guard");
+  const paused = join(dir, "guard-paused");
+  const release = join(dir, "release-guard");
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":" + process.env.PATH };
   const alpha = "block:alpha", beta = "block:beta", solo = "block:solo";
   const shared = join(dir, "shared"), isolated = join(dir, "isolated"), other = join(dir, "other");
   const effort = "Fixture";
+  const git = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8", env }).trim();
   mkdirSync(join(dir, "efforts"));
   for (const repo of [shared, other]) execFileSync("git", ["init", "-qb", "main", repo], { env });
   execFileSync("git", ["-C", shared, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -69,6 +81,7 @@ test("checkout commands share the live host's holds, writer policy and edit evid
   daemon.stderr?.on("data", (chunk) => { log += chunk.toString(); });
   const client = serveLink({ start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {} });
   t.after(async () => {
+    writeFileSync(release, "");
     client.stop();
     daemon.kill("SIGTERM");
     await exit;
@@ -157,6 +170,32 @@ test("checkout commands share the live host's holds, writer policy and edit evid
   const checkouts = await client.requestEngine("checkout.list", params);
   assert.deepEqual(checkouts.find(c => c.path === shared)?.areas, { Alpha: ["src"], Beta: ["docs"] });
   assert.deepEqual(checkouts.find(c => c.path === isolated)?.blocks, [solo]);
+
+  writeFileSync(join(dir, "git"), `#!${process.execPath}
+    const fs = require("node:fs");
+    const args = process.argv.slice(2);
+    const git = () => process.exit(require("node:child_process").spawnSync(${JSON.stringify(git)}, args, { stdio: "inherit" }).status ?? 1);
+    if (args.includes("--show-current") && fs.existsSync(${JSON.stringify(pauseWriter)})) {
+      try { fs.writeFileSync(${JSON.stringify(paused)}, "", { flag: "wx" }); }
+      catch (error) { if (error.code === "EEXIST") git(); throw error; }
+      const next = () => fs.existsSync(${JSON.stringify(release)}) ? git() : setTimeout(next, 15);
+      next();
+    } else git();
+  `, { mode: 0o700 });
+  writeFileSync(pauseWriter, "");
+  const writePolicy = (area: string) => client.requestEngine("checkout.writer", {
+    ...params, checkout: shared, path: shared, name: "Alpha", owns: [area],
+  });
+  const old = writePolicy("src/old");
+  await waitFor(() => existsSync(paused), "the first writer paused publishing its guard");
+  const latest = writePolicy("src/latest");
+  const policy = () => JSON.parse(readFileSync(state, "utf8")).checkout_policy[shared];
+  await waitFor(() => policy()[alpha].owns[0] === "src/latest", "the second writer to commit state while the first publishes");
+  await Promise.race([latest, delay(1000)]);
+  writeFileSync(release, "");
+  await Promise.all([old, latest]);
+  const guard = execFileSync(git, ["-C", shared, "config", "--worktree", "--get", "core.hooksPath"], { env, encoding: "utf8" }).trim();
+  assert.deepEqual(JSON.parse(readFileSync(join(guard, "policy.json"), "utf8")).members, policy());
 });
 
 test("a lost dispatched hook check denies the edit without replaying or failing the harness", { timeout: 10_000 }, async (t) => {
