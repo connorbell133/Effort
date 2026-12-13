@@ -52,8 +52,8 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     REX_EFFORT_HOME: home, REX_EFFORT_STATE: state, EFFORT_BURST_FIXTURE: temp,
     REX_EFFORT_BRIDGE_PASSWORD: "", ELECTRON_RUN_AS_NODE: "",
   };
-  const isolatedExec = (command, args, cwd, environment = env) =>
-    execFileSync(command, args, { cwd, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const isolatedExec = (command, args, cwd, environment = env, timeout) =>
+    execFileSync(command, args, { cwd, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout });
 
   let daemon, server, peer, browser, client;
   try {
@@ -111,6 +111,14 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     const password = isolatedExec(node, [engineCli, "serve", "--password", "show"], gateway, selected).trim();
     assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     assert.match(password, /^[A-Za-z0-9_-]{20,}$/);
+    for (const flags of [["--password", "reset", "--help"], ["--http", "--help"]]) {
+      const help = isolatedExec(node, [engineCli, "serve", ...flags], gateway, selected, 5000);
+      assert.match(help, /usage: rex-effort serve/);
+    }
+    assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
+    assert.throws(() => isolatedExec(node, [engineCli, "serve", "--password", "reset", "--unknown"],
+      gateway, selected, 5000), { status: 1 });
+    assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     const portOf = service => until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(service.stderr())?.[1], "gateway port");
     const peerHome = join(temp, "peer-home");
     const peerPassword = "independent-fixture-peer";
