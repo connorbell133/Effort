@@ -1,11 +1,12 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+import type { FinishOperations } from "./finishOperations.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
 export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
-  return operation !== "operation.lookup" && operation !== "checkout.touched";
+  return !["operation.lookup", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer"].includes(operation);
 }
 
 export const ENGINE_PROTOCOL_VERSION = 1;
@@ -20,7 +21,7 @@ export type CheckoutChange = { path: string; how: string[]; committed: boolean }
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
 export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
-type Operations = {
+type Operations = FinishOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -43,7 +44,7 @@ type Operations = {
 };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched">;
+  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched" | Exclude<keyof FinishOperations, "pr.checks">>;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -110,6 +111,9 @@ const checkoutTexts = (field: (value: unknown) => boolean) => (value: unknown) =
   Array.isArray(value) && value.length <= 1024 && value.every(field);
 const optional = (field: (value: unknown) => boolean) => (value: unknown) => value === undefined || field(value);
 const boolean = (value: unknown) => typeof value === "boolean";
+const finishCaller = { effort: validEffort, block: (value: unknown) => value === undefined || validBlock(value) };
+const finishText = (value: unknown) => typeof value === "string" && optionalText(value);
+const finishFlag = (value: unknown) => value === undefined || typeof value === "boolean";
 type Field = (value: unknown) => boolean;
 type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Field } };
 
@@ -145,6 +149,14 @@ const validators: Validators = {
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },
+  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText },
+  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false },
+  "proof.post": {
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
+    pr: value => value === undefined || validBytes(value),
+  },
+  "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText },
+  "recorder.answer": { ...finishCaller, kind: value => value === "recorded" || value === "record_blocked", pr: finishText, text: finishText },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },

@@ -1,13 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { defaults } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
-import { checksReport, doneDefault, openPr, postProof, proofComment } from "./finish.ts";
+import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment } from "./finish.ts";
+import { runFinishOperation } from "./finishOperations.ts";
 import { finishTexts, signal } from "./localCommands.ts";
 import { triage, unmet } from "./model.ts";
 import { dueNudges } from "./acting.ts";
@@ -21,11 +26,15 @@ const world = JSON.parse(fs.readFileSync(path, "utf8")), args = process.argv.sli
 fs.appendFileSync(dir + "/calls", JSON.stringify(args) + "\\n");
 const save = () => fs.writeFileSync(path, JSON.stringify(world));
 const node = () => world.pr && { number: 7, url: "https://github.com/owner/r/pull/7", title: world.pr.title, state: world.pr.state, createdAt: world.pr.createdAt || new Date().toISOString(),
-  isDraft: !!world.pr.draft, headRefName: world.pr.branch, headRefOid: world.head, baseRefName: world.pr.base,
+  isDraft: !!world.pr.draft, isCrossRepository: !!world.pr.fork, headRefName: world.pr.branch, headRefOid: world.head, baseRefName: world.pr.base,
   commits: { nodes: [{ commit: { statusCheckRollup: world.ci ? { state: world.ci } : null } }] },
   comments: { nodes: world.comments.map((body, i) => ({ body, url: "https://github.com/owner/r/pull/7#c" + i })) } };
 if (args[0] === "api" && args[1] === "graphql") {
   const q = args.find((a) => a.startsWith("query="));
+  if (world.unavailable) {
+    console.log(JSON.stringify({ data: { repository: null }, errors: [{ message: "repository unavailable" }] }));
+    process.exit(0);
+  }
   if (q.includes("ref(qualifiedName")) {
     const ref = args.find((a) => a.startsWith("ref=")).slice("ref=refs/heads/".length);
     console.log(JSON.stringify({ data: { repository: { ref: (world.branches || ["main"]).includes(ref) ? { name: ref } : null } } }));
@@ -36,12 +45,16 @@ if (args[0] === "api" && args[1] === "graphql") {
   console.log(JSON.stringify({ data: { repository } }));
 } else if (args[0] === "pr" && args[1] === "create") {
   const get = (f) => args[args.indexOf(f) + 1];
+  world.publisher = process.env.FIXTURE_PUBLISHER;
   world.pr = { title: get("--title"), branch: get("--head"), base: args.includes("--base") ? get("--base") : "main", state: "OPEN", draft: args.includes("--draft"), body: get("--body") };
   save();
+  if (world.createAckLost) { console.error("connection reset after create"); process.exit(1); }
   console.log("https://github.com/owner/r/pull/7");
 } else if (args[0] === "pr" && args[1] === "edit") {
+  world.publisher = process.env.FIXTURE_PUBLISHER;
   world.pr.title = args[args.indexOf("--title") + 1];
   save();
+  if (world.editAckLost) { console.error("connection reset after edit"); process.exit(1); }
 } else if (args[0] === "pr" && args[1] === "checks") {
   if (!world.checks.length) { console.error("no checks reported on the 'dev-42' branch"); process.exit(1); }
   console.log(JSON.stringify(world.checks));
@@ -51,6 +64,7 @@ if (args[0] === "api" && args[1] === "graphql") {
 } else if (args[0] === "pr" && args[1] === "comment") {
   world.comments.push(fs.readFileSync(0, "utf8"));
   save();
+  if (world.proofAckLost) { console.error("connection reset after comment"); process.exit(1); }
 } else process.exit(2);
 `;
 
@@ -97,6 +111,145 @@ function fixture(t: test.TestContext) {
   const calls = () => readFileSync(join(bin, "calls"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   return { root, dir, bare, report, cfg, conf, git, world, setWorld, setRec, calls };
 }
+
+const typedCaller = { effort: "e", block: "block:me" };
+const currentPr = { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" };
+
+test("typed finish calls distinguish missing, pending, created, merged and local-only outcomes", async (t) => {
+  const f = fixture(t);
+  process.env.REX_BLOCK = "block:wrong";
+  const args = { ...typedCaller };
+  assert.equal((await runFinishOperation(f.cfg, "pr.checks", args)).status, "checked");
+  const missing = await runFinishOperation(f.cfg, "pr.checks", args);
+  assert.equal(missing.status === "checked" && missing.availability, "missing");
+  const created = await runFinishOperation(f.cfg, "pr.open", args);
+  assert.deepEqual(created, { status: "created", branch: "dev-42", pr: { n: 7, url: "https://github.com/owner/r/pull/7" }, uncommitted: 0 });
+  f.setWorld({ ci: "PENDING", checks: [{ name: "build", bucket: "pending" }] });
+  const pending = await runFinishOperation(f.cfg, "pr.checks", args);
+  assert.equal(pending.status === "checked" && pending.pr?.ci, "PENDING");
+  assert.equal(pending.status === "checked" && pending.checks[0]?.bucket, "pending");
+  assert.equal(pending.status === "checked" && pending.finish.find(check => check.name === "green")?.ok, false);
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "updated");
+
+  f.setWorld({ pr: { ...currentPr, state: "MERGED" } });
+  f.git(f.bare, "update-ref", "-d", "refs/heads/dev-42");
+  const merged = await runFinishOperation(f.cfg, "pr.open", args);
+  assert.equal(merged.status, "refused");
+  assert.equal(merged.pr?.n, 7);
+  assert.throws(() => f.git(f.bare, "rev-parse", "--verify", "-q", "refs/heads/dev-42"));
+
+  f.git(f.dir, "remote", "remove", "origin");
+  const reads = f.calls().length;
+  const local = await runFinishOperation(f.cfg, "pr.checks", args);
+  assert.equal(local.status === "checked" && local.availability, "local_only");
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "refused");
+  assert.equal(f.calls().length, reads);
+});
+
+test("GitHub lookup failure cannot be mistaken for a missing PR; an identically named fork is never edited", async (t) => {
+  const f = fixture(t);
+  f.setWorld({ unavailable: true });
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", typedCaller)).status, "unavailable");
+  assert.equal((await runFinishOperation(f.cfg, "pr.checks", typedCaller)).status, "unavailable");
+  assert.throws(() => f.git(f.bare, "rev-parse", "--verify", "-q", "refs/heads/dev-42"));
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 0);
+  f.setWorld({ unavailable: false, pr: { ...currentPr, fork: true } });
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Our own branch" })).status, "created");
+  assert.equal(f.calls().filter(([, action]) => action === "edit").length, 0);
+});
+
+test("a timed-out real Git push can leave the branch and a concurrently opened PR; retry reuses them", async (t) => {
+  const f = fixture(t);
+  const bin = join(f.root, "bin");
+  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const wrapper = join(bin, "git");
+  writeFileSync(wrapper, `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const result = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+const file = __dirname + "/world.json", world = JSON.parse(fs.readFileSync(file, "utf8"));
+if (args[2] === "push" && result.status === 0 && world.prDuringPush) {
+  world.pr = world.prDuringPush;
+  delete world.prDuringPush;
+  fs.writeFileSync(file, JSON.stringify(world));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
+}
+process.exit(result.status ?? 1);
+`);
+  chmodSync(wrapper, 0o755);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ head, prDuringPush: currentPr });
+  const first = openBurstPr(f.cfg, typedCaller, f.conf, 2500);
+  assert.equal(first.status, "uncertain");
+  assert.match("message" in first ? first.message : "", /The remote may have accepted it/);
+  assert.equal("pr" in first && first.pr?.n, 7);
+  assert.equal(f.git(f.bare, "rev-parse", "refs/heads/dev-42"), head);
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", typedCaller)).status, "updated");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 0);
+});
+
+test("lost GitHub create, edit and proof acknowledgments reconcile against the recorded PR", async (t) => {
+  const f = fixture(t);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ head, createAckLost: true, editAckLost: true, proofAckLost: true });
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", typedCaller)).status, "reconciled", "creation is visible but acknowledgment was lost");
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Reconciled title" })).status, "updated");
+  assert.equal((await runFinishOperation(f.cfg, "pr.open", { ...typedCaller, title: "Reconciled title" })).status, "updated");
+  assert.equal(f.world().pr.title, "DEV-42: Reconciled title");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
+  assert.equal(f.calls().filter(([, action]) => action === "edit").length, 1);
+
+  const target = "https://github.com/user-attachments/assets/1234-abcd";
+  writeFileSync(join(f.dir, "proof.md"), target);
+  const params = { ...typedCaller, cwd: f.dir, target: "proof.md" };
+  assert.equal((await runFinishOperation(f.cfg, "proof.post", params)).status, "already_posted");
+  assert.equal((await runFinishOperation(f.cfg, "proof.post", params)).status, "already_posted");
+  assert.deepEqual(f.world().comments, [proofComment(head, target)]);
+  assert.equal(f.calls().filter(([, action]) => action === "comment").length, 1);
+});
+
+test("the CLI routes authorized delivery through the host and keeps credential overrides local", { timeout: 15_000 }, async (t) => {
+  let stop = async () => {};
+  t.after(() => stop());
+  const f = fixture(t);
+  const bin = join(f.root, "bin");
+  mkdirSync(join(f.root, "efforts"));
+  writeFileSync(join(f.root, "efforts", "e.json"), JSON.stringify({ session: "S", state: f.cfg.state }));
+  writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const env = { HOME: f.root, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root, PATH: process.env.PATH };
+  const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], {
+    env: { ...env, FIXTURE_PUBLISHER: "daemon" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
+  });
+  const exited = once(daemon, "exit");
+  let stderr = "";
+  daemon.stderr?.on("data", chunk => { stderr += chunk; });
+  stop = async () => {
+    daemon.kill("SIGTERM");
+    await exited;
+  };
+  const socket = join(f.root, "serve.sock");
+  for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
+  assert.ok(existsSync(socket), stderr);
+  const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli, "-e", "e", ...args], {
+    env: { ...env, REX_BLOCK: "block:me", FIXTURE_PUBLISHER: "CLI" }, cwd: f.dir, timeout: 5000,
+  });
+  const created = await run("pr");
+  assert.match(created.stdout, /^pushed dev-42; opened https:\/\/github.com\/owner\/r\/pull\/7\n$/);
+  assert.equal(f.world().publisher, "daemon", "the daemon received the exact caller block even while Rex was down");
+  await assert.rejects(run("checks", "--json"), error => {
+    const { code, stdout } = error as { code?: number; stdout?: string };
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(stdout ?? "{}").pr?.n, 7);
+    return true;
+  });
+  const override = await promisify(execFile)(process.execPath, [cli, "-e", "e", "pr", "--title", "With override"], {
+    env: { ...env, REX_BLOCK: "block:me", FIXTURE_PUBLISHER: "CLI", GH_CONFIG_DIR: join(f.root, "gh") }, cwd: f.dir, timeout: 5000,
+  });
+  assert.match(override.stdout, /^pushed dev-42; #7 updated/);
+  assert.equal(f.world().publisher, "CLI");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
+});
 
 test("pr pushes the burst's own branch and opens its PR on the recorded base, and refuses helpers and the wrong branch", (t) => {
   const f = fixture(t);
