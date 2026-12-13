@@ -1,0 +1,93 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.answer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "pr": "https://example.invalid/demo/pull/7",
+          "kind": "recorded",
+          "text": "Proof added"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "recorded",
+          "pr": "https://example.invalid/demo/pull/7",
+          "recorder": "recorder",
+          "message": "Proof added"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "recorder.answer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "pr": "https://example.invalid/demo/pull/7",
+          "kind": "record_blocked",
+          "text": "No preview"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "status": "blocked",
+          "pr": "https://example.invalid/demo/pull/7",
+          "recorder": "recorder",
+          "message": "No preview"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.answer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "pr": "https://example.invalid/demo/pull/7",
+          "kind": "recorded",
+          "text": "Proof added",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.answer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "pr": "https://example.invalid/demo/pull/7",
+          "kind": "cancelled",
+          "text": "Proof added"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "requested",
+      "pr": {"n":7,"url":"https://example.invalid/demo/pull/7"},
+      "recorder": "recorder",
+      "message": "Requested recording"
+    }
+  ]
+}

@@ -33,6 +33,11 @@ function matches(schema, value, root = wire) {
       case "pattern": return typeof value !== "string" || new RegExp(rule, "u").test(value);
       // Supplementary code points require two code units. Honor the deployed host's limit.
       case "x-effort-maxUtf16CodeUnits": return typeof value !== "string" || value.length <= rule;
+      case "minLength": return typeof value !== "string" || [...value].length >= rule;
+      case "minItems": return !Array.isArray(value) || value.length >= rule;
+      case "maxItems": return !Array.isArray(value) || value.length <= rule;
+      case "x-effort-uniqueBy": return !Array.isArray(value)
+        || new Set(value.map(item => item?.[rule])).size === value.length;
       case "items": return !Array.isArray(value) || value.every(item => check(rule, item));
       case "required": return !object || rule.every(key => Object.hasOwn(value, key));
       case "properties": return !object || Object.entries(rule).every(([key, child]) =>
@@ -56,7 +61,7 @@ function rejection(message) {
 }
 
 test("v1 discovery and legacy capability rules", () => {
-  assert.ok(Object.hasOwn(manifest, "board") && Object.hasOwn(manifest, "operation.lookup"));
+  assert.deepEqual(Object.keys(manifest).sort(), [...request.properties.op.enum].sort());
   const [ping, current, legacy] = fixtures.discovery;
   assert.ok(matches(link, fixtures.pushes.find(push => push.link)));
   assert.ok(matches(discoveryRequest, ping));
@@ -144,4 +149,36 @@ test("Board stream examples preserve other hosts during gaps and restart", () =>
   for (const frame of stream.linkAndRex) {
     assert.ok(matches(frame.event ? wire.$defs.event : link, frame));
   }
+});
+
+test("checkout identity, limited callers and uncertain dispatch", () => {
+  const { accepted } = json(manifest["checkout.action"].fixtures);
+  const action = accepted[0].request;
+  const cases = json("delivery-outcomes-v1.fixtures.json");
+  assert.equal(manifest["checkout.action"].localOnly, false);
+  assert.equal(manifest["checkout.run"].localOnly, true);
+  assert.equal(manifest["proof.post"].localOnly, true);
+  assert.notDeepEqual(action.params.expected, cases.identityMismatch.observed);
+  assert.equal(cases.identityMismatch.reply.id, action.id);
+  assert.ok(matches(wire.$defs.rejection, cases.identityMismatch.reply));
+  assert.equal(cases.identityMismatch.reply.code, "operation_failed");
+  for (const { phase, writes, replay, outcome } of cases.interruptions) {
+    assert.equal(writes, phase === "before_dispatch" ? 0 : 1);
+    assert.equal(replay, false);
+    assert.equal(outcome, phase === "before_dispatch" ? "cancelled" : "uncertain");
+  }
+});
+
+test("delivery constraints reject out-of-range claims, paths and ambiguous selections", () => {
+  const example = op => json(manifest[op].fixtures).accepted[0].request;
+  const invalid = (op, changes) => {
+    const req = example(op);
+    assert.equal(rejection({ ...req, params: { ...req.params, ...changes } }), "invalid_request");
+  };
+  invalid("checkout.hold", { items: Array(1025).fill("src") });
+  invalid("checkout.writer", { path: "/" + "a".repeat(8192) });
+  invalid("checkout.touched", { files: ["/work/demo/\u0000"] });
+  invalid("upkeep.preview", { block: "" });
+  invalid("upkeep.apply", { skip: Array(2001).fill("skip") });
+  invalid("upkeep.apply", { actor: "😀".repeat(65) });
 });
