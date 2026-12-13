@@ -176,7 +176,7 @@ function BurstDialogForEffort({
           <DialogHeader>
             <DialogTitle>Start a burst</DialogTitle>
             <DialogDescription>
-              A new agent block in {home.session}, started by the orchestrator. Runs <code>rex-effort burst</code>.
+              A new agent block in {home.session}, started by the orchestrator.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel className="space-y-4">

@@ -220,7 +220,7 @@ export class Link {
       rmSync(dir, { recursive: true, force: true });
     }
   }
-  async request(op: string, params: Bag = {}): Promise<any> {
+  async request(op: string, params: Bag = {}, timeoutMs = 10_000): Promise<any> {
     const fd = this.fd;
     if (fd === null) return Promise.reject(new Error("Rex link down"));
     const id = ++this.id,
@@ -228,9 +228,9 @@ export class Link {
     const result = await new Promise<any>((resolve, reject) => {
       const timeout = () => {
         this.pending.delete(id);
-        reject(new Error("Rex link: no answer to " + op + " in 10 s"));
+        reject(new Error("Rex link: no answer to " + op + " in " + timeoutMs / 1000 + " s"));
       };
-      this.pending.set(id, { resolve, reject, timer: setTimeout(timeout, 10000) });
+      this.pending.set(id, { resolve, reject, timer: setTimeout(timeout, timeoutMs) });
       this.writes = this.writes.then(async () => {
         for (let n = 0; n < data.length;) {
           if (this.fd !== fd) return;
@@ -1057,6 +1057,15 @@ export async function serveCommand(args: string[]) {
   const stop = () => finish();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
+  async function captureBurstSession(session: string) {
+    // Leave time for the existing direct reads if this link stalls during preflight.
+    const until = Date.now() + 1_500;
+    const snap = (args: Bag) => link.request("snap", { args }, Math.max(1, until - Date.now()));
+    const sid: unknown = session.startsWith("session:") ? session : (await snap({ name: session }))?.sid;
+    if (typeof sid !== "string" || !sid) return;
+    const raw = await snap({ sid });
+    if (engineRecord(raw) && completeTimingSnapshot(raw)) return { sid, raw };
+  }
   async function lookupOperation(effort: string, requestId: string) {
     const receipt = await lookupBurstOperation(effort, requestId);
     if (!receipt || receipt.result.phase !== "uncertain") return receipt;
@@ -1104,9 +1113,17 @@ export async function serveCommand(args: string[]) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, (): Promise<unknown> => {
           switch (request.op) {
-            case "burst.check": return checkBurstInWorker(request.params);
+            case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "profiles":
+            case "settings":
+            case "settings.global":
+            case "project.config":
+            case "notes":
+              return runWorkflowInWorker(new URL("./configReads.ts", import.meta.url), request.op, request.params, {
+                signal: disconnected.signal, pool: "configuration",
+              });
             case "checkout.touched":
               return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "hook", timeoutMs: 6000, onBusy: () => ({ status: "use-local" }),

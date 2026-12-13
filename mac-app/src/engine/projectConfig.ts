@@ -67,7 +67,7 @@ function jjWorkspace(path: string) {
 }
 
 /** The named config often has no checkout. Read the actual orchestrator cwd, never this process's cwd. */
-export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
+export function projectIdentity(cfg: Bag, blocks?: Bag[], readBlocks = () => rawBlocks(sessionId(cfg.session), cfg)) {
   const cache = resolution.getStore();
   const cacheKey = JSON.stringify([cfg.project, cfg.checkout, cfg.orchestrator, cfg.session]);
   if (!blocks && cache?.identities.has(cacheKey)) return cache.identities.get(cacheKey)!;
@@ -75,7 +75,7 @@ export function projectIdentity(cfg: Bag, blocks?: Bag[]) {
   let project = projectOf(cfg, sourceBlocks);
   if (!project && !blocks && cfg.orchestrator && cfg.session) {
     try {
-      const live = rawBlocks(sessionId(cfg.session), cfg);
+      const live = readBlocks();
       sourceBlocks = live.map(b => ({
         ...b,
         role: b.name === cfg.orchestrator ? "orchestrator" : "",

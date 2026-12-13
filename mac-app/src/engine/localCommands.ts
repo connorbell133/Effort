@@ -22,6 +22,7 @@ import {
 } from "./core.ts";
 import { keyArgs, readonlyRefusal } from "./blockControl.ts";
 import { fill, loadBurst, starter } from "./burst.ts";
+import type { Note } from "../shared/effort.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 export function config(cfg: Bag, a: Bag) {
@@ -76,6 +77,15 @@ export function config(cfg: Bag, a: Bag) {
   });
 }
 
+function noteRows(notes: string[]): Note[] {
+  return notes.map((s, i) => {
+    const m = /^(\d{4}-\d\d-\d\d \d\d:\d\d) (.*)$/s.exec(s);
+    return { n: i + 1, at: m?.[1] ?? null, text: m?.[2] ?? s };
+  }).reverse();
+}
+
+export const readNotes = (cfg: Bag) => noteRows(loadState(cfg).notes);
+
 export function note(cfg: Bag, a: Bag) {
   const change = (st: Bag): string[] => {
     const notes: string[] = st.notes;
@@ -96,14 +106,7 @@ export function note(cfg: Bag, a: Bag) {
   const notes: string[] = mutating ? updateState(cfg, change) : loadState(cfg).notes;
   if (mutating) record(cfg, "note", a.clear !== undefined ? { cleared: a.clear } : { text: a.text });
   if (!a.json) return notes.map((s, i) => i + 1 + ". " + s).join("\n") || "no notes";
-  return JSON.stringify(
-    notes
-      .map((s, i) => {
-        const m = /^(\d{4}-\d\d-\d\d \d\d:\d\d) (.*)$/s.exec(s);
-        return { n: i + 1, at: m?.[1] ?? null, text: m?.[2] ?? s };
-      })
-      .reverse(),
-  );
+  return JSON.stringify(noteRows(notes));
 }
 
 /** The calling block's id and burst record: what it was started on. Null for a block no burst started. */

@@ -114,7 +114,8 @@ async function changeLinearKey(key: unknown, remove: boolean) {
   rex.changed({setup:true});
 }
 /** Every setting with no effort's own: what a new effort starts with, and the global ones (model favourites). */
-const globalSettings = async (): Promise<SettingRow[]> => JSON.parse(await cli("rex-effort", "settings", "--global", "--json"));
+const globalSettings = (): Promise<SettingRow[]> => rex.viaServe("settings.global", {},
+  async () => JSON.parse(await cli("rex-effort", "settings", "--global", "--json")), "compatibility");
 const dictationSelection = () => {
   const saved: unknown = loadBurst({}).dictation_model;
   return typeof saved === "string" && saved.startsWith(OLLAMA_DICTATION_PREFIX) ? saved : DEFAULT_DICTATION_MODEL;
@@ -501,17 +502,28 @@ export const handlers = {
     const saved = await recordedScreen(STATE_DIR, blockId); // a closed block's saved scrollback
     return (saved ? await readFile(saved, "utf8") : await screenTail(blockId)).split("\n").slice(-SCREEN_LINES).join("\n");
   },
-  settings: async (effort: string, global?: boolean): Promise<SettingRow[]> =>
-    global ? globalSettings() : JSON.parse(await cli("rex-effort", ...effortArgs(effort, "settings", "--json"))),
-  projectConfig: async (effort: string, host?: string) =>
-    JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host))),
+  settings: async (effort: string, global?: boolean): Promise<SettingRow[]> => {
+    if (global) return globalSettings();
+    const name = effortArg(effort);
+    return rex.viaServe("settings", { effort: name },
+      async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "settings", "--json"))), "compatibility");
+  },
+  projectConfig: async (effort: string, host = "local") => {
+    if (host !== "local") throw Error("Project configuration on remote hosts is not supported yet");
+    const name = effortArg(effort);
+    return rex.viaServe("project.config", { effort: name },
+      async () => JSON.parse(await cli("rex-effort", ...projectConfigArgs(name, host))), "compatibility");
+  },
   projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string) => {
     const result = JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host, changes)));
     rex.changed({});
     return result;
   },
-  profiles: async (effort: string): Promise<Profile[]> =>
-    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "profiles", "--json"))),
+  profiles: async (effort: string): Promise<Profile[]> => {
+    const name = effortArg(effort);
+    return rex.viaServe("profiles", { effort: name },
+      async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "profiles", "--json"))), "compatibility");
+  },
   configPatch: async (effort: string, key: string, fields: Record<string, string>, global: boolean) => {
     await cli("rex-effort", ...effortArgs(effort, "config", "patch", key, JSON.stringify(fields), ...(global ? ["--global"] : [])));
     setupLoad = null; rex.changed({setup:true});
@@ -558,7 +570,7 @@ export const handlers = {
     const result = await rex.launchViaServe({
       effort: target, profile, repo, dir, base, name, parent, after, skills, without, task, requestId,
     }, async () => (await cli("rex-effort", ...burstArgs(target, req))).trim().split("\n").pop() ?? "");
-    rex.changed({ effort: target });
+    rex.burstChanged(target, result);
     return result;
   },
   upkeepPreview: (effort: string, action: UpkeepAction, skip?: string[]) => readUpkeep(upkeepRequest(effort, action, skip)),
@@ -599,7 +611,11 @@ export const handlers = {
   archived: (effort: string) => readEffort("archived", effort),
   closeEffort: (effort: string, dry: boolean) => legacyUpkeep(effort, "close", dry),
   handoff: (effort: string) => readEffort("handoff", effort),
-  notes: async (effort: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...effortArgs(effort, "note", "--json"))),
+  notes: async (effort: string): Promise<Note[]> => {
+    const name = effortArg(effort);
+    return rex.viaServe("notes", { effort: name },
+      async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "note", "--json"))), "compatibility");
+  },
   addNote: async (effort: string, text: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...noteArgs(effort, text))),
   newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, homedir(), null, null),
   newEffort: async (req: unknown): Promise<NewEffort> => {

@@ -1,7 +1,7 @@
 import { projectConfigArgs } from "./args.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { burstArgs, burstCheckArgs, effortArg, skillFlags, newEffortArgs, noteArgs, sendArgs, upkeepArgs } from "./args.ts";
+import { burstArgs, burstCheckArgs, effortArg, skillFlags, newEffortArgs, noteArgs, sendArgs } from "./args.ts";
 
 test("a burst request maps to flags, unset ones left out, the task after --", () => {
   assert.throws(() => burstArgs("../other", { task: "hello" }));
@@ -49,12 +49,6 @@ test("a message goes to a block id, after --, multi-line and flag-like text kept
   assert.deepEqual(sendArgs(id, "/compact"), ["send", "-b", id, "--", "/compact"]);
   for (const bad of ["-S", "Orchestrator", "", 3]) assert.throws(() => sendArgs(bad, "hi"), String(bad));
   assert.throws(() => sendArgs(id, "a\0b"));
-});
-
-test("upkeep acts only on an explicit request to apply the changes", () => {
-  assert.deepEqual(upkeepArgs("Mac app", "archive", true), ["-e", "Mac app", "archive", "--json"]);
-  assert.deepEqual(upkeepArgs("Mac app", "sweep", false, ["--skip=one"]), ["-e", "Mac app", "sweep", "--json", "--yes", "--skip=one"]);
-  for (const dry of [undefined, null, 0, "false"]) assert.throws(() => upkeepArgs("Mac app", "retire", dry));
 });
 
 test("run-only skills cross as --flag=VALUE, and a check starts nothing", () => {

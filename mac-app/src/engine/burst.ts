@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { defaults, effortHome, root, type Bag } from "./core.ts";
 import { selectSkills, type Skill } from "./skills.ts";
 import { nodePath } from "./ownership.ts";
+import type { Profile, SettingRow } from "../shared/effort.ts";
 
 const starterDir = join(root, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
@@ -44,7 +45,8 @@ export function merge(a: Bag, b: Bag): Bag {
 }
 
 export function loadBurst(
-  cfg: Bag, path = join(effortHome, "burst.json"), { initialize = true }: { initialize?: boolean } = {},
+  cfg: Bag, path = join(effortHome, "burst.json"),
+  { initialize = true, readProjectBlocks }: { initialize?: boolean; readProjectBlocks?: () => Bag[] } = {},
 ): Bag {
   const home = dirname(path);
   if (initialize && !existsSync(path)) {
@@ -62,7 +64,7 @@ export function loadBurst(
       rmSync(temp, { recursive: true, force: true });
     }
   }
-  const identity = projectIdentity(cfg), project = identity ? projectConfig(cfg, identity, true) : null;
+  const identity = projectIdentity(cfg, undefined, readProjectBlocks), project = identity ? projectConfig(cfg, identity, true) : null;
   if (project?.conflicts.length) throw Error("Project configuration conflict: " + project.conflicts.map(c => c.key + " (" + c.efforts.join(", ") + ")").join("; ") + ". Set an explicit project override with project-config --update.");
   const mine = structuredClone(cfg.burst || {});
   if (project) { delete mine.profiles; delete mine.default; }
@@ -78,7 +80,7 @@ export function loadBurst(
   if (mine.checkout_policy) conf.checkout_policy = merge(conf.checkout_policy || {}, mine.checkout_policy);
   // Project profiles cannot inherit a different orchestrator harness from each member effort.
   if (project) for (const profile of Object.values<Bag>(conf.profiles)) profile.agent ??= "claude";
-  return { ...conf, _home: home, _project: project?.burst ?? {}, _projectKey: project?.key };
+  return { ...conf, _home: home, _global: global, _project: project?.burst ?? {}, _projectKey: project?.key };
 }
 
 export function resolveProfile(
@@ -419,16 +421,16 @@ export function problems(c: Bag): Bag {
   }
   return out;
 }
-export function settings(cfg: Bag): Bag[] {
-  const c = loadBurst(cfg),
+export function settings(cfg: Bag, options?: { initialize?: boolean }): SettingRow[] {
+  const c = loadBurst(cfg, undefined, options),
     raw = cfg._path ? read(cfg._path) : {},
-    glob = flat(read(join(effortHome, "burst.json"))),
+    glob = flat(c._global),
     mine = flat(cfg.burst || {}),
     bad = problems(c),
     project = flat(c._project);
   const rows = Object.keys(defaults)
     .filter((k) => k !== "burst")
-    .map((k) => {
+    .map((k): SettingRow => {
       const invalid =
         k === "merge_ready"
           ? cfg[k].filter(
@@ -454,7 +456,7 @@ export function settings(cfg: Bag): Bag[] {
           ? "Checkout policy"
           : "Burst";
   }
-  const burstRows = Object.entries(flat(c)).map(([k, v]) => {
+  const burstRows = Object.entries(flat(c)).map(([k, v]): SettingRow => {
     const problem = bad[k] || "";
     delete bad[k];
     return {
@@ -475,14 +477,14 @@ export function settings(cfg: Bag): Bag[] {
   });
   return [...rows, ...burstRows];
 }
-export function profiles(cfg: Bag): Bag[] {
-  const c = loadBurst(cfg),
-    glob = read(join(effortHome, "burst.json")),
+export function profiles(cfg: Bag, options?: { initialize?: boolean }): Profile[] {
+  const c = loadBurst(cfg, undefined, options),
+    glob = c._global,
     mine = cfg.burst || {},
     fallback = cfg.agent_cmd || "claude";
   return Object.entries<Bag>(c.profiles).map(([n, raw]) => {
     const p: Bag = { until: "report", place: "worktree", ...raw, skills: raw.skills || [] };
-    const source: Bag = {};
+    const source: Profile["source"] = {};
     for (const k of Object.keys({ ...glob.profiles?.[n], ...mine.profiles?.[n], ...c._project.profiles?.[n] }))
       source[k] = own(c._project.profiles?.[n] || {}, k) ? "project" : !c._projectKey && own(mine.profiles?.[n] || {}, k) ? "effort" : "global";
     if (own(c._project, "default")) source.default = "project";

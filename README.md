@@ -163,6 +163,8 @@ Rex runs the agents and owns their terminal blocks. Effort’s engine tracks the
 
 Use **Accept work** or **Reject work** on a completion report in the dashboard. The dashboard and CLI use the same verdict checks for the work round. The engine resumes its automatic queue starts after a restart when Rex dispatch had yet to begin. If the host cannot confirm a dispatch, use **Check request** and inspect the Board and Rex before retrying. [Burst write locks](docs/burst-write-locks.md)
 
+The connected dashboard reads launch settings and profiles, checks the burst, and submits it through the running engine. When the dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI. The `rex-effort` commands remain available from a terminal.
+
 One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference.md#kickoff), [Recorders](docs/reference.md#use)
 
 | Settings scope | Where it lives |

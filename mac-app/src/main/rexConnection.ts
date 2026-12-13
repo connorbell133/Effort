@@ -1,13 +1,14 @@
 import { EngineError, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { patchSummaries, type BridgeEvent, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
+import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
 import { appPath } from "./appPath.ts";
 import { cli, effortProcess, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { canUseLegacyPath, serveLink } from "./serve.ts";
 
 let legacyOwner = false;
+const versionedBoards = new Set<string>();
 const serve = serveLink({
   start: () => {
     const child = effortProcess(appPath(), ["serve", "--connect"]);
@@ -23,7 +24,10 @@ const serve = serveLink({
       started();
       fallbackEvents(false);
       emit({ host: "local", setup: true }); // reconnect: refill local snapshots without touching other Boards
-    } else if (!stopped) { emit({ host: "local", setup: true }); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
+    } else {
+      versionedBoards.clear();
+      if (!stopped) { emit({ host: "local", setup: true }); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
+    }
   },
 });
 let stopped = false;
@@ -136,8 +140,20 @@ let efforts: EffortSummary[] = [];
 
 /** serve's model changed: on to every screen at once (the renderer's store applies it), not debounced as changes are. */
 function patched(p: Patch) {
-  if ("summary" in p) efforts = patchSummaries(efforts, p.summary);
+  if ("summary" in p) {
+    efforts = patchSummaries(efforts, p.summary);
+    if (!p.summary.live || !p.summary.effort) versionedBoards.delete(p.summary.name);
+    else if (p.boardRevision) versionedBoards.add(p.summary.name);
+  } else if (p.revision) versionedBoards.add(p.effort);
   emit({ patch: p });
+}
+
+/** A live configured board receives state changes from its owner after a confirmed typed launch. */
+export function burstChanged(effort: string, receipt: BurstCreateReceipt | string) {
+  const configured = efforts.find(row => row.effort && row.live && (row.name === effort || row.session === effort));
+  const phase = typeof receipt === "object" ? receipt?.phase : undefined;
+  if ((phase === "started" || phase === "queued" || phase === "starting") && serve.up() && configured && versionedBoards.has(configured.name)) return;
+  changed({ effort });
 }
 let pending: Change[] = [];
 let timer: NodeJS.Timeout | undefined;
