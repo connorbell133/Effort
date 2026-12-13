@@ -151,11 +151,7 @@ test("browser HTTP and SSE recover remote revisions and a downstream restart wit
   assert.ok(r.events.some((e) => !("patch" in e) && e.host === "studio" && !e.legacyBoards));
   assert.ok(r.events.some((e) => !("patch" in e) && e.host === "laptop" && e.legacyBoards));
 
-  const gateway = serveBridge(httpHandlers({
-    setupStatus: handlers.setupStatus,
-    portfolio: async () => (await r.handlers.portfolio()) as EffortSummary[],
-    board: async (effort: string) => (await r.handlers.board(effort)) as EffortHome | null,
-  }, r.offlineReads), r.subscribe);
+  const gateway = serveBridge(httpHandlers(handlers, r.offlineReads), r.subscribe);
   await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
   const post = (method: string, ...args: string[]) => fetch(`${url}/bridge/${method}`, {
