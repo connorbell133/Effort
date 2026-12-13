@@ -1,29 +1,74 @@
-name: EFT-155 migration workbench
+name: EFT-156 engine extraction workbench
 on:
   push:
     branches: [codex/eft-155-migration-workbench]
-    paths: ['.github/workflows/eft-155-workbench.yml']
+    paths: ['.github/workflows/eft-155-workbench.yml', '.codex-migration/engine-*.mjs']
 permissions:
   contents: read
+env:
+  BASE_COMMIT: bff1bbd4097081dac67cea37b8cc9af0cae4ecec
+  CANDIDATE_BRANCH: connor/eft-156-build-and-package-the-node-engine
 jobs:
-  inventory:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - name: Apply the engine extraction to the pinned base
+        run: |
+          work="$RUNNER_TEMP/effort"
+          git worktree add --detach "$work" "$BASE_COMMIT"
+          node .codex-migration/engine-extract.mjs "$work"
+          git -C "$work" add -A
+          node .codex-migration/engine-package.mjs "$work"
+          node .codex-migration/workflows.mjs "$work" engine
+          pnpm --dir "$work/engine/node" install --lockfile-only
+          git -C "$work" add -A
+          git -C "$work" diff --cached --check
+          git -C "$work" diff --cached --binary --full-index > "$RUNNER_TEMP/engine.patch"
+      - name: Compile and smoke-test the standalone engine
+        run: |
+          work="$RUNNER_TEMP/effort"
+          pnpm --dir "$work/engine/node" install --frozen-lockfile
+          pnpm --dir "$work/engine/node" typecheck
+          pnpm --dir "$work/engine/node" build
+          pnpm --dir "$work/engine/node" smoke
+          node --test "$work/engine/protocol/node-conformance.test.mjs"
+      - name: Compile the existing desktop application
+        run: |
+          work="$RUNNER_TEMP/effort"
+          pnpm --dir "$work/mac-app" install --frozen-lockfile
+          pnpm --dir "$work/mac-app" typecheck
+          pnpm --dir "$work/mac-app" build
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: engine-patch
+          path: ${{ runner.temp }}/engine.patch
+          if-no-files-found: error
+  publish-candidate:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: b3e05b532deb8f16ea3e55947a933ac410a8a257
-          persist-credentials: false
-      - name: Map engine imports and external paths
+          ref: ${{ env.CANDIDATE_BRANCH }}
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
+        with:
+          name: engine-patch
+          path: ${{ runner.temp }}
+      - name: Commit the checked application and engine sources
         run: |
-          git ls-files mac-app .github bin rex rex_effort starter hooks
-          printf '\nEngine and Node references out of their directories\n'
-          git grep -n -E 'from ["\x27]\.\./(main|renderer|preload|shared)/|import\(["\x27]\.\./(main|renderer|preload|shared)/' -- mac-app/src/engine mac-app/src/node || true
-          printf '\nExplicit desktop paths\n'
-          git grep -l 'mac-app' -- . ':!mac-app/pnpm-lock.yaml' ':!*.svg' || true
-          printf '\nNode package dependencies and application packaging\n'
-          cat mac-app/package.json
-          cat mac-app/tsconfig.json
-          cat mac-app/electron-builder.yml
-          printf '\nEngine resources and path resolutions\n'
-          git grep -n -E 'export const root|new URL\(|node_modules|fileURLToPath\(import.meta.url\)|process\.resourcesPath' -- bin mac-app/src/engine mac-app/src/node || true
+          test "$(git rev-parse HEAD)" = "$BASE_COMMIT"
+          git apply --check --exclude='.github/workflows/*' "$RUNNER_TEMP/engine.patch"
+          git apply --index --exclude='.github/workflows/*' "$RUNNER_TEMP/engine.patch"
+          git diff --cached --check
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "EFT-156 Extract the standalone Node engine"
+          git push origin "HEAD:refs/heads/$CANDIDATE_BRANCH"
