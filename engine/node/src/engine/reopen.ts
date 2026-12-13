@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
-import { loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
+import { acquireLock, loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
 import { bundle, harness, kind, loadBurst, resumeCommand } from "./burst.ts";
 import { move, selection, settle } from "./switch.ts";
 import { supervisorCommand } from "./supervisor.ts";
@@ -35,7 +35,16 @@ export function agentBlock(cfg: Bag, st: Bag, spec: string): string {
  * it (Claude session, Codex thread) in a new block, and the agent's state, chat and routes follow it there. An agent
  * whose block is still running is left alone.
  */
-export async function reopen(cfg: Bag, spec: string) {
+export async function reopen(cfg: Bag, spec: string, signal?: AbortSignal) {
+  const release = (await acquireLock(cfg.state + ".reopen.lock", false, signal))!;
+  try {
+    return await reopenLocked(cfg, spec);
+  } finally {
+    release();
+  }
+}
+
+async function reopenLocked(cfg: Bag, spec: string) {
   const st = loadState(cfg),
     id = agentBlock(cfg, st, spec),
     agent = blockChain(st, id)[0]!;

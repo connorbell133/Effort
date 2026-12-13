@@ -1,0 +1,59 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "service.start",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "name": "test-service",
+          "words": [
+            "printf",
+            "test"
+          ],
+          "cwd": "/fixture"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "status": "done",
+          "value": {
+            "block": "block:service",
+            "name": "test-service",
+            "port": 32001,
+            "label": "test-service",
+            "cwd": "/fixture"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "service.start",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "name": "test-service",
+          "words": [
+            "printf",
+            "test"
+          ],
+          "cwd": "/fixture",
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}
