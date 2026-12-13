@@ -1,4 +1,5 @@
-import { effortArgs, listedModel, readyTarget, skillFlags } from "./args.ts";
+import { assertSkillList, effortArgs, listedModel, readyTarget, skillFlags } from "./args.ts";
+import type { SwitchOperation } from "../shared/advancedWorkflow.ts";
 import type { Block, Found, SettingRow, SwitchTarget } from "../shared/effort.ts";
 import { agentsFrom, executable, takesProfileModel } from "../shared/harnessSettings.ts";
 import { checkEffort } from "./effortPaths.ts";
@@ -42,7 +43,14 @@ export async function harnessTargets(rows: SettingRow[], which: Which, home: str
 }
 
 /** check: `switch --check`, which starts nothing. without: skills left out for this switch only. */
-export function switchArgs(effort: string, id: string, agent: unknown, model: unknown, targets: readonly SwitchTarget[], without?: unknown, check = false): string[] {
+export function switchRequest(effort: string, id: string, agent: unknown, model: unknown, targets: readonly SwitchTarget[], without?: unknown): SwitchOperation {
   const target = readyTarget(agent, targets);
-  return effortArgs(effort, "switch", "--agent", target.agent, "--model", listedModel(target, model), ...skillFlags("--without-skill", without), ...(check ? ["--check"] : []), "--", id);
+  const modelId = listedModel(target, model);
+  assertSkillList(without);
+  return { effort: checkEffort(effort), target: id, agent: target.agent, model: modelId, without, exact: true };
+}
+
+export function switchArgs(effort: string, id: string, agent: unknown, model: unknown, targets: readonly SwitchTarget[], without?: unknown, check = false): string[] {
+  const request = switchRequest(effort, id, agent, model, targets, without);
+  return effortArgs(request.effort, "switch", "--agent", request.agent, "--model", request.model!, ...skillFlags("--without-skill", request.without), ...(check ? ["--check"] : []), "--", request.target);
 }
