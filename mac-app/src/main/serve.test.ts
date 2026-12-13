@@ -243,3 +243,36 @@ test("an active tracer keeps the original wire format for earlier V1 and legacy 
   await flushTelemetry();
   assert.deepEqual(exporter.getFinishedSpans().map(span => span.name), ["effort.client.poll", "effort.client.poll"]);
 });
+
+test("preflight negotiates support before dispatch and snapshots skills", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up" });
+  const params = { effort: "Example", skills: ["original"] };
+  const request = link.requestEngine("burst.check", params);
+  const failed = assert.rejects(request, { code: "operation_failed", afterDispatch: true });
+  params.skills[0] = "edited";
+  peer.say({ id: 1, result: capabilities("burst.check") });
+  await tick();
+  assert.deepEqual(peer.sent[1], { id: 2, version: 1, op: "burst.check", params: { effort: "Example", skills: ["original"] } });
+  peer.say({ id: 2, version: 1, code: "operation_failed", error: "missing skill" });
+  await failed;
+  assert.equal(peer.sent.length, 2);
+});
+
+test("preflight recognizes an older engine before writing the operation", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up" });
+  const absent = assert.rejects(link.requestEngine("burst.check", { effort: "Example" }),
+    { code: "unsupported_operation", afterDispatch: false });
+  peer.say({ id: 1, result: capabilities("board") });
+  await absent;
+  assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }]);
+});

@@ -1,12 +1,14 @@
+import { checkDependentPlacement, validSkillList } from "../shared/engineProtocol.ts";
 import { NEW_EFFORT_NAME, type BurstRequest, type SwitchTarget } from "../shared/effort.ts";
 
 /** `rex-effort burst` flags for a request; the task last, after `--`, so a task starting with "-" stays a task. */
 /** Run-only skill names or paths, each as --flag=VALUE so none can read as another flag. */
+export function assertSkillList(list: unknown): asserts list is string[] | undefined {
+  if (!validSkillList(list)) throw new Error("skills: a list of skill names or paths");
+}
 export function skillFlags(flag: "--skill" | "--without-skill", list: unknown): string[] {
-  if (list === undefined) return [];
-  if (!Array.isArray(list) || !list.every((s) => typeof s === "string" && s.trim() && !s.includes("\0") && s.length <= 1024))
-    throw new Error("skills: a list of skill names or paths");
-  return list.map((s) => `${flag}=${s}`);
+  assertSkillList(list);
+  return (list ?? []).map((s) => `${flag}=${s}`);
 }
 
 export function burstCheckArgs(effort: string, req: Omit<BurstRequest, "task">): string[] {
@@ -14,7 +16,7 @@ export function burstCheckArgs(effort: string, req: Omit<BurstRequest, "task">):
 }
 
 export function burstArgs(effort: string, req: BurstRequest): string[] {
-  if (req.after && (req.repo || req.dir || req.base)) throw Error("A dependent burst uses the preceding burst's checkout.");
+  checkDependentPlacement(req);
   const flags: [string, string | undefined][] = [
     ["--profile", req.profile],
     ["--repo", req.repo],

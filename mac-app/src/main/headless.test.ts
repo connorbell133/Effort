@@ -1,4 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test } from "node:test";
 
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
@@ -36,4 +44,53 @@ test("the app path and version are read without Electron", async () => {
   assert.equal(appVersion(), "unknown");
   setAppPath(undefined);
   assert.match(appPath(), /mac-app$/);
+});
+
+test("the browser bridge uses CLI preflight when an older host lacks burst.check", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-legacy-");
+  const ops: string[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op } = JSON.parse(line);
+      ops.push(op);
+      if (op === "ping") socket.write(JSON.stringify({
+        id, result: { runtime: "typescript", protocol: { version: 1, operations: ["board"] } },
+      }) + "\n");
+      else socket.end();
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const expected = execFileSync(process.execPath, [entry, "-e", "Fixture", "burst", "--check", "--approved", "--dir", dir],
+    { env, encoding: "utf8", stdio: "pipe" });
+  const script = `
+    import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
+    import { once } from "node:events";
+    const bridge = startBridge();
+    const server = bridge.listen(0);
+    await once(server, "listening");
+    try {
+      const response = await fetch("http://127.0.0.1:" + server.address().port + "/bridge/burstCheck", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(["Fixture", { dir: ${JSON.stringify(dir)} }]),
+      });
+      if (response.status !== 200) throw Error(await response.text());
+      console.log(JSON.stringify(await response.json()));
+    } finally {
+      bridge.stop();
+      server.close();
+    }
+  `;
+  const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 10_000 });
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected));
+  assert.equal(ops.filter(op => op === "ping").length, 2, "the relay identifies the host and the client negotiates");
+  assert.ok(ops.every(op => op === "ping"));
 });

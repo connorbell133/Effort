@@ -1,3 +1,4 @@
+import { checkDependentPlacement } from "../shared/engineProtocol.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -16,7 +17,7 @@ import { dirname, join } from "node:path";
 import { appPath } from "./appPath.ts";
 import { availableActions, checkoutActionArgs } from "../shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
-import { burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
+import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
 import { createBlockSender } from "./blockSend.ts";
 import { recordedLead } from "./leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../shared/projectOpen.ts";
@@ -496,8 +497,16 @@ export const handlers = {
   },
   which,
   folders: (path?: string | null) => listFolders(path),
-  burstCheck: async (effort: string, req: Omit<BurstRequest, "task">): Promise<SkillCheck> =>
-    JSON.parse(await cli("rex-effort", ...burstCheckArgs(effort, req))),
+  burstCheck: async (effort: string, req: Omit<BurstRequest, "task">): Promise<SkillCheck> => {
+    const name = effortArg(effort);
+    const options = req ?? {};
+    checkDependentPlacement(options);
+    const { profile, repo, dir, base, name: burstName, parent, after, skills, without } = options;
+    assertSkillList(skills);
+    assertSkillList(without);
+    return rex.viaServe("burst.check", { effort: name, profile, repo, dir, base, name: burstName, parent, after, skills, without },
+      async () => JSON.parse(await cli("rex-effort", ...burstCheckArgs(name, options))), "compatibility");
+  },
   burst: async (effort: string, req: BurstRequest): Promise<string> => {
     const out = (await cli("rex-effort", ...burstArgs(effort, req))).trim().split("\n").pop() ?? "";
     rex.changed({ effort });

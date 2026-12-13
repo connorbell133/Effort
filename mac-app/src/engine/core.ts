@@ -134,10 +134,10 @@ export function configFiles(): string[] {
     throw e;
   }
 }
-export function loadConfig(spec = ""): Bag {
+export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolean } = {}): Bag {
   const named = join(effortHome, "efforts", spec + ".json");
   let path: string | undefined;
-  if (spec && (spec.includes("/") || spec.endsWith(".json")) && statSync(spec, { throwIfNoEntry: false })?.isFile())
+  if (allowPath && spec && (spec.includes("/") || spec.endsWith(".json")) && statSync(spec, { throwIfNoEntry: false })?.isFile())
     path = spec;
   else if (spec && existsSync(named)) path = named;
   let label = spec;

@@ -1,14 +1,16 @@
-import type { ArchivedBlock, EffortHome, EffortSummary, Handoff, Patch } from "./effort.ts";
+import type { ArchivedBlock, BurstRequest, EffortHome, EffortSummary, Handoff, Patch, SkillCheck } from "./effort.ts";
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
+type BurstCheckParams = Effort & Omit<BurstRequest, "task">;
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
 type Operations = {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
   handoff: [Effort, Handoff];
+  "burst.check": [BurstCheckParams, SkillCheck];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -31,11 +33,13 @@ export type EngineErrorCode = EngineRejection | "unavailable_before_dispatch" | 
 
 export class EngineError extends Error {
   readonly code: EngineErrorCode;
+  readonly afterDispatch: boolean;
 
-  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions) {
+  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions & { afterDispatch?: boolean }) {
     super(message, options);
     this.name = "EngineError";
     this.code = code;
+    this.afterDispatch = options?.afterDispatch ?? false;
   }
 }
 
@@ -63,6 +67,14 @@ export function rexEvent(value: unknown): value is RexEvent {
 }
 
 const validEffort = (value: unknown) => typeof value === "string" && /^[^/\\\-\0][^/\\\0]*$/.test(value);
+const optionalText = (value: unknown) => value === undefined || (typeof value === "string" && !value.includes("\0"));
+const flagValue = (value: unknown) => optionalText(value) && (typeof value !== "string" || !/^--?[^0-9\s]\S*$/.test(value));
+export const validSkillList = (value: unknown): value is string[] | undefined => value === undefined ||
+  (Array.isArray(value) && value.every(s => typeof s === "string" && s.trim() && !s.includes("\0") && s.length <= 1024));
+export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
+  if (req.after && (req.repo || req.dir || req.base)) throw Error("A dependent burst uses the preceding burst's checkout.");
+}
+
 const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
 const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 type Field = (value: unknown) => boolean;
@@ -75,6 +87,10 @@ const validators: Validators = {
   board: { effort: validEffort },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
+  "burst.check": {
+    effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
+    parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
+  },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },
