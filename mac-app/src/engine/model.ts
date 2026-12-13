@@ -1,4 +1,5 @@
 import { ownsProjectLead } from "./project.ts";
+import { leadProblems } from "./leadHealth.ts";
 import { blockChain } from "../shared/blockChain.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { AmbiguousProject, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
@@ -882,6 +883,7 @@ export async function portfolio(): Promise<Bag[]> {
       }
       try {
         problems.unshift(...doctor(cfg, labels, d?.blocks, false));
+        if (d) problems.push(...(await leadProblems(cfg, loadState(cfg), d.blocks)));
       } catch (e) {
         problems.push("doctor failed: " + String(e).slice(-200));
       }
