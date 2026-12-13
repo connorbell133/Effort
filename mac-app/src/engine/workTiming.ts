@@ -16,8 +16,10 @@ export type TimingCohortRow = {
   outcome: "observed" | "pending" | "unknown" | "excluded";
 };
 export type DurationStats = { n: number; meanMs: number | null; medianMs: number | null; p90Ms: number | null };
+export type WorkTimingSample = { workingMs: number; waitingMs: number; unknownMs: number; ongoing: boolean };
 export type WorkTimingReport = Window & {
   work: Record<State | "observed", DurationStats>;
+  samples: WorkTimingSample[];
   coverage: { observedMs: number; totalMs: number; ratio: number | null; bursts: number; ongoing: number };
   asks: { rows: TimingCohortRow[]; duration: DurationStats };
   queue: { rows: TimingCohortRow[]; duration: DurationStats };
@@ -338,12 +340,14 @@ export function durationStats(values: number[]): DurationStats {
   };
 }
 
-export function readWorkTiming(cfg: Bag, { from, to }: Window): WorkTimingReport {
+/** Interval samples can stop at the week boundary while queue and ask outcomes use a later evidence cutoff. */
+export function readWorkTiming(cfg: Bag, { from, to }: Window, workThrough = to): WorkTimingReport {
   if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw Error("Invalid work timing window");
   const store = readStore(cfg);
-  const observedThrough = Math.min(to, Date.now());
+  const observedThrough = Math.min(to, workThrough, Date.now());
   const elapsed = (start: number, end: number) => Math.max(0, Math.min(observedThrough, end) - Math.max(from, start));
   const values = { working: [] as number[], waiting: [] as number[], observed: [] as number[], unknown: [] as number[] };
+  const samples: WorkTimingSample[] = [];
   let observedMs = 0, totalMs = 0, ongoing = 0;
   for (const track of Object.values(store?.tracks ?? {})) {
     const totals = { working: 0, waiting: 0, unknown: 0 };
@@ -356,6 +360,7 @@ export function readWorkTiming(cfg: Bag, { from, to }: Window): WorkTimingReport
     const observed = totals.working + totals.waiting;
     const total = observed + totals.unknown;
     if (!total) continue;
+    samples.push({ workingMs: totals.working, waitingMs: totals.waiting, unknownMs: totals.unknown, ongoing: openAtCutoff });
     if (openAtCutoff) ongoing++;
     if (observed) {
       values.working.push(totals.working);
@@ -373,7 +378,7 @@ export function readWorkTiming(cfg: Bag, { from, to }: Window): WorkTimingReport
     return { rows, duration };
   };
   return {
-    from, to,
+    from, to, samples,
     work: { working: durationStats(values.working), waiting: durationStats(values.waiting),
       observed: durationStats(values.observed), unknown: durationStats(values.unknown) },
     coverage: { observedMs, totalMs, ratio: totalMs ? observedMs / totalMs : null, bursts: values.unknown.length, ongoing },

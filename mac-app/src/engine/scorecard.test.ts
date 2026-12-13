@@ -156,3 +156,61 @@ test("local scorecard reads producers without Rex or rewriting their records", t
   assert.deepEqual(sources.map(path => readFileSync(path, "utf8")), recorded);
   assert.doesNotMatch(rendered, /private-|renderer\.dashboard|command-outcomes/);
 });
+
+test("scorecard pools burst timing across efforts, clips it to the week and excludes unknown releases", t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-scorecard-work-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin" };
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const { from, to } = scorecardWindow(undefined, undefined, Date.now() - 86400_000);
+  const seed = `
+    import { mkdirSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { WorkTimingRecorder } from ${JSON.stringify(new URL("./workTiming.ts", import.meta.url).href)};
+    const dir = ${JSON.stringify(dir)}, start = ${from} + 1000, end = ${to};
+    mkdirSync(join(dir, "efforts"));
+    function effort(name) {
+      const state = join(dir, name + ".json");
+      writeFileSync(join(dir, "efforts", name + ".json"), JSON.stringify({ session: name, state }));
+      return new WorkTimingRecorder({ state });
+    }
+    function activity(recorder, id, first, states) {
+      const st = { spawned: { [id]: { at: new Date(first).toISOString() } } };
+      for (const [offset, state] of states) recorder.snapshot([{ id, state }], st, first + offset, false);
+    }
+    const sunrise = effort("private-sunrise"), dusk = effort("private-dusk");
+    activity(sunrise, "private-a", start, [[0,"working"],[100,"idle"],[300,"idle"],[400,"exited"]]);
+    activity(sunrise, "private-b", start, [[0,"working"],[300,"working"],[350,"exited"]]);
+    activity(dusk, "private-c", start, [[0,"working"],[900,"idle"],[1000,"idle"],[1020,"exited"]]);
+    activity(dusk, "private-d", end - 100, [[0,"working"],[200,"working"],[400,"exited"]]);
+    activity(dusk, "private-e", start, [[0,""],[700,"exited"]]);
+    sunrise.flush();
+    dusk.flush();
+    writeFileSync(join(dir, "efforts", "alias.json"),
+      JSON.stringify({ session: "Alias", state: join(dir, "private-dusk.json") }));
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", seed], { cwd: dir, env });
+  const args = ["scorecard", "--week", new Date(from).toISOString().slice(0, 10), "--as-of", new Date(to + 2000).toISOString()];
+  const run = (...more: string[]) =>
+    execFileSync(process.execPath, [cli, ...args, ...more], { cwd: dir, env, encoding: "utf8" });
+  const json = run("--json");
+  const { workTiming } = JSON.parse(json);
+  assert.deepEqual(workTiming.coverage, {
+    state: "partial", observedMs: 1700, totalMs: 2570, ratio: 1700 / 2570, bursts: 5, ongoing: 1, unknownRelease: 5,
+  });
+  assert.deepEqual(workTiming.working, { n: 4, meanMs: 350, medianMs: 200, p90Ms: 900 });
+  assert.deepEqual(workTiming.waiting, { n: 4, meanMs: 75, medianMs: 50, p90Ms: 200 });
+  assert.deepEqual(workTiming.observed, { n: 4, meanMs: 425, medianMs: 300, p90Ms: 1000 });
+  assert.deepEqual(workTiming.unknown, { n: 5, meanMs: 174, medianMs: 50, p90Ms: 700 });
+  assert.doesNotMatch(json, /private-/);
+  const text = run();
+  assert.match(text, /Burst work timing · partial source · 1700\/2570 ms observed \(66\.1%\)/);
+  assert.match(text, /Working · n=4, mean 350\.0 ms, median 200\.0 ms, p90 900\.0 ms/);
+
+  const filtered = JSON.parse(run("--release", "0.3.0", "--json")).workTiming;
+  assert.deepEqual(filtered.coverage, {
+    state: "missing", observedMs: 0, totalMs: 0, ratio: null, bursts: 0, ongoing: 0, unknownRelease: 5,
+  });
+  assert.deepEqual(filtered.working, { n: 0, meanMs: null, medianMs: null, p90Ms: null });
+  assert.match(run("--release", "0.3.0"), /Burst work timing · missing source · coverage unavailable · 5 bursts excluded with unknown release/);
+});
