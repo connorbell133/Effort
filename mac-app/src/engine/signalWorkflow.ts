@@ -3,6 +3,7 @@ import { waitFor } from "./blockControl.ts";
 import { loadConfig, projectBlocks, snapshotArgs, type Bag } from "./core.ts";
 import { signal as recordSignal } from "./localCommands.ts";
 import { rexOutput } from "./signalDelivery.ts";
+import { captureCurrentWork, rememberCompletedWork, type CheckObservation } from "./workOutcomeEvidence.ts";
 
 type SignalCommand = "signal.ask" | "signal.done" | "signal.wait";
 type SignalParams = SignalOperations[SignalCommand][0];
@@ -24,11 +25,15 @@ export async function runSignal(
   }
   if (!("block" in params)) throw Error("Expected a calling Rex block.");
   const kind = op === "signal.done" ? "done" : "ask";
-  const text = kind === "done" && params.text === undefined
-    ? await (await import("./finish.ts")).doneDefault(cfg, undefined, undefined, params.block)
-    : params.text ?? "";
+  const defaultDone = kind === "done" && params.text === undefined;
+  const work = defaultDone ? captureCurrentWork(cfg, params.block) : undefined;
+  let observation: CheckObservation | undefined;
+  const text = defaultDone ? await (await import("./finish.ts")).doneDefault(cfg, undefined, undefined, params.block,
+    work ? (checked) => { observation = checked; } : undefined) : params.text ?? "";
   abort?.throwIfAborted();
-  return { text: recordSignal(cfg, kind, text, undefined, params.block) };
+  const recorded = recordSignal(cfg, kind, text, undefined, params.block);
+  if (work && observation) rememberCompletedWork(cfg, work, text, observation);
+  return { text: recorded };
 }
 
 export async function runWorkflowOperation(

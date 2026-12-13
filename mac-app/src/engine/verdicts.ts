@@ -21,6 +21,7 @@ import { roles } from "./model.ts";
 import { startStandaloneQueueWhenReady, type QueueScheduler } from "./queue.ts";
 import type { ReviewCaller, VerdictExpectation } from "../shared/reviewActions.ts";
 import { validateWorkExpectation, workCheckout } from "./workExpectation.ts";
+import { rememberWorkVerdict } from "./workOutcomeEvidence.ts";
 
 export type VerdictKind = "accepted" | "rejected";
 export interface Verdict {
@@ -45,6 +46,7 @@ export function putVerdict(st: Bag, id: string, kind: VerdictKind, text: string,
   st.verdicts ??= {};
   const v: Verdict = { verdict: kind, text, at, round: workRound(st, id).number, done: done?.at ?? null, by };
   st.verdicts[id] = v;
+  rememberWorkVerdict(st, id, v);
   if (kind === "accepted" && done?.at) st.done_seen[id] = done.at;
   if (kind === "rejected") delete st.nudged[id];
   return v;

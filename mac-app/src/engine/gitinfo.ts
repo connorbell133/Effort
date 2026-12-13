@@ -118,7 +118,7 @@ export function ticketIds(pattern: string, text: string): string[] {
 }
 
 const LIST =
-  "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nnumber title url state isDraft closedAt updatedAt headRefName headRefOid repository{nameWithOwner}}}}}";
+  "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nnumber title url state isDraft isCrossRepository closedAt updatedAt headRefName headRefOid repository{nameWithOwner}}}}}";
 const OPEN =
   "query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:100,after:$endCursor){\npageInfo{hasNextPage endCursor}nodes{... on PullRequest{\nid url title isDraft headRefName headRefOid updatedAt reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}";
 const DETAILS =
@@ -276,6 +276,7 @@ export async function fetchPrs(
       url: n.url,
       title: n.title,
       state: n.state,
+      crossRepository: n.isCrossRepository,
       draft: o?.isDraft ?? n.isDraft,
       closed: n.closedAt ?? null,
       branch: n.headRefName,

@@ -74,6 +74,7 @@ import {
 import { recorded, requireAvailable, selectSkills } from "./skills.ts";
 import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, noRemote, PR_CHECKS, roles } from "./model.ts";
+import { freezeFinishContract, rememberWorkLaunch } from "./workOutcomeEvidence.ts";
 import { recorderConf } from "./recorder.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
@@ -823,9 +824,15 @@ async function startBlock(
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
+    const checks = burstChecks(c, p);
+    const launchedAt = new Date().toISOString();
+    const checkoutBranch = newBranch || branch(path) || null;
+    const outcome = freezeFinishContract(checks, c.check_commands, path, checkoutBranch);
     const saved = {
       name,
       request_id: context.requestId,
+      outcome_id: bid,
+      finish_contract: outcome.finish,
       label: fold + "/" + name + " " + bid,
       dir: path,
       brief: briefPath,
@@ -844,9 +851,9 @@ async function startBlock(
       ...(a.without_skill?.length ? { skills_without: a.without_skill } : {}),
       ...(a.level ? { level: a.level } : {}),
       until: p.until,
-      checks: burstChecks(c, p),
+      checks,
       parent: parent && parent.role !== "orchestrator" ? parent.id : null,
-      branch: newBranch || branch(path) || null,
+      branch: checkoutBranch,
       // What a new worktree was made from, so its checkout can say where it came from and where it goes back.
       // The base is the ref the policy chose (origin/main), or the branch of the checkout it was made from; a pinned
       // checkout's parent is the checkout the burst asked for.
@@ -866,7 +873,7 @@ async function startBlock(
       ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
       ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
       ...(a.follows ? { after: a.follows.after } : {}),
-      at: new Date().toISOString(),
+      at: launchedAt,
     };
     const live = a.holds?.length ? rawBlocks(sid, cfg) : [];
     const policy = updateState(cfg, (s) => {
@@ -876,6 +883,7 @@ async function startBlock(
         for (const sp of Object.values<Bag>(s.spawned)) if (sp.parent === a.replaces.id) sp.parent = bid;
       }
       if (a.deferredFrom?.block) s.predecessors[bid] = a.deferredFrom.block;
+      rememberWorkLaunch(s, bid, launchedAt, outcome);
       // A block may have claimed one of them since the check above (`hold` does not take the burst lock).
       if (a.holds?.length) claim(s.holds, live, bid, a.holds);
       if (thread) putTranscript(s, bid, thread, "codex");

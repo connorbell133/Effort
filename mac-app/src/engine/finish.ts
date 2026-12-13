@@ -15,6 +15,7 @@ import { recorderConf } from "./recorder.ts";
 import { finishChecks, noRemote, PR_CHECKS, runCheck, unmet } from "./model.ts";
 import { callerBurst } from "./localCommands.ts";
 import { commandTimeout } from "./commandDeadline.ts";
+import { captureCurrentWork, checkoutEvidence, matchesVerifiedHead, rememberPrReceipt, rememberWorkCheck, type CheckObservation } from "./workOutcomeEvidence.ts";
 
 const options = { encoding: "utf8" as const, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 };
 function run(cmd: string, args: string[], input?: string, keep = false, timeout = options.timeout): string {
@@ -62,7 +63,7 @@ function requireBurst(cfg: Bag, texts: Bag, block: string): { id: string; rec: B
 }
 
 const PR_FIELDS =
-  "number url title state createdAt isDraft isCrossRepository headRefName headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state}}}} comments(last:10){nodes{body url}}";
+  "number url title state createdAt closedAt isDraft isCrossRepository headRefName headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state}}}} comments(last:10){nodes{body url}}";
 const BY_BRANCH = `query($owner:String!,$name:String!,$head:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$head,first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{${PR_FIELDS}}}}}`;
 const HAS_BRANCH = "query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){name}}}";
 const BY_NUMBER = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){${PR_FIELDS}}}}`;
@@ -102,6 +103,8 @@ function findPr(repo: string, by: { branch?: string; n?: number; since?: string 
     url: p.url,
     title: p.title,
     state: p.state,
+    closed: p.closedAt ?? null,
+    crossRepository: p.isCrossRepository,
     draft: p.isDraft,
     branch: p.headRefName,
     base: p.baseRefName,
@@ -173,7 +176,8 @@ function tryReadPr(read: () => Bag | null): Bag | null {
 export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag, pushTimeout = 15 * 60_000): PrOpenResult {
   const texts = conf.texts.finish_commands;
   try {
-    const { rec } = requireBurst(cfg, texts, a.block ?? "");
+    const { id, rec } = requireBurst(cfg, texts, a.block ?? "");
+    const work = captureCurrentWork(cfg, id);
     const vars = { name: rec.name, branch: rec.branch || "", current: "", base: rec.base || "" };
     if (rec.shared) refuse(fill(texts.pr_helper, vars));
     const current = branch(rec.dir);
@@ -206,6 +210,7 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       if (!onGithub || !Object.hasOwn(onGithub, "ref")) throw Error(fill(texts.pr_base_unavailable, { repo, base }));
       if (onGithub.ref) named = base;
     }
+    const pushedHead = work && checkoutEvidence(rec.dir);
     try {
       run("git", ["-C", rec.dir, "push", "-u", ...(a.force ? ["--force-with-lease"] : []), "origin", rec.branch], undefined, false, pushTimeout);
     } catch (error) {
@@ -245,6 +250,8 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
           if (updated?.title !== title) return afterPush(error, updated ?? pr);
         }
       }
+      if (pushedHead && matchesVerifiedHead(work, pushedHead, pr))
+        rememberPrReceipt(cfg, work, pr, beforePush?.head && beforePush.head !== pr.head ? "updated" : "associated");
       return { status: "updated", branch: rec.branch, pr: identity(pr), uncommitted };
     }
     const body = a.body ?? fill(texts.pr_body, { name: rec.name, base: named || "the default branch", task: rec.task || "" });
@@ -256,12 +263,16 @@ export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag
       ).split("\n").at(-1) ?? "";
       const number = url.match(/\/pull\/(\d+)$/)?.[1];
       if (!number) throw Error(fill(texts.pr_create_unconfirmed, { repo, branch: rec.branch }));
+      rememberPrReceipt(cfg, work, { repo, n: Number(number), branch: rec.branch, state: "OPEN" }, "created");
       return { status: "created", branch: rec.branch, pr: { n: Number(number), url }, uncommitted };
     } catch (error) {
       // A lost acknowledgment or a concurrent creation can leave the PR visible even though gh failed.
       const existing = tryReadPr(read);
       checkMerged(existing);
-      if (existing?.state === "OPEN") return { status: "reconciled", branch: rec.branch, pr: identity(existing), uncommitted };
+      if (existing?.state === "OPEN") {
+        if (pushedHead && matchesVerifiedHead(work, pushedHead, existing)) rememberPrReceipt(cfg, work, existing, "associated");
+        return { status: "reconciled", branch: rec.branch, pr: identity(existing), uncommitted };
+      }
       return afterPush(error, existing);
     }
   } catch (error) {
@@ -308,8 +319,10 @@ export async function checkBurstPr(
 ): Promise<PrChecksResult> {
   try {
     const texts = conf.texts.finish_commands;
-    const { rec } = requireBurst(cfg, texts, a.block ?? "");
+    const { id, rec } = requireBurst(cfg, texts, a.block ?? "");
+    const work = captureCurrentWork(cfg, id);
     const pr = a.wait ? await ciStarted(cfg, rec, texts, options.poll ?? 15_000, true, options.onWait, options.signal) : burstPr(cfg, rec, texts);
+    const observedAt = new Date().toISOString();
     const checks = pr?.state === "OPEN" ? prChecks(pr) : [];
     const left = await judge(cfg, conf, rec.name, rec, pr);
     // The effort's own merge gates that are commands, run as the engine runs them.
@@ -319,6 +332,10 @@ export async function checkBurstPr(
         const [ok, output] = pr ? runCheck(conf.check_commands[c], rec.dir, { REX_EFFORT_PR: String(pr.n), REX_EFFORT_DIR: rec.dir }) : [false, "no PR"];
         return { name: c, ok, output };
       });
+    if (work) rememberWorkCheck(cfg, work, {
+      checkout: checkoutEvidence(rec.dir), report: rec.report, commands: conf.check_commands || {}, left, pr,
+      at: observedAt, exactLookup: !!rec.branch && !noRemote(rec.dir),
+    });
     return {
       status: "checked",
       availability: pr ? "pr" : noRemote(rec.dir) ? "local_only" : rec.branch ? "missing" : "no_branch",
@@ -365,7 +382,8 @@ export async function checksReport(
 }
 
 /** `rex-effort done` with no argument: the burst's report path to record, once nothing is left ("" for a block no burst briefed). */
-export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000, block = process.env.REX_BLOCK): Promise<string> {
+export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000, block = process.env.REX_BLOCK,
+  observed?: (observation: CheckObservation) => void): Promise<string> {
   const texts = conf.texts.finish_commands;
   const { rec } = callerBurst(cfg, texts, block);
   if (!rec?.report) return "";
@@ -377,6 +395,10 @@ export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000
   const pr = !needsPr ? null : checks.includes("green") ? await ciStarted(cfg, rec, texts, poll, false, console.error) : burstPr(cfg, rec, texts);
   const left = await judge(cfg, conf, rec.name, rec, pr);
   if (left.length) throw Error(fill(texts.done_left, { name: rec.name, left: left.map(([, t]) => t).join("; ") }));
+  if (observed) observed({
+    checkout: checkoutEvidence(rec.dir), report: rec.report, commands: conf.check_commands || {},
+    left, pr, at: new Date().toISOString(),
+  });
   return rec.report;
 }
 
