@@ -3,8 +3,8 @@ import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, Effor
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
-type BurstCheckParams = Effort & Omit<BurstRequest, "task">;
-type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
+type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
+type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string; actor?: "cli" | "app" };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
 type Operations = {
   portfolio: [Empty, EffortSummary[]];
@@ -97,6 +97,7 @@ const validators: Validators = {
   "burst.check": burstFields,
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
+    actor: value => value === undefined || value === "cli" || value === "app",
   },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },

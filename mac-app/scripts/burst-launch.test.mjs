@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { address } from "../src/engine/supervisor.ts";
+import { burstResultLine } from "../src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../src/main/args.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -183,7 +184,7 @@ function bridgeProcesses(dir) {
   const bursts = cli.filter(({ args }) => args.includes(', "burst",'));
   const preflightCli = bursts.filter(({ args }) => args.includes(', "--check"]')).length;
   const mutationCli = bursts.length - preflightCli;
-  assert.equal(mutationCli, 5); // four form submits and one deliberately forced refusal
+  assert.equal(mutationCli, 0, "a connected supporting engine launches without an intermediary CLI");
   assert.equal(preflightCli, 0, "a connected engine serves preflight without an intermediary CLI");
   return { mutationCli, preflightCli, otherCli: cli.length - bursts.length };
 }
@@ -317,19 +318,21 @@ async function browserTests(browser) {
       };
       const waitForCall = method => page.waitForResponse(r =>
         r.url() === url + "/bridge/" + method && r.request().method() === "POST");
-      const submit = async ({ name, button = "Start burst", toast, description, row, status = 200 }) => {
+      const submit = async ({ name, button = "Start burst", toast, description, row, phase }) => {
         await observeSubmit(page, toast, description, row, name);
         const [response] = await Promise.all([
           waitForCall("burst"),
           dialog.getByRole("button", { name: button, exact: true }).click(),
         ]);
-        assert.equal(response.status(), status, await response.text());
+        assert.equal(response.status(), 200, await response.text());
         const body = await response.json();
+        assert.equal(body.phase, phase, JSON.stringify(body));
+        assert.equal(body.requestId, response.request().postDataJSON()[1].requestId);
         await response.finished();
         const responseMs = response.request().timing().responseEnd;
         assert.ok(responseMs >= 0, "Chromium did not report the response timing");
-        if (typeof description === "string") assert.equal(body, description);
-        else assert.match(body.error, description);
+        if (typeof description === "string") assert.equal(burstResultLine(body), description);
+        else assert.match(body.message, description);
         await page.locator('[data-slot="toast-description"]').filter({ hasText: description }).waitFor();
         await page.waitForFunction(wantsRow => window.burstTiming.toastMs !== undefined
           && (!wantsRow || window.burstTiming.rowMs !== undefined), Boolean(row));
@@ -338,14 +341,14 @@ async function browserTests(browser) {
       const measurements = {};
       for (const [key, name] of [["cold", "Cold"], ["warm", "Warm"]]) {
         await open(name);
-        measurements[key] = await submit({ name, toast: "Burst started", description: label(name, f.ids[name]),
+        measurements[key] = await submit({ name, toast: "Burst started", description: label(name, f.ids[name]), phase: "started",
           row: '[data-slot="settings-row"] a' });
         await dialog.waitFor({ state: "hidden" });
       }
 
       await open("Queued");
       await dialog.getByLabel("Run", { exact: true }).selectOption(f.ids.Predecessor);
-      measurements.queued = await submit({ name: "Queued", button: "Approve and queue", toast: "Burst submitted", description: queued,
+      measurements.queued = await submit({ name: "Queued", button: "Approve and queue", toast: "Burst submitted", description: queued, phase: "queued",
         row: '[data-checkout-plan="queued"] span.font-medium' });
       await dialog.waitFor({ state: "hidden" });
 
@@ -358,15 +361,19 @@ async function browserTests(browser) {
       const deniedAt = performance.now();
       const direct = await post(url, "burst", effort, request("Denied", { dir: f.repo }));
       measurements.denied = { responseMs: performance.now() - deniedAt };
-      assert.equal(direct.status, 500);
-      assert.match(direct.body.error, denied);
+      assert.equal(direct.status, 200);
+      assert.equal(direct.body.phase, "failed");
+      assert.match(direct.body.message, denied);
 
       await open("Failed");
-      measurements.failed = await submit({ name: "Failed", toast: "Could not start the burst", description: failed, status: 500 });
+      measurements.failed = await submit({ name: "Failed", toast: "Could not start the burst", description: failed, phase: "failed" });
       assert.ok(await dialog.isVisible());
       assert.equal(await dialog.getByLabel("Task", { exact: true }).inputValue(), task);
       assert.deepEqual(errors, []);
-      assert.deepEqual(submitted, [request("Cold"), request("Warm"), request("Queued", { after: f.ids.Predecessor }), request("Failed")]);
+      const ids = submitted.map(req => req.requestId);
+      assert.equal(new Set(ids).size, 4);
+      assert.ok(ids.every(id => /^[a-f0-9]{32}$/.test(id)));
+      assert.deepEqual(submitted.map(({ requestId, ...req }) => req), [request("Cold"), request("Warm"), request("Queued", { after: f.ids.Predecessor }), request("Failed")]);
       verifyState(f, ["Cold", "Warm"]);
       if (!trace) return measurements;
     } finally {

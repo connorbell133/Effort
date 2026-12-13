@@ -26,6 +26,11 @@ function negotiate(reply: unknown): Negotiated {
   return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c" };
 }
 
+export function canUseLegacyPath(error: unknown): boolean {
+  return error instanceof EngineError && !error.afterDispatch
+    && ["unsupported_operation", "unsupported_version", "unavailable_before_dispatch"].includes(error.code);
+}
+
 const cancelled = () => new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
 function untilDispatch<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work;

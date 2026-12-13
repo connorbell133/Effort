@@ -1,4 +1,5 @@
-import { checkDependentPlacement } from "../shared/engineProtocol.ts";
+import { randomUUID } from "node:crypto";
+import { checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -507,10 +508,18 @@ export const handlers = {
     return rex.viaServe("burst.check", { effort: name, profile, repo, dir, base, name: burstName, parent, after, skills, without },
       async () => JSON.parse(await cli("rex-effort", ...burstCheckArgs(name, options))), "compatibility");
   },
-  burst: async (effort: string, req: BurstRequest): Promise<string> => {
-    const out = (await cli("rex-effort", ...burstArgs(effort, req))).trim().split("\n").pop() ?? "";
-    rex.changed({ effort });
-    return out;
+  burst: async (effort: string, req: BurstRequest) => {
+    const target = effortArg(effort);
+    checkDependentPlacement(req);
+    const { profile, repo, dir, base, name, parent, after, skills, without, task, requestId = randomUUID() } = req;
+    assertSkillList(skills);
+    assertSkillList(without);
+    if (!validOperationId(requestId)) throw Error("Invalid burst request ID.");
+    const result = await rex.launchViaServe({
+      effort: target, profile, repo, dir, base, name, parent, after, skills, without, task, requestId,
+    }, async () => (await cli("rex-effort", ...burstArgs(target, req))).trim().split("\n").pop() ?? "");
+    rex.changed({ effort: target });
+    return result;
   },
   sweep: (effort: string, dry: boolean, skip: unknown = []) => {
     if (!Array.isArray(skip) || !skip.every((s) => typeof s === "string")) throw new Error("skip: a list of names");

@@ -1,3 +1,4 @@
+import { burstResultLine } from "../shared/burstResult.ts";
 import { projectGitState, initializeProjectGit } from "./projectGit.ts";
 import type { ProjectSelection } from "../shared/projectOpen.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
@@ -999,12 +1000,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     actor: process.env.REX_EFFORT_BY,
     readStdin: () => readFileSync(0, "utf8"),
     report: (kind, text) => kind === "progress" ? console.log(text) : console.error(text),
-    onResult: (result) => {
-      if (result.phase === "started") console.log(result.label);
-      else console.log(result.phase === "starting"
-        ? "starting " + result.name + ": " + result.afterName + " is already accepted"
-        : "queued " + result.name + " after " + result.afterName + ": it starts in its checkout once rex-effort accept " + result.afterName);
-    },
+    onResult: result => console.log(burstResultLine(result)),
   };
   return createBurstResolved(cfg, c, a, context, cmd === "recorder-add");
 }

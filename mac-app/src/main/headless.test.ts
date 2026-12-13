@@ -94,3 +94,52 @@ test("the browser bridge uses CLI preflight when an older host lacks burst.check
   assert.equal(ops.filter(op => op === "ping").length, 2, "the relay identifies the host and the client negotiates");
   assert.ok(ops.every(op => op === "ping"));
 });
+
+test("a lost reply from a supporting engine returns an uncertain receipt and sends one launch", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-lost-reply-");
+  const sends: string[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params } = JSON.parse(line);
+      if (op === "ping") socket.write(JSON.stringify({
+        id, result: { runtime: "typescript", protocol: { version: 1, operations: ["burst.create"] } },
+      }) + "\n");
+      if (op === "burst.create") {
+        sends.push(params.requestId);
+        socket.destroy();
+      }
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const program = `
+    import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
+    import { once } from "node:events";
+    const bridge = startBridge();
+    const http = bridge.listen(0);
+    await once(http, "listening");
+    try {
+      const reply = await fetch("http://127.0.0.1:" + http.address().port + "/bridge/burst", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(["Fixture", { task: "Do the task", requestId: "known-id" }]),
+      });
+      if (reply.status !== 200) throw Error(await reply.text());
+      console.log(JSON.stringify(await reply.json()));
+    } finally {
+      bridge.stop();
+      http.close();
+    }
+  `;
+  const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env, timeout: 10_000 });
+  const receipt = JSON.parse(result.stdout);
+  assert.equal(receipt.phase, "uncertain");
+  assert.equal(receipt.requestId, "known-id");
+  assert.deepEqual(sends, ["known-id"]);
+  assert.doesNotMatch(result.stderr, /rex-effort -e Fixture burst/);
+});
