@@ -1,11 +1,10 @@
 import { assertSkillList, effortArgs, listedModel, readyTarget, skillFlags } from "../../../../engine/node/src/adapters/args.ts";
 import type { SwitchOperation } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
-import type { Block, Found, SettingRow, SwitchTarget } from "../../../../engine/node/src/shared/effort.ts";
+import type { Block, Found, HarnessKind, SettingRow, SwitchTarget } from "@effort/ui/bridge";
 import { agentsFrom, executable, takesProfileModel } from "../../../../engine/node/src/shared/harnessSettings.ts";
 import { checkEffort } from "../../../../engine/node/src/adapters/effortPaths.ts";
-import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
 
-type AgentBlock = Pick<Block, "id" | "role" | "harness" | "cwd">;
+type AgentBlock = Pick<Block, "id" | "role" | "harness">;
 const BLOCK_ID = /^block:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 export async function switchBlock(
@@ -19,25 +18,31 @@ export async function switchBlock(
   return block;
 }
 
-export const switchTargets = (block: AgentBlock, rows: SettingRow[], which: Which, home: string) =>
-  harnessTargets(rows, which, home, block.cwd, block.harness);
-
 type Which = (cmds: string[]) => Promise<Record<string, Found>>;
+type Catalog = (kind: HarnessKind) => Promise<Pick<SwitchTarget, "models" | "efforts">>;
 
-/** One ready, model-capable configured harness per kind (but `skip`'s), with the models it lists in `cwd`. */
-export async function harnessTargets(rows: SettingRow[], which: Which, home: string, cwd: string | null, skip: string | null): Promise<SwitchTarget[]> {
-  const candidates = agentsFrom(rows).flatMap((a) => {
-    const kind = a.fields.kind?.value;
-    const models = harnessFor(kind)?.models;
-    const exe = executable(a.fields.cmd?.value);
-    return kind !== skip && models && exe && takesProfileModel(a) ? [{ agent: a.name, kind, exe, models }] : [];
-  });
-  const found = await which([...new Set(candidates.map(c => c.exe))]);
+export const switchTargets = (block: AgentBlock, rows: SettingRow[], which: Which, catalog: Catalog) =>
+  harnessTargets(rows, which, catalog, block.harness);
+
+/** One installed, model-capable configured harness per kind, excluding the running kind. */
+export async function harnessTargets(rows: SettingRow[], which: Which, catalog: Catalog, skip: string | null): Promise<SwitchTarget[]> {
+  const candidates: { agent: string; kind: HarnessKind; exe: string }[] = [];
+  for (const agent of agentsFrom(rows)) {
+    const kind = agent.fields.kind?.value;
+    const exe = executable(agent.fields.cmd?.value);
+    if (kind === skip || !exe || !takesProfileModel(agent)) continue;
+    if (kind === "claude" || kind === "codex" || kind === "opencode") candidates.push({ agent: agent.name, kind, exe });
+  }
+  // Aliases of one kind share a host catalog. A kind without models never needs an executable probe.
+  const catalogs = new Map(await Promise.all([...new Set(candidates.map(c => c.kind))]
+    .map(async kind => [kind, await catalog(kind)] as const)));
+  const ready = candidates.filter(c => catalogs.get(c.kind)?.models.length);
+  const found = await which([...new Set(ready.map(c => c.exe))]);
   const targets: SwitchTarget[] = [];
-  for (const { agent, kind, exe, models } of candidates) {
+  for (const { agent, kind, exe } of ready) {
     if (!found[exe]?.path || found[exe]?.version == null || targets.some(t => t.kind === kind)) continue;
-    const list = await models({ home, cwd: cwd ?? home, args: "" }, null, null);
-    if (list.models.length) targets.push({ agent, kind: list.harness, models: list.models, efforts: list.efforts });
+    const { models, efforts } = catalogs.get(kind)!;
+    targets.push({ agent, kind, models, efforts });
   }
   return targets;
 }

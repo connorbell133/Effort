@@ -50,7 +50,7 @@ import type {
 import * as rex from "./rexConnection.ts";
 import { cli, loginPath, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
-import { harnessReads } from "./harnessReads.ts";
+import { harnessReads, profileCatalog } from "./harnessReads.ts";
 import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
 import { harnessTargets, switchArgs, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "../../../../engine/node/src/shared/favorites.ts";
@@ -411,7 +411,7 @@ export const handlers = {
   ...harnessReads(rex.viaServe),
   switchTargets: async (effort: string, blockId: string): Promise<SwitchTarget[]> => {
     const block = await switchBlock(effort, blockId, handlers.board);
-    return switchTargets(block, await handlers.settings(effort), handlers.which, homedir());
+    return switchTargets(block, await handlers.settings(effort), handlers.which, profileCatalog(rex.viaServe));
   },
   switchCheck: async (effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck> => {
     const targets = await handlers.switchTargets(effort, blockId);
@@ -572,7 +572,7 @@ export const handlers = {
       async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "note", "--json"))), "compatibility");
   },
   addNote: async (effort: string, text: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...noteArgs(effort, text))),
-  newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, homedir(), null, null),
+  newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, profileCatalog(rex.viaServe), null),
   newEffort: async (req: unknown): Promise<NewEffort> => {
     const args = newEffortArgs(req, (req as { agent?: unknown } | null)?.agent === undefined ? [] : await handlers.newTargets());
     const dir = (req as { dir: string }).dir;

@@ -18,7 +18,9 @@ export async function discoverHarness(
   const home = homedir();
   if (request.op === "harness.profileModels") {
     const list = harnessFor(request.params.kind)?.models;
-    return list ? (await list({ home, cwd: home, args: "" }, null, null)).models : [];
+    if (!list) return { models: [], efforts: [] };
+    const { models, efforts } = await list({ home, cwd: home, args: "" }, null, null);
+    return { models, efforts };
   }
 
   const { block, harness } = request.params;

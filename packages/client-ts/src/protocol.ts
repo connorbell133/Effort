@@ -117,7 +117,7 @@ type Contracts = {
   portfolio: [Record<string, never>, WireObject[]];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
-  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
+  "harness.profileModels": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] } | HarnessModel[]];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];

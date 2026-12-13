@@ -39,7 +39,10 @@ test("the installed entry reads a profile without Rex and discovers a project co
     });
     return JSON.parse(stdout);
   };
-  assert.ok((await read("harness.profileModels", { kind: "claude" })).length > 0);
+  const catalog = await read("harness.profileModels", { kind: "claude" });
+  assert.ok(catalog.models.some((m: { id: string }) => m.id === "opus"));
+  assert.ok(catalog.efforts.includes("high"));
+  assert.deepEqual(await read("harness.profileModels", { kind: "opencode" }), { models: [], efforts: [] });
   const cwd = join(home, "project");
   await mkdir(join(cwd, ".claude/commands"), { recursive: true });
   await writeFile(join(cwd, ".claude/commands/fixture.md"), "---\ndescription: Project command\n---\n");
