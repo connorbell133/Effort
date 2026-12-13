@@ -52,11 +52,6 @@ export function effortArgs(effort: unknown, ...args: string[]): string[] {
   return ["-e", effortArg(effort), ...args];
 }
 
-export function upkeepArgs(effort: string, command: "sweep" | "retire" | "archive", dry: unknown, extra: string[] = []) {
-  if (typeof dry !== "boolean") throw new Error("dry: a boolean");
-  return effortArgs(effort, command, "--json", ...(dry ? [] : ["--yes"]), ...extra);
-}
-
 /** `rex send` args for a message: a full block id (never a label or a flag), the text after `--` so it is never a flag. */
 export function sendArgs(blockId: unknown, text: unknown): ["send", ...string[]] {
   if (typeof blockId !== "string" || !/^block:[0-9a-f-]+$/i.test(blockId)) throw new Error("block: a block id");
