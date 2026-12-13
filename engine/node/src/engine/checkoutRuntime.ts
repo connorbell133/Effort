@@ -24,6 +24,7 @@ import {
   updateState,
   type Bag,
 } from "./core.ts";
+import { checkoutOf } from "./gitinfo.ts";
 import { folder } from "./model.ts";
 import { dropInheritedGuard } from "./ownership.ts";
 import type { CheckoutHold } from "../shared/engineProtocol.ts";
@@ -61,6 +62,19 @@ export async function claimCheckout(path: string): Promise<() => void> {
   const release = await acquireLock(join(stateDir, "checkout-locks", key + ".lock"), true);
   if (!release) throw Error("Another launch is preparing " + canonical + ". Retry once it finishes.");
   return release;
+}
+
+/** Git scans existing worktree metadata while adding a checkout. Serialize adds in the same object store. */
+export async function withGitWorktreeAdd<T>(repo: string, add: () => T, signal?: AbortSignal): Promise<T> {
+  const common = checkoutOf(repo)[1] ?? realpathSync(repo);
+  const key = createHash("sha256").update(common).digest("hex");
+  const release = (await acquireLock(join(stateDir, "worktree-add-locks", key + ".lock"), false, signal))!;
+  try {
+    signal?.throwIfAborted();
+    return add();
+  } finally {
+    release();
+  }
 }
 
 export const portItem = (n: number) => "port:" + n;
