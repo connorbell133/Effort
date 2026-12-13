@@ -130,7 +130,7 @@ const ownChecks = (rec: Bag): string[] => finishChecks(rec).filter((c: string) =
 /** What the engine will judge left for this burst, as `[check, text]`: its finish checks, against its PR. */
 export async function judge(cfg: Bag, conf: Bag, name: string, rec: Bag, pr: Bag | null): Promise<[string, string][]> {
   if (pr?.rec) pr.proof_ok = !(await changedSince(pr, pr.rec.sha, {})).length;
-  const left = unmet({ name, spawn: { ...rec, checks: ownChecks(rec) }, prs: pr ? [pr] : [] }, conf.check_commands, conf.texts);
+  const left = unmet({ name, spawn: rec, prs: pr ? [pr] : [] }, conf.check_commands, conf.texts, ownChecks(rec));
   if (rec.report && !existsSync(rec.report) && !left.some(([c]) => c === "report"))
     left.unshift(["report", fill(conf.texts.left.report, { report: rec.report, name })]);
   return left;

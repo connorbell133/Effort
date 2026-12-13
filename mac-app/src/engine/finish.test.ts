@@ -17,6 +17,7 @@ import { finishTexts, signal } from "./localCommands.ts";
 import { triage, unmet } from "./model.ts";
 import { dueNudges } from "./acting.ts";
 import { putVerdict } from "./verdicts.ts";
+import { freezeFinishContract } from "./workOutcomeEvidence.ts";
 
 // A fake gh on PATH (as gitinfo.test.ts does) that keeps one PR in world.json, and a real Git
 // checkout whose origin reads as GitHub but pushes to a local bare repository.
@@ -524,6 +525,30 @@ test("done for a burst with no branch of its own leaves its PR checks to the eng
   const r = await checksReport(f.cfg, {}, f.conf, 0);
   assert.equal(r.left, 0);
   assert.match(r.text, /DEV-42 has no branch of its own/);
+});
+
+test("finish commands leave a detached burst's frozen PR checks to the Board", async (t) => {
+  const f = fixture(t);
+  f.git(f.dir, "checkout", "-q", "--detach");
+  const checks = ["pr", "green", "proof", "report"];
+  const { finish } = freezeFinishContract(checks, {}, f.dir, null);
+  assert.equal(finish.intent, "pr");
+  f.setRec({ branch: null, checks, finish_contract: finish });
+  const missing = await checksReport(f.cfg, { json: true }, f.conf, 0);
+  assert.equal(missing.left, 1);
+  assert.deepEqual(JSON.parse(missing.text).finish.map((check: { name: string }) => check.name), ["report"]);
+  await assert.rejects(doneDefault(f.cfg, f.conf), /not finished \(write your report to [^;]*\)\./);
+
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# done\n");
+  assert.equal(await doneDefault(f.cfg, f.conf), f.report);
+  const report = await checksReport(f.cfg, {}, f.conf, 0);
+  assert.equal(report.left, 0);
+  assert.match(report.text, /DEV-42 has no branch of its own/);
+  assert.equal(existsSync(join(f.root, "bin", "calls")), false);
+
+  const spawn = JSON.parse(readFileSync(f.cfg.state, "utf8")).spawned["block:me"];
+  assert.deepEqual(unmet({ name: "DEV-42", spawn, prs: [] }).map(([check]) => check), ["pr"]);
 });
 
 test("what finish commands and done say to an agent comes from texts.finish_commands", async (t) => {
