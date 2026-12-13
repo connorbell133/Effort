@@ -94,6 +94,34 @@ test("an unresolved start blocks another launch after the same predecessor even 
   assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["C"]);
 });
 
+test("a legacy start remains uncertain after expiry until inspected and cancelled", async () => {
+  const cfg: Bag = { ...defaults, name: "legacy", session: "legacy", _path: join(scratch, "legacy.json"), state: join(scratch, "legacy/state.json") };
+  updateState(cfg, (st) => {
+    Object.assign(st, state());
+    st.verdicts["block:a"] = { verdict: "accepted", round: 0 };
+    st.queue[0].status = "starting";
+    st.queue[0].started_at = new Date().toISOString();
+    st.queue.push(entry("Known failure", "block:a", { status: "failed" }));
+    moveQueued(st, "C", 1);
+  });
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  assert.match(queueRows(loadState(cfg), []).find((r) => r.name === "B")!.error, /Check the Board and Rex before cancelling/);
+  await assert.rejects(startQueued(cfg, "B"), /B is starting/);
+  await assert.rejects(startQueued(cfg, "C"), /B is starting or may already have started in Rex/);
+
+  updateState(cfg, (st) => {
+    const blocker = st.queue.find((e: Bag) => e.name === "B");
+    blocker.started_at = new Date(Date.now() - 11 * 60_000).toISOString();
+  });
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  await assert.rejects(startQueued(cfg, "B"), /B may have started in Rex/);
+  await assert.rejects(startQueued(cfg, "C"), /B is starting or may already have started in Rex/);
+  updateState(cfg, (st) => cancelQueued(st, "B"));
+  assert.deepEqual(dueQueued(loadState(cfg)), []);
+  updateState(cfg, (st) => putVerdict(st, "block:a", "accepted", "", null, null));
+  assert.deepEqual(dueQueued(loadState(cfg)).map((e) => e.name), ["C"]);
+});
+
 test("a queued name resolves to the block it became; a block id follows switches", () => {
   const st = state();
   assert.equal(afterId(st, "B"), null);
@@ -429,8 +457,8 @@ test("a harness switch carries the acceptance to the block's new id", async () =
 test("a burst stuck starting shows as failed after 10 minutes, and a manual start waits for a fresh one", async () => {
   const st = state();
   const old = new Date(Date.now() - 11 * 60_000).toISOString();
-  st.queue[0] = { ...st.queue[0], status: "starting", started_at: new Date().toISOString() };
-  st.queue[1] = { ...st.queue[1], status: "starting", started_at: old };
+  st.queue[0] = { ...st.queue[0], status: "starting", started_at: new Date().toISOString(), claim: { token: "new", predecessor: "block:a", round: 0 } };
+  st.queue[1] = { ...st.queue[1], status: "starting", started_at: old, claim: { token: "old", predecessor: "block:a", round: 0 } };
   const rows = queueRows(st, []);
   assert.deepEqual(rows.map((r) => r.status), ["starting", "failed", "queued"]);
   assert.match(rows[1]!.error, /did not start/);

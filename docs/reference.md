@@ -1524,7 +1524,9 @@ Bursts waiting for the same block start in order. Each subsequent burst waits fo
 before it. A failed or stalled start holds its place. `queue start NAME` can retry a known failure or deliberately override
 acceptance for an idle predecessor. If a launch may have reached Rex, every automatic or manual start waiting on the
 same predecessor stays blocked, even if you reorder the queue. Check the Board and Rex before cancelling the uncertain
-entry. A cancellation in that state requires fresh acceptance before the engine releases another successor.
+entry. Older starting entries without a recorded claim also stay blocked after their timer expires because Effort
+cannot tell whether Rex received the request. Cancelling an uncertain entry requires fresh acceptance before the
+engine releases another successor.
 `queue defer BLOCK --after OTHER --preserve-work` also accepts a running burst with edits or commits. Effort saves its brief and report, leaves its checkout and branch in place, and queues its successor in OTHER’s checkout after OTHER finishes. The queued brief includes the original checkout path so the successor can recover work deliberately.
 
 `queue defer BLOCK --after OTHER` re-points what waited for BLOCK to the burst it queues, refuses an OTHER that waits

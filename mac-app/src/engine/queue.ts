@@ -96,10 +96,15 @@ export function dueQueued(st: Bag, working: string[] = []): QueueEntry[] {
 const STARTING_MS = 10 * 60_000;
 const stuck = (e: QueueEntry) => e.status === "starting" && Date.now() - Date.parse(e.started_at ?? "") > STARTING_MS;
 
+// Old starting entries never recorded whether Rex was called.
+const legacyStart = (entry: QueueEntry) => entry.status === "starting" && !entry.claim;
+const mayHaveStarted = (entry: QueueEntry) => Boolean(entry.claim?.dispatching) || legacyStart(entry);
+
 // A dispatched claim can still own the handoff even if its worker stopped or the entry was reordered.
 function activeClaimPredecessor(st: Bag, entry: QueueEntry): string | null {
   const claim = entry.claim;
-  if (!claim || (!claim.dispatching && !(claim.running && entry.status === "starting" && !stuck(entry)))) return null;
+  if (!claim) return legacyStart(entry) ? afterId(st, entry.after) : null;
+  if (!claim.dispatching && !(claim.running && entry.status === "starting" && !stuck(entry))) return null;
   return successor(st, claim.predecessor);
 }
 
@@ -114,10 +119,10 @@ export function cancelQueued(st: Bag, name: string): QueueEntry {
   const entry = q[i]!;
   if (entry.status === "starting" && entry.claim?.running && !stuck(entry))
     throw Error(entry.name + " is already starting. Wait for the result before cancelling.");
-  if (entry.claim?.dispatching) {
+  if (mayHaveStarted(entry)) {
     // Cancelling an ambiguous start does not authorize a different successor.
-    const id = successor(st, entry.claim.predecessor);
-    const verdict = st.verdicts?.[id];
+    const id = activeClaimPredecessor(st, entry);
+    const verdict = id && st.verdicts?.[id];
     if (verdict?.verdict === "accepted") verdict.stale_at ??= new Date().toISOString();
   }
   const [gone] = q.splice(i, 1);
@@ -152,7 +157,7 @@ export function queueRows(st: Bag, blocks: Bag[]): Bag[] {
     after: afterId(st, e.after) ?? e.after,
     after_name: e.after_name,
     status: stuck(e) ? "failed" : e.status,
-    error: e.claim?.dispatching && (stuck(e) || e.status === "failed")
+    error: mayHaveStarted(e) && (legacyStart(e) || stuck(e) || e.status === "failed")
       ? "Launch outcome unknown. Check the Board and Rex before cancelling."
       : e.error ?? (stuck(e) ? "did not start within 10 minutes: rex-effort queue start " + e.name : null),
     task: e.args.prompt || e.args.task || "",
@@ -317,7 +322,7 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
   if (!candidate) throw Error("no queued burst named " + name);
   if (!automaticToken && candidate.status === "starting" && !stuck(candidate))
     throw Error(candidate.name + " is starting (since " + candidate.started_at + ")");
-  if (candidate.claim?.dispatching) throw Error(candidate.name + " may have started in Rex. Check the Board before cancelling its queue entry.");
+  if (mayHaveStarted(candidate)) throw Error(candidate.name + " may have started in Rex. Check the Board and Rex before cancelling its queue entry.");
   if (candidate.deferredFrom && !initial.archived?.[candidate.deferredFrom.block])
     throw Error(candidate.name + " is waiting for the original block to be archived. Retire it first or cancel this queue entry.");
   const waitingFor = findQueued(initial, candidate.after);
@@ -346,8 +351,8 @@ export async function startQueued(cfg: Bag, name: string, automaticToken?: strin
           return null;
         }
       } else {
-        if (entry.claim?.dispatching) throw Error(entry.name + " may have started in Rex. Check the Board before cancelling its queue entry.");
         if (entry.status === "starting" && !stuck(entry)) throw Error(entry.name + " is starting (since " + entry.started_at + ")");
+        if (mayHaveStarted(entry)) throw Error(entry.name + " may have started in Rex. Check the Board and Rex before cancelling its queue entry.");
         if (id !== predecessor) throw Error(entry.name + " has a different predecessor. Check the queue and try again.");
         const blocker = blockingClaim(st, id, entry);
         if (blocker) throw Error(blocker.name + " is starting or may already have started in Rex. Check the Board before starting " + entry.name + ".");
