@@ -273,6 +273,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
     the output names them. `fork NEW --base BRANCH` brings the work back, with the old fork's parent to merge into.
     A worktree with submodules only goes with `abandon NAME --force`: push commits made inside the submodules first.
 - In a shared checkout, use supervised Git and leave paths another block is editing alone. The Claude plugin refuses overlapping edits and the orchestrator and both blocks get a notice.
+- Use `changed [BLOCK]` for edit evidence and `checkouts` for writer areas. Claude and Codex use the checkout's installed guard. If an edit is refused because Effort could not confirm the guard, wait for the host to reconnect before retrying.
 - In a non-colocated Jujutsu workspace, use the same checkout commands. A fork starts from a snapshot and runs the project’s checkout bootstrap. A checkpoint saves the caller’s area and lists what it left in place. Catch-up rebases, merge-back squashes, and abandon bookmarks the change before forgetting the workspace. Restoring an abandoned bookmark keeps the original parent and includes the recovered work in merge-back.
 - Sweep previews native merged-back fork cleanup. It parks the directory and keeps a bookmark. For an orphan, choose to leave it in place or run `rex-effort abandon ABSOLUTE_PATH` after checking its revision and changes.
 - **Checkout policy** (burst.json `checkout_policy`, per project or per effort; your first message says which is in effect):

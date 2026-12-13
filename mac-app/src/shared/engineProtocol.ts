@@ -19,6 +19,7 @@ export type CheckoutHold = { block: string; items: string[] };
 export type CheckoutChange = { path: string; how: string[]; committed: boolean };
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
+export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
 type Operations = {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
@@ -33,7 +34,7 @@ type Operations = {
   "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
   "checkout.changed": [Effort & { block: string }, CheckoutChanges];
   "checkout.list": [Effort, Checkout[]];
-  "checkout.touched": [CheckoutTouch, { output: string; warnings: string[] } | null];
+  "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];

@@ -1,10 +1,9 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Checkout } from "../shared/effort.ts";
-import type { EngineOperation, EngineRequest } from "../shared/engineProtocol.ts";
+import type { CheckoutTouchResult, EngineOperation, EngineRequest } from "../shared/engineProtocol.ts";
 import { canonicalCheckoutPath, changeHold, holdsIn } from "./checkoutRuntime.ts";
-import { configFiles, loadConfig, type Bag } from "./core.ts";
-import type { EditGuard } from "./guard.ts";
+import { configFiles, loadConfig, loadState, type Bag } from "./core.ts";
 import { collect } from "./model.ts";
 import { guardDir, readRegistry } from "./ownership.ts";
 import { withProjectResolution } from "./projectConfig.ts";
@@ -13,8 +12,8 @@ import { changedOf, runTouch, writerCommand } from "./sharedCheckouts.ts";
 type CheckoutOperation = Extract<EngineOperation, `checkout.${string}`>;
 type CheckoutRequest = Extract<EngineRequest, { op: CheckoutOperation }>;
 
-export function checkoutOperation(op: EngineOperation): op is CheckoutOperation {
-  return op.startsWith("checkout.");
+export function checkoutOperation(request: EngineRequest): request is CheckoutRequest {
+  return request.op.startsWith("checkout.");
 }
 
 export async function listCheckouts(cfg: Bag): Promise<Checkout[]> {
@@ -22,19 +21,38 @@ export async function listCheckouts(cfg: Bag): Promise<Checkout[]> {
 }
 
 /** Only a registered effort's real guard can write through the host. Standalone guards continue in the hook CLI. */
-function registeredGuard(): EditGuard {
-  const configs = configFiles().flatMap((file) => {
+function registeredGuards() {
+  const guards = new Map<string, { effort: string; state: string; dir: string }[]>();
+  for (const file of configFiles()) {
     try {
       const cfg = loadConfig(file);
-      return [{ effort: cfg.name, state: resolve(cfg.state), directory: canonicalCheckoutPath(dirname(cfg.state)) }];
+      const state = resolve(cfg.state);
+      const directory = canonicalCheckoutPath(dirname(state));
+      for (const checkout of Object.keys(loadState(cfg).checkout_policy ?? {})) {
+        const guard = { effort: cfg.name, state, dir: guardDir(directory, checkout) };
+        const existing = guards.get(checkout);
+        if (existing) existing.push(guard);
+        else guards.set(checkout, [guard]);
+      }
     } catch {
-      return []; // Another effort's unreadable configuration does not take this hook down.
+      /* Another effort's unreadable configuration does not take this hook down. */
     }
-  });
-  return (directory, checkout) => {
+  }
+  const includesFile = (path: string) => {
+    try {
+      const parent = canonicalCheckoutPath(dirname(path));
+      return [...guards.keys()].some((checkout) => {
+        const fromCheckout = relative(checkout, parent);
+        return fromCheckout !== ".." && !fromCheckout.startsWith("../") && !isAbsolute(fromCheckout);
+      });
+    } catch {
+      return false;
+    }
+  };
+  const accept = (directory: string, checkout: string) => {
     try {
       const dir = realpathSync(directory);
-      const cfg = configs.find((c) => guardDir(c.directory, checkout) === dir);
+      const cfg = guards.get(checkout)?.find(candidate => candidate.dir === dir);
       if (!cfg || !lstatSync(join(dir, "policy.json"), { throwIfNoEntry: false })?.isFile()) return false;
       const registry = readRegistry(dir);
       return !!registry && registry.effort === cfg.effort && resolve(registry.state) === cfg.state;
@@ -42,6 +60,7 @@ function registeredGuard(): EditGuard {
       return false;
     }
   };
+  return { includesFile, accept };
 }
 
 export async function runWorkflowOperation(op: CheckoutOperation, params: CheckoutRequest["params"]) {
@@ -49,8 +68,10 @@ export async function runWorkflowOperation(op: CheckoutOperation, params: Checko
   return withProjectResolution(async () => {
     if (request.op === "checkout.touched") {
       const warnings: string[] = [];
-      const output = runTouch(request.params, { guard: registeredGuard(), warn: (message) => warnings.push(message) });
-      return output === null ? null : { output, warnings };
+      const guards = registeredGuards();
+      if (!request.params.files.every(guards.includesFile)) return { status: "use-local" } satisfies CheckoutTouchResult;
+      const output = runTouch(request.params, { guard: guards.accept, warn: (message) => warnings.push(message) });
+      return (output === null ? { status: "use-local" } : { status: "done", output, warnings }) satisfies CheckoutTouchResult;
     }
     const cfg = loadConfig(request.params.effort, { allowPath: false });
     switch (request.op) {

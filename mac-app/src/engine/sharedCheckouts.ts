@@ -410,6 +410,10 @@ export function touchedCommand(a: Bag, input: string): string {
   return runTouch(touch) ?? "";
 }
 
+export const editDenial = (message: string): string => JSON.stringify({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: message },
+});
+
 /** Resolve every file before mutating a guarded edit so unsupported local installations can fall back safely. */
 export function runTouch(
   { block, session, tool, failed, check, files, by }: CheckoutTouch,
@@ -434,9 +438,7 @@ export function runTouch(
     }
     release(reserved, tool);
     tell(hit.reg, hit.ctx, verdict, { blocks: verdict.blocks, path: hit.rel, by: by ?? null }, host?.warn);
-    return JSON.stringify({
-      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.refuse },
-    });
+    return editDenial(verdict.refuse);
   }
   return "";
 }

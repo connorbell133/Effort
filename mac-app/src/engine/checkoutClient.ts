@@ -1,14 +1,16 @@
 import { realpathSync } from "node:fs";
 import {
-  ENGINE_PROTOCOL_VERSION, validateEngineRequest, type EngineParams, type EngineResult,
+  ENGINE_PROTOCOL_VERSION, EngineError, validateEngineRequest, type EngineOperation, type EngineParams, type EngineResult,
 } from "../shared/engineProtocol.ts";
+import { loadBurst } from "./burst.ts";
 import { holdLines, holdMessage } from "./checkoutRuntime.ts";
 import { checkoutLines } from "./checkouts.ts";
 import type { Bag } from "./core.ts";
+import { topLevel } from "./gitinfo.ts";
 import { requestLocalOperation } from "./operationClient.ts";
-import { changedText, parseTouch, runTouch } from "./sharedCheckouts.ts";
+import { changedText, editDenial, parseTouch, runTouch } from "./sharedCheckouts.ts";
 
-type CheckoutOperation = Extract<Parameters<typeof requestLocalOperation>[1], `checkout.${string}`>;
+type CheckoutOperation = Extract<EngineOperation, `checkout.${string}`>;
 
 async function request<K extends CheckoutOperation>(
   cfg: Bag | null, op: K, params: EngineParams<K>,
@@ -19,14 +21,27 @@ async function request<K extends CheckoutOperation>(
   } catch {
     return;
   }
-  return requestLocalOperation(cfg, op, params, undefined, op === "checkout.touched" ? { timeoutMs: 8_000 } : undefined);
+  if (op !== "checkout.touched") return requestLocalOperation(cfg, op, params);
+  try {
+    return await requestLocalOperation(cfg, op, params, AbortSignal.timeout(900), { timeoutMs: 8_000 });
+  } catch (error) {
+    if (error instanceof EngineError && error.code === "cancelled_before_dispatch") return;
+    throw error;
+  }
 }
 
 export async function touchCheckout(a: Bag, input: string, effort: string): Promise<string> {
   const touch = parseTouch(a, input);
   if ((!touch.block && !touch.session) || !touch.files.length) return "";
-  const answer = effort ? undefined : await request(null, "checkout.touched", touch);
-  if (!answer?.result) return runTouch(touch) ?? "";
+  let answer;
+  try {
+    answer = effort ? undefined : await request(null, "checkout.touched", touch);
+  } catch {
+    // A check that could have reserved an edit must not be replayed or permit the edit without confirmation.
+    if (!touch.check) return "";
+    return editDenial(loadBurst({}).texts.edit_unconfirmed);
+  }
+  if (!answer || answer.result.status === "use-local") return runTouch(touch) ?? "";
   for (const warning of answer.result.warnings) console.error(warning);
   return answer.result.output;
 }
@@ -53,7 +68,7 @@ export async function tryCheckoutCommand(cmd: string, cfg: Bag, a: Bag): Promise
     }
     case "writer": {
       let path: string | undefined;
-      try { path = realpathSync(a.checkout); } catch { /* It's a block selector. */ }
+      try { path = topLevel(realpathSync(a.checkout)) ?? undefined; } catch { /* It's a block selector. */ }
       const by = process.env.REX_BLOCK || process.env.REX_EFFORT_BY;
       const answer = await request(cfg, "checkout.writer", { effort, name: a.name, checkout: a.checkout, path, owns: a.owns, by });
       if (!answer) return false;
