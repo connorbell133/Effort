@@ -34,7 +34,6 @@ import { expand, fill, loadBurst, nextName } from "./burst.ts";
 import { parse } from "./args.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 import { freePinned } from "./checkoutPolicy.ts";
-import { ignoredIn } from "./forks.ts";
 import { roles } from "./model.ts";
 import { runtimeCommand } from "./supervisor.ts";
 import { claimCheckout } from "./checkoutRuntime.ts";
@@ -597,15 +596,17 @@ function deferFiles(dir: string) {
     const info = stat(path);
     return [String(info.dev), String(info.ino)];
   };
+  const head = git("rev-parse", "HEAD").trim();
+  const changes = git("status", "--porcelain", "-z");
   const ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0").filter(Boolean).sort();
-  return JSON.stringify([
-    inode(dir), inode(git("rev-parse", "--absolute-git-dir").trim()), git("rev-parse", "HEAD").trim(), branch(dir),
-    git("status", "--porcelain", "-z"),
+  const fingerprint = JSON.stringify([
+    inode(dir), inode(git("rev-parse", "--absolute-git-dir").trim()), head, branch(dir), changes,
     ignored.map(path => {
       const info = stat(join(dir, path));
       return [path, info.dev, info.ino, info.mode, info.mtimeNs, info.ctimeNs, info.size].map(String);
     }),
   ]);
+  return { head, changes, ignored, fingerprint };
 }
 function observeDefer(cfg: Bag, spec: string) {
   const st = loadState(cfg);
@@ -668,12 +669,11 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   if (caller.callerBlock && b.id === successor(st, caller.callerBlock))
     throw Error("A block cannot defer itself. Run queue defer from another block.");
   if (preserve && (!dir || !existsSync(dir))) throw Error(b.name + " has no available checkout to preserve.");
-  const made = !!sp.base_commit && !jjOnly(dir);
-  if (made && !preserve) {
-    if (run("git", "-C", dir, "rev-parse", "HEAD").trim() !== sp.base_commit)
-      throw Error(b.name + " has commits of its own: it has started; send it what to do instead");
-  }
-  if (!preserve && dir && !jjOnly(dir) && run("git", "-C", dir, "status", "--porcelain").trim())
+  const inspectGit = !preserve && !!dir && !jjOnly(dir);
+  const snapshot = inspectGit && sp.base_commit ? deferFiles(dir) : null;
+  if (snapshot && snapshot.head !== sp.base_commit)
+    throw Error(b.name + " has commits of its own: it has started; send it what to do instead");
+  if (inspectGit && (snapshot?.changes ?? run("git", "--no-optional-locks", "-C", dir, "status", "--porcelain")).trim())
     throw Error(b.name + "'s checkout " + dir + " has uncommitted changes: it has started; send it what to do instead");
   // The brief without the footer burst added: the queued burst gets a new one for its own checkout.
   let brief: string | undefined;
@@ -695,8 +695,9 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   const { retireBlock, inside } = await import("./upkeep.ts");
   // Preserve a checkout still in use, and ignored work beyond bootstrap copies.
   const users = blocks.filter((x) => x.id !== b.id && x.cwd && inside(dir, x.cwd)).map((x) => x.name);
-  let kept = made && !preserve && (users.length ? users.join(", ") + " still works in it" : !sp.pinned && deferKeeps(ignoredIn(dir), sp.bootstrap) ? "it has ignored files" : "");
-  const files = made && !kept && !preserve ? deferFiles(dir) : null;
+  let kept = snapshot && users.length ? users.join(", ") + " still works in it"
+    : snapshot && !sp.pinned && deferKeeps(snapshot.ignored, sp.bootstrap) ? "it has ignored files" : "";
+  const files = !kept ? snapshot?.fingerprint : undefined;
   const args: Bag = {
     after, name: b.name, profile: sp.profile || undefined, agent: sp.agent,
     model: sp.model_source === "override" ? sp.model : undefined, until: sp.until, brief,
@@ -716,7 +717,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
     const detail = error instanceof Error ? error.message : String(error);
     throw Error(b.name + " was queued, but Rex did not confirm its close. Check the Board and Rex. " + detail);
   }
-  if (files !== null) {
+  if (files !== undefined) {
     try {
       const otherSessions = sessions().filter(session => session.session_id !== sid);
       const currentBlocks = [...rawBlocks(sid, cfg), ...otherSessions.flatMap(session => rawBlocks(session.session_id))];
@@ -728,12 +729,12 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
           && inCheckout(claim.resources?.checkout || state.spawned[claim.predecessor]?.dir || state.archived[claim.predecessor]?.cwd));
       });
       kept = occupants.length ? occupants.join(", ") + " still works in it" : occupied ? "a queue launch uses it"
-        : deferFiles(dir) !== files ? "its checkout or files changed during defer" : "";
+        : deferFiles(dir).fingerprint !== files ? "its checkout or files changed during defer" : "";
     } catch {
       kept = "its checkout or live usage could not be rechecked";
     }
   }
-  if (files !== null && !kept) {
+  if (files !== undefined && !kept) {
     try {
       const [main] = repoOf(dir);
       // A pinned checkout (Checkout policy) is never removed: it is freed for the next burst.
@@ -744,8 +745,8 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
         if (sp.fork) updateState(cfg, (s) => void (s.forks?.[sp.fork]?.path === dir && delete s.forks[sp.fork]));
         if (sp.branch) run("git", "-C", main!, "update-ref", "-d", "refs/heads/" + sp.branch, sp.base_commit);
       }
-    } catch {
-      /* Git keeps a worktree or branch it will not remove; sweep reports it. */
+    } catch (error) {
+      if (existsSync(dir)) kept = error instanceof Error ? error.message : String(error);
     }
   }
   record(cfg, "defer", {
