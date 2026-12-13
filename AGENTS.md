@@ -10,7 +10,7 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 - `serve.ts` and `rex_effort/link.lua` — the shared event link, model, GitHub poller and background engine. The app uses `serve --connect`. `boardTui.ts` is the interactive terminal Board.
 - `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` — new efforts, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff.
 - `engine/protocol/` — the versioned wire contract between the engine and its clients: JSON Schema, fixtures and a conformance test.
-- `apps/web/` — the renderer (React) and `server/headless.ts`, the bridge with no app (`serve --http`). `apps/cli/` — the shell client behind `bin/rex-effort`.
+- `packages/ui/` — shared React renderer and browser-safe contracts. `apps/web/` — browser entry and `server/headless.ts`, the bridge with no app (`serve --http`). `apps/cli/` — the shell client behind `bin/rex-effort`.
 - `apps/desktop/src/main/` — the Electron shell and bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts`, `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts`.
 - `engine/node/src/shared/effort.ts` — the JSON contract for the app and CLI.
 - `packages/gateway/` — host qualification (`main@studio`), named routing, and the public bridge policy used by the desktop and browser.
@@ -27,6 +27,8 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
     pnpm --dir engine/node test
     pnpm --dir engine/node build && pnpm --dir engine/node smoke
     node --test engine/protocol/node-conformance.test.mjs
+    pnpm --dir packages/ui typecheck
+    pnpm --dir packages/ui test
     pnpm --dir apps/web typecheck
     pnpm --dir apps/web test
     pnpm --dir apps/desktop typecheck

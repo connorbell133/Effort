@@ -335,7 +335,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
-  If `rex-effort pr` times out during the push, check the current branch and PR before retrying. The remote may have accepted the push.
+  Proof files are read relative to the directory where you run `rex-effort proof post`. If the push times out or the
+  engine loses its reply, check the current branch and PR before retrying. The remote may already have accepted the write.
   In a checkout with no GitHub origin there is no PR: its `pr`, `green` and `proof` checks are dropped, so commit, write
   your report and run `rex-effort done`. Do not add a remote or ask for one.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder

@@ -17,13 +17,20 @@ jobs:
         with: { version: '10.26.2' }
       - run: node --test engine/protocol/node-conformance.test.mjs
       - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir packages/ui install --frozen-lockfile
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/desktop install --frozen-lockfile
       - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs
       - run: node apps/desktop/scripts/check-package-boundaries.mjs
+      - run: pnpm --dir packages/ui typecheck
+      - run: pnpm --dir packages/ui test
+      - run: pnpm --dir apps/web build
       - run: pnpm --dir apps/desktop typecheck
       - run: pnpm --dir apps/desktop build
+      - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs
+      - name: Verify pending burst recovery across browser reload
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
       - name: Verify send and receive navigation in the built renderer
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
@@ -79,6 +86,7 @@ jobs:
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir engine/node build
       - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - run: pnpm --dir packages/ui install --frozen-lockfile
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/web build
       - name: Verify separate gateway, engine, and browser installations
