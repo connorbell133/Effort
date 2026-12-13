@@ -1,16 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { parse } from "./args.ts";
 import { starter } from "./burst.ts";
 import { assemble, checkoutLines } from "./checkouts.ts";
-import { loadState, updateState } from "./core.ts";
+import { acquireLock, loadState, updateState } from "./core.ts";
+import { checkoutIdentity } from "../shared/checkoutActions.ts";
+import type { Checkout } from "../shared/effort.ts";
 import { jj, jjChangePaths, revision } from "./jjCheckouts.ts";
 import {
   abandon,
@@ -504,6 +507,29 @@ test("merge-back never merges into a branch the parent switched to since the for
   git(repo, "switch", "-q", "main");
   assert.equal((await mergeBack(cfg, "h", {}, await ctx())).state, "merged");
   await assert.rejects(mergeBack(cfg, "h", {}, await ctx()), /already merged back/);
+});
+
+test("merge-back checks the selected checkout again after waiting for the repository lock", async (t) => {
+  const { dir, repo, cfg, ctx } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fork = await makeFork(cfg, { name: "waiting", from: repo }, await ctx());
+  commit(fork.path, "fork.txt", "selected\n");
+  const originalHead = git(repo, "rev-parse", "HEAD");
+  const presented = await ctx();
+  const expected = checkoutIdentity(presented.rows.find(row => row.path === fork.path) as Checkout);
+  const key = createHash("sha1").update(repo).digest("hex").slice(0, 12);
+  let release = await acquireLock(join(dirname(cfg.state), `merge-${key}.lock`));
+  try {
+    const pending = mergeBack(cfg, fork.name, { expectedPath: fork.path, expected }, presented);
+    commit(fork.path, "fork.txt", "new tip, same branch and path\n");
+    release?.();
+    release = null;
+    await assert.rejects(pending, /changed since the Board showed it/);
+    assert.equal(git(repo, "rev-parse", "HEAD"), originalHead);
+    assert.ok(existsSync(fork.path));
+  } finally {
+    release?.();
+  }
 });
 
 test("merge-back with the fork's worktree detached from its branch still records the merge and removes both", async () => {

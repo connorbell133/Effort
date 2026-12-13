@@ -83,11 +83,13 @@ test("a switch to a harness that cannot use a launched skill is refused before a
   }
 });
 
-for (const [agent, orchestrator, hosted] of [
+for (const [agent, orchestrator, hosted, uncertainSwap] of [
   ["codex", false], ["codex", true], ["claude", true], ["claude-lean", true], ["opencode", true],
   ["opencode", true, true],
+  ["opencode", true, false, true],
 ] as const) {
-test(hosted ? "a failed hosted switch leaves the original terminal recoverable from CLI and desktop"
+test(uncertainSwap ? "a lost Rex swap reply leaves both the original and replacement blocks recoverable"
+  : hosted ? "a failed hosted switch leaves the original terminal recoverable from CLI and desktop"
   : `switch to ${agent} preserves skills and delivers the ${orchestrator ? "orchestrator" : "agent"} prompt`, async () => {
   // A short root: a Unix socket path is limited to about 104 bytes.
   const dir = realpathSync(mkdtempSync("/tmp/rxsw-")),
@@ -95,6 +97,7 @@ test(hosted ? "a failed hosted switch leaves the original terminal recoverable f
     work = join(dir, "work"),
     skill = join(home, ".claude/skills/proof"),
     bid = "block:" + randomUUID(),
+    replacement = "block:" + randomUUID(),
     config = hosted ? join(home, ".rex-effort", "efforts", "fixture.json") : join(dir, "effort.json"),
     state = join(dir, "state.json"),
     rexLog = join(dir, "rex-calls");
@@ -129,7 +132,7 @@ test(hosted ? "a failed hosted switch leaves the original terminal recoverable f
     // shell stub) and, like the real one, commits only when the state names this switch's generation.
     let trial: ChildProcess | null = null;
     servers.push(
-      await listen(address(bid, true), (peer) => {
+      await listen(address(uncertainSwap ? replacement : bid, true), (peer) => {
         let buf = "",
           decision: string[] = [];
         peer.on("data", (d) => {
@@ -203,8 +206,9 @@ test(hosted ? "a failed hosted switch leaves the original terminal recoverable f
       const args=process.argv.slice(2);
       const fs=require("node:fs");
       fs.appendFileSync(${JSON.stringify(rexLog)},JSON.stringify(args)+"\\n");
-      const block={block:{block_id:${JSON.stringify(bid)},creator_name:"com.superlogical.terminal",label:"bursts/blk",placement:"detached"},
+      const block={block:{block_id:${JSON.stringify(bid)},creator_name:"com.superlogical.terminal",label:"bursts/blk",placement:${JSON.stringify(uncertainSwap ? "placed" : "detached")}},
         status:{records:[{app:"claude",state:"idle"}]},process:{foreground:{name:"claude",cwd:${JSON.stringify(work)}}}};
+      const view={windows:[{window_id:"window:incumbent",layers:[{blocks:[block.block]}]}]};
       let out={};
       if(args.includes("--all")) {
         const {fifo}=JSON.parse(args.at(-1));
@@ -216,7 +220,10 @@ test(hosted ? "a failed hosted switch leaves the original terminal recoverable f
         });
         return;
       }
-      if(args[0]==="do") out={sid:"session:fixture",blocks:[block],view:{windows:[]}};
+      if(args[0]==="do") out={sid:"session:fixture",blocks:[block],view};
+      else if(args[0]==="window"&&args[1]==="new") out={block_ids:[${JSON.stringify(replacement)}]};
+      else if(args[0]==="session"&&args[1]==="inspect") out=view;
+      else if(args.includes("session.swap_blocks")&&${Boolean(uncertainSwap)}) {console.error("Rex reply was lost");process.exit(1);}
       else if(args.includes("process")) out={foreground:{name:"sh"}};
       else if(args.includes("format")) out={content:""};
       else if(args.includes("program_status")) out={records:[{app:${JSON.stringify(agent.startsWith("claude") ? "claude" : agent)},state:"idle"}]};
@@ -227,7 +234,19 @@ test(hosted ? "a failed hosted switch leaves the original terminal recoverable f
       import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
       await launchCommand("switch",{name:"blk",agent:${JSON.stringify(agent)}},loadConfig(${JSON.stringify(config)}),true);`;
     const env = { PATH: hosted ? `${dir}:/usr/bin:/bin` : dir, HOME: home, REX_EFFORT_HOME: join(home, ".rex-effort"), REX_EFFORT_STATE: dir };
-    if (hosted) {
+    if (uncertainSwap) {
+      await assert.rejects(() => promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env }), error => {
+        const text = String(error);
+        return text.includes(bid) && text.includes(replacement) && text.includes("Rex did not confirm the terminal swap");
+      });
+      const retained = JSON.parse(readFileSync(state, "utf8"));
+      assert.equal(retained.transcripts[bid].session_id, "old-claude");
+      assert.equal(retained.transcripts[replacement], undefined);
+      const calls = readFileSync(rexLog, "utf8").trimEnd().split("\n").map(l => JSON.parse(l));
+      assert.equal(calls.filter(args => args.includes("session.swap_blocks")).length, 1);
+      assert.ok(!calls.some(args => args[0] === "block" && args[1] === "close"));
+      return;
+    } else if (hosted) {
       const bin = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
       const daemon = spawn(process.execPath, [bin, "serve", "--daemon"], { env, stdio: ["ignore", "ignore", "pipe"] });
       const exited = once(daemon, "exit");

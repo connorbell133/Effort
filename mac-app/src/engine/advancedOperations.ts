@@ -1,6 +1,6 @@
 import type { Checkout } from "../shared/effort.ts";
 import type { CheckoutCaller } from "../shared/advancedWorkflow.ts";
-import { checkoutActionRequest, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
+import { checkoutActionRequest, checkoutIdentity, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
 import type { EngineParams } from "../shared/engineProtocol.ts";
 import { loadConfig, sessionId } from "./core.ts";
 import { context, runCheckoutCommand } from "./forks.ts";
@@ -21,10 +21,10 @@ function workerCaller(caller?: CheckoutCaller) {
 /** Entry point for the host's isolated workflow worker. The bridge never supplies local CLI caller context. */
 export async function runWorkflowOperation(op: AdvancedRequest["op"], params: AdvancedRequest["params"], signal: AbortSignal) {
   const request = { op, params } as AdvancedRequest;
-  const cfg = loadConfig(request.params.effort, { allowPath: false });
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   workerCaller("caller" in request.params ? request.params.caller : undefined);
   signal.throwIfAborted();
+  const cfg = loadConfig(request.params.effort, { allowPath: false });
+  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   switch (request.op) {
     case "checkout.run": {
       const { request: command, caller } = request.params;
@@ -34,7 +34,8 @@ export async function runWorkflowOperation(op: AdvancedRequest["op"], params: Ad
       const { action, path, name, expected } = request.params;
       const ctx = await context(cfg);
       const command = checkoutActionRequest(action, path, ctx.rows as Checkout[], CHECKOUT_ACTIONS.map(a => a.id), name, expected);
-      return runCheckoutCommand(cfg, command, ctx, { cwd: path }, { expectedPath: path, signal });
+      const selected = ctx.rows.find(row => row.path === path) as Checkout;
+      return runCheckoutCommand(cfg, command, ctx, { cwd: path }, { expectedPath: path, expected: checkoutIdentity(selected), signal });
     }
     case "switch.check": {
       const { target, agent, model, level, without, exact } = request.params;

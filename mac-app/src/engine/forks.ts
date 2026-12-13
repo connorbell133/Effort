@@ -8,13 +8,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expand, fill, loadBurst } from "./burst.ts";
 import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
-import { ADVANCED_WORKFLOW_TIMEOUT_MS, type CheckoutCaller, type CheckoutCommand, type CheckoutResult } from "../shared/advancedWorkflow.ts";
+import { ADVANCED_WORKFLOW_TIMEOUT_MS, type CheckoutCaller, type CheckoutCommand, type CheckoutIdentity, type CheckoutResult } from "../shared/advancedWorkflow.ts";
+import { checkoutActionRequest } from "../shared/checkoutActions.ts";
+import type { Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
-import { loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, loadState, rawBlocks, record, run, sendWork, sessionId, updateState, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
@@ -526,6 +528,8 @@ export async function checkpoint(cfg: Bag, what: string, ctx?: Context, caller =
 export interface MergeBackOptions {
   resolve?: "parent" | "fork";
   expectedPath?: string;
+  expected?: CheckoutIdentity;
+  signal?: AbortSignal;
 }
 /** `merge-back`: merge a fork's branch into its parent's branch locally. Never a PR. */
 export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}, ctx?: Context, caller = currentCaller()): Promise<Bag> {
@@ -533,10 +537,16 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   // One merge at a time in a repository: a second rex-effort waits, then merges onto the first one's result. By
   // repository, not parent: a fork's parent changes when its parent fork merges back while this one waits.
   const key = createHash("sha1").update(String(forkNamed(c, name).main)).digest("hex").slice(0, 12);
-  return withLock(join(dirname(cfg.state), "merge-" + key + ".lock"), () => {
-    c.forks = loadState(cfg).forks; // what a merge-back we waited for recorded
+  const release = await acquireLock(join(dirname(cfg.state), "merge-" + key + ".lock"), false, o.signal);
+  try {
+    // An earlier merge could have changed the selected branch, tip or parent while this call waited.
+    if (o.expected) {
+      Object.assign(c, await context(cfg));
+      checkoutActionRequest("merge-back", o.expectedPath, c.rows as Checkout[], ["merge-back"], undefined, o.expected);
+    } else c.forks = loadState(cfg).forks;
+    o.signal?.throwIfAborted();
     return merge(cfg, name, o, c, caller);
-  });
+  } finally { release?.(); }
 }
 function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Bag {
   const f = forkNamed(ctx, name);
@@ -571,6 +581,8 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller
   const tip = git(parent, "rev-parse", "--verify", "refs/heads/" + f.branch),
     head = git(parent, "rev-parse", "HEAD"),
     already = ancestor(parent, tip, head);
+  if (o.expected?.branch === f.branch && o.expected.head && o.expected.head !== tip)
+    throw Error(`${f.path} changed since the Board showed it. Reload the Board before retrying.`);
   if (!already) {
     const mb = git(parent, "merge-base", head, tip),
       theirs = changedBetween(parent, mb, tip),
@@ -1016,6 +1028,7 @@ function checkoutText(request: CheckoutCommand, r: Bag): string {
 
 export async function runCheckoutCommand(cfg: Bag, request: CheckoutCommand, ctx: Context, caller: CheckoutCaller, options: {
   expectedPath?: string;
+  expected?: CheckoutIdentity;
   signal?: AbortSignal;
 } = {}): Promise<CheckoutResult> {
   const { command } = request;
@@ -1025,7 +1038,7 @@ export async function runCheckoutCommand(cfg: Bag, request: CheckoutCommand, ctx
   switch (command) {
     case "fork": output = await makeFork(cfg, { ...request, caller, signal }, ctx); break;
     case "checkpoint": output = await checkpoint(cfg, request.what, ctx, caller); break;
-    case "merge-back": output = await mergeBack(cfg, request.name, { resolve: request.resolve, expectedPath }, ctx, caller); break;
+    case "merge-back": output = await mergeBack(cfg, request.name, { resolve: request.resolve, expectedPath, expected: options.expected, signal }, ctx, caller); break;
     case "catch-up": output = await catchUp(cfg, request.checkout, { allowConflicts: request.allowConflicts }, ctx, caller); break;
     case "abandon": output = await abandon(cfg, request.name, { force: request.force, expectedPath }, ctx); break;
   }

@@ -14,6 +14,7 @@ import {
   root,
   successor,
   updateState,
+  workLockPath,
   type Bag,
 } from "./core.ts";
 import { bundle, command, fill, kind, loadBurst, modelChoice, resolveProfile } from "./burst.ts";
@@ -175,10 +176,13 @@ export async function switchHarness(
 ): Promise<SwitchResult> {
   const unlock = await acquireLock(cfg.state + ".switch.lock", true, signal);
   if (!unlock) throw Error("another harness switch is in progress");
+  let releaseWork: (() => void) | null = null;
   try {
+    const { id: bid } = switchTarget(cfg, sid, loadState(cfg), spec, exact);
+    releaseWork = await acquireLock(workLockPath(cfg, bid), false, signal);
     const st = loadState(cfg);
-    const old = switchTarget(cfg, sid, st, spec, exact),
-      bid = old.id;
+    const old = switchTarget(cfg, sid, st, spec, exact);
+    if (old.id !== bid) throw Error("The original block changed before the switch. Reconnect before retrying.");
     idle(old, interrupt);
     const c = loadBurst(cfg);
     // Rejected here, the incumbent keeps running untouched: nothing is interrupted, recorded or started before it.
@@ -208,7 +212,7 @@ export async function switchHarness(
       next = await prepare(cfg, b, c, agent, chosen, token, snapshot),
       at = new Date().toISOString();
     let candidate = bid,
-      swapped = false;
+      placement: "untouched" | "uncertain" | "swapped" = "untouched";
     const verify = async () => {
       if (!(await settle(sid, candidate, c.agents[agent].dialogs || {}, signal))) return false;
       for (let i = 0; i < 20; i++) {
@@ -272,8 +276,9 @@ export async function switchHarness(
           const view = JSON.parse(rex("session", "inspect", sid, "--json")),
             win = view.windows.find((w: Bag) => w.window_id === live.window);
           if (!win) throw Error("the original window no longer exists");
+          placement = "uncertain";
           api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate });
-          swapped = true;
+          placement = "swapped";
           if ([win.zoomed_block_id, win.tiled_zoomed_block_id].includes(bid))
             api(sid, "session.zoom_block", { window_id: live.window, zoom: true });
           else if (win.focused_block_id === bid && view.active_window_id === live.window)
@@ -290,8 +295,9 @@ export async function switchHarness(
         };
         await withCommandDeadline(Date.now() + 10_000, async () => {
           if (candidate !== bid) {
-            if (swapped) await restore(() => api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate }));
-            // If restoring placement failed, keep both block IDs available to recover it manually.
+            if (placement === "uncertain") cleanup.push("Rex did not confirm the terminal swap");
+            if (placement === "swapped") await restore(() => api(sid, "session.swap_blocks", { block_id: bid, other_block_id: candidate }));
+            // A lost swap response leaves either block in the original window. Keep both until placement is known.
             if (!cleanup.length) await restore(() => rex("block", "close", "-s", sid, candidate));
           }
           if (next.thread) await restore(() => interruptThread(next.thread!.session_id));
@@ -299,7 +305,7 @@ export async function switchHarness(
             delete s.starting?.[token];
           }));
         });
-        if (cleanup.length) throw Error(`Switch failed. Check original block ${bid} in ${sid}: ${cleanup.join(". ")}`, { cause: e });
+        if (cleanup.length) throw Error(`Switch failed in ${sid}. Check original block ${bid}${candidate !== bid ? ` and replacement ${candidate}` : ""}: ${cleanup.join(". ")}`, { cause: e });
         throw e;
       }
     }
@@ -314,6 +320,7 @@ export async function switchHarness(
     }
     return { block: candidate, previousBlock: bid, session: sid, checkout: next.path ?? null, ...(warnings.length ? { warnings } : {}) };
   } finally {
+    releaseWork?.();
     unlock();
   }
 }
