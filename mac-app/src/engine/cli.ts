@@ -16,7 +16,7 @@ import {
   sessionLabel,
   type Bag,
 } from "./core.ts";
-import { blockCommand, callerBlock, config, note, signal } from "./localCommands.ts";
+import { blockCommand, callerBlock, config, note } from "./localCommands.ts";
 
 export async function main(argv: string[]) {
   let effort = "";
@@ -90,11 +90,8 @@ async function execute(cmd: string, raw: string[], effort: string) {
         throw err;
     }
   }
-  if (cmd === "done" || cmd === "ask") {
-    // `done` with no argument records the burst's report, and refuses while a finish check is left.
-    const report = cmd === "done" && !a.text.length ? await (await import("./finish.ts")).doneDefault(cfg) : "";
-    return console.log(signal(cfg, cmd, report || a.text.join(" ")));
-  }
+  if (cmd === "send" || cmd === "ask" || cmd === "done" || cmd === "wait")
+    return console.log(await (await import("./signalClient.ts")).signalCommand(cmd, a, cfg));
   if (cmd === "pr") return console.log((await import("./finish.ts")).openPr(cfg, a));
   if (cmd === "proof") return console.log((await import("./finish.ts")).postProof(cfg, a));
   if (cmd === "checks") {
@@ -163,7 +160,6 @@ async function execute(cmd: string, raw: string[], effort: string) {
     }
     return console.log(moved.join("\n") || "nothing to detach");
   }
-  if (cmd === "wait") return console.log(await (await import("./blockControl.ts")).waitFor(cfg, a.name, a.until, a.timeout));
   if (cmd === "accept" || cmd === "reject")
     return console.log(await (await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
   if (cmd === "queue") return console.log(await (await import("./queue.ts")).queueCommand(cfg, a));
@@ -172,7 +168,7 @@ async function execute(cmd: string, raw: string[], effort: string) {
     const d = await (await import("./model.ts")).collect(cfg);
     return console.log(requestRecording(cfg, d, findPr(d.prs, a.pr), { recorder: a.recorder, direct: true }));
   }
-  if (["hold", "release", "holds", "capture", "place", "send", "key", "port", "service"].includes(cmd))
+  if (["hold", "release", "holds", "capture", "place", "key", "port", "service"].includes(cmd))
     return console.log(await blockCommand(cmd, cfg, a, caller));
   return (await import("./model.ts")).modelCommand(cmd, raw, cfg, a);
 }

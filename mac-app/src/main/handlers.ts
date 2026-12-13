@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
+import { EngineError, checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
+import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -20,7 +21,7 @@ import { availableActions, checkoutActionArgs } from "../shared/checkoutActions.
 import { listFolders } from "./folders.ts";
 import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
 import { createBlockSender } from "./blockSend.ts";
-import { recordedLead } from "./leadBinding.ts";
+import { resolveLeadBinding } from "./leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../shared/projectOpen.ts";
 import { TERMINAL_KEYS } from "../shared/effort.ts";
 import type {
@@ -139,19 +140,7 @@ async function harnessIn(blockId: string, board?: unknown) {
 async function leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult> {
   const cfg = loadConfig(checkEffort(effort));
   if (!cfg._path || typeof project !== "string") return null;
-  const state = JSON.parse(await readFile(cfg.state, "utf8"));
-  const saved = recordedLead(effort, block, project, cfg, state);
-  if (!saved) return null;
-  const { binding, path } = saved;
-  const current = blockHarness(undefined, await foregroundOf(block));
-  if (current !== binding.kind || !(await stat(path).catch(() => null))?.isFile()) return null;
-  const server = harnessFor(current)?.server;
-  if (server) {
-    const readiness = await server.readiness(homedir(), binding.session);
-    if (readiness === "notLoaded" && current === "codex") return { detached: { ...binding, kind: current, terminal: true } };
-    if (readiness !== "ready") return null;
-  }
-  return binding;
+  return resolveLeadBinding(effort, block, project, cfg, JSON.parse(await readFile(cfg.state, "utf8")), () => foregroundOf(block));
 }
 
 /** session (a thread) → the block it is recorded for: whose chat a server's live change is. */
@@ -326,6 +315,30 @@ export interface GlossarySource {
 export const dictateWith = (from: GlossarySource, effort: string, blockId: string | null, pcm: string): ReturnType<typeof transcribe> =>
   transcribe(pcm, () => effortGlossary(effort, blockId, from), undefined, dictationSelection());
 
+const standaloneSend = createBlockSender({
+  foreground: foregroundOf,
+  projectLead: async (effort) => {
+    const config = loadConfig(checkEffort(effort));
+    return config._path ? { config, state: JSON.parse(await readFile(config.state, "utf8")) } : null;
+  },
+  leadBinding,
+  recordedLog: (block) => recordedLog(STATE_DIR, block),
+  rex: (...args) => cli("rex", ...args),
+  changed: () => {},
+  beforeSend: async (effort, block) => {
+    const cfg = loadConfig(checkEffort(effort));
+    if (!cfg._path) return;
+    const release = (await acquireLock(workLockPath(cfg, block)))!;
+    try {
+      staleAcceptance(cfg, block);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  },
+});
+
 // IPC and HTTP serve the same request handlers.
 export const handlers = {
   setupStatus,
@@ -353,29 +366,21 @@ export const handlers = {
     return chatImage(STATE_DIR, blockId, tool, index);
   },
   leadBinding,
-  send: createBlockSender({
-    foreground: foregroundOf,
-    projectLead: async (effort) => {
-      const config = loadConfig(checkEffort(effort));
-      return config._path ? { config, state: JSON.parse(await readFile(config.state, "utf8")) } : null;
-    },
-    leadBinding,
-    recordedLog: (block) => recordedLog(STATE_DIR, block),
-    rex: (...args) => cli("rex", ...args),
-    changed: (effort, block) => rex.changed({ effort, block }),
-    beforeSend: async (effort, block) => {
-      const cfg = loadConfig(checkEffort(effort));
-      if (!cfg._path) return;
-      const release = (await acquireLock(workLockPath(cfg, block)))!;
-      try {
-        staleAcceptance(cfg, block);
-        return release;
-      } catch (error) {
-        release();
-        throw error;
-      }
-    },
-  }),
+  send: async (effort: string, block: string, text: string, binding?: SendBinding) => {
+    const params = { effort: effortArg(effort), block, text, binding };
+    try {
+      const result = await rex.viaEngineMutation("block.send", params, async () => {
+        await standaloneSend(effort, block, text, binding);
+        return { status: "delivered", message: "Message sent." };
+      }, undefined, { timeoutMs: 120_000 });
+      if (result.status !== "delivered") throw Error(result.message);
+      rex.changed({ effort, block });
+    } catch (error) {
+      if (error instanceof EngineError && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code))
+        throw new UnknownDelivery(error);
+      throw error;
+    }
+  },
   key: async (effort: string, blockId: string, key: string) => {
     if (!(TERMINAL_KEYS as readonly string[]).includes(key)) throw new Error(`key: one of ${TERMINAL_KEYS.join(", ")}`);
     await cli("rex", "send-key", "-b", blockId, key);

@@ -347,10 +347,16 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
     });
     return line;
   };
-  const worked = action === "send" ? fields.block : action === "done" ? item.by : null;
+  const worked = action === "send" ? fields.block : action === "done" || action === "ask" ? item.by : null;
   if (!worked || !cfg.state || workRecorded) return append();
   return withLock(workLockPath(cfg, worked), () => {
+    if (fields.via === "screen") {
+      const recorded = actions(cfg, null).filter(a => a.by === worked && a.action === action && typeof a.text === "string");
+      const previous = recorded.findLast(a => !a.via) ?? recorded.at(-1);
+      if (previous && (!previous.via || previous.text === item.text)) return JSON.stringify(previous);
+    }
     item.at = new Date().toISOString();
+    if (action === "ask") return append();
     const done = action === "done" ? String(item.text ?? "") : undefined;
     const fresh = updateState(cfg, (st) => advanceWork(st, worked, item.at, done));
     return fresh ? append() : JSON.stringify(item);

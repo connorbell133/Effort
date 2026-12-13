@@ -1,4 +1,5 @@
 import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const BURST_WORKER_TIMEOUT_MS = 120_000;
@@ -9,7 +10,7 @@ type Effort = { effort: string };
 type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
 type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
-type Operations = {
+type Operations = SignalOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -24,7 +25,7 @@ type Operations = {
   "linear-credential-changed": [Empty, { ok: true }];
 };
 export type EngineOperation = keyof Operations;
-export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create">;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create" | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -94,6 +95,7 @@ const burstFields = {
   parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
 };
 const validators: Validators = {
+  ...signalValidators,
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },

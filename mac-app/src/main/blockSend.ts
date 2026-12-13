@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
-import type { Bridge } from "../shared/effort.ts";
+import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
 import { sameBinding, type LeadBindingResult } from "../shared/projectOpen.ts";
+import { terminalDelivery } from "../engine/signalDelivery.ts";
 import { sendArgs } from "./args.ts";
 import { harnessOf } from "./commands.ts";
 import { harnessFor } from "./harness/index.ts";
@@ -19,17 +20,26 @@ type SendIO = {
   beforeSend?(effort: string, block: string): Promise<(() => void) | undefined>;
 };
 
-export function createBlockSender(io: SendIO): Bridge["send"] {
+export function createBlockSender(io: SendIO) {
   // Keep each message and its Enter together, and check its recipient when it reaches the front.
   const sending = new Map<string, Promise<void>>();
   const changed = () => Error("The Team Lead conversation changed. Reconnect before sending.");
-  return async (effort, block, text, binding) => {
+  return async (effort: string, block: string, text: string, binding?: SendBinding, signal?: AbortSignal) => {
     if (typeof block !== "string" || !/^block:[\w-]{1,64}$/.test(block)) throw Error("send: a block id");
     if (typeof text !== "string") throw Error("send: text");
 
     let releaseWork: (() => void) | undefined;
-    const prepare = async () => { releaseWork ??= await io.beforeSend?.(effort, block); };
+    const prepare = async () => {
+      signal?.throwIfAborted();
+      releaseWork ??= await io.beforeSend?.(effort, block);
+      signal?.throwIfAborted();
+    };
+    const sendToHarness = async (send: (home: string, session: string, text: string) => Promise<boolean>, session: string) => {
+      try { return await send(homedir(), session, text); }
+      catch (error) { throw new UnknownDelivery(error); }
+    };
     const done = (sending.get(block) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      signal?.throwIfAborted();
       let kind: Promise<string | null> | string;
       let terminalCodex = false;
       if (binding !== undefined) {
@@ -47,7 +57,7 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
 
         if (binding.kind === "codex" && !terminalCodex && !text.startsWith("/")) {
           await prepare();
-          if (!await harnessFor("codex")!.server!.send(homedir(), binding.session, text))
+          if (!await sendToHarness(harnessFor("codex")!.server!.send, binding.session))
             throw Error("The Codex thread is unavailable. Reconnect before sending.");
           io.changed(effort, block);
           return;
@@ -60,7 +70,7 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
         const server = known?.session && harnessFor(known.kind)?.server?.send;
         if (server && harnessFor(await kind) === harnessFor(known.kind)) {
           await prepare();
-          if (await server(homedir(), known.session!, text)) {
+          if (await sendToHarness(server, known.session!)) {
             io.changed(effort, block);
             return;
           }
@@ -69,11 +79,10 @@ export function createBlockSender(io: SendIO): Bridge["send"] {
 
       await prepare();
       const session = terminalCodex ? ["-s", block] : [];
-      const [send, ...args] = sendArgs(block, text);
-      await io.rex(send, ...session, ...args);
+      const [, ...args] = sendArgs(block, text);
       const pause = harnessFor(await kind)?.submitPause;
-      if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
-      await io.rex("send-key", ...session, "-b", block, "enter");
+      signal?.throwIfAborted();
+      await terminalDelivery(io.rex, [...session, ...args], [...session, "-b", block, "enter"], pause);
       io.changed(effort, block);
     }).finally(() => {
       releaseWork?.();
