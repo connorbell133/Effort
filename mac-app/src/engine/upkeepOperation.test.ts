@@ -37,10 +37,14 @@ for (const mode of ["engine", "compatibility"]) {
       });
     });
     let bridge: ReturnType<typeof spawn> | undefined;
-    let exit: Promise<unknown> | undefined;
+    let daemon: ReturnType<typeof spawn> | undefined;
+    let bridgeExit: Promise<unknown> | undefined;
+    let daemonExit: Promise<unknown> | undefined;
     t.after(async () => {
       bridge?.kill("SIGTERM");
-      await exit;
+      await bridgeExit;
+      daemon?.kill("SIGTERM");
+      await daemonExit;
       rmSync(dir, { recursive: true, force: true });
     });
 
@@ -107,10 +111,16 @@ for (const mode of ["engine", "compatibility"]) {
       else console.log("{}");
     `, { mode: 0o700 });
 
+    daemon = spawn(process.execPath, [cli, "serve", "--daemon"], { env, cwd: dir, stdio: "ignore" });
+    daemonExit = once(daemon, "exit");
+    for (let tries = 0; !existsSync(join(dir, "serve.sock")); tries++) {
+      assert.ok(tries < 200 && daemon.exitCode === null, "waiting for the owned engine socket");
+      await delay(25);
+    }
     bridge = spawn(process.execPath, [cli, "serve", "--http"], {
       env: { ...env, REX_EFFORT_HTTP_PORT: String(port) }, cwd: dir, stdio: ["ignore", "ignore", "pipe"],
     });
-    exit = once(bridge, "exit");
+    bridgeExit = once(bridge, "exit");
     let stderr = "";
     bridge.stderr?.on("data", chunk => { stderr += chunk; });
     for (let tries = 0; !stderr.includes("Effort bridge on"); tries++) {
@@ -131,7 +141,7 @@ for (const mode of ["engine", "compatibility"]) {
 
     const preview = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "sweep");
     const caller = Number(readFileSync(inventory, "utf8").trim().split("\n").at(-1));
-    assert.equal(caller === bridge.pid, mode === "compatibility", "the request ran in the intended host or fallback process");
+    assert.equal(caller, mode === "compatibility" ? bridge.pid : daemon.pid, "the request ran in the intended host or fallback process");
     assert.deepEqual(await cliLines("sweep"), preview.lines);
     assert.deepEqual(await ask("sweep", "Fixture", true), preview.lines);
     for (const path of names.map(tree)) assert.ok(preview.resources.some(item => item.label === path), JSON.stringify(preview));
