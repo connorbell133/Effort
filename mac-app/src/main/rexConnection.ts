@@ -1,3 +1,4 @@
+import type { EngineParams, EngineRead, EngineResult } from "../shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type Change, type EffortSummary, type Patch } from "../shared/effort.ts";
@@ -45,12 +46,14 @@ let started = () => {};
 const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
 /** op answered by serve, else (not up, or it failed) by the process path. */
-export async function viaServe<T>(op: string, params: object, fallback: () => Promise<T>): Promise<T> {
+export async function viaServe<K extends EngineRead>(
+  op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>,
+): Promise<EngineResult<K>> {
   await serveStarted;
   if (legacyOwner) throw new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
   if (serve.up()) {
     try {
-      return await serve.request<T>(op, params);
+      return await serve.requestEngine(op, params);
     } catch (e) {
       console.error(`rex-effort serve ${op}: ${e}`);
     }
@@ -62,7 +65,7 @@ const sessionLabels = new Map<string, string>(); // session id → label, from t
 
 /** Live session labels, noting each one's id for the event stream. */
 async function loadSessionLabels(): Promise<void> {
-  const { sessions } = await viaServe<{ sessions: { session_id: string; label: string }[] }>("call", { method: "session.list" }, async () =>
+  const { sessions } = await viaServe("call", { method: "session.list" }, async () =>
     JSON.parse(await cli("rex", "session", "list", "--json")),
   );
   for (const s of sessions) sessionLabels.set(s.session_id, s.label);
@@ -164,15 +167,15 @@ async function events() {
 
 export const up = serve.up;
 export async function poll(effort?: string) {
-  if (serve.up()) await serve.request("poll", typeof effort === "string" ? { effort } : {});
+  if (serve.up()) await serve.requestEngine("poll", typeof effort === "string" ? { effort } : {});
 }
 export async function portfolio() {
-  efforts = await viaServe<EffortSummary[]>("portfolio", {}, async () => JSON.parse(await cli("rex-effort", "portfolio", "--json")));
+  efforts = await viaServe("portfolio", {}, async () => JSON.parse(await cli("rex-effort", "portfolio", "--json")));
   return efforts;
 }
 
 export async function refreshLinearCredential() {
   if (!serve.up()) return false;
-  await serve.request("linear-credential-changed", {});
+  await serve.requestEngine("linear-credential-changed", {});
   return true;
 }

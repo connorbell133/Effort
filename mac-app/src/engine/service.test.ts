@@ -284,10 +284,34 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
     assert.equal(home.result.orchestrator, "block:c");
     // The daemon answers each request as it finishes, in no fixed order: the board's answer does not mean the others are in.
     const answer = (id: number) => until(() => relay.messages().find((m) => m.id === id), daemon.errors);
-    assert.equal((await answer(2)).result.pid, daemon.child.pid);
+    const ping = (await answer(2)).result;
+    assert.equal(ping.pid, daemon.child.pid);
+    assert.equal(ping.runtime, "typescript");
+    assert.equal(ping.protocol.version, 1);
+    assert.ok(ping.protocol.operations.includes("board"));
     assert.ok((await answer(3)).error);
-    assert.ok(relay.messages().some((m) => m.engine === "typescript" && m.link));
+    assert.ok(relay.messages().some((m) => m.engine === "typescript" && m.link && m.version === 1));
+    send(5, "board", { version: 1, params: { effort: "fixture" } });
+    const versioned = await answer(5);
+    assert.equal(versioned.version, 1);
+    assert.equal(versioned.result.orchestrator, home.result.orchestrator);
+    for (const [i, [op, version, params, code]] of [
+      ["board", 2, { effort: "fixture" }, "unsupported_version"],
+      ["burst.create", 1, {}, "unsupported_operation"],
+      ["board", 1, { effort: ["fixture"] }, "invalid_request"],
+      ["board", 1, { effort: "/etc/fixture.json" }, "invalid_request"],
+      ["board", 1, { effort: "fixture", approved: true }, "invalid_request"],
+      ["poll", 1, null, "invalid_request"],
+      ["call", 1, { method: "emit" }, "invalid_request"],
+    ].entries()) {
+      const id = 10 + i;
+      send(id, String(op), { version, params });
+      const rejected = await answer(id);
+      assert.deepEqual(Object.keys(rejected).sort(), ["code", "error", "id", "version"]);
+      assert.equal(rejected.code, code);
+    }
     if (round === 0) {
+      assert.ok(!readFileSync(join(dir, "calls"), "utf8").includes('"method":"emit"'));
       appendFileSync(
         join(dir, "fixture/actions.jsonl"),
         JSON.stringify({
@@ -306,6 +330,7 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
       );
       send(4, "call", { method: "emit" });
       await until(() => readFileSync(join(dir, "calls"), "utf8").includes('"only":"block:b"'), daemon.errors);
+      assert.ok(relay.messages().some(m => m.event?.block === "block:b" && m.version === 1));
     }
     relay.child.stdin.end();
     const [code] = await relay.exited;

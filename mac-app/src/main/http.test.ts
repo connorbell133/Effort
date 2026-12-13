@@ -354,3 +354,29 @@ test("with a password, the bridge answers a request that carries it or a signed-
   assert.equal(refused.status, 403);
   assert.match(refused.body, /serve --password show/);
 });
+
+test("remote callers cannot dispatch engine protocol requests or bypass bridge authentication", async (t) => {
+  const { handlers, httpHandlers } = await import("./handlers.ts");
+  let polls = 0;
+  const publicSurface = httpHandlers({ ...handlers, poll: async () => { polls++; } });
+  const subscribe = () => () => {};
+  const server = serveBridge(publicSurface, subscribe, undefined, undefined, {
+    auth: () => ({ password: "fixture", names: [] }),
+    own: { handlers: publicSurface, subscribe },
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const port = (server.address() as AddressInfo).port;
+  const host = "studio.x.ts.net";
+  const body = JSON.stringify({ id: 1, version: 1, op: "poll", params: {} });
+  const forwarded = { "x-effort-via": "fixture" };
+  assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: forwarded })).status, 401);
+  const authorized = { ...forwarded, authorization: "Bearer fixture" };
+  assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: authorized })).status, 500);
+  for (const name of ["linear-credential-changed", "requestEngine"]) {
+    assert.equal((await call(port, "POST", "/bridge/" + name, { host, body, headers: authorized })).status, 404);
+  }
+  assert.equal(polls, 0);
+  assert.equal((await call(port, "POST", "/bridge/poll", { host, body: "[]", headers: authorized })).status, 200);
+  assert.equal(polls, 1);
+});

@@ -129,3 +129,89 @@ test("a read socket requires its own engine and fails in-flight reads when Rex d
   assert.equal(link.up(), false);
   link.stop();
 });
+
+const capabilities = (...operations: string[]) => ({ runtime: "typescript", protocol: { version: 1, operations } });
+
+test("the typed client shares one ping and sends only advertised operations to a versioned peer", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up", version: 1 });
+  const board = link.requestEngine("board", { effort: "Demo" });
+  const poll = link.requestEngine("poll", {});
+  const unsupported = assert.rejects(link.requestEngine("handoff", { effort: "Demo" }), { code: "unsupported_operation" });
+  assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }]);
+  peer.say({ id: 1, result: capabilities("board", "poll") });
+  await unsupported;
+  assert.deepEqual(peer.sent.slice(1), [
+    { id: 2, op: "board", version: 1, params: { effort: "Demo" } },
+    { id: 3, op: "poll", version: 1, params: {} },
+  ]);
+  peer.say({ id: 3, version: 1, result: { ok: true } });
+  peer.say({ id: 2, version: 1, code: "invalid_request", error: "refused" });
+  assert.deepEqual(await poll, { ok: true });
+  await assert.rejects(board, { code: "invalid_request", message: "refused" });
+  assert.equal(peer.sent.length, 3);
+});
+
+test("an older TypeScript engine gets the legacy message once after ping", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up" });
+  const params = { effort: "Demo" };
+  const poll = link.requestEngine("poll", params);
+  params.effort = "Changed after calling";
+  peer.say({ id: 1, result: { runtime: "typescript", link: true } });
+  await tick();
+  assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }, { id: 2, op: "poll", effort: "Demo" }]);
+  peer.say({ id: 2, result: { ok: true } });
+  assert.deepEqual(await poll, { ok: true });
+});
+
+test("an incompatible ping and cancellation during discovery leave the command off the wire", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {} });
+  t.after(() => link.stop());
+  link.start();
+  const peer = f.kids[0]!;
+  peer.say({ link: "up" });
+  const abort = new AbortController();
+  const cancelled = assert.rejects(link.requestEngine("poll", {}, abort.signal), { code: "cancelled_before_dispatch" });
+  const rejected = assert.rejects(link.requestEngine("poll", {}), { code: "unsupported_version" });
+  abort.abort();
+  await cancelled;
+  peer.say({ id: 1, result: { runtime: "typescript", protocol: { version: 2, operations: ["poll"] } } });
+  await rejected;
+  assert.deepEqual(peer.sent, [{ id: 1, op: "ping" }]);
+});
+
+test("a dispatched command times out without legacy retry or replay on a new connection", async (t) => {
+  const f = fakeServe();
+  const link = serveLink({ start: f.start, onEvent() {}, onState() {}, timeoutMs: 60, retryMs: 1 });
+  t.after(() => link.stop());
+  link.start();
+  const first = f.kids[0]!;
+  first.say({ link: "up" });
+  const poll = link.requestEngine("poll", {});
+  first.say({ id: 1, result: capabilities("poll") });
+  await assert.rejects(poll, { code: "timeout_after_dispatch" });
+  assert.deepEqual(first.sent, [{ id: 1, op: "ping" }, { id: 2, version: 1, op: "poll", params: {} }]);
+  first.say({ id: 2, version: 1, result: { ok: true } });
+  first.exit();
+  await tick();
+  const next = f.kids[1]!;
+  next.say({ link: "up" });
+  assert.deepEqual(next.sent, []);
+  const nextPoll = link.requestEngine("poll", {});
+  next.say({ id: 3, result: capabilities("poll") });
+  await tick();
+  const disconnected = assert.rejects(nextPoll, { code: "disconnected_after_dispatch" });
+  next.say({ link: "down" });
+  await disconnected;
+  assert.deepEqual(next.sent, [{ id: 3, op: "ping" }, { id: 4, version: 1, op: "poll", params: {} }]);
+});
