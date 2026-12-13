@@ -89,6 +89,7 @@ jobs:
       - run: pnpm --dir packages/ui install --frozen-lockfile
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/web build
+      - run: node --test packages/gateway/test/browser-routes.test.mjs
       - name: Verify separate gateway, engine, and browser installations
         run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
       - run: node --test packages/gateway/test/launchAgent.test.ts
