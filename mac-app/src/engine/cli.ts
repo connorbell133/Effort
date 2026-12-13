@@ -2,6 +2,7 @@ import { burstResultLine } from "../shared/burstResult.ts";
 import { projectConfig, projectConfigUpdate, withProjectResolution } from "./projectConfig.ts";
 import { readFileSync } from "node:fs";
 import { flushTelemetry, traceOperation } from "../node/telemetry.ts";
+import { recordRemoteUsage, type RemoteUsageOutcome } from "../node/telemetryExport.ts";
 import { help, parse, schema } from "./args.ts";
 import { commandFailure, recordCommandOutcome, shouldCountCommand, type CommandOutcome } from "./commandMetrics.ts";
 import {
@@ -18,6 +19,10 @@ import {
   type Bag,
 } from "./core.ts";
 import { blockCommand, config, note } from "./localCommands.ts";
+
+const exportOutcome: Record<CommandOutcome["outcome"], RemoteUsageOutcome> = {
+  succeeded: "success", failed: "failure", denied: "failure", cancelled: "cancelled", uncertain: "unknown", unknown: "unknown",
+};
 
 export async function main(argv: string[]) {
   let effort = "";
@@ -43,7 +48,10 @@ export async function main(argv: string[]) {
     outcome = commandFailure(error);
     throw error;
   } finally {
-    if (started !== null) recordCommandOutcome(cmd, started, outcome);
+    if (started !== null) {
+      recordCommandOutcome(cmd, started, outcome);
+      recordRemoteUsage(cmd, exportOutcome[outcome]);
+    }
     await flushTelemetry();
   }
 }

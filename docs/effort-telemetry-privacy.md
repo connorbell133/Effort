@@ -1,6 +1,6 @@
 # Effort telemetry and privacy
 
-Effort sends no telemetry by default. Local OpenTelemetry spans still use the optional `REX_EFFORT_TRACE_FILE` JSONL sink. Remote diagnostics and remote usage require separate local permission.
+Effort keeps telemetry on the machine by default. The optional `REX_EFFORT_TRACE_FILE` JSONL sink records local OpenTelemetry spans. Remote diagnostics and remote usage require separate local permission.
 
 ## Change consent on this machine
 
@@ -14,7 +14,7 @@ Open `~/.rex-effort/telemetry-consent.json` in a local text editor. Use the equi
 }
 ```
 
-Use `"eu"` for a PostHog EU Cloud project. The default is US Cloud. Supply the project's `phc_` token to the sending process through `REX_EFFORT_POSTHOG_PROJECT_TOKEN`. Configure it on the machine that runs the process and restart that process to pick up an environment change. Keep the token out of the consent file and ordinary Effort settings. There is no consent control in the HTTP or Electron bridge, so changing per-effort or shared settings cannot grant permission.
+Use `"eu"` for a PostHog EU Cloud project. The default is US Cloud. Supply the project's `phc_` token to the sending process through `REX_EFFORT_POSTHOG_PROJECT_TOKEN`. Configure it on the machine that runs the process and restart that process to pick up an environment change. Use the local consent file for approvals and the environment variable for the token.
 
 To revoke a permission, set it to `false` or remove the file. Each new item and each send rechecks consent. While a request or queue exists, a 50 ms check watches for removal. Effort discards queued records for a revoked destination and aborts its active request. Data the destination already received may still be there. Removing one permission leaves the other permission in place.
 
@@ -22,12 +22,12 @@ To revoke a permission, set it to `false` or remove the file. Each new item and 
 
 | Permission | Signal | Fields |
 | --- | --- | --- |
-| Diagnostics | OTLP/HTTP JSON log named `effort.incident` | UTC time, static service and scope, severity, and an allowed incident kind. No stack, exception message, trace ID, or span ID. The owner that records and deduplicates a local incident calls the export boundary once. |
+| Diagnostics | OTLP/HTTP JSON log named `effort.incident` | UTC time, static service and scope, severity, and an allowed incident kind. The owner that records and deduplicates a local incident calls the export boundary once. |
 | Usage | PostHog event named `effort_command_outcome` | UTC time, registered CLI command, coarse outcome, and a random process-scoped anonymous ID. Person profiles and GeoIP enrichment are disabled in the event. The local command outcome recorder supplies the outcome independently of trace sampling. |
 
 The provider sees ordinary connection information. Payloads exclude task text, arguments, answers, terminal output, transcript contents, checkout paths, repository identifiers, request IDs, and credentials other than the project ingestion token. Effort uses no PostHog SDK, autocapture, session replay, or person identification.
 
-Each signal has a separate in-memory queue of up to 64 records, including at most one active request. Transport failure, rejection, timeout, revocation and overflow count as drops. There is no disk spool or automatic retry. At process exit, remote and local trace flushes share the same 250 ms budget. Export failures and drop counts never reach command output. The process-local `telemetryDeliveryStats()` snapshot reports sent, pending and dropped records. Use the durable local operation records for analytics denominators.
+Each signal has a separate in-memory queue of up to 64 records, including at most one active request. Transport failure, rejection, timeout, revocation and overflow count as drops. At process exit, remote and local trace flushes share the same 250 ms budget. The process-local `telemetryDeliveryStats()` snapshot reports sent, pending and dropped remote records. Use the durable local operation records for analytics denominators.
 
 ## Protocol evidence
 
@@ -38,7 +38,7 @@ Each signal has a separate in-memory queue of up to 64 records, including at mos
 | Native OTLP traces and metrics | No verified general PostHog trace or native metric contract for Effort. | Traces stay in the local JSONL sink. Use durable local measurements for counts and durations. |
 | Raw exceptions and replay | Effort projects an owned incident to the static diagnostic log event above. | Keep full diagnostic context on the machine and inspect the local incident record. |
 
-The HTTP fixture verifies wire behavior and local queue and consent rules. It does not establish persistence, indexing, retention, or dashboard availability in a live PostHog project. No provider credentials or production data were used in these tests.
+The HTTP fixture uses synthetic credentials and data to verify wire behavior and local queue and consent rules. Live PostHog persistence, indexing, retention, and dashboard availability remain unverified.
 
 - Log endpoints and query options are documented in the PostHog Node and Logs API guides. The official OpenTelemetry Node exporter shows the JSON serializer. [PostHog Node logs](https://posthog.com/docs/logs/installation/nodejs) · [PostHog Logs API](https://posthog.com/docs/logs/surfaces/api) · [OpenTelemetry Node OTLP/HTTP logs exporter](https://github.com/open-telemetry/opentelemetry-js/blob/main/experimental/packages/exporter-logs-otlp-http/src/platform/node/OTLPLogExporter.ts)
 - Event capture uses PostHog's documented anonymous profile option and the project query API. [PostHog Capture API](https://posthog.com/docs/api/capture) · [PostHog Query API](https://posthog.com/docs/api/queries)

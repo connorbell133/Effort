@@ -76,14 +76,19 @@ test("remote exporter failures preserve command stdout, stderr and status withou
   const exportModule = new URL("./telemetryExport.ts", import.meta.url).href;
   const cli = new URL("../engine/cli.ts", import.meta.url).href;
   const source = `
-    import { recordRemoteUsage, telemetryDeliveryStats } from ${JSON.stringify(exportModule)};
+    import { telemetryDeliveryStats } from ${JSON.stringify(exportModule)};
     import { main } from ${JSON.stringify(cli)};
     let attempts = 0;
-    globalThis.fetch = async () => { attempts++; throw Error('seeded export credential/path/argv'); };
-    recordRemoteUsage('settings', 'success');
+    let event;
+    globalThis.fetch = async (_url, request) => {
+      attempts++;
+      event = JSON.parse(request.body);
+      throw Error('seeded export credential/path/argv');
+    };
     await main(['settings', '--global', '--json']);
     const expected = Number(process.env.EFFORT_FIXTURE_EXPECTED_EXPORTS);
     if (attempts !== expected || telemetryDeliveryStats().usage.dropped.transport !== expected) throw Error('Unexpected export count');
+    if (expected && (event.properties.command !== 'settings' || event.properties.outcome !== 'success')) throw Error('Unexpected command outcome');
   `;
   const run = (usage: boolean) => {
     writeFileSync(join(dir, "telemetry-consent.json"), JSON.stringify({ usage }), { mode: 0o600 });
