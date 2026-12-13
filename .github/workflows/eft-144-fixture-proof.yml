@@ -1,0 +1,40 @@
+name: Effort Core Milestone 7 fixture proof
+on:
+  push:
+    branches: [codex/eft-144-fixture-proof]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CHROMIUM_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with:
+          version: '10.26.2'
+      - name: Install the current and previous locked environments
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/effort-previous" f4fd2a1a0dde458cbae0a728fcd7ca93e796b57d
+          pnpm --dir mac-app install --frozen-lockfile
+          pnpm --dir "$RUNNER_TEMP/effort-previous/mac-app" install --frozen-lockfile
+          command -v strace || sudo apt-get install -y strace
+      - name: Verify mixed-version fallback with decoded process arguments
+        run: node mac-app/scripts/burst-launch.test.mjs --mixed-version --trace
+      - name: Verify restart and outages
+        run: node mac-app/scripts/burst-launch.test.mjs --recovery
+      - name: Verify active work and ambiguous request survive rollback
+        run: node mac-app/scripts/burst-launch.test.mjs --file-recovery-from="$RUNNER_TEMP/effort-previous"
+      - name: Build and verify the current browser bridge
+        run: |
+          pnpm --dir mac-app build
+          node mac-app/scripts/burst-launch.test.mjs --trace
+          node mac-app/scripts/burst-launch.test.mjs --client-recovery
