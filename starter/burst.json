@@ -140,6 +140,7 @@
     "guard_switch": "rex-effort: {name} switched {checkout} from {was} to {now}, and the checkout is shared with {others}. Git cannot refuse a switch; the orchestrator is told. Switch back: git switch {was}",
     "edit_collision": "{name} cannot edit {path} in {checkout} while {owner} has work in that file. Coordinate with them before editing.",
     "edit_outside": "{path} is outside your area in {checkout} ({owns}); its owner is {owner}. Leave it to them, or ask the orchestrator to change the areas (rex-effort writer).",
+    "edit_unconfirmed": "Effort could not confirm this checkout's edit guard. Wait for the host to reconnect, then retry the edit.",
     "collision": "CHANGED TWICE in {checkout}: {path} was changed by {blocks}. Agree who keeps which change before either of you commits it; the orchestrator decides.",
     "outside": "OUTSIDE ITS AREA in {checkout}: {block} changed {path}, and its area is {owns}. Leave the file to its owner, or ask the orchestrator to change the areas (rex-effort writer).",
     "notice_guard": "CHECKOUT {name}: {text}",

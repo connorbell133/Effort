@@ -356,9 +356,9 @@ export function readRegistry(dir: string): Registry | null {
 }
 
 /** The guard folder a checkout uses, if rex-effort wrote it. */
-export function guardOf(checkout: string): string | null {
+export function guardOf(checkout: string, accept?: (directory: string, checkout: string) => boolean): string | null {
   const path = tryGit(checkout, "config", "--worktree", "--get", "core.hooksPath");
-  const reg = path ? readRegistry(path) : null;
+  const reg = path && (!accept || accept(path, checkout)) ? readRegistry(path) : null;
   return path && reg && sameDir(reg.checkout, checkout) ? path : null;
 }
 

@@ -1,4 +1,4 @@
-import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
+import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, OperationReceipt, Patch, SkillCheck } from "./effort.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -14,6 +14,12 @@ type Effort = { effort: string };
 type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
 type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
+type CheckoutHoldParams = Effort & { items: string[]; forBlock?: string; caller?: string };
+export type CheckoutHold = { block: string; items: string[] };
+export type CheckoutChange = { path: string; how: string[]; committed: boolean };
+export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
+export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
+export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
 type Operations = {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
@@ -22,6 +28,13 @@ type Operations = {
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
+  "checkout.hold": [CheckoutHoldParams, CheckoutHold];
+  "checkout.release": [CheckoutHoldParams, CheckoutHold];
+  "checkout.holds": [Effort, CheckoutHold[]];
+  "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
+  "checkout.changed": [Effort & { block: string }, CheckoutChanges];
+  "checkout.list": [Effort, Checkout[]];
+  "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -29,7 +42,8 @@ type Operations = {
   "linear-credential-changed": [Empty, { ok: true }];
 };
 export type EngineOperation = keyof Operations;
-export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create">;
+export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
+  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -89,6 +103,13 @@ export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
 export const validOperationId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value);
 const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
 const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const checkoutText = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 8192 && !value.includes("\0");
+const checkoutPath = (value: unknown) => checkoutText(value) && value.startsWith("/");
+const checkoutTexts = (field: (value: unknown) => boolean) => (value: unknown) =>
+  Array.isArray(value) && value.length <= 1024 && value.every(field);
+const optional = (field: (value: unknown) => boolean) => (value: unknown) => value === undefined || field(value);
+const boolean = (value: unknown) => typeof value === "boolean";
 type Field = (value: unknown) => boolean;
 type Validators = { [K in EngineOperation]: { [P in keyof EngineParams<K>]-?: Field } };
 
@@ -98,6 +119,9 @@ const burstFields = {
   effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
   parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
 };
+const holdFields = {
+  effort: validEffort, items: checkoutTexts(checkoutText), forBlock: optional(checkoutText), caller: optional(checkoutText),
+};
 const validators: Validators = {
   portfolio: {},
   board: { effort: validEffort },
@@ -105,6 +129,19 @@ const validators: Validators = {
   handoff: { effort: validEffort },
   "burst.check": burstFields,
   "operation.lookup": { effort: validEffort, requestId: validOperationId },
+  "checkout.hold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
+  "checkout.release": holdFields,
+  "checkout.holds": { effort: validEffort },
+  "checkout.writer": {
+    effort: validEffort, name: checkoutText, checkout: checkoutText, path: optional(checkoutPath),
+    owns: optional(checkoutTexts(checkoutText)), by: optional(checkoutText),
+  },
+  "checkout.changed": { effort: validEffort, block: checkoutText },
+  "checkout.list": { effort: validEffort },
+  "checkout.touched": {
+    files: checkoutTexts(checkoutPath), block: optional(checkoutText), session: optional(checkoutText),
+    tool: checkoutText, check: boolean, failed: boolean, by: optional(checkoutText),
+  },
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },

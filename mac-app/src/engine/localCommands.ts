@@ -1,6 +1,6 @@
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
-import { hold, holdTarget, leasePort, releaseTarget, startService } from "./checkoutRuntime.ts";
+import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
 import {
   api,
@@ -147,6 +147,9 @@ export function signal(cfg: Bag, kind: string, text: string, texts: Bag = finish
   return fill(texts.recorded, { kind, name });
 }
 export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: ReturnType<typeof scope> = null) {
+  if (cmd === "holds") return holdLines(holdsIn(cfg));
+  if (cmd === "hold" || cmd === "release")
+    return holdMessage(await changeHold(cfg, cmd, a.items, a.for_block, process.env.REX_BLOCK, a.wait));
   const sid = sessionId(cfg.session);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
@@ -160,15 +163,6 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     }
     return moved.join("\n") || "nothing detached";
   }
-  if (cmd === "holds")
-    return (
-      bl
-        .flatMap((b) => {
-          const text = [...b.ports.map((n: number) => ":" + n), ...(st.holds[b.id] || [])].join(" ");
-          return text ? [b.name.padEnd(22) + " " + text] : [];
-        })
-        .join("\n") || "nothing held"
-    );
   if (cmd === "service") {
     const r = await startService(cfg, a.name, a.command, a.dir ? resolve(a.dir) : process.cwd());
     return a.json ? JSON.stringify(r) : r.label + " " + r.block + " on port " + r.port;
@@ -177,22 +171,6 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     const b = findBlock(bl, successor(st, a.for_block || self()));
     const port = await leasePort(cfg, bl, b.id);
     return a.json ? JSON.stringify({ block: b.id, name: b.name, port }) : String(port);
-  }
-  if (cmd === "hold" || cmd === "release") {
-    const words: string[] = a.items;
-    const target = (cmd === "hold" ? holdTarget : releaseTarget)(bl, words, process.env.REX_BLOCK, a.for_block);
-    const b = findBlock(bl, successor(st, target.spec));
-    const holds =
-      cmd === "hold"
-        ? await hold(cfg, () => (a.wait ? rawBlocks(sid, cfg) : bl), b.id, target.items, a.wait)
-        : updateState(cfg, (s) => {
-            const old: string[] = s.holds[b.id] ?? [];
-            const left = old.filter((k) => target.items.length && !target.items.includes(k));
-            if (left.length) s.holds[b.id] = left;
-            else delete s.holds[b.id];
-            return left;
-          });
-    return b.name + " holds " + (holds.join(" ") || "nothing declared");
   }
   const b = findBlock(bl, successor(st, a.name));
   if (cmd === "capture")
