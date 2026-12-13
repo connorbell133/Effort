@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { address } from "../src/engine/supervisor.ts";
 
+const externalPeer = process.argv.find(arg => arg.startsWith("--external-peer="))?.slice("--external-peer=".length);
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-engine-smoke-")));
 const supervisors = [];
 let host, client;
@@ -119,7 +121,17 @@ try {
   const submit = name => request("burst.create", {
     effort: "Baseline", requestId: randomUUID(), task: "Standalone fixture", profile: "fixture", repo, name,
   });
-  const launched = await submit("Launch");
+  let launched;
+  if (externalPeer) {
+    const { stdout } = await promisify(execFile)(process.execPath, [resolve(externalPeer), temp, socket, repo, ids.Lead, ids.Launch], { timeout: 65_000 });
+    const proof = JSON.parse(stdout);
+    launched = (await request("operation.lookup", { effort: "Baseline", requestId: proof.requestId })).result;
+    const events = readFileSync(join(temp, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(events.filter(event => event.event === "block_created" && event.block === ids.Launch).length, 1);
+    console.log(stdout.trim());
+  } else {
+    launched = await submit("Launch");
+  }
   assert.equal(launched.phase, "started", JSON.stringify(launched));
   assert.equal(launched.block, ids.Launch);
   assert.equal(git("worktree", "list", "--porcelain").includes(join(trees, "repo-launch")), true);

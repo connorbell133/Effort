@@ -84,3 +84,21 @@ checkout, signals and reviews, still need their own examples. Board row
 contents, timestamp formats, full patch/event schemas, timing, durable state
 and cancellation races need separate coverage. The examples cannot certify
 live transport behavior or replace mixed-version and recovery tests.
+
+## Read and Board publication contracts
+
+[Read schemas](reads-v1.schema.json) cover portfolio, archive, handoff, profiles, settings, project configuration, notes and the restricted Rex reads. The manifest includes the status-returning poll and local Linear credential notification. A client may display arbitrary settings values, so it treats JSON in those fields as opaque. Optional fields can be absent in a version 1 reply. The operation inventory does not change the gateway's caller policy. For example, socket credential notifications remain local and the typed Rex call only supports session listing.
+
+[Stream fixtures](board-stream-v1.fixtures.json) show snapshots without revisions for old hosts, two independent hosts with the same effort name, dropped and replayed patches, epoch changes, replacement snapshots and the Rex link going down and up. Revision ordering is scoped to host, effort and daemon epoch. A patch for the last applied sequence can be ignored. A later partial patch with a gap or changed epoch requires a scoped snapshot. A fresh Board response can establish a new epoch and retire its previous epoch. Every streamed patch, including one containing a full Board, still uses the ordinary patch ordering rules. Preserve the latest available view for unrelated hosts.
+
+Observation times represent when the host saw the data. A stale GitHub result cannot prove a PR is absent, and a disconnected Rex link does not imply that recovery lookups are unavailable. Preserve the independent capability and time information instead of converting missing data into empty evidence.
+
+## Burst, delivery and review contracts
+
+The [workflow schemas](workflow-v1.schema.json) cover burst preflight and creation, sends, signals, verdicts and queue operations. They describe the wire shape. The selected host separately checks checkout policy, caller authority, dependent placements and current work identity. The `x-effort-maxUtf16CodeUnits` assertion is required alongside ordinary schema validation. For each Unicode code point, count one unit in the Basic Multilingual Plane and two units above U+FFFF. Enforce the limit of 1,024 units on each skill name. Ordinary JSON Schema `maxLength` counts code points.
+
+A fresh connection ID only correlates a reply. The caller retains the durable request ID with its qualified host and effort. Scope a write to the original selection and never issue a replacement write after uncertain dispatch. For a lost create reply, use operation.lookup with the original effort and request ID. The host can return a pending or uncertain receipt and compare an explicit repeat against its stored input fingerprint. Reusing a request ID for different inputs fails. A confirmed admission failure can occur before a persistent receipt exists.
+
+Queued and starting receipts have queue identity. Started receipts identify a Rex block and report harness settlement separately. A missing Rex acknowledgement does not justify discarding a checkout or sending another request. For a send whose outcome is unknown, inspect the exact recipient instead of repeating the message. Wait can finish with exit code 124.
+
+Verbatim rejection messages are for display. Acceptance is bound to a work round and expected checkout. The host rechecks both before handing the checkout to a successor. Duplicate DONE signals and queue reordering must not authorize a second start. Caller binding and actor fields on the private socket do not grant permission to use these operations from the HTTP surface.

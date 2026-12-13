@@ -1,0 +1,45 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block",
+        "params": {
+          "method": "process",
+          "block": "block:example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "foreground": {
+            "pid": 42,
+            "argv0": "rex"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block",
+        "params": {
+          "method": "process",
+          "block": "block:example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "foreground": "running"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block.sendLocal",
+        "params": {
+          "effort": "Fixture",
+          "target": "builder",
+          "timeout": 15,
+          "text": "Fixture",
+          "queue": false,
+          "force": false,
+          "caller": {
+            "actor": "engine"
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "timeout",
+          "message": "Timed out"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block.sendLocal",
+        "params": {
+          "effort": "Fixture",
+          "target": "builder",
+          "timeout": 15,
+          "text": "Fixture",
+          "queue": false,
+          "force": false,
+          "caller": {
+            "actor": "engine"
+          },
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}
