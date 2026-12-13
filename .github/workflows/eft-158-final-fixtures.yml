@@ -1,0 +1,60 @@
+name: EFT-158 exact packaged and recovery proof
+on:
+  push:
+    branches: [codex/eft-155-migration-workbench]
+    paths: ['.github/workflows/eft-158-final-fixtures.yml']
+permissions:
+  contents: read
+env:
+  PREVIOUS: b3e05b532deb8f16ea3e55947a933ac410a8a257
+  CANDIDATE: 8bac34ceeec3b6d1f6c07631d0e895d856ef7bce
+  CHROMIUM_PATH: /usr/bin/google-chrome
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - name: Build the engine, desktop, and browser
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/m7" "$PREVIOUS"
+          pnpm --dir "$RUNNER_TEMP/m7/mac-app" install --frozen-lockfile
+          pnpm --dir engine/node install --frozen-lockfile
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/desktop install --frozen-lockfile
+          pnpm --dir engine/node build
+          pnpm --dir engine/node smoke
+          pnpm --dir apps/web build
+          pnpm --dir apps/desktop build
+      - name: Trace the browser and verify rollback with the standalone engine
+        run: |
+          command -v strace || sudo apt-get install -y strace
+          export EFFORT_BURST_ENGINE_ENTRY="$PWD/engine/node/dist/bin/rex-effort"
+          node apps/desktop/scripts/burst-launch.test.mjs --trace
+          node apps/desktop/scripts/burst-launch.test.mjs --recovery
+          node apps/desktop/scripts/burst-launch.test.mjs --file-recovery-from="$RUNNER_TEMP/m7"
+          node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
+          unset EFFORT_BURST_ENGINE_ENTRY
+          node apps/desktop/scripts/burst-launch.test.mjs --mixed-version --trace
+      - name: Start a burst in the packaged Electron application
+        run: |
+          command -v xvfb-run || sudo apt-get install -y xvfb
+          pnpm --dir apps/desktop exec electron-builder --linux dir --x64 --publish never
+          packaged="$PWD/apps/desktop/dist/linux-unpacked"
+          for resource in engine-artifact.json node_modules/@opentelemetry/sdk-trace/package.json; do
+            test -s "$packaged/resources/engine/node/$resource" || { echo "Missing packaged engine resource: $resource"; exit 1; }
+          done
+          home="$(mktemp -d)"
+          HOME="$home" REX_EFFORT_HOME="$home/config" REX_EFFORT_STATE="$home/state" REX_EFFORT_TRACE_FILE="$home/trace.jsonl" ELECTRON_RUN_AS_NODE=1 "$packaged/rex-effort-mac" "$packaged/resources/bin/rex-effort" settings --global --json > "$home/settings.json"
+          test -s "$home/trace.jsonl" || { echo "Packaged CLI did not write its OpenTelemetry trace"; exit 1; }
+          printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/rex-effort-mac" --no-sandbox "$@"' > "$packaged/fixture-electron"
+          chmod +x "$packaged/fixture-electron"
+          xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --desktop-executable="$packaged/fixture-electron" --trace
