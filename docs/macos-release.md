@@ -109,6 +109,8 @@ Wait for **draft** to finish before publishing. The job checks draft status imme
 
 ## Rehearse a signed upgrade before public release
 
+Run the file storage drill to check shared host state with both executable revisions. The signed rehearsal below checks app installation and reconnects an existing Rex block. [File storage upgrade and rollback drill](burst-launch-baseline.md#file-storage-upgrade-and-rollback-drill).
+
 1. Use a separate **public test repository** and an isolated Mac profile. In the test repository only, set `publish.owner` and `publish.repo` in `mac-app/electron-builder.yml` to that repository's exact owner and name. Keep `provider: github`, `private: false`, and the existing app ID. In the same test-only commit, change the two expected owner/repo string literals in the verifier's `Incorrect public update provider` assertion to those exact values. Retain the assertion and all signature and integrity checks. The production checkout and its verifier continue to require `connorbell133/Effort`.
 2. Configure the test repository's signing secrets. Build **both A and a higher B** from commits containing the test provider configuration, using the main-push workflow above and the same Developer ID signing identity for both. The builder embeds the repository before signing. Publish A as the latest stable release **in the test repository**. Keep B in draft.
 3. For each downloaded test DMG, mount it read-only and inspect its app. Also extract each corresponding ZIP with `ditto -x -k` into a new temporary directory and inspect the extracted app. Run the following for each of the four bundle paths, with the test repository supplied explicitly.

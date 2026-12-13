@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { arch, cpus, platform, release, tmpdir } from "node:os";
-import { basename, delimiter, join } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -27,7 +27,9 @@ const denied = /Checkout policy .* refuses this burst: .* is protected/;
 const failed = /Failed exited right after starting/;
 const recovery = process.argv.includes("--recovery");
 const clientRecovery = process.argv.includes("--client-recovery");
-const cliOnly = recovery || process.argv.includes("--cli-only");
+const fileRecoveryFlag = "--file-recovery-from=";
+const fileRecoveryFrom = process.argv.find(arg => arg.startsWith(fileRecoveryFlag))?.slice(fileRecoveryFlag.length);
+const cliOnly = recovery || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
@@ -40,6 +42,14 @@ if (!cliOnly) {
 const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 const json = (path, value) => writeFileSync(path, JSON.stringify(value));
 const git = (env, cwd, ...args) => execFileSync("git", args, { env, cwd, encoding: "utf8", stdio: "pipe" }).trim();
+const eventual = async (read, desc) => {
+  for (let i = 0; i < 240; i++) {
+    const value = await read();
+    if (value) return value;
+    await delay(40);
+  }
+  throw Error("Timed out: " + desc);
+};
 const stop = async ({ child, done }) => {
   if (child.exitCode === null && child.signalCode === null) child.kill();
   const timeout = setTimeout(() => child.kill("SIGKILL"), 5000).unref();
@@ -466,14 +476,6 @@ async function browserTests(browser) {
 async function recoveryTests() {
   return withFixture(async f => {
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
-    const eventual = async (read, desc) => {
-      for (let i = 0; i < 240; i++) {
-        const value = await read();
-        if (value) return value;
-        await delay(40);
-      }
-      throw Error("Timed out: " + desc);
-    };
     const clients = [];
     const connect = async () => {
       const link = serveLink({
@@ -561,7 +563,163 @@ async function recoveryTests() {
   });
 }
 
-if (recovery) {
+async function fileRecoveryTests(previousRoot) {
+  assert.ok(previousRoot, "Supply the previous checkout with --file-recovery-from=/path/to/checkout");
+  const previous = join(resolve(previousRoot), "bin/rex-effort");
+  assert.ok(existsSync(previous) && realpathSync(previous) !== realpathSync(entry), "Use a separate previous Effort checkout");
+  return withFixture(async f => {
+    const statePath = join(f.env.REX_EFFORT_STATE, "state.json");
+    const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
+    const receipts = join(f.env.REX_EFFORT_STATE, "burst-receipts");
+    const audit = join(f.env.REX_EFFORT_STATE, "actions.jsonl");
+    const rotatedAudit = join(f.env.REX_EFFORT_STATE, "actions.1.jsonl");
+    const config = join(f.env.REX_EFFORT_HOME, "efforts", effort + ".json");
+    const transcript = join(f.dir, "legacy-transcript.jsonl");
+    const legacyBlock = "block:older-predecessor";
+    const at = "2025-09-13T12:00:00.000Z";
+    writeFileSync(transcript, '{"text":"Saved transcript before the upgrade"}\n');
+    writeFileSync(rotatedAudit, JSON.stringify({ action: "done", at, by: legacyBlock, text: "Older work completed" }) + "\n");
+    const state = f.state();
+    state.predecessors = { [f.ids.Predecessor]: legacyBlock };
+    state.archived = { [legacyBlock]: { name: "Predecessor", at, cwd: join(f.trees, "predecessor") } };
+    state.work_rounds = { [legacyBlock]: { number: 2 } };
+    state.verdicts = { [f.ids.Predecessor]: { verdict: "accepted", round: 1, text: "First round", by: f.ids.Lead, at, done: null, stale_at: at } };
+    state.transcripts = { [f.ids.Predecessor]: { kind: "opencode", session_id: "legacy-thread", transcript_path: transcript } };
+    state.fixture_unknown = { preserved: true };
+    json(statePath, state);
+
+    const version = exe => execFileSync("git", ["-C", resolve(exe, "../.."), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const cli = (exe, ...args) => execFileSync(process.execPath, [exe, "-e", effort, ...args], { cwd: f.repo, env: f.env, encoding: "utf8" });
+    const id = name => "file-recovery-" + name;
+    const launch = (link, name, where = {}) => link.requestEngine("burst.create", { effort, requestId: id(name), ...request(name, where) });
+    const lookup = (link, name) => link.requestEngine("operation.lookup", { effort, requestId: id(name) });
+    const history = () => [rotatedAudit, audit].flatMap(path => existsSync(path)
+      ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : []);
+    const snapshot = () => new Map([
+      statePath, audit, rotatedAudit, config, transcript,
+      ...readdirSync(receipts).filter(name => name.endsWith(".json")).map(name => join(receipts, name)),
+      ...Object.values(f.state().spawned).flatMap(record => record.brief ? [record.brief] : []),
+    ].map(path => [path, readFileSync(path)]));
+    const queue = () => f.state().queue.map(({ name, request_id, after, status }) => [name, request_id, after, status]);
+    const clients = [];
+    async function startEngine(exe) {
+      const daemon = f.start([exe, "serve", "--daemon"]);
+      const link = serveLink({ start: () => createConnection(socket), engine: "typescript", onEvent() {}, onState() {}, retryMs: 50 });
+      clients.push(link);
+      link.start();
+      await eventual(link.up, "fixture engine socket from " + exe);
+      return { link, stop: async () => { link.stop(); await stop(daemon); } };
+    }
+
+    try {
+      const original = await startEngine(previous);
+      const cold = await launch(original.link, "Cold");
+      assert.equal(cold.phase, "started");
+      assert.equal(cold.block, f.ids.Cold);
+      for (const name of ["BeforeA", "BeforeB"]) {
+        assert.equal((await launch(original.link, name, { after: f.ids.Predecessor })).phase, "queued");
+      }
+      await original.stop();
+      // The v1 receipt shape before operation journal metadata was added.
+      const coldPath = join(receipts, id("Cold") + ".json");
+      const { version: receiptVersion, effort: receiptEffort, requestId, fingerprint, outcome } = readJson(coldPath);
+      json(coldPath, { version: receiptVersion, effort: receiptEffort, requestId, fingerprint, outcome });
+      const beforeQueue = queue();
+      const beforeHistory = history();
+      const beforeInterrupt = snapshot();
+
+      // Suspend a real CLI writer after writing its private replacement and before the atomic rename.
+      const marker = join(f.dir, "before-rename");
+      const preload = join(f.dir, "pause-rename.mjs");
+      writeFileSync(preload, `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const rename = fs.renameSync;
+        fs.renameSync = (from, to) => {
+          if (to === ${JSON.stringify(statePath)}) {
+            fs.writeFileSync(${JSON.stringify(marker)}, from);
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+          }
+          return rename(from, to);
+        };
+        syncBuiltinESMExports();
+      `);
+      const move = ["queue", "move", "BeforeB", "1"];
+      const interrupted = f.start(["--import", preload, entry, "-e", effort, ...move]);
+      const abandoned = await eventual(() => existsSync(marker) && readFileSync(marker, "utf8"), "new CLI reaches state rename");
+      assert.deepEqual(readJson(abandoned).queue.map(item => item.name), ["BeforeB", "BeforeA"]);
+      interrupted.child.kill("SIGKILL");
+      assert.deepEqual(await interrupted.done, [null, "SIGKILL"]);
+      assert.deepEqual(snapshot(), beforeInterrupt, "the interrupted upgrade changed no durable bytes");
+
+      const upgraded = await startEngine(entry);
+      assert.deepEqual((await lookup(upgraded.link, "Cold")).result, cold);
+      assert.deepEqual(queue(), beforeQueue);
+      assert.deepEqual(history(), beforeHistory);
+      cli(entry, ...move);
+      assert.deepEqual(queue(), [...beforeQueue].reverse());
+      const warm = await launch(upgraded.link, "Warm");
+      assert.equal(warm.phase, "started");
+      assert.equal(warm.block, f.ids.Warm);
+      const next = await launch(upgraded.link, "AfterUpgrade", { after: f.ids.Warm });
+      assert.equal(next.phase, "queued");
+      await upgraded.stop();
+
+      const beforeRollback = snapshot();
+      const rollbackQueue = queue();
+      const rollbackHistory = history();
+      assert.deepEqual(rollbackHistory.slice(0, beforeHistory.length), beforeHistory);
+      const restored = await startEngine(previous);
+      assert.deepEqual((await lookup(restored.link, "Cold")).result, cold);
+      assert.deepEqual((await lookup(restored.link, "Warm")).result, warm);
+      assert.deepEqual((await lookup(restored.link, "AfterUpgrade")).result, next);
+      assert.deepEqual(await launch(restored.link, "Warm"), warm, "the restored installation must not launch another block");
+      const restoredRows = JSON.parse(cli(previous, "queue", "--json"));
+      assert.deepEqual(restoredRows.map(row => [row.name, row.after, row.status]), rollbackQueue.map(([name, , after, status]) => [name, after, status]));
+      assert.deepEqual(queue(), rollbackQueue);
+      assert.deepEqual(history(), rollbackHistory);
+      assert.deepEqual(snapshot(), beforeRollback, "rollback kept the latest state and history bytes in place");
+      assert.deepEqual(f.state().work_rounds, state.work_rounds);
+      assert.deepEqual(f.state().verdicts, state.verdicts);
+      assert.deepEqual(f.state().archived, state.archived);
+      assert.deepEqual(f.state().predecessors, state.predecessors);
+      assert.deepEqual(f.state().transcripts, state.transcripts);
+      assert.deepEqual(f.state().fixture_unknown, state.fixture_unknown);
+      assert.deepEqual(Object.keys(f.blocks()).sort(), [f.ids.Lead, f.ids.Predecessor, f.ids.Cold, f.ids.Warm].sort());
+      const saved = f.state().spawned;
+      for (const name of ["Cold", "Warm"]) {
+        const worktree = join(f.trees, "repo-" + name.toLowerCase());
+        assert.equal(saved[f.ids[name]].dir, worktree);
+        assert.equal(f.blocks()[f.ids[name]].process.foreground.cwd, worktree);
+        assert.equal(git(f.env, worktree, "rev-parse", "HEAD"), saved[f.ids[name]].base_commit);
+      }
+      cli(previous, "queue", "move", "AfterUpgrade", "1");
+      assert.deepEqual(queue(), [rollbackQueue.at(-1), ...rollbackQueue.slice(0, -1)]);
+      assert.deepEqual(f.state().spawned, saved);
+      const afterPreviousWrite = history();
+      assert.deepEqual(afterPreviousWrite.slice(0, -1), rollbackHistory);
+      assert.equal(afterPreviousWrite.at(-1).action, "queue_move");
+      const afterWriteFiles = snapshot();
+      for (const [path, bytes] of beforeRollback) {
+        if (path !== statePath && path !== audit) assert.deepEqual(afterWriteFiles.get(path), bytes);
+      }
+      const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
+      assert.equal(events.filter(row => row.event === "block_created").length, 2);
+      return {
+        previous: version(previous), resumed: version(entry), interruptedBeforeRename: true, duplicateBlocks: 0,
+        rollbackMatchesLatestBytes: true, preservedFiles: beforeRollback.size, queueEntries: rollbackQueue.length,
+        actionRecords: rollbackHistory.length, actionRecordsAfterPreviousWrite: afterPreviousWrite.length,
+        receiptFiles: readdirSync(receipts).filter(name => name.endsWith(".json")).length,
+      };
+    } finally {
+      for (const client of clients) client.stop();
+    }
+  });
+}
+
+if (fileRecoveryFrom !== undefined) {
+  console.log(JSON.stringify(await fileRecoveryTests(fileRecoveryFrom), null, 2));
+} else if (recovery) {
   console.log(JSON.stringify(await recoveryTests(), null, 2));
 } else if (clientRecovery) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });

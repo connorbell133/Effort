@@ -98,3 +98,24 @@ Run `node mac-app/scripts/burst-launch.test.mjs --recovery` from the repository 
 The Linux fixture observed one successful launch after the initiating client exited. The engine restart and the lost Rex reply returned `uncertain`. After restart, an exact Rex block observation was available without claiming harness readiness. Both injected failures returned `failed`, and retries of the two ambiguous requests created zero duplicate blocks. The remote host returned HTTP 500 while local receipt lookup remained available. These results exercise the browser bridge and service protocol with scripted peers.
 
 After a production build, run `CHROMIUM_PATH=/path/to/chromium node mac-app/scripts/burst-launch.test.mjs --client-recovery` to check renderer recovery. The fixture drops the browser's launch reply and uses **Check request** on the reloaded effort dashboard while the Board request fails. It also checks that an uncertain request survives closing the dialog, can be looked up when the effort shows **Session gone**, and is only cleared on the device after explicit dismissal.
+
+## File storage upgrade and rollback drill
+
+Use the candidate checkout as the working directory and install dependencies in both checkouts. The pinned previous revision includes Milestone 3 and understands the work round and receipt formats used in the fixture.
+
+```sh
+previous_checkout=$(mktemp -d)
+git worktree add --detach "$previous_checkout" afa5078f2ac229ee97df89135166f71fedad9d6a
+pnpm --dir "$previous_checkout/mac-app" install --frozen-lockfile
+pnpm --dir mac-app install --frozen-lockfile
+node mac-app/scripts/burst-launch.test.mjs --file-recovery-from="$previous_checkout"
+git worktree remove "$previous_checkout"
+```
+
+The previous engine starts a burst and queues two successors in a disposable effort with an archived predecessor, a saved transcript, a stale verdict, and both generations of the audit log. The fixture removes the later journal metadata from one v1 receipt to exercise the older format. It brings down the previous engine and kills the first candidate writer after it writes a complete replacement `state.json` and before it renames that replacement into place. A fixture-only preload identifies that boundary. The original file and the other durable files still match their pre-interruption bytes.
+
+The candidate engine reopens the same data, resumes the reorder, and creates an active burst and a queued successor. The fixture reinstates the previous executable with the latest files still in place. It compares those bytes and checks the identities of queued requests, verdicts, work rounds, recorded receipts, Git worktrees and Rex blocks. Replaying the new launch's request ID still produces one block. The previous executable can reorder the new queue entry and append an audit event while keeping the bursts and receipts.
+
+The Linux run with Node 24 and Git 2.56.1 compared 12 files byte for byte across rollback. It preserved three queued entries, five receipts and seven audit records. A reorder after rollback added the eighth audit record. The fixture observed zero duplicate blocks.
+
+The drill uses real Git and scripted Rex peers. The fault injection models a killed process at the state file's rename boundary. A power failure or interruption between separate file updates needs separate evidence. [Signed macOS upgrade rehearsal](macos-release.md#rehearse-a-signed-upgrade-before-public-release).
