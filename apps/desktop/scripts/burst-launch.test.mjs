@@ -18,6 +18,8 @@ import { burstArgs, burstCheckArgs } from "../../../engine/node/src/adapters/arg
 import { burstRequestKey } from "../../web/src/lib/burstRecovery.ts";
 import { INCIDENT_STORAGE_KEY } from "../../../engine/node/src/shared/incidents.ts";
 import { BURST_CONFIRMATION_PREFIX } from "../../web/src/lib/burstConfirmationMetrics.ts";
+import { readInstalledArtifacts } from "./installed-artifact-manifest.mjs";
+import { installedClientProof } from "./installed-client-proof.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const entry = process.env.EFFORT_BURST_ENGINE_ENTRY
@@ -45,10 +47,23 @@ if (desktop !== undefined) {
   assert.ok(desktop && existsSync(resolve(desktop)), "Pass the executable from a packaged Effort desktop build");
   assert.ok(trace && platform() === "linux", "The packaged desktop proof requires --trace and Linux strace");
 }
+const valueFlag = flag => process.argv.find(arg => arg.startsWith(flag + "="))?.slice(flag.length + 1);
+const installedArtifacts = valueFlag("--installed-artifacts");
+const installedBaseline = valueFlag("--installed-baseline");
+const installedRecovery = process.argv.includes("--installed-recovery");
+const installedSkew = process.argv.includes("--installed-skew");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
 assert.ok(Number.isSafeInteger(samples) && samples > 0, "--samples must be a positive integer");
-if (!cliOnly && desktop === undefined) {
+if (installedArtifacts !== undefined) {
+  assert.ok(installedArtifacts, "Supply the path to the candidate artifact manifest");
+  assert.ok(platform() === "linux" && process.env.CHROMIUM_PATH && process.env.DISPLAY,
+    "The installed proof needs Linux, Chromium, and an X display for packaged Electron");
+  assert.ok(!installedSkew || installedBaseline, "Version skew requires the Milestone 8 artifact manifest");
+} else {
+  assert.ok(!installedBaseline && !installedRecovery && !installedSkew, "Use installed options with --installed-artifacts");
+}
+if (!cliOnly && desktop === undefined && !installedArtifacts) {
   assert.ok(process.env.CHROMIUM_PATH, "Set CHROMIUM_PATH to an installed Chromium or Chrome");
   assert.ok(existsSync(join(root, "apps/desktop/out/renderer/index.html")), "Run pnpm --dir apps/desktop build first");
 }
@@ -89,11 +104,11 @@ async function withFixture(run) {
   };
   const launchers = [];
   const supervisors = [];
-  function start(args, ipc = false, tracePrefix = ipc ? "trace-bridge" : undefined) {
+  function start(args, ipc = false, tracePrefix = ipc ? "trace-bridge" : undefined, settings = {}) {
     const [cmd, ...argv] = trace && tracePrefix
       ? traceCommand(join(dir, tracePrefix), args, true)
       : [process.execPath, ...args];
-    const child = spawn(cmd, argv, { cwd: repo, env, stdio: ["ignore", "ignore", "pipe", ...(ipc ? ["ipc"] : [])] });
+    const child = spawn(cmd, argv, { cwd: repo, env: { ...env, ...settings }, stdio: ["ignore", "ignore", "pipe", ...(ipc ? ["ipc"] : [])] });
     let stderr = "";
     child.stderr.on("data", data => { stderr += data; });
     const processHandle = { child, done: once(child, "close"), stderr: () => stderr };
@@ -1136,7 +1151,29 @@ async function fileRecoveryTests(previousRoot) {
   });
 }
 
-if (livePackageUpgrade) {
+if (installedArtifacts) {
+  const current = await readInstalledArtifacts(installedArtifacts, root);
+  assert.equal(current.mode, "isolated", "The candidate uses separately installed artifacts");
+  const previous = installedBaseline ? await readInstalledArtifacts(installedBaseline, root) : null;
+  if (previous) assert.equal(previous.mode, "milestone-8");
+  const kit = { withFixture, effort, task, eventual, request, burstArgs, post, observeSubmit,
+    traceCommand, tracedCli, stop, waitForFixtureBoard, burstRequestKey };
+  const baseline = previous ? await installedClientProof(previous, kit, { samples, trace, recovery: false }) : null;
+  const candidate = await installedClientProof(current, kit, { samples, trace, recovery: installedRecovery });
+  let skew = null;
+  if (installedSkew) {
+    const cross = (clients, engine) => ({ ...clients, artifacts: { ...clients.artifacts, engine: engine.artifacts.engine } });
+    const once = { samples: 1, trace, recovery: false };
+    skew = {
+      currentClientsPreviousOwner: await installedClientProof(cross(current, previous), kit, once),
+      previousClientsCurrentOwner: await installedClientProof(cross(previous, current), kit, once),
+    };
+  }
+  console.log(JSON.stringify({
+    host: { os: platform(), kernel: release(), arch: arch(), node: process.version, cpu: cpus()[0]?.model },
+    candidate, baseline, skew,
+  }, null, 2));
+} else if (livePackageUpgrade) {
   console.log(JSON.stringify(await livePackageUpgradeTests(), null, 2));
 } else if (fileRecoveryFrom !== undefined) {
   console.log(JSON.stringify(await fileRecoveryTests(fileRecoveryFrom), null, 2));

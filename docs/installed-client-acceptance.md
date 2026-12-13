@@ -1,0 +1,31 @@
+# Installed client acceptance
+
+EFT-199 exercises packaged Electron, a Chromium browser through the installed gateway, and the installed CLI against one engine owner. The fixture uses a disposable Git repository, scripted Rex and harness, and synthetic state.
+
+The candidate needs the independent engine, CLI, desktop, gateway and web artifacts from EFT-198. EFT-197 supplies the desktop assembly. EFT-195 and EFT-196 supply the clean CLI and web/gateway lanes. EFT-186 supplies independent protocol peer checks.
+
+## Artifact manifest
+
+Stage the five artifacts outside the source checkout. The manifest has `version: 1`, `mode: "isolated"`, and an `artifacts` object keyed by `engine`, `cli`, `desktop`, `gateway` and `web`. For each component supply an installation `root`, an `entry` relative to that root, original `archive`, its full source `revision` and archive `sha256`. Root and archive paths may be relative to the manifest. The engine, CLI and gateway entries are Node launchers. The desktop entry is the packaged Electron executable and the web entry is `index.html`.
+
+Use the revisions and archive checksums from the artifact jobs. The harness verifies archive hashes and checks the resolved entry strictly within its installation root. Preserve the build job's extraction manifest to establish provenance. The acceptance JSON omits machine paths.
+
+For the [Milestone 8 installed build](engine-package-isolation.md), select `mode: "milestone-8"`. Use its packaged CLI launcher for `gateway`, retaining the packaged bridge assets alongside it. The older entries may share an installed root and archive.
+
+## Run
+
+Use Linux with Xvfb, Chromium, Node 24, Git and strace. The recovery mode uses the scripted Rex link controls from EFT-182. Install desktop test dependencies with the frozen lockfile and set `CHROMIUM_PATH` to the installed Chromium or Chrome executable.
+
+```sh
+pnpm --dir apps/desktop install --frozen-lockfile
+node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs
+xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --installed-artifacts=/path/to/candidate.json --installed-recovery --trace
+xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --installed-artifacts=/path/to/candidate.json --installed-baseline=/path/to/m8.json --samples=10
+xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --installed-artifacts=/path/to/candidate.json --installed-baseline=/path/to/m8.json --installed-skew
+```
+
+The trace run checks the owner, matching Board and receipts, the installed CLI hook, queue state, CLI exit codes and absent intermediary CLI bursts. Recovery exercises a stale Board patch, changed approval, a dropped reply, Rex outage, client exit, engine restart and rejection before dispatch to an incompatible peer.
+
+The serial timing run measures cold desktop confirmation, warm Chromium confirmation, and the queued CLI command and Chromium row. Compare each phase on the same surface and runner. Reports give sample sizes, medians and p95. Collect strace counts independently from formal timings.
+
+The skew run crosses the two client layouts with the opposite engine builds. Attach results from exact artifacts before closing EFT-199. The Linux fixture and signed macOS rehearsal provide separate evidence.
