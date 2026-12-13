@@ -11,6 +11,7 @@ import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
 import { hostDelivery } from "./hostDelivery.ts";
 import { isReviewOperation, type ReviewRequest } from "../shared/reviewActions.ts";
+import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
 import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
@@ -62,7 +63,6 @@ import {
   collect,
   doctor,
   handoff,
-  handoffText,
   home,
   observeHostScreenSignals,
   patchBlocks,
@@ -714,12 +714,12 @@ export class ServiceModel {
         const cfg = loadConfig(q.effort),
           lv = this.find(cfg.session);
         if (!this.link.up || this.offline.some((c) => c.session === cfg.session)) return handoff(cfg, false);
-        if (lv?.d) return { text: await handoffText(cfg, lv.d), at: new Date().toISOString(), final: false };
+        if (lv?.d) return handoff(cfg, true, lv.d);
         const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
         if (!sid) return handoff(cfg, false);
         const raw = await this.link.request("snap", { args: { sid } });
         const data = await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) });
-        return { text: await handoffText(cfg, data), at: new Date().toISOString(), final: false };
+        return handoff(cfg, true, data);
       }
       case "archived": {
         const cfg = loadConfig(q.effort),
@@ -1056,6 +1056,19 @@ export async function serveCommand(args: string[]) {
             case "signal.done":
               return runWorkflowInWorker(signalEntry, request.op, request.params, { signal: disconnected.signal, timeoutMs: 120_000 });
             case "queue.start": return bursts.manualQueue(request.params);
+            case "checkout.action":
+            case "checkout.run":
+            case "switch.check":
+            case "switch.harness": {
+              const command = request.op === "checkout.run" ? request.params.request.command
+                : request.op === "checkout.action" ? request.params.action : undefined;
+              return runWorkflowInWorker(new URL("./advancedOperations.ts", import.meta.url), request.op, request.params, {
+                // A fork can wait for a checkpoint even when --ask-writer was not supplied.
+                pool: command === "fork" ? "fork" : undefined,
+                timeoutMs: advancedWorkflowTimeout(request.op, command).workerMs,
+                signal: disconnected.signal,
+              });
+            }
             default:
               if (checkoutOperation(request))
                 return runWorkflowInWorker(new URL("./checkoutOperations.ts", import.meta.url), request.op, request.params);

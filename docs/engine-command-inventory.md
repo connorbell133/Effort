@@ -78,4 +78,6 @@ The CLI retains argv parsing, stdin, text formatting, and exit codes. Distinct c
 
 Hosted workflow workers use an allowlist for their environment. It preserves normal tool discovery, on-disk configuration, and the Effort state location. Standalone CLI commands keep the caller's environment. Set `REX_EFFORT_DIRECT_ENGINE=1` for a local invocation that needs custom environment variables in its checkout scripts.
 
+Hosted forks have a separate bounded worker pool so a writer can checkpoint while forks wait on that checkpoint.
+
 The migration keeps local lifecycle and repair commands useful with the daemon stopped. Several app handlers still run setup, settings, project provisioning, and local terminal operations directly. Their entries above identify the owning engine code or the local presentation exception.

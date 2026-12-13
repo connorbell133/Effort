@@ -2,13 +2,14 @@
 // from on a solid line, any other checkout under its repository's main checkout on a dashed one (off its base). Each
 // lane's tip shows its branch, uncommitted paths, PR and checks, and the agents working there as dots; trouble
 // (missing, two writers, orphan) is marked; finished lanes fade and fold. A dot opens its agent's chat; a lane's name
-// opens what can be done with that checkout, run through the CLI as `rex-effort` would from a terminal.
+// opens what the host can do with that checkout.
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, CopyIcon, FileDiffIcon, MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
 
 import type { EffortHome } from "../../../../shared/effort";
-import { laneActions, type CheckoutAction } from "../../../../shared/checkoutActions";
+import type { CheckoutIdentity } from "../../../../shared/advancedWorkflow";
+import { checkoutIdentity, laneActions, type CheckoutAction } from "../../../../shared/checkoutActions";
 import { agentText, laneEffort, mapLanes, mapRows, originText, TROUBLE_LABEL, type Lane, type MapAgent, type MapRow } from "../../../../shared/checkoutMap";
 import { api, useEfforts, useEffortHomes, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
@@ -146,7 +147,7 @@ function Tip({ lane }: { lane: Lane }) {
   );
 }
 
-type Pending = { lane: Lane; effort: string; action: CheckoutAction } | null;
+type Pending = { lane: Lane; effort: string; action: CheckoutAction; expected?: CheckoutIdentity } | null;
 
 /** Confirms a lane action (and asks a fork's name), then runs it through the bridge: the CLI's refusal is the error. */
 function ActionDialog({ pending, close }: { pending: Pending; close: () => void }) {
@@ -157,7 +158,8 @@ function ActionDialog({ pending, close }: { pending: Pending; close: () => void 
     if (!pending || !api.checkoutAction) return;
     setBusy(true);
     try {
-      const out = await api.checkoutAction(pending.effort, pending.action.id, pending.lane.checkout.path, a?.needsName ? name.trim() : undefined);
+      const out = await api.checkoutAction(pending.effort, pending.action.id, pending.lane.checkout.path,
+        a?.needsName ? name.trim() : undefined, pending.expected);
       toastManager.add({ type: "success", title: `${pending.action.label.replace("…", "")}: ${pending.lane.name}`, description: out || undefined });
       setName("");
       close();
@@ -174,7 +176,7 @@ function ActionDialog({ pending, close }: { pending: Pending; close: () => void 
           <DialogHeader>
             <DialogTitle>{a ? `${a.label.replace("…", "")} ${pending!.lane.name}` : ""}</DialogTitle>
             <DialogDescription>
-              {a?.description} Runs <code>rex-effort -e {pending?.effort} {a?.id}</code>.
+              {a?.description}
             </DialogDescription>
           </DialogHeader>
           {a?.needsName ? (
@@ -283,6 +285,11 @@ export function CheckoutMapSection({ home, proposal }: { home: EffortHome; propo
   const g = gutters(rows);
   const openChat = (a: MapAgent, changes = false) =>
     void navigate({ to: "/$host/$effort/$block", params: { host: a.host, effort: a.effort, block: a.id }, ...(changes ? { search: { panel: "changes" } } : {}) });
+  const beginAction = (selection: NonNullable<Pending>) => {
+    const selectedHome = selection.effort === home.name ? home : homes.find((h) => h?.name === selection.effort);
+    const checkout = selectedHome?.checkouts?.find(c => c.path === selection.lane.checkout.path);
+    setPending({ ...selection, expected: checkout && checkoutIdentity(checkout) });
+  };
   const toggle = (key: string) =>
     setExpanded((s) => {
       const next = new Set(s);
@@ -342,7 +349,7 @@ export function CheckoutMapSection({ home, proposal }: { home: EffortHome; propo
               <TreeGutter g={g[i]!} lane={l} />
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-1.5">
                 <div className="flex min-w-0 flex-col sm:w-44 sm:shrink-0">
-                  <LaneMenu lane={l} home={home} available={available} openChat={openChat} act={setPending} />
+                  <LaneMenu lane={l} home={home} available={available} openChat={openChat} act={beginAction} />
                   <span className="truncate text-xs text-muted-foreground">
                     {originText(l, byKey)}
                     {l.finished ? " · finished" : ""}

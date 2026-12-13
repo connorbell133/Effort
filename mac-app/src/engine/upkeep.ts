@@ -428,8 +428,10 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     return;
   }
   if (cmd === "handoff") {
-    if (json) return asJson(await handoff(cfg));
-    process.stdout.write(await handoffText(cfg));
+    const { requestLocalOperation } = await import("./operationClient.ts");
+    const hosted = await requestLocalOperation(cfg, "handoff", { effort: cfg.name });
+    if (json) return asJson(hosted?.result ?? await handoff(cfg));
+    process.stdout.write(hosted && !hosted.result.final ? hosted.result.text : await handoffText(cfg));
     return;
   }
   if (cmd === "archived" || cmd === "archive" || cmd === "close") {

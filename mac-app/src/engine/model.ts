@@ -623,6 +623,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
   const out = [
     `# Handoff: ${cfg.session} (${stamp(new Date())})`,
     "",
+    ...(d.sid ? [`Rex session ${tick}${d.sid}${tick}`, ""] : []),
     "Regenerate with " +
       tick +
       "rex-effort handoff" +
@@ -646,6 +647,8 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
       `### ${b.name} (${b.role}, ${STATUS_LABEL[blockStatus(b as StatusBlock, { asks: asks.has(b.id) || merging.has(b.id), reported: reported.has(b.id) })].toLowerCase()}, ${b.placed ? "placed" : "detached"})`,
       `- id ${tick}${b.id}${tick}, dir ${tick}${b.cwd || "-"}${tick}, branch ${tick}${branch(b.cwd) || "-"}${tick}`,
     );
+    if (st.predecessors?.[b.id]) out.push(`- previous block ${tick}${st.predecessors[b.id]}${tick}`);
+    if (b.spawn?.parent) out.push(`- parent block ${tick}${b.spawn.parent}${tick}`);
     if (b.tickets.length || b.task)
       out.push("- " + (b.tickets.length ? "tickets " + b.tickets.join(", ") : "task " + b.task));
     if (Object.keys(b.spawn || {}).length)
@@ -684,7 +687,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
   writeFileSync(join(dirname(cfg.state), "handoff.md"), text);
   return text;
 }
-export async function handoff(cfg: Bag, live?: boolean): Promise<Bag> {
+export async function handoff(cfg: Bag, live?: boolean, data?: Bag): Promise<Bag> {
   if (live === undefined) {
     try {
       live = !!sessionId(cfg.session);
@@ -692,7 +695,7 @@ export async function handoff(cfg: Bag, live?: boolean): Promise<Bag> {
       live = false;
     }
   }
-  if (live) return { text: await handoffText(cfg), at: new Date().toISOString(), final: false };
+  if (live) return { text: await handoffText(cfg, data), at: new Date().toISOString(), final: false };
   const path = join(dirname(cfg.state), "handoff.md");
   try {
     return { text: readFileSync(path, "utf8"), at: statSync(path).mtime.toISOString(), final: true };

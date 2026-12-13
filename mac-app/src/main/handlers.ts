@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EngineError, checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
+import { advancedWorkflowTimeout, type CheckoutIdentity } from "../shared/advancedWorkflow.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -19,7 +20,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { appPath } from "./appPath.ts";
-import { availableActions, checkoutActionArgs } from "../shared/checkoutActions.ts";
+import { availableActions, checkoutActionArgs, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
 import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
 import { createBlockSender } from "./blockSend.ts";
@@ -50,7 +51,7 @@ import { cli, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
 import { blockHarness } from "./commands.ts";
 import { harnessFor } from "./harness/index.ts";
-import { harnessTargets, switchArgs, switchBlock, switchTargets } from "./switchHarness.ts";
+import { harnessTargets, switchArgs, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "../shared/favorites.ts";
 import type { HostMethod } from "../shared/hostIds.ts";
 import { PENDING } from "./http.ts";
@@ -439,13 +440,20 @@ export const handlers = {
   },
   switchCheck: async (effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck> => {
     const targets = await handlers.switchTargets(effort, blockId);
-    return JSON.parse(await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, undefined, true)));
+    const fallback = async (): Promise<SkillCheck> =>
+      JSON.parse(await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, undefined, true)));
+    return rex.viaEngineMutation("switch.check", switchRequest(effort, blockId, agent, model, targets), fallback,
+      undefined, advancedWorkflowTimeout("switch.check"));
   },
-  switchHarness: async (effort: string, blockId: string, agent: string, model: string, without?: string[]) => {
+  switchHarness: async (effort: string, blockId: string, agent: string, model: string, without?: string[]): Promise<string> => {
     const targets = await handlers.switchTargets(effort, blockId);
-    const out = await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, without));
+    const result = await rex.viaEngineMutation("switch.harness", switchRequest(effort, blockId, agent, model, targets, without), async () => {
+      const text = await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, without));
+      return text.trim().split("\n").at(-1)!;
+    }, undefined, advancedWorkflowTimeout("switch.harness"));
     rex.changed({ effort });
-    return out.trim().split("\n").at(-1)!;
+    if (typeof result !== "string") for (const warning of result.warnings ?? []) console.error(warning);
+    return typeof result === "string" ? result : result.block;
   },
   live: async (blockId: string): Promise<BlockLive> => {
     const { server, session } = await serverOf(blockId);
@@ -545,16 +553,20 @@ export const handlers = {
     effortArg(effort);
     return cliCheckoutActions();
   },
-  // The checkout map's lane actions: the effort's own board names the checkout and gives the arguments; the CLI runs
-  // the command and refuses what it refuses, as from a terminal.
-  checkoutAction: async (effort: string, action: string, path: string, name?: string): Promise<string> => {
-    const available = await cliCheckoutActions();
-    if (!available.includes(action)) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
-    const home = await handlers.board(effort);
-    const args = checkoutActionArgs(action, path, home.checkouts ?? [], available, name);
-    const out = await cli("rex-effort", ...effortArgs(effort, ...args));
+  // The host rechecks the exact checkout from its own state. An older host can use the standalone CLI before dispatch.
+  checkoutAction: async (effort: string, action: string, path: string, name?: string, expected?: CheckoutIdentity): Promise<string> => {
+    const choice = CHECKOUT_ACTIONS.find(item => item.id === action);
+    if (!choice) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
+    const result = await rex.viaEngineMutation("checkout.action", { effort: effortArg(effort), action: choice.id, path, name, expected }, async () => {
+      const available = await cliCheckoutActions();
+      if (!available.includes(action)) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
+      const home = await handlers.board(effort);
+      const args = checkoutActionArgs(action, path, home.checkouts ?? [], available, name, expected);
+      return (await cli("rex-effort", ...effortArgs(effort, ...args))).trim();
+    }, undefined, advancedWorkflowTimeout("checkout.action", choice.id));
+    if (typeof result !== "string" && result.exitCode) throw new Error(result.text);
     rex.changed({ effort });
-    return out.trim();
+    return typeof result === "string" ? result : result.text;
   },
   closeBlock: async (effort: string, blockId: string): Promise<string[]> => {
     const out: string[] = JSON.parse(await cli("rex-effort", ...effortArgs(effort, "retire", "--json", "--", blockId)));

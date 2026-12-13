@@ -5,6 +5,7 @@
 import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
 import type { ReviewAction } from "./reviewActions.ts";
+import type { CheckoutIdentity } from "./advancedWorkflow.ts";
 
 /**
  * "local" for this machine, otherwise the name of a connection to another host's Effort (burst.json `hosts`). An effort
@@ -902,7 +903,7 @@ export interface EffortActions {
    * Runs a checkout command on the checkout at `path`, as `rex-effort -e EFFORT ACTION …` would: the effort's own
    * checkouts give its arguments; `name` is a new fork's. Resolves to what the CLI printed; rejects with its refusal.
    */
-  checkoutAction?(effort: string, action: string, path: string, name?: string): Promise<string>;
+  checkoutAction?(effort: string, action: string, path: string, name?: string, expected?: CheckoutIdentity): Promise<string>;
   /** `retire BLOCK`: closes exactly that block (any but the orchestrator) and archives it; the lines it printed. */
   closeBlock?(effort: string, blockId: string): Promise<string[]>;
   /**
