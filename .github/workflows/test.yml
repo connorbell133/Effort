@@ -27,6 +27,7 @@ jobs:
       - run: pnpm --dir apps/web build
       - run: pnpm --dir apps/desktop typecheck
       - run: pnpm --dir apps/desktop build
+      - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs
       - name: Verify pending burst recovery across browser reload
         run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/burst-launch.test.mjs --client-recovery

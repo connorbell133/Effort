@@ -89,7 +89,7 @@ test("copies, names and drafts", () => {
   assert.equal(parseDraft("model", "  "), undefined);
   // A list whose empty value means "none", not "back to the default" (protected checkouts).
   assert.deepEqual(parseDraft("list", "  "), []);
-  assert.deepEqual(parseDraft("list", "main, ~/b"), ["main", "../../b"]);
+  assert.deepEqual(parseDraft("list", "main, ~/b"), ["main", "~/b"]);
   assert.equal(parseDraft("model", " m "), "m");
 });
 

@@ -292,6 +292,6 @@ Useful contributions include reproducible setup fixes, harness compatibility, ac
 - [Full technical reference](docs/reference/README.md): CLI commands, settings, signals, recorders, and runtime details.
 - [Repository guidance](AGENTS.md).
 - [Rex](https://www.superlogical.com/rex) provides the terminal and process infrastructure.
-- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](apps/web/src/components/ui/LICENSE-t3code).
+- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](packages/ui/src/components/ui/LICENSE-t3code).
 
 Effort's own code and documentation are licensed under the [MIT License](LICENSE). Third-party material remains subject to its accompanying license notices.

@@ -1034,7 +1034,7 @@ function AgentsSettings({ effort }: { effort: string }) {
       {removing ? (
         <RemoveDialog
           what={`${removing.kind === "agent" ? "harness" : "profile"} ${removing.name}`}
-          where={scope === "global" ? "../../.rex-effort/burst.json" : "this effort's config"}
+          where={scope === "global" ? "~/.rex-effort/burst.json" : "this effort's config"}
           onClose={() => setRemoving(null)}
           onRemove={() => write(`burst.${removing.kind === "agent" ? "agents" : "profiles"}.${removing.name}`, undefined, removing.name)}
         />

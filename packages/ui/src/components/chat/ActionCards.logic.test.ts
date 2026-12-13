@@ -41,7 +41,7 @@ test("a sweep is one list, kept ones with their reason", () => {
 
 test("a DONE's report is a path only when it is one", () => {
   const done = (text: string) => ({ action: "done" as const, effort: "e", at: "2026-12-08T00:00:00Z", by: "b:1", block: "b:1", name: "a", text });
-  assert.equal(reportPath(done("../../r/a.md")), "../../r/a.md");
+  assert.equal(reportPath(done("~/r/a.md")), "~/r/a.md");
   assert.equal(reportPath(done("merged, nothing to report")), null);
   assert.equal(reportPath({ ...done("/r/a.md"), action: "ask" }), null);
 });
