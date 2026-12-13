@@ -1139,7 +1139,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       undefined, a.brief === "-" ? text : undefined, undefined, context);
     record(cfg, "queue", {
       by: context.callerBlock || context.actor || null, request_id: context.requestId,
-      name: entry.name, after: entry.after, text: "after " + entry.after_name,
+      name: entry.name, queued_at: entry.at, after: entry.after, text: "after " + entry.after_name,
     });
     const starting = context.scheduleQueue ? await context.scheduleQueue(cfg) : await startStandaloneQueueWhenReady(cfg, undefined, context.signal);
     const result: BurstCreateResult = {

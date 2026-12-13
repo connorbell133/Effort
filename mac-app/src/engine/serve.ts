@@ -45,6 +45,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import type { Readable, Writable } from "node:stream";
 import {
   acquireLock,
+  actions,
   configFiles,
   effortHome,
   engineOf,
@@ -75,6 +76,7 @@ import {
 import { fetchPrs } from "./gitinfo.ts";
 import { leadProblems } from "./leadHealth.ts";
 import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.ts";
+import { WorkTimingRecorder } from "./workTiming.ts";
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
 const state = (up: boolean): EngineUpdate => ({ link: up ? "up" : "down", engine: "typescript" });
@@ -272,6 +274,15 @@ const layoutEvents = new Set([
 ]);
 const deepEvents = new Set(["terminal.process_changed", "terminal.pwd_changed", "terminal.child_exited"]);
 
+function completeTimingSnapshot(raw: Bag): boolean {
+  if (raw.gone === true) return false;
+  const blocks: unknown = raw.blocks;
+  // Lua may encode an empty list as an object. A failed or malformed response cannot close a burst.
+  return Array.isArray(blocks)
+    ? blocks.every(row => engineRecord(row) && engineRecord(row.block) && typeof row.block.block_id === "string")
+    : engineRecord(blocks) && Object.keys(blocks).length === 0;
+}
+
 class Live {
   model: ServiceModel;
   cfg: Bag;
@@ -303,6 +314,9 @@ class Live {
   private detach = detachMemo();
   private readonly markerWrites = new AbortController();
   private readonly suppressedMarkers: SuppressedScreenSignals = new Map();
+  private timing?: WorkTimingRecorder;
+  private timingQueueStamp?: string;
+  private timingActionsStamp?: string;
   constructor(model: ServiceModel, cfg: Bag, sid: string) {
     this.model = model;
     this.cfg = cfg;
@@ -310,11 +324,17 @@ class Live {
     this.stateStamp = stamp(cfg.state);
     this.actionsStamp = stamp(join(dirname(cfg.state), "actions.jsonl"));
   }
-  stop() {
+  stop(sessionEnded = false) {
     this.retired = true;
     this.markerWrites.abort();
+    if (sessionEnded) this.timing?.snapshot([], {}, Date.now(), true);
+    this.timing?.gap();
+    this.timing?.flush();
     this.lease?.();
     this.lease = null;
+  }
+  timingGap() {
+    this.timing?.gap();
   }
   mark(layout = false, full = false, id?: string, acted = false) {
     this.layout ||= layout;
@@ -332,6 +352,7 @@ class Live {
           try {
             await this.step(layout, full, ids);
           } catch (e) {
+            this.timingGap();
             if (!this.retired) log(this.cfg.name + ": " + e);
           }
         }
@@ -399,6 +420,7 @@ class Live {
     const prevAt = this.d?.at;
     const fromLog = !!this.d && !layout && !full && !ids.size;
     const observations: ReturnType<typeof observeHostScreenSignals> = [];
+    const samples: { at: number; ids?: string[] }[] = [];
     if (!fromLog) {
       if (!layout && this.d) {
         for (const id of ids) {
@@ -410,14 +432,22 @@ class Live {
             break;
           }
           bl[index] = block;
-          if (acts) observations.push(...observeHostScreenSignals(cfg, [block]));
+          if (acts) {
+            samples.push({ at: Date.now(), ids: [id] });
+            observations.push(...observeHostScreenSignals(cfg, [block]));
+          }
         }
       }
       if (layout || !this.d) {
         const raw = await this.model.link.request("snap", { args: { sid: this.sid } });
         this.view = raw.view || {};
         bl = projectBlocks(raw, cfg);
-        if (acts) observations.push(...observeHostScreenSignals(cfg, bl));
+        if (acts) {
+          samples.length = 0;
+          if (completeTimingSnapshot(raw)) samples.push({ at: Date.now() });
+          else this.timingGap();
+          observations.push(...observeHostScreenSignals(cfg, bl));
+        }
         full = true;
       }
       roles(cfg, bl);
@@ -429,6 +459,7 @@ class Live {
     const screenSignals = acts ? "recorded" : "observe";
     const retryWork = this.retryWork;
     if (full || !this.d) this.retryWork = false;
+    const state = full || !this.d ? undefined : loadState(cfg);
     const d =
       full || !this.d
         ? await collect(cfg, {
@@ -438,10 +469,29 @@ class Live {
             writeSignals: acts, screenSignals,
             engine: acts ? "serve" : engineOf(cfg),
           })
-        : patchBlocks(cfg, this.d, bl, loadState(cfg), acts, screenSignals);
+        : patchBlocks(cfg, this.d, bl, state!, acts, screenSignals);
     if (this.retired) return;
     if (fromLog) d.at = prevAt;
     if (acts) {
+      const queueStamp = JSON.stringify([this.stateStamp, this.actionsStamp]);
+      if (samples.length || queueStamp !== this.timingQueueStamp) {
+        try {
+          this.timing ??= new WorkTimingRecorder(cfg);
+          const observed = state ?? loadState(cfg);
+          for (const { at, ids } of samples) {
+            const blocks: Bag[] = ids ? d.blocks.filter((b: Bag) => ids.includes(b.id)) : d.blocks;
+            this.timing.snapshot(blocks, observed, at, !ids);
+          }
+          if (queueStamp !== this.timingQueueStamp) {
+            const log = this.actionsStamp === this.timingActionsStamp ? [] : actions(cfg, null);
+            this.timing.queue(observed, log, Date.now());
+            this.timingQueueStamp = queueStamp;
+            this.timingActionsStamp = this.actionsStamp;
+          }
+        } catch {
+          this.timingGap();
+        }
+      }
       if (fromLog) {
         autoNotify(cfg, d);
         await startDue(cfg, d.blocks, this.model.scheduleQueue);
@@ -517,8 +567,25 @@ export class ServiceModel {
   }
   resync() {
     this.files = null;
-    for (const lv of this.lives.values()) void lv.mark(true, true);
+    for (const lv of this.lives.values()) {
+      lv.timingGap();
+      void lv.mark(true, true);
+    }
     this.wake();
+  }
+  private async settleAbsentTiming(cfg: Bag, at: number) {
+    try {
+      if (!new WorkTimingRecorder(cfg).active()) return;
+      const release = await holdEngine(cfg, "serve");
+      if (!release) return;
+      try {
+        const timing = new WorkTimingRecorder(cfg);
+        timing.snapshot([], {}, at, true);
+        timing.flush();
+      } finally { release(); }
+    } catch {
+      // An unavailable timing file cannot keep the host from publishing offline efforts.
+    }
   }
   event(m: RexEvent) {
     const lv = m.session === undefined ? undefined : this.lives.get(m.session);
@@ -557,8 +624,12 @@ export class ServiceModel {
     if (key !== this.files) {
       this.files = key;
       let sessions: Bag[];
+      let observedSessions = false;
       try {
-        sessions = (await this.link.request("call", { method: "session.list", args: {} })).sessions || [];
+        const listed = (await this.link.request("call", { method: "session.list", args: {} })).sessions;
+        sessions = listed || [];
+        observedSessions = Array.isArray(listed) && listed.every(session =>
+          engineRecord(session) && typeof session.session_id === "string" && typeof session.label === "string");
       } catch (e) {
         this.files = null;
         throw e;
@@ -572,6 +643,8 @@ export class ServiceModel {
         }
       });
       const byLabel = new Map(cfgs.map((c) => [c.session, c]));
+      const sessionsAt = Date.now();
+      const liveIds = new Set(sessions.map(session => session.session_id));
       this.plain = sessions.filter((s) => !byLabel.has(s.label)).map((s) => s.label);
       const labels = new Set(sessions.map((s) => s.label));
       this.offline = cfgs.filter((c) => !labels.has(c.session));
@@ -589,7 +662,7 @@ export class ServiceModel {
       }
       for (const [sid, lv] of this.lives)
         if (!live.has(sid)) {
-          lv.stop();
+          lv.stop(observedSessions && !liveIds.has(sid));
           const closed = this.offline.find((cfg) => cfg.name === lv.cfg.name);
           let boardRevision: BoardRevision | undefined;
           if (closed) {
@@ -600,6 +673,7 @@ export class ServiceModel {
         }
       this.lives = live;
       this.ready = true;
+      if (observedSessions) for (const cfg of this.offline) await this.settleAbsentTiming(cfg, sessionsAt);
     }
     for (const lv of this.lives.values()) {
       const st = stamp(lv.cfg.state),

@@ -141,6 +141,7 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   assert.ok(admission.phase === "queued" || admission.phase === "starting", JSON.stringify(admission));
   await waitFor(() => existsSync(blocked), "the hosted queue worker's Git call");
   const interrupted = readState().queue[0].claim;
+  const queuedAt = readState().queue[0].at;
   assert.equal(interrupted.running, true);
   assert.ok(interrupted.owner?.epoch);
   assert.equal(interrupted.dispatching, undefined);
@@ -190,6 +191,12 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   assert.equal(readFileSync(created, "utf8").trim().split("\n").length, 1);
   assert.equal((await browser.requestEngine("operation.lookup", operation))?.result.phase, "started");
   assert.equal(readState().spawned["block:a"].handed_to_block, block);
+  const timingEvidence = () => readFileSync(join(dir, "actions.jsonl"), "utf8").trim().split("\n")
+    .map(line => JSON.parse(line)).find(row => row.action === "queue_start" && row.request_id === request.requestId);
+  await waitFor(() => timingEvidence(), "the durable queue timing evidence");
+  assert.equal(timingEvidence().queued_at, queuedAt);
+  assert.equal(timingEvidence().started_at, readState().spawned[block].at);
+  assert.ok(Date.parse(timingEvidence().queued_at) <= Date.parse(timingEvidence().started_at));
 
   const uncertain = { ...request, requestId: "lost-handoff", after: "X", name: "Lost" };
   await browser.requestEngine("burst.create", uncertain).catch(() => {});
