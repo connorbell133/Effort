@@ -47,13 +47,13 @@ if (args[0] === "api" && args[1] === "graphql") {
 } else if (args[0] === "pr" && args[1] === "create") {
   if (world.noCreateUrl) process.exit(0);
   const get = (f) => args[args.indexOf(f) + 1];
-  world.publisher = process.env.FIXTURE_PUBLISHER;
+  world.publisher = process.ppid;
   world.pr = { title: get("--title"), branch: get("--head"), base: args.includes("--base") ? get("--base") : "main", state: "OPEN", draft: args.includes("--draft"), body: get("--body") };
   save();
   if (world.createAckLost) { console.error("connection reset after create"); process.exit(1); }
   console.log("https://github.com/owner/r/pull/7");
 } else if (args[0] === "pr" && args[1] === "edit") {
-  world.publisher = process.env.FIXTURE_PUBLISHER;
+  world.publisher = process.ppid;
   world.pr.title = args[args.indexOf("--title") + 1];
   save();
   if (world.editAckLost) { console.error("connection reset after edit"); process.exit(1); }
@@ -64,7 +64,7 @@ if (args[0] === "api" && args[1] === "graphql") {
 } else if (args[0] === "run" && args[1] === "view") {
   console.log(Array.from({ length: 40 }, (_, i) => "log line " + i).join("\\n"));
 } else if (args[0] === "pr" && args[1] === "comment") {
-  if (world.holdProof && process.env.FIXTURE_PUBLISHER === "daemon") {
+  if (world.holdProofOn === process.ppid) {
     const wait = new Int32Array(new SharedArrayBuffer(4));
     const deadline = Date.now() + 8000;
     while (!fs.existsSync(dir + "/release-proof") && Date.now() < deadline) Atomics.wait(wait, 0, 0, 20);
@@ -270,8 +270,28 @@ test("daemon and credential-scoped CLI delivery share exact PR identity and seri
   writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
   const env = { HOME: f.root, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root, PATH: process.env.PATH };
+  const hooks = join(f.root, "hooks");
+  const pushEnvironment = join(hooks, "push-environment");
+  const monitorEnvironment = join(hooks, "monitor-environment");
+  mkdirSync(hooks);
+  writeFileSync(join(f.dir, "file.txt"), "track an index entry for fsmonitor\n");
+  f.git(f.dir, "add", "file.txt");
+  f.git(f.dir, "commit", "-qm", "add an indexed file");
+  const environmentCheck = (path: string) => `#!/bin/sh
+if [ "\${EFFORT_FIXTURE_ENV_ONLY_CANARY+x}" = x ]; then
+  echo present >> "${path}"
+else
+  echo absent >> "${path}"
+fi
+`;
+  writeFileSync(join(hooks, "pre-push"), environmentCheck(pushEnvironment), { mode: 0o700 });
+  const fsmonitor = join(hooks, "fsmonitor");
+  writeFileSync(fsmonitor, environmentCheck(monitorEnvironment) + "printf 'fixture-token\\0'\n", { mode: 0o700 });
+  f.git(f.dir, "config", "core.hooksPath", hooks);
+  f.git(f.dir, "config", "core.fsmonitorHookVersion", "2");
+  f.git(f.dir, "config", "core.fsmonitor", fsmonitor);
   const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], {
-    env: { ...env, FIXTURE_PUBLISHER: "daemon" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
+    env: { ...env, EFFORT_FIXTURE_ENV_ONLY_CANARY: "daemon-test-value" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
   });
   const exited = once(daemon, "exit");
   let stderr = "";
@@ -284,26 +304,35 @@ test("daemon and credential-scoped CLI delivery share exact PR identity and seri
   for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
   assert.ok(existsSync(socket), stderr);
   const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [cli, "-e", "e", ...args], {
-    env: { ...env, REX_BLOCK: "block:me", FIXTURE_PUBLISHER: "CLI", ...(local ? { GH_CONFIG_DIR: join(f.root, "gh") } : {}) },
+    env: {
+      ...env, REX_BLOCK: "block:me",
+      ...(local ? { GH_CONFIG_DIR: join(f.root, "gh"), EFFORT_FIXTURE_ENV_ONLY_CANARY: "cli-test-value" } : {}),
+    },
     cwd: f.dir, timeout: 9000,
   });
   const created = await run(["pr"]);
   assert.match(created.stdout, /^pushed dev-42; opened https:\/\/github.com\/owner\/r\/pull\/7\n$/);
-  assert.equal(f.world().publisher, "daemon", "the daemon received the exact caller block even while Rex was down");
+  assert.equal(f.world().publisher, daemon.pid, "the daemon received the exact caller block even while Rex was down");
+  assert.deepEqual(readFileSync(pushEnvironment, "utf8").trim().split("\n"), ["absent"]);
+  const monitorBefore = readFileSync(monitorEnvironment, "utf8").trim().split("\n");
+  assert.ok(monitorBefore.length && monitorBefore.every(value => value === "absent"));
   await assert.rejects(run(["checks", "--json"]), error => {
     const { code, stdout } = error as { code?: number; stdout?: string };
     assert.equal(code, 1);
     assert.equal(JSON.parse(stdout ?? "{}").pr?.n, 7);
     return true;
   });
+  f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "advance branch before standalone push");
   const override = await run(["pr", "--title", "With override"], true);
   assert.match(override.stdout, /^pushed dev-42; #7 updated/);
-  assert.equal(f.world().publisher, "CLI");
+  assert.notEqual(f.world().publisher, daemon.pid);
+  assert.deepEqual(readFileSync(pushEnvironment, "utf8").trim().split("\n"), ["absent", "present"]);
+  assert.ok(readFileSync(monitorEnvironment, "utf8").trim().split("\n").slice(monitorBefore.length).includes("present"));
   assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
 
   const head = f.git(f.dir, "rev-parse", "HEAD");
   const target = "https://github.com/user-attachments/assets/proof";
-  f.setWorld({ head, holdProof: true });
+  f.setWorld({ head, holdProofOn: daemon.pid });
   const comments = () => f.calls().filter(([, action]) => action === "comment").length;
   const branchLookups = () => f.calls().filter((args: string[]) => args.some(arg => arg.includes("pullRequests("))).length;
   const first = run(["proof", "post", target, "--pr", "0"]);
