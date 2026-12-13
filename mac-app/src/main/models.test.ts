@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { argvState, claudeSettingsState, claudeState, codexConfigState, codexCatalog, firstKnown, modelLabel, withModel } from "./models.ts";
+import { argvState, claudeSettingsState, claudeState, codexConfigState, codexCatalog, firstKnown, modelLabel, withModel } from "../../../engine/node/src/adapters/models.ts";
 
 // Synthetic Claude command events: /effort high, /model sonnet, /fast on, /fast off, /effort low,
 // /effort auto, /model haiku, then one assistant turn.

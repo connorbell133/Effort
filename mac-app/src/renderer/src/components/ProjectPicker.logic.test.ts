@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EffortSummary } from "../../../shared/effort.ts";
+import type { EffortSummary } from "../../../../../engine/node/src/shared/effort.ts";
 import { openPickerProject, pickerProjects, projectPath } from "./ProjectPicker.logic.ts";
 
 const effort = (name: string, extra: Partial<EffortSummary> = {}): EffortSummary => ({

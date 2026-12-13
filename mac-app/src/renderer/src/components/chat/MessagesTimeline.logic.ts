@@ -1,6 +1,6 @@
 // Ported from t3code apps/web/src/components/chat/MessagesTimeline.logic.ts: rows come from transcript
 // ChatMessages instead of projected turn items; runs, approvals, plans, folds and attempts are dropped.
-import type { ChatMessage } from "../../../../shared/effort";
+import type { ChatMessage } from "../../../../../../engine/node/src/shared/effort";
 
 export type TimelineRow =
   | { kind: "message"; id: string; message: ChatMessage; groupedWithPrevious: boolean; groupedWithNext: boolean }

@@ -3,9 +3,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { pathCandidates } from "../shared/fileLinks.ts";
+import { pathCandidates } from "../../../engine/node/src/shared/fileLinks.ts";
 import { fileRoots, findTexts } from "./files.ts";
-import { chatSlice, chatImage, recordedHistory } from "./transcriptHistory.ts";
+import { chatSlice, chatImage, recordedHistory } from "../../../engine/node/src/adapters/transcriptHistory.ts";
 
 test("overlapping reads share one history lookup and the next read sees a new session", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "effort-history-"));

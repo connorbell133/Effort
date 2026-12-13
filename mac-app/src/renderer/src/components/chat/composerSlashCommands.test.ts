@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SlashCommand } from "../../../../shared/effort";
+import type { SlashCommand } from "../../../../../../engine/node/src/shared/effort";
 import { applyCommand, searchCommands, slashQuery } from "./composerSlashCommands.ts";
 
 const cmd = (name: string, description = ""): SlashCommand => ({ name, description, source: "built-in" });

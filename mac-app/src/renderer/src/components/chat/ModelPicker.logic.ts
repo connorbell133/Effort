@@ -1,7 +1,7 @@
 // The composer's model picker, without React: the line a pick sends, what the chip shows, search, and the optimistic
 // value a pick shows until the transcript records it.
-import type { BlockModels, HarnessKind, HarnessModel } from "../../../../shared/effort";
-import { favoriteKey } from "../../../../shared/favorites.ts";
+import type { BlockModels, HarnessKind, HarnessModel } from "../../../../../../engine/node/src/shared/effort";
+import { favoriteKey } from "../../../../../../engine/node/src/shared/favorites.ts";
 
 export type Pick = { model: string } | { effort: string } | { fast: boolean };
 type Current = BlockModels["current"];

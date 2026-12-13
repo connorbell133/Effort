@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
-import type { Block, EffortSummary } from "../../../shared/effort";
+import type { Block, EffortSummary } from "../../../../../engine/node/src/shared/effort";
 import { isElectron } from "../env";
 import { api, refreshEfforts, useArchived, useEffortHomeState, useEffortsState } from "../lib/api";
 import { archivedAsBlock } from "../lib/blocks";
@@ -53,7 +53,7 @@ import {
   type AgentSort,
 } from "./Sidebar.logic";
 import { UpkeepDialog, type Upkeep } from "./dashboard/DashboardActions";
-import type { HostStatus } from "../../../shared/hostIds";
+import type { HostStatus } from "../../../../../engine/node/src/shared/hostIds";
 import { useHosts } from "../hooks/useHosts";
 import { cn } from "../lib/utils";
 import { AddProjectDialog } from "./sidebar/AddProjectDialog";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Block, EffortHome, EffortSummary } from "../../../../shared/effort.ts";
+import type { Block, EffortHome, EffortSummary } from "../../../../../../engine/node/src/shared/effort.ts";
 import { newEffortProblem, recentCheckouts } from "./newEffort.logic.ts";
 
 const block = (id: string, role: Block["role"], cwd: string, since: string | null = null) => ({ id, role, cwd, since }) as Block;

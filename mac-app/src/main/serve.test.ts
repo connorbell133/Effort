@@ -4,10 +4,10 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { flushTelemetry, initializeTelemetry } from "../node/telemetry.ts";
-import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../shared/boardRevisions.ts";
-import type { EffortHome, OperationReceipt } from "../shared/effort.ts";
-import { board } from "../shared/fixtures.ts";
+import { flushTelemetry, initializeTelemetry } from "../../../engine/node/src/node/telemetry.ts";
+import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../../../engine/node/src/shared/boardRevisions.ts";
+import type { EffortHome, OperationReceipt } from "../../../engine/node/src/shared/effort.ts";
+import { board } from "../../../engine/node/src/shared/fixtures.ts";
 import { type RexEvent, serveLink } from "./serve.ts";
 
 const exporter = new InMemorySpanExporter();

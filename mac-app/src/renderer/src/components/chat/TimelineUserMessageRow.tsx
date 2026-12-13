@@ -5,7 +5,7 @@
 import { FileIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { basename, isImageName, splitUploads } from "../../../../shared/attachments";
+import { basename, isImageName, splitUploads } from "../../../../../../engine/node/src/shared/attachments";
 import { api } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";

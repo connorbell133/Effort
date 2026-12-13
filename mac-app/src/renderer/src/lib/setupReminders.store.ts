@@ -1,4 +1,4 @@
-import type { SetupItem } from "../../../shared/setup.ts";
+import type { SetupItem } from "../../../../../engine/node/src/shared/setup.ts";
 
 const PREFIX = "rex-effort:setup-reminder-dismissed:";
 const listeners = new Set<() => void>();

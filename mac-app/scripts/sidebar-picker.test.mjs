@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { fixtureBridge } from "../src/shared/fixtureBridge.ts";
+import { fixtureBridge } from "../../engine/node/src/shared/fixtureBridge.ts";
 
 // Run against the packaged renderer with CHROMIUM_PATH pointing to an installed Chromium.
 const out = resolve(process.env.RENDERER_DIR || fileURLToPath(new URL("../out/renderer", import.meta.url)));

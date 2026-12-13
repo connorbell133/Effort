@@ -3,7 +3,7 @@
 // click shows one full size.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
-import type { ToolImage } from "../../../../shared/effort";
+import type { ToolImage } from "../../../../../../engine/node/src/shared/effort";
 import { api } from "~/lib/api";
 
 /** The block whose transcript the chat shows: its tool images are read from there. */

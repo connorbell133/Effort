@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EffortSummary } from "../../../../shared/effort.ts";
+import type { EffortSummary } from "../../../../../../engine/node/src/shared/effort.ts";
 import { projectMembers, effortSetting, needLine, projectNeeds } from "./projectDashboard.logic.ts";
 
 test("project dashboard uses the raw project identity, includes a lead, and never matches a wrapped sidebar key", () => {

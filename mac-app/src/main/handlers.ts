@@ -1,35 +1,35 @@
 import { randomUUID } from "node:crypto";
-import { EngineError, checkDependentPlacement, validOperationId } from "../shared/engineProtocol.ts";
-import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
+import { EngineError, checkDependentPlacement, validOperationId } from "../../../engine/node/src/shared/engineProtocol.ts";
+import { UnknownDelivery, type SendBinding } from "../../../engine/node/src/shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
-import { advancedWorkflowTimeout, type CheckoutIdentity } from "../shared/advancedWorkflow.ts";
-import { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } from "../engine/upkeepOperation.ts";
-import { withCommandDeadline } from "../engine/commandDeadline.ts";
-import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../shared/upkeep.ts";
-import type { EngineResult } from "../shared/engineProtocol.ts";
-import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
+import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../engine/node/src/shared/advancedWorkflow.ts";
+import { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } from "../../../engine/node/src/engine/upkeepOperation.ts";
+import { withCommandDeadline } from "../../../engine/node/src/engine/commandDeadline.ts";
+import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../engine/node/src/shared/upkeep.ts";
+import type { EngineResult } from "../../../engine/node/src/shared/engineProtocol.ts";
+import { recoveryAgentArgs } from "../../../engine/node/src/shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig, terminalPrompt } from "../engine/core.ts";
-import { lockDeliveryWork } from "../engine/signalDelivery.ts";
-import { jjDiffProject } from "../engine/projectConfig.ts";
-import { loadBurst } from "../engine/burst.ts";
-import { effortHome } from "./effortPaths.ts";
+import { loadConfig, terminalPrompt } from "../../../engine/node/src/engine/core.ts";
+import { lockDeliveryWork } from "../../../engine/node/src/engine/signalDelivery.ts";
+import { jjDiffProject } from "../../../engine/node/src/engine/projectConfig.ts";
+import { loadBurst } from "../../../engine/node/src/engine/burst.ts";
+import { effortHome } from "../../../engine/node/src/adapters/effortPaths.ts";
 import { collectSetup } from "./setup.ts";
-import { publicHandlers } from "../shared/setup.ts";
-import { manageLinearKey, retryLinearCredentialAccess } from "../node/linearCredential.ts";
+import { publicHandlers } from "../../../engine/node/src/shared/setup.ts";
+import { manageLinearKey, retryLinearCredentialAccess } from "../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { appPath } from "./appPath.ts";
-import { availableActions, checkoutActionArgs, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
+import { availableActions, checkoutActionArgs, CHECKOUT_ACTIONS } from "../../../engine/node/src/shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
-import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "./args.ts";
-import { createBlockSender } from "./blockSend.ts";
-import { resolveLeadBinding } from "./leadBinding.ts";
-import type { LeadBindingResult, ProjectSelection } from "../shared/projectOpen.ts";
-import { TERMINAL_KEYS } from "../shared/effort.ts";
+import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "../../../engine/node/src/adapters/args.ts";
+import { createBlockSender } from "../../../engine/node/src/adapters/blockSend.ts";
+import { resolveLeadBinding } from "../../../engine/node/src/adapters/leadBinding.ts";
+import type { LeadBindingResult, ProjectSelection } from "../../../engine/node/src/shared/projectOpen.ts";
+import { TERMINAL_KEYS } from "../../../engine/node/src/shared/effort.ts";
 import type {
   BlockDiff,
   BlockLive,
@@ -48,21 +48,21 @@ import type {
   ReopenResult,
   SettingRow,
   SwitchTarget,
-} from "../shared/effort.ts";
+} from "../../../engine/node/src/shared/effort.ts";
 import * as rex from "./rexConnection.ts";
 import { cli, loginPath, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
-import { blockHarness } from "./commands.ts";
-import { harnessFor } from "./harness/index.ts";
+import { blockHarness } from "../../../engine/node/src/adapters/commands.ts";
+import { harnessFor } from "../../../engine/node/src/adapters/harness/index.ts";
 import { harnessTargets, switchArgs, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
-import { favoritesFrom, toggleFavorite } from "../shared/favorites.ts";
-import type { HostMethod } from "../shared/hostIds.ts";
+import { favoritesFrom, toggleFavorite } from "../../../engine/node/src/shared/favorites.ts";
+import type { HostMethod } from "../../../engine/node/src/shared/hostIds.ts";
 import { PENDING } from "./http.ts";
-import { checkEffort, STATE_DIR } from "./effortPaths.ts";
+import { checkEffort, STATE_DIR } from "../../../engine/node/src/adapters/effortPaths.ts";
 import { fileRoots, findTexts, readText } from "./files.ts";
-import { recordedLog, recordedScreen, chatImage, chatSlice } from "./transcriptHistory.ts";
+import { recordedLog, recordedScreen, chatImage, chatSlice } from "../../../engine/node/src/adapters/transcriptHistory.ts";
 import { readUpload, saveUpload } from "./uploads.ts";
-import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "../shared/dictation.ts";
+import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "../../../engine/node/src/shared/dictation.ts";
 import { ollamaModels } from "./ollamaDictation.ts";
 import { boardTerms, dispose as disposeModel, dictationState, glossary, transcribe } from "./dictate.ts";
 

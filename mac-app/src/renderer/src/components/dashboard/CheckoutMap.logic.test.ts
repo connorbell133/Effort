@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Checkout, EffortHome, EffortSummary } from "../../../../shared/effort";
-import { mapLanes, mapRows } from "../../../../shared/checkoutMap.ts";
+import type { Checkout, EffortHome, EffortSummary } from "../../../../../../engine/node/src/shared/effort";
+import { mapLanes, mapRows } from "../../../../../../engine/node/src/shared/checkoutMap.ts";
 import { dot, gutters, homeSource, mapEfforts } from "./CheckoutMap.logic.ts";
 
 const co = (path: string, over: Partial<Checkout> = {}): Checkout => ({

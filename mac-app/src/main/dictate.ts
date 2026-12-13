@@ -7,9 +7,9 @@ import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { Block, EffortHome } from "../shared/effort.ts";
-import { DEFAULT_DICTATION_MODEL, type DictationState, hasSpeech, MAX_PCM_BASE64, MIN_SEGMENT_SECONDS, OLLAMA_DICTATION_PREFIX, SAMPLE_RATE } from "../shared/dictation.ts";
-import { STATE_DIR } from "./effortPaths.ts";
+import type { Block, EffortHome } from "../../../engine/node/src/shared/effort.ts";
+import { DEFAULT_DICTATION_MODEL, type DictationState, hasSpeech, MAX_PCM_BASE64, MIN_SEGMENT_SECONDS, OLLAMA_DICTATION_PREFIX, SAMPLE_RATE } from "../../../engine/node/src/shared/dictation.ts";
+import { STATE_DIR } from "../../../engine/node/src/adapters/effortPaths.ts";
 import { requireOllamaModel, transcribeWithOllama } from "./ollamaDictation.ts";
 
 /** The one model, pinned to a revision; never taken from a request. Weights: Apache-2.0 (the repo's model card). */

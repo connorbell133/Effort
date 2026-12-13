@@ -4,8 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
-import { MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
-import type { BridgeEvent } from "../shared/effort.ts";
+import { MAX_UPLOAD_BYTES } from "../../../engine/node/src/shared/attachments.ts";
+import type { BridgeEvent } from "../../../engine/node/src/shared/effort.ts";
 import { authorized, passwordMatches, SESSION_COOKIE, sessionToken, signInPage } from "./bridgeAuth.ts";
 
 /** The bridge's methods, by name: the same table IPC registers. */

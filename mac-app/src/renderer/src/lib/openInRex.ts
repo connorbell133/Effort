@@ -1,6 +1,6 @@
 import { toastManager } from "~/components/ui/toast";
-import { hostOf } from "../../../shared/hostIds";
-import { openInRexFeedback } from "../../../shared/openInRexFeedback";
+import { hostOf } from "../../../../../engine/node/src/shared/hostIds";
+import { openInRexFeedback } from "../../../../../engine/node/src/shared/openInRexFeedback";
 import { effortsStore } from "./api";
 import { api } from "./bridge";
 

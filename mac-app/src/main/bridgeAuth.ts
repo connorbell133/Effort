@@ -3,7 +3,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { effortHome } from "./effortPaths.ts";
+import { effortHome } from "../../../engine/node/src/adapters/effortPaths.ts";
 
 export const SESSION_COOKIE = "effort_session";
 export const passwordFile = (home = effortHome()) => join(home, "bridge-password");

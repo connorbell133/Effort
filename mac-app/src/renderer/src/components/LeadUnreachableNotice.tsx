@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { LeadUnreachable } from "../../../shared/leadUnreachable";
+import type { LeadUnreachable } from "../../../../../engine/node/src/shared/leadUnreachable";
 
 /**
  * A Team Lead the Codex daemon lost: one line with the plain status and "How to reconnect", which opens what happened

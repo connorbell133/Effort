@@ -2,7 +2,7 @@
 // else: browsers and other Efforts reach it through `tailscale serve` (README: Remote hosts).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { flushTelemetry } from "../node/telemetry.ts";
+import { flushTelemetry } from "../../../engine/node/src/node/telemetry.ts";
 import { appPath } from "./appPath.ts";
 import { createPassword, passwordFile, readPassword, removePassword } from "./bridgeAuth.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";

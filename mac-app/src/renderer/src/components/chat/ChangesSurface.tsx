@@ -7,7 +7,7 @@ import { PatchDiff } from "@pierre/diffs/react";
 import { ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, Columns2Icon, FileMinusIcon, FilePenIcon, FilePlusIcon, FileSymlinkIcon, ListFilterIcon, Rows3Icon, TextWrapIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { BlockDiff, DiffFile } from "../../../../shared/effort";
+import type { BlockDiff, DiffFile } from "../../../../../../engine/node/src/shared/effort";
 import { useTheme } from "~/hooks/useTheme";
 import type { Live } from "~/lib/api";
 import { cn } from "~/lib/utils";

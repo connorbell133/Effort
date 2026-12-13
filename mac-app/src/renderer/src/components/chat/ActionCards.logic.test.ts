@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EffortAction, EffortSummary } from "../../../../shared/effort";
-import { board } from "../../../../shared/fixtures.ts";
-import { placeActions } from "../../../../shared/effortActions.logic.ts";
+import type { EffortAction, EffortSummary } from "../../../../../../engine/node/src/shared/effort";
+import { board } from "../../../../../../engine/node/src/shared/fixtures.ts";
+import { placeActions } from "../../../../../../engine/node/src/shared/effortActions.logic.ts";
 import { actionPaths, actionTitle, cardBlock, recipientBlock, conversationDestination, sendDirection, reportPath, sweepItems } from "./ActionCards.logic.ts";
 
 const home = board("Demo");

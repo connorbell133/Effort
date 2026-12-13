@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EffortSummary } from "../shared/effort";
+import type { EffortSummary } from "../../../engine/node/src/shared/effort";
 import { coalesce, effortOf } from "./changes.ts";
 
 test("effortOf: a session's label maps to its effort's name; a plain session is its label", () => {
@@ -38,7 +38,7 @@ test("coalesce: {} (refetch everything) swallows the rest; portfolio passes thro
 });
 
 test("coalesce preserves setup invalidation for disconnect/config signals, including a broad refresh", async () => {
-  const { sharedLoad } = await import("../shared/sharedLoad.ts");
+  const { sharedLoad } = await import("../../../engine/node/src/shared/sharedLoad.ts");
   for (const changes of [
     [{ setup: true }], // Rex disconnect or config change
     [{ setup: true }, {}],

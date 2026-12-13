@@ -3,7 +3,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import type { Block, InboxItem } from "../../../shared/effort";
+import type { Block, InboxItem } from "../../../../../engine/node/src/shared/effort";
 import { cn } from "~/lib/utils";
 import { doneReport } from "~/lib/blockSeen.logic";
 import { needsYou } from "./Sidebar.logic";

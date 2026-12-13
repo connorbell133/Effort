@@ -1,5 +1,5 @@
 // One state for an effort, the same in the sidebar, the project dashboard and the effort's page. Pure.
-import type { EffortSummary } from "../../../shared/effort.ts";
+import type { EffortSummary } from "../../../../../engine/node/src/shared/effort.ts";
 
 /** live: its Rex session exists. archived: `archive` ended it. gone: its session is gone but it was never archived. */
 export type EffortState = "live" | "gone" | "archived";

@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../../../shared/effort";
-import { everything, patchSummaries } from "../../../shared/effort";
-import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "../../../shared/boardRevisions";
-import * as fixtures from "../../../shared/fixtures";
-import { serial } from "../../../shared/serial";
-import { favoriteKey } from "../../../shared/favorites";
-import { keyedLoad, sharedLoad } from "../../../shared/sharedLoad";
+import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../../../../../engine/node/src/shared/effort";
+import { everything, patchSummaries } from "../../../../../engine/node/src/shared/effort";
+import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "../../../../../engine/node/src/shared/boardRevisions";
+import * as fixtures from "../../../../../engine/node/src/shared/fixtures";
+import { serial } from "../../../../../engine/node/src/shared/serial";
+import { favoriteKey } from "../../../../../engine/node/src/shared/favorites";
+import { keyedLoad, sharedLoad } from "../../../../../engine/node/src/shared/sharedLoad";
 import { api } from "./bridge";
 
 export { api, sampleData } from "./bridge";
-export { everything } from "../../../shared/effort";
+export { everything } from "../../../../../engine/node/src/shared/effort";
 
 export interface Live<T> {
   value: T | null; // the last value loaded under this key; kept when a later load fails

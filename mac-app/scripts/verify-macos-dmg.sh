@@ -45,9 +45,9 @@ if [[ ${1:-} != --local ]]; then
     codesign --verify --strict -R "$developer_id" "$binary"
   done < "$temp/machos"
 fi
-for resource in starter/prompts/backend.md rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
-  mac-app/src/node/engineClient.ts mac-app/src/engine/commandMetrics.ts \
-  mac-app/src/node/{telemetryIdentity,telemetryTraces}.ts \
+for resource in engine/node/starter/prompts/backend.md engine/node/rex_effort/{link,snap,watch}.lua skills/rex-effort/SKILL.md \
+  engine/node/src/node/engineClient.ts engine/node/src/engine/commandMetrics.ts \
+  engine/node/src/node/{telemetryIdentity,telemetryTraces}.ts \
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }
 done

@@ -9,7 +9,9 @@ if [ -n "$REX_BLOCK" ]; then
   case "$1" in
     status|rev-parse|diff|log|show|ls-files|config|symbolic-ref) ;;
     *)
-      engine="$(dirname -- "$0")/../../mac-app/src/engine/guard.ts"
+      root="$(dirname -- "$0")/../.."
+      engine="$root/engine/node/src/engine/guard.ts"
+      if [ ! -f "$engine" ]; then engine="$root/src/engine/guard.ts"; fi
       ELECTRON_RUN_AS_NODE=1 PATH="$REX_EFFORT_GIT_PATH" "${REX_EFFORT_NODE:-node}" "$engine" git-command "$@"
       case $? in
         0) ;;

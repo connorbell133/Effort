@@ -1,5 +1,5 @@
-import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
-import { leadFailureMessage } from "../shared/leadRecovery.ts";
+import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../../../engine/node/src/shared/engineProtocol.ts";
+import { leadFailureMessage } from "../../../engine/node/src/shared/leadRecovery.ts";
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";

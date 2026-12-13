@@ -7,10 +7,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, CopyIcon, FileDiffIcon, MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
 
-import type { EffortHome } from "../../../../shared/effort";
-import type { CheckoutIdentity } from "../../../../shared/advancedWorkflow";
-import { checkoutIdentity, laneActions, type CheckoutAction } from "../../../../shared/checkoutActions";
-import { agentText, laneEffort, mapLanes, mapRows, originText, TROUBLE_LABEL, type Lane, type MapAgent, type MapRow } from "../../../../shared/checkoutMap";
+import type { EffortHome } from "../../../../../../engine/node/src/shared/effort";
+import type { CheckoutIdentity } from "../../../../../../engine/node/src/shared/advancedWorkflow";
+import { checkoutIdentity, laneActions, type CheckoutAction } from "../../../../../../engine/node/src/shared/checkoutActions";
+import { agentText, laneEffort, mapLanes, mapRows, originText, TROUBLE_LABEL, type Lane, type MapAgent, type MapRow } from "../../../../../../engine/node/src/shared/checkoutMap";
 import { api, useEfforts, useEffortHomes, useLive } from "~/lib/api";
 import { burstConfirmationRow } from "~/lib/burstConfirmation";
 import { cn } from "~/lib/utils";

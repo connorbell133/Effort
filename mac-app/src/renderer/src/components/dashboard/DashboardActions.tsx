@@ -3,8 +3,8 @@
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../../../shared/upkeep";
-import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
+import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../../../../../engine/node/src/shared/upkeep";
+import type { EffortActions, EffortHome, Profile } from "../../../../../../engine/node/src/shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import { burstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
 import { watchBurstSubmission } from "~/lib/burstConfirmation";

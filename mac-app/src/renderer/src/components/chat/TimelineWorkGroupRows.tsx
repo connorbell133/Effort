@@ -3,7 +3,7 @@
 // entries, or folds behind WorkGroupHeader's summary.
 import { useState } from "react";
 
-import type { ChatMessage } from "../../../../shared/effort";
+import type { ChatMessage } from "../../../../../../engine/node/src/shared/effort";
 import { useGT } from "~/lib/i18n";
 import { WorkLogButton, WorkLogList } from "./WorkLog";
 import { workGroupSummary } from "./MessagesTimeline.logic";

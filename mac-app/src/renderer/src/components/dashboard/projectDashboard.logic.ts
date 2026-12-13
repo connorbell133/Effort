@@ -1,4 +1,4 @@
-import type { EffortSummary } from "../../../../shared/effort.ts";
+import type { EffortSummary } from "../../../../../../engine/node/src/shared/effort.ts";
 import { attentionCount } from "../../lib/notifications.logic.ts";
 
 /** Route identity is the backend key; sidebar grouping adds its own wrapper. */

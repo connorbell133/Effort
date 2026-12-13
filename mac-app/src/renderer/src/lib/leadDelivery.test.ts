@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { LeadBinding } from "../../../shared/projectOpen.ts";
+import type { LeadBinding } from "../../../../../engine/node/src/shared/projectOpen.ts";
 import { beginDelivery, deliveryRecorded, finishDelivery, readDelivery, type LeadDelivery } from "./leadDelivery.ts";
 
 test("reopening before native acknowledgement retains the exact submission and never replays or guesses from text", () => {

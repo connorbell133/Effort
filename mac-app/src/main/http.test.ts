@@ -1,4 +1,4 @@
-import type { BridgeEvent } from "../shared/effort.ts";
+import type { BridgeEvent } from "../../../engine/node/src/shared/effort.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
-import { MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
+import { MAX_UPLOAD_BYTES } from "../../../engine/node/src/shared/attachments.ts";
 import { allowedHost, allowedOrigin, encoding, MAX_BODY_BYTES, PENDING, serveBridge, staticFile } from "./http.ts";
 
 test("only localhost and tailnet names may call the bridge", () => {

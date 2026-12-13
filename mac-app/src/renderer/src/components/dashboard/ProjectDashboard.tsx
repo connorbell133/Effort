@@ -23,7 +23,7 @@ import { useLeadRecovery } from "../LeadRecovery";
 import { ProjectSetup } from "./ProjectSetup";
 import { needLine, projectMembers, projectNeeds } from "./projectDashboard.logic";
 import { goneReason } from "~/lib/effortState.logic";
-import type { EffortSummary } from "../../../../shared/effort";
+import type { EffortSummary } from "../../../../../../engine/node/src/shared/effort";
 import { useSeenVersion, visitedAt } from "~/lib/blockSeen";
 import {
   attentionCount,

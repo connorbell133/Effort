@@ -1,5 +1,5 @@
 import type { Chat, PendingSend } from "./chat.logic.ts";
-import { sameBinding, type LeadBinding } from "../../../shared/projectOpen.ts";
+import { sameBinding, type LeadBinding } from "../../../../../engine/node/src/shared/projectOpen.ts";
 
 type DeliveryStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type LeadDelivery = PendingSend & { binding: LeadBinding; history?: string };

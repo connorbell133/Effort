@@ -2,8 +2,8 @@
 import { PencilIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { EffortHome, SettingRow } from "../../../../shared/effort";
-import * as fixtures from "../../../../shared/fixtures";
+import type { EffortHome, SettingRow } from "../../../../../../engine/node/src/shared/effort";
+import * as fixtures from "../../../../../../engine/node/src/shared/fixtures";
 import { api, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { settingValueText } from "../settings/EffortSettingsPanel";

@@ -1,4 +1,4 @@
-import { BURST_CONFIRMATION_LIMIT, burstConfirmationMetric, type BurstConfirmationMetric } from "../../../shared/burstConfirmationMetrics.ts";
+import { BURST_CONFIRMATION_LIMIT, burstConfirmationMetric, type BurstConfirmationMetric } from "../../../../../engine/node/src/shared/burstConfirmationMetrics.ts";
 
 export const BURST_CONFIRMATION_PREFIX = "effort.analytics.burst-confirmation.v1:";
 

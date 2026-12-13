@@ -1,6 +1,6 @@
 // What the burst and switch dialogs say about skills, from the CLI's own check (`burst --check`, `switch --check`):
 // the same judgement the run makes, so the app never offers a run the CLI would refuse.
-import type { SkillCheck, SkillOffer, SkillStatus } from "../../../../shared/effort";
+import type { SkillCheck, SkillOffer, SkillStatus } from "../../../../../../engine/node/src/shared/effort";
 
 const SCOPE: Record<SkillStatus["scope"], string> = {
   repo: "this repo",

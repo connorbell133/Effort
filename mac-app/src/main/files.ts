@@ -1,15 +1,15 @@
 // What a chat's file links may open, over IPC and the tailnet's HTTP bridge: a file the block can see (its cwd, its Git or jj
 // workspace), the effort's state dir (reports, briefs, handoff) or ~/.rex-effort/prompts, symlinks resolved; never
 // anything that looks like a secret. Uploads keep their own, narrower rule (uploads.ts).
-import { checkoutOf } from "../engine/gitinfo.ts";
+import { checkoutOf } from "../../../engine/node/src/engine/gitinfo.ts";
 import { execFile } from "node:child_process";
 import { open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "../shared/attachments.ts";
-import type { FileText } from "../shared/effort.ts";
-import { checkEffort, effortHome, STATE_DIR } from "./effortPaths.ts";
+import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "../../../engine/node/src/shared/attachments.ts";
+import type { FileText } from "../../../engine/node/src/shared/effort.ts";
+import { checkEffort, effortHome, STATE_DIR } from "../../../engine/node/src/adapters/effortPaths.ts";
 
 /** The most text readFile answers; a longer file comes back cut there, with truncated set. */
 export const MAX_FILE_BYTES = 1 << 20;

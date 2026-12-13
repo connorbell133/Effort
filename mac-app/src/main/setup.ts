@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { setupAction } from "./setupTerminal.ts";
-import { root, effortHome } from "../engine/core.ts";
+import { root, effortHome } from "../../../engine/node/src/engine/core.ts";
 import { homedir } from "node:os";
-import type { SetupItem, SetupSnapshot } from "../shared/setup.ts";
-import { keychainStore, validateLinearKey } from "../node/linearCredential.ts";
-import { loadBurst } from "../engine/burst.ts";
-import { claudeCommands, codexCommands } from "./commands.ts";
+import type { SetupItem, SetupSnapshot } from "../../../engine/node/src/shared/setup.ts";
+import { keychainStore, validateLinearKey } from "../../../engine/node/src/node/linearCredential.ts";
+import { loadBurst } from "../../../engine/node/src/engine/burst.ts";
+import { claudeCommands, codexCommands } from "../../../engine/node/src/adapters/commands.ts";
 import { loginPath } from "./cli.ts";
 
 export interface Probe { code: number | null; out: string; missing?: boolean }

@@ -1,8 +1,8 @@
 // Both profile editors save only the changed fields at the selected scope.
 import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import type { Profile, SettingRow } from "../../../../shared/effort";
-import { takesProfileModel } from "../../../../shared/harnessSettings";
+import type { Profile, SettingRow } from "../../../../../../engine/node/src/shared/effort";
+import { takesProfileModel } from "../../../../../../engine/node/src/shared/harnessSettings";
 import { api, remoteHost, useLiveState } from "~/lib/api";
 import { ModelList } from "../chat/ModelList";
 import { Button } from "../ui/button";

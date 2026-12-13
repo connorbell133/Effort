@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { bridgeMethods } from "../shared/bridgeMethods";
-import type { Bridge, Change, Patch } from "../shared/effort";
-import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentBridge } from "../shared/incidents";
-import { BURST_CONFIRMATION_CHANNEL, type BurstConfirmationMetric } from "../shared/burstConfirmationMetrics";
+import { bridgeMethods } from "../../../engine/node/src/shared/bridgeMethods";
+import type { Bridge, Change, Patch } from "../../../engine/node/src/shared/effort";
+import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentBridge } from "../../../engine/node/src/shared/incidents";
+import { BURST_CONFIRMATION_CHANNEL, type BurstConfirmationMetric } from "../../../engine/node/src/shared/burstConfirmationMetrics";
 
 const bridge: Bridge = {
   ...bridgeMethods((name, ...args) => ipcRenderer.invoke(`rexEffort:${name}`, ...args)),
@@ -34,8 +34,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     download: (version: string) => ipcRenderer.invoke("desktop:update:download", version),
     defer: () => ipcRenderer.invoke("desktop:update:defer"),
     restart: (version: string) => ipcRenderer.invoke("desktop:update:restart", version),
-    onChange(cb: (value: import("../shared/appUpdate").AppUpdate) => void) {
-      const listener = (_event: unknown, value: import("../shared/appUpdate").AppUpdate) => cb(value);
+    onChange(cb: (value: import("../../../engine/node/src/shared/appUpdate").AppUpdate) => void) {
+      const listener = (_event: unknown, value: import("../../../engine/node/src/shared/appUpdate").AppUpdate) => cb(value);
       ipcRenderer.on("desktop:update:changed", listener);
       return () => ipcRenderer.removeListener("desktop:update:changed", listener);
     },

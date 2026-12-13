@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChatMessage } from "../../../../shared/effort";
+import type { ChatMessage } from "../../../../../../engine/node/src/shared/effort";
 import { elapsed, withoutHint, deriveTimelineRows, historyMarker, imageLabel, reuseRows, toolInputSummary, workGroupSummary } from "./MessagesTimeline.logic.ts";
 
 const m = (id: string, role: ChatMessage["role"], name = ""): ChatMessage => ({

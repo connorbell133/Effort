@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { EffortSummary, InboxItem } from "../../../shared/effort.ts";
+import type { EffortSummary, InboxItem } from "../../../../../engine/node/src/shared/effort.ts";
 import { countedTitle, attentionCount, staleLabel, attentionStatus, effortAttentionSummary, projectAttentionSummary, inboxNotes, needsYouTotal, NOTHING_SEEN, type OnScreen } from "./notifications.logic.ts";
 
 const ask = (block: string, text = "Which port?"): InboxItem => ({ id: `ask:${block}`, kind: "ask", block, title: `ASK ${block}`, text });

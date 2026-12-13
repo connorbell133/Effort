@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArchiveIcon, ArchiveRestoreIcon, FileTextIcon, MailIcon, MailOpenIcon } from "lucide-react";
-import type { EffortHome, InboxItem } from "../../../shared/effort";
+import type { EffortHome, InboxItem } from "../../../../../engine/node/src/shared/effort";
 import { markVisited, notificationArchived, notificationRead, setNotificationArchived, setNotificationRead, useSeenVersion } from "~/lib/blockSeen";
 import { notificationKey } from "~/lib/blockSeen.logic";
 import { FileLinksContext, FilePathText, useFileLinks, useKnownFiles } from "~/lib/fileLinks";

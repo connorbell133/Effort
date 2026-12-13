@@ -6,7 +6,7 @@ import { Fragment, useEffect, useState, type RefObject } from "react";
 import { useFavorites } from "~/lib/api";
 import { useGT } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
-import { favoriteKey } from "../../../../shared/favorites";
+import { favoriteKey } from "../../../../../../engine/node/src/shared/favorites";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxSearchInput } from "../ui/combobox";
 import { Kbd } from "../ui/kbd";

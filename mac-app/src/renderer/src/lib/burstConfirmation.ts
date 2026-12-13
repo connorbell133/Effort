@@ -1,5 +1,5 @@
-import type { BoardRevision, BurstCreateReceipt, EffortHome } from "../../../shared/effort";
-import type { BurstConfirmationMetric, BurstPresentation } from "../../../shared/burstConfirmationMetrics";
+import type { BoardRevision, BurstCreateReceipt, EffortHome } from "../../../../../engine/node/src/shared/effort";
+import type { BurstConfirmationMetric, BurstPresentation } from "../../../../../engine/node/src/shared/burstConfirmationMetrics";
 import { version } from "../../../../package.json";
 import { isElectron } from "../env";
 import { refreshEffortHome } from "./api";

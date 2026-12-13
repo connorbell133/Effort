@@ -5,7 +5,7 @@ import type {
   ProjectConfig,
   ProjectFolder,
   SettingRow,
-} from "../../../../shared/effort";
+} from "../../../../../../engine/node/src/shared/effort";
 import { api } from "~/lib/api";
 import { HarnessIcon } from "../HarnessIcon";
 import { ProfileHarnessEditor } from "../settings/ProfileHarnessEditor";

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, engineRejection, rexEvent, validateEngineRequest,
-} from "../../mac-app/src/shared/engineProtocol.ts";
+} from "../node/src/shared/engineProtocol.ts";
 
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const schema = json("./wire-v1.schema.json").$defs;

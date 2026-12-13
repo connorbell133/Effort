@@ -1,8 +1,8 @@
 import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
-import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentEvent } from "../shared/incidents.ts";
-import { recordDesktopIncidentWithExport } from "../node/telemetryExport.ts";
-import { STATE_DIR } from "./effortPaths.ts";
-import { desktopIncidentStore } from "./incidentStore.ts";
+import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentEvent } from "../../../engine/node/src/shared/incidents.ts";
+import { recordDesktopIncidentWithExport } from "../../../engine/node/src/node/telemetryExport.ts";
+import { STATE_DIR } from "../../../engine/node/src/adapters/effortPaths.ts";
+import { desktopIncidentStore } from "../../../engine/node/src/adapters/incidentStore.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 import { windowHealth } from "./windowHealth.ts";
 

@@ -7,7 +7,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircleIcon } from "lucide-react";
 
-import type { ChatMessage } from "../../../../shared/effort";
+import type { ChatMessage } from "../../../../../../engine/node/src/shared/effort";
 import { clearLeadDelivery, refreshChat } from "~/lib/chat";
 import type { PendingSend } from "~/lib/chat.logic";
 import { T, useGT } from "~/lib/i18n";

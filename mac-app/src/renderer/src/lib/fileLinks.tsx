@@ -3,7 +3,7 @@
 import { FileTextIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from "react";
 
-import { linkifyText, pathCandidates } from "../../../shared/fileLinks";
+import { linkifyText, pathCandidates } from "../../../../../engine/node/src/shared/fileLinks";
 import { api } from "./api";
 
 export interface FileLinks {

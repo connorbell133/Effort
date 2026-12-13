@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { SkillCheck, SkillStatus } from "../../../../shared/effort";
+import type { SkillCheck, SkillStatus } from "../../../../../../engine/node/src/shared/effort";
 import { offers, runLabel, skillLine, skillPlan } from "./skillChoices.logic.ts";
 
 const proof: SkillStatus = {

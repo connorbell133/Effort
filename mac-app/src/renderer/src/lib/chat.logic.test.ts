@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChatMessage, TranscriptSlice } from "../../../shared/effort";
+import type { ChatMessage, TranscriptSlice } from "../../../../../engine/node/src/shared/effort";
 import { applySlice, type PendingSend, tailOf, unrecorded } from "./chat.logic.ts";
 
 const m = (id: string, role: ChatMessage["role"] = "assistant", text = id): ChatMessage => ({ id, role, text, at: null });

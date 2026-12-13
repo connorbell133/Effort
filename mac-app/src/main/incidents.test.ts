@@ -6,8 +6,8 @@ import { test } from "node:test";
 import {
   addIncident, emptyIncidentPreview, INCIDENT_DAY_LIMIT, INCIDENT_GROUP_LIMIT, parseIncidentPreview, parseRendererIncident,
   type IncidentEvent, type RendererIncident,
-} from "../shared/incidents.ts";
-import { desktopIncidentStore, readDesktopIncidents } from "./incidentStore.ts";
+} from "../../../engine/node/src/shared/incidents.ts";
+import { desktopIncidentStore, readDesktopIncidents } from "../../../engine/node/src/adapters/incidentStore.ts";
 import { windowHealth } from "./windowHealth.ts";
 
 const leak = "SEED_SECRET https://private.example /private/repo token-abc123 terminal-content";

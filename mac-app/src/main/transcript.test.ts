@@ -3,10 +3,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { IMAGE_MAX } from "./transcriptImages.ts";
-import { parseTranscript, readToolImage, transcriptParser } from "./harness/claudeTranscript.ts";
-import { readTranscript, sliceOf } from "./transcript.ts";
-import { recordedScreen, recordedTranscript } from "./transcriptHistory.ts";
+import { IMAGE_MAX } from "../../../engine/node/src/adapters/transcriptImages.ts";
+import { parseTranscript, readToolImage, transcriptParser } from "../../../engine/node/src/adapters/harness/claudeTranscript.ts";
+import { readTranscript, sliceOf } from "../../../engine/node/src/adapters/transcript.ts";
+import { recordedScreen, recordedTranscript } from "../../../engine/node/src/adapters/transcriptHistory.ts";
 
 const sample = readFileSync(new URL("./fixtures/claude-code.jsonl", import.meta.url), "utf8");
 

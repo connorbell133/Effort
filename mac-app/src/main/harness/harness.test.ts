@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readToolImage, transcriptParser } from "./claudeTranscript.ts";
-import { recordedLog } from "../transcriptHistory.ts";
-import { opensTerminal } from "../../shared/effort.ts";
-import { harnessFor } from "./index.ts";
-import { rolloutParser } from "./rollout.ts";
+import { readToolImage, transcriptParser } from "../../../../engine/node/src/adapters/harness/claudeTranscript.ts";
+import { recordedLog } from "../../../../engine/node/src/adapters/transcriptHistory.ts";
+import { opensTerminal } from "../../../../engine/node/src/shared/effort.ts";
+import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
+import { rolloutParser } from "../../../../engine/node/src/adapters/harness/rollout.ts";
 
 test("harnessFor: one module per known kind; anything else is a shell", () => {
   assert.equal(harnessFor("claude")?.transcript?.parser, transcriptParser);

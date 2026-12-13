@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import type { ArchivedBlock, Block, EffortHome, InboxItem, PR } from "../../../../shared/effort";
+import type { ArchivedBlock, Block, EffortHome, InboxItem, PR } from "../../../../../../engine/node/src/shared/effort";
 import { useArchived } from "~/lib/api";
 import { FilePathText } from "~/lib/fileLinks";
 import { workPrs } from "~/lib/effortWork";
@@ -30,7 +30,7 @@ import { useProfiles } from "~/hooks/useProfiles";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { cn } from "~/lib/utils";
 import { StateDot, StatusDot } from "../BlockStateDot";
-import { statusIn, statusLine } from "../../../../shared/blockStatus";
+import { statusIn, statusLine } from "../../../../../../engine/node/src/shared/blockStatus";
 import { Badge } from "../ui/badge";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

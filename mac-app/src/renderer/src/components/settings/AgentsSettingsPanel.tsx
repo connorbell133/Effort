@@ -18,8 +18,8 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import type { Found, Profile, SettingRow } from "../../../../shared/effort";
-import * as fixtures from "../../../../shared/fixtures";
+import type { Found, Profile, SettingRow } from "../../../../../../engine/node/src/shared/effort";
+import * as fixtures from "../../../../../../engine/node/src/shared/fixtures";
 import { api, remoteHost, useEfforts, useLive } from "~/lib/api";
 import { cn } from "~/lib/utils";
 import { BurstDialog, NOT_IN_BRIDGE } from "../dashboard/DashboardActions";
@@ -61,7 +61,7 @@ import { ProfileHarnessEditor } from "./ProfileHarnessEditor";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SettingsGroup } from "./SettingsGroup";
-import { valued as valuedOf } from "../../../../shared/harnessSettings";
+import { valued as valuedOf } from "../../../../../../engine/node/src/shared/harnessSettings";
 
 const AGENT_FIELD_HELP: Record<string, string> = {
   cmd: "The command line that starts it.",

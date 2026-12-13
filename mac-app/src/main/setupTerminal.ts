@@ -1,7 +1,7 @@
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SetupAction } from "../shared/setup.ts";
+import type { SetupAction } from "../../../engine/node/src/shared/setup.ts";
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 export function setupAction(id: unknown, kind: string, root: string, home: string, host: string): SetupAction {

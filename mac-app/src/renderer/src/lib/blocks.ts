@@ -1,5 +1,5 @@
-import type { ArchivedBlock, Block, InboxItem } from "../../../shared/effort";
-import { settledStatus, statusIn, type StatusBlock } from "../../../shared/blockStatus.ts";
+import type { ArchivedBlock, Block, InboxItem } from "../../../../../engine/node/src/shared/effort";
+import { settledStatus, statusIn, type StatusBlock } from "../../../../../engine/node/src/shared/blockStatus.ts";
 
 /** A burst is a block `rex-effort burst` started: it has a profile. */
 export const isBurst = (b: Pick<Block, "profile">) => b.profile !== null;

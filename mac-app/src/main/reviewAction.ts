@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BURST_WORKER_TIMEOUT_MS, ENGINE_PROTOCOL_VERSION, engineRecord, validateEngineRequest } from "../shared/engineProtocol.ts";
-import { isReviewOperation, type ReviewRequest } from "../shared/reviewActions.ts";
-import { loadConfig } from "../engine/core.ts";
-import { requestLocalOperation } from "../engine/operationClient.ts";
-import { runWorkflowInWorker } from "../engine/workflowWorker.ts";
-import { effortArg } from "./args.ts";
+import { BURST_WORKER_TIMEOUT_MS, ENGINE_PROTOCOL_VERSION, engineRecord, validateEngineRequest } from "../../../engine/node/src/shared/engineProtocol.ts";
+import { isReviewOperation, type ReviewRequest } from "../../../engine/node/src/shared/reviewActions.ts";
+import { loadConfig } from "../../../engine/node/src/engine/core.ts";
+import { requestLocalOperation } from "../../../engine/node/src/engine/operationClient.ts";
+import { runWorkflowInWorker } from "../../../engine/node/src/engine/workflowWorker.ts";
+import { effortArg } from "../../../engine/node/src/adapters/args.ts";
 import { appPath } from "./appPath.ts";
 import { changed, viaEngineMutation } from "./rexConnection.ts";
 

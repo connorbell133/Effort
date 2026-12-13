@@ -4,7 +4,7 @@
 import { SendHorizontalIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { Handoff, Note } from "../../../../shared/effort";
+import type { Handoff, Note } from "../../../../../../engine/node/src/shared/effort";
 import { api, useLive, useLiveState } from "~/lib/api";
 import ChatMarkdown from "../ChatMarkdown";
 import { MessageCopyButton } from "../chat/MessageCopyButton";

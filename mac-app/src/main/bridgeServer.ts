@@ -2,11 +2,11 @@
 // hosts it is connected to, and the bridge over HTTP for browsers and for other Efforts.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { loadBurst } from "../engine/burst.ts";
+import { loadBurst } from "../../../engine/node/src/engine/burst.ts";
 import { appVersion } from "./appPath.ts";
 import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
 import { cli } from "./cli.ts";
-import { STATE_DIR } from "./effortPaths.ts";
+import { STATE_DIR } from "../../../engine/node/src/adapters/effortPaths.ts";
 import { addLocalProject, dictateWith, handlers, httpHandlers, noteEvent, stopHandlers } from "./handlers.ts";
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openInRexFeedback, remoteControlHelp } from "../shared/openInRexFeedback.ts";
+import { openInRexFeedback, remoteControlHelp } from "../../../engine/node/src/shared/openInRexFeedback.ts";
 import { openInRex } from "./openInRex.ts";
 
 function server(apps: string[], detached = false) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { SettingRow } from "../../../../shared/effort";
+import type { SettingRow } from "../../../../../../engine/node/src/shared/effort";
 import {
   agentsFrom,
   copyName,

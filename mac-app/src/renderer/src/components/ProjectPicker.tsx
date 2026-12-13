@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { RecoveryAgent } from "../../../shared/leadRecovery";
+import type { RecoveryAgent } from "../../../../../engine/node/src/shared/leadRecovery";
 import { isElectron } from "../env";
 import { api, sampleData, useEffortsState } from "~/lib/api";
 import { effortIconColor } from "../projectIconColors";

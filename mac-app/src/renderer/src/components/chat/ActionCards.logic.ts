@@ -1,6 +1,6 @@
 // What a chat card shows for a recorded rex-effort action (a DONE / NEEDS YOU signal among them): the block it names as the
 // effort's board has it NOW (state, PR, CI), not as it was when the action was recorded.
-import type { ArchivedBlock, Block, ChatMessage, EffortAction, EffortHome, EffortSummary, PR } from "../../../../shared/effort";
+import type { ArchivedBlock, Block, ChatMessage, EffortAction, EffortHome, EffortSummary, PR } from "../../../../../../engine/node/src/shared/effort";
 
 export interface CardBlock {
   id: string | null; // null: a name the board does not know

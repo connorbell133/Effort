@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { versionOf } from "./cli.ts";
-import { blockHarness, claudeCommands, codexCommands, frontmatter, harnessOf, pluginDirs } from "./commands.ts";
+import { blockHarness, claudeCommands, codexCommands, frontmatter, harnessOf, pluginDirs } from "../../../engine/node/src/adapters/commands.ts";
 
 const put = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });

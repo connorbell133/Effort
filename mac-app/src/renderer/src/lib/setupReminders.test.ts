@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { SetupItem, SetupSnapshot } from "../../../shared/setup.ts";
-import { setupIssues, setupMissing, setupPresentation, setupProgress, setupGuideNeedsAttention } from "../../../shared/setup.ts";
-import { sharedLoad } from "../../../shared/sharedLoad.ts";
+import type { SetupItem, SetupSnapshot } from "../../../../../engine/node/src/shared/setup.ts";
+import { setupIssues, setupMissing, setupPresentation, setupProgress, setupGuideNeedsAttention } from "../../../../../engine/node/src/shared/setup.ts";
+import { sharedLoad } from "../../../../../engine/node/src/shared/sharedLoad.ts";
 import { isSetupReminderDismissed, setSetupReminderDismissed, setupReminderKey, setupRemindersVersion, subscribeSetupReminders } from "./setupReminders.store.ts";
 
 const claude: SetupItem = {id:"harness-auth",label:"claude authentication",state:"unknown",required:false,detail:"Sign in if using Claude",action:{label:"Sign in to Claude",command:"claude auth login"}};

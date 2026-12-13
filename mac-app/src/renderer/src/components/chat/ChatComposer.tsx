@@ -10,8 +10,8 @@
 import { FileIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
-import { formatSize, isImageName, MAX_UPLOAD_BYTES, pasteAttaches, uploadOnce } from "../../../../shared/attachments";
-import type { Channel, SlashCommand } from "../../../../shared/effort";
+import { formatSize, isImageName, MAX_UPLOAD_BYTES, pasteAttaches, uploadOnce } from "../../../../../../engine/node/src/shared/attachments";
+import type { Channel, SlashCommand } from "../../../../../../engine/node/src/shared/effort";
 import { projectDraft, writeDraft } from "~/lib/projectOpening";
 import { useCommands } from "~/lib/api";
 import { useGT } from "~/lib/i18n";

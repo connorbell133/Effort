@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EffortSummary } from "../../../shared/effort.ts";
+import type { EffortSummary } from "../../../../../engine/node/src/shared/effort.ts";
 import { markSent, unmarkSent, markUnread, markVisited, visitedAt, sentAt, seenVersion, subscribeSeen, notificationArchived, notificationRead, setNotificationArchived, setNotificationRead } from "./blockSeen.store.ts";
 import { inboxNotifications, unreadReports, notificationKey } from "./blockSeen.logic.ts";
 import { effortAttentionSummary } from "./notifications.logic.ts";

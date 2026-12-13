@@ -17,8 +17,8 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
-import type { ChatMessage, EffortAction, EffortHome } from "../../../../shared/effort";
-import { isActionRow } from "../../../../shared/effortActions.logic";
+import type { ChatMessage, EffortAction, EffortHome } from "../../../../../../engine/node/src/shared/effort";
+import { isActionRow } from "../../../../../../engine/node/src/shared/effortActions.logic";
 import { FileLinkChip, useFileLinks } from "~/lib/fileLinks";
 import { useArchived, useEffortHome, useEfforts } from "~/lib/api";
 import { cn } from "~/lib/utils";

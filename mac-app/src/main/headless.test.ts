@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import type { OperationReceipt } from "../shared/effort.ts";
+import type { OperationReceipt } from "../../../engine/node/src/shared/effort.ts";
 
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
 // make a host need the desktop app again.
@@ -30,7 +30,7 @@ test("the bridge's handlers load with no Electron", async () => {
 
 test("checkout actions: only the commands this CLI's commands.json has, refused before Rex is asked", async () => {
   const { handlers } = await import("./handlers.ts");
-  const commands = Object.keys((await import("../engine/commands.json", { with: { type: "json" } })).default);
+  const commands = Object.keys((await import("../../../engine/node/src/engine/commands.json", { with: { type: "json" } })).default);
   const offered = await handlers.checkoutActions("fixture");
   for (const id of offered) assert.ok(commands.includes(id), id);
   await assert.rejects(() => handlers.checkoutAction("fixture", "sweep", "/r"), /not a checkout command/);

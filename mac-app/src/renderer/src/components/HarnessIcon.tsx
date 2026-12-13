@@ -5,7 +5,7 @@ import { BotIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
-import { harnessName } from "../../../shared/effort";
+import { harnessName } from "../../../../../engine/node/src/shared/effort";
 export { harnessName };
 
 export function HarnessIcon({ harness, className }: { harness: string; className?: string }) {

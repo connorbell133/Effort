@@ -3,8 +3,8 @@
 // The rows, menu, dialog and empty state follow t3code's ConnectionsSettings, SavedEnvironmentRows and AddEnvironmentDialog.
 import { useState } from "react";
 import { ChevronsLeftRightEllipsisIcon, EllipsisIcon, ListChecksIcon, PencilIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
-import type { HostStatus } from "../../../../shared/hostIds";
-import { validHostName } from "../../../../shared/hostIds";
+import type { HostStatus } from "../../../../../../engine/node/src/shared/hostIds";
+import { validHostName } from "../../../../../../engine/node/src/shared/hostIds";
 import { useHosts } from "../../hooks/useHosts";
 import { api, refreshEfforts, useLiveState } from "../../lib/api";
 import { cn } from "../../lib/utils";

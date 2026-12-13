@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { EffortHome } from "../../../shared/effort";
+import type { EffortHome } from "../../../../../engine/node/src/shared/effort";
 import { api, refreshEffortHome } from "~/lib/api";
 import { Button } from "./ui/button";
 

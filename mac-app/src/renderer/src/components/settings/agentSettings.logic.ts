@@ -1,8 +1,8 @@
 // What the Agents settings page reads from `rex-effort settings --json`: the harnesses (burst.json `agents`), each
 // field with where its value comes from, and what a scope may add, copy or remove. Pure, so it is tested without a DOM.
-import type { SettingRow } from "../../../../shared/effort";
-import { valued, type Agent, type Source, type Valued } from "../../../../shared/harnessSettings.ts";
-export { agentsFrom, executable, type Agent, type Source, type Valued } from "../../../../shared/harnessSettings.ts";
+import type { SettingRow } from "../../../../../../engine/node/src/shared/effort";
+import { valued, type Agent, type Source, type Valued } from "../../../../../../engine/node/src/shared/harnessSettings.ts";
+export { agentsFrom, executable, type Agent, type Source, type Valued } from "../../../../../../engine/node/src/shared/harnessSettings.ts";
 
 /** Where an edit is written: burst.json (every effort) or the effort's own config. */
 export type Scope = "global" | "effort";

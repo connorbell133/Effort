@@ -1,4 +1,4 @@
-import type { PR } from "../../../shared/effort.ts";
+import type { PR } from "../../../../../engine/node/src/shared/effort.ts";
 
 type StatusFields = Pick<PR, "state"> & Partial<Pick<PR, "ci" | "review" | "draft" | "merge_ready">>;
 

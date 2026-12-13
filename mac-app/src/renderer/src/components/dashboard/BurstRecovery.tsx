@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { burstResultLine } from "../../../../shared/burstResult";
-import type { BurstCreateReceipt, OperationReceipt } from "../../../../shared/effort";
+import { burstResultLine } from "../../../../../../engine/node/src/shared/burstResult";
+import type { BurstCreateReceipt, OperationReceipt } from "../../../../../../engine/node/src/shared/effort";
 import { api } from "~/lib/api";
 import { burstRequests, subscribeBurstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
 import { watchBurstReceipt } from "~/lib/burstConfirmation";

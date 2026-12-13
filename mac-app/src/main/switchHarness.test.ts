@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SettingRow } from "../shared/effort";
-import { agentsFrom, takesProfileModel } from "../shared/harnessSettings.ts";
+import type { SettingRow } from "../../../engine/node/src/shared/effort";
+import { agentsFrom, takesProfileModel } from "../../../engine/node/src/shared/harnessSettings.ts";
 import { harnessTargets, switchArgs, switchBlock, switchTargets } from "./switchHarness.ts";
 
 const bid = "block:00000000-0000-4000-8000-000000000004";

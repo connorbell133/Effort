@@ -1,6 +1,6 @@
-import type { ChatMessage } from "../../../shared/effort.ts";
-import type { LeadBinding } from "../../../shared/projectOpen.ts";
-import { sameBinding } from "../../../shared/projectOpen.ts";
+import type { ChatMessage } from "../../../../../engine/node/src/shared/effort.ts";
+import type { LeadBinding } from "../../../../../engine/node/src/shared/projectOpen.ts";
+import { sameBinding } from "../../../../../engine/node/src/shared/projectOpen.ts";
 
 export class ProjectIntents {
   private generation = 0;

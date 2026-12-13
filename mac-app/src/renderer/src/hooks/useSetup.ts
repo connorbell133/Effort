@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { sharedLoad } from "../../../shared/sharedLoad";
+import { sharedLoad } from "../../../../../engine/node/src/shared/sharedLoad";
 import { api, everything } from "../lib/api";
 import { subscribeSetupReminders, setupRemindersVersion } from "../lib/setupReminders.store";
 let explicit = false;

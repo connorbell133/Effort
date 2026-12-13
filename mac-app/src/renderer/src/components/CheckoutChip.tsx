@@ -2,8 +2,8 @@
 // helper (outlined, as on the checkout map). Nothing for a block outside any checkout.
 import { FolderGit2Icon } from "lucide-react";
 
-import type { Block, Checkout } from "../../../shared/effort";
-import { blockChip } from "../../../shared/checkoutMap";
+import type { Block, Checkout } from "../../../../../engine/node/src/shared/effort";
+import { blockChip } from "../../../../../engine/node/src/shared/checkoutMap";
 import { cn } from "~/lib/utils";
 
 export function CheckoutChip({ block, checkouts, className }: { block: Block; checkouts?: Checkout[]; className?: string }) {
