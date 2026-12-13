@@ -1,4 +1,5 @@
 import { createBrowserHistory, createHashHistory, RouterProvider } from "@tanstack/react-router";
+import posthog from "posthog-js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { startAppearance } from "./appInit";
@@ -18,9 +19,22 @@ const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory
 // Inbox items as notifications, the dock badge and the tab title's count (Settings > Notifications).
 startNotifications(router);
 
+// React render errors never reach window.onerror (boundaries catch them), so forward them to PostHog here. The
+// window error and unhandled rejection listeners are covered by capture_exceptions in the PostHogProvider options.
+// posthog-js is initialized by PostHogProvider, so skip until it has loaded (the token may be missing).
+function captureReactError(error: unknown, errorInfo?: { componentStack?: string }): void {
+  if (posthog.__loaded) posthog.captureException(error, { componentStack: errorInfo?.componentStack });
+}
+
 createRoot(document.getElementById("root")!, {
-  onCaughtError: error => captureRendererFailure("renderer.boundary", error, "renderer.root"),
-  onUncaughtError: error => captureRendererFailure("renderer.error", error, "renderer.root"),
+  onCaughtError: (error, errorInfo) => {
+    captureRendererFailure("renderer.boundary", error, "renderer.root");
+    captureReactError(error, errorInfo);
+  },
+  onUncaughtError: (error, errorInfo) => {
+    captureRendererFailure("renderer.error", error, "renderer.root");
+    captureReactError(error, errorInfo);
+  },
 }).render(
   <StrictMode>
     <IncidentBoundary><RouterProvider router={router} /></IncidentBoundary>

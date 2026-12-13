@@ -1,5 +1,6 @@
 // The composer model picker, with keyboard shortcuts and a bottom sheet on phones.
 import { CheckIcon, ZapIcon } from "lucide-react";
+import { usePostHog } from "@posthog/react";
 import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 import type { BlockModels, SwitchTarget } from "../../../../shared/effort";
@@ -40,6 +41,7 @@ export function ModelPicker({
   onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
+  const posthog = usePostHog();
   const phone = useMediaQuery("max-sm");
   const searchRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Pending>({});
@@ -110,6 +112,12 @@ export function ModelPicker({
     setSwitching(true);
     try {
       await api.switchHarness(effort, blockId, request.agent, request.id, plan.without.length ? plan.without : undefined);
+      posthog?.capture("agent_harness_switched", {
+        from_harness: models.harness,
+        to_harness: request.kind,
+        to_model: request.id,
+        skills_omitted_count: plan.without.length,
+      });
       setPending({});
       setRequest(null);
       setOmitted([]);

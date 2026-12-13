@@ -2,6 +2,7 @@
 // through the bridge's EffortActions; a method the bridge does not have yet leaves its button disabled.
 import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, ArchiveIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { usePostHog } from "@posthog/react";
 
 import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../../../shared/upkeep";
 import type { EffortActions, EffortHome, Profile } from "../../../../shared/effort";
@@ -81,6 +82,7 @@ function BurstDialogForEffort({
   onOpenChange,
   onProposal,
 }: BurstDialogProps) {
+  const posthog = usePostHog();
   const fallback = profile ?? profiles.find((p) => p.default)?.name ?? profiles[0]?.name ?? "";
   const [picked, setPicked] = useState<string | null>(null);
   const name = picked ?? fallback;
@@ -151,6 +153,13 @@ function BurstDialogForEffort({
           ...where, requestId,
           task: task.trim(),
           ...(plan.without.length ? { without: plan.without } : {}),
+        });
+        posthog?.capture("burst_started", {
+          profile: name,
+          checkout_mode: after ? "after_block" : checkout.startsWith("path:") ? "existing_checkout" : checkout,
+          has_custom_name: Boolean(blockName.trim()),
+          added_skill_count: added.length,
+          omitted_skill_count: plan.without.length,
         });
         recovery.present(requestId, result, { after });
       });
@@ -362,6 +371,7 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
 /** A dry run's lines, then the real one on confirm (doctor: the problems only). */
 export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: string; onClose: () => void }) {
   const u = UPKEEP[kind];
+  const posthog = usePostHog();
   const [revision, setRevision] = useState(0);
   const [outcomes, setOutcomes] = useState<UpkeepOutcome[]>([]);
   const preview = useLiveState<UpkeepPreview>(`${kind}:${effort}:${revision}`, () => upkeepPreview(kind, effort), {});
@@ -391,6 +401,11 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
         return;
       }
       const summary = planned(kind) ? upkeepPlan(done.lines).filter((s) => s.key !== "kept").map((s) => `${s.label}: ${s.items.length}`).join(" · ") : done.lines.join("\n");
+      posthog?.capture("upkeep_applied", {
+        kind,
+        applied_count: done.resources.filter(resource => resource.status === "applied").length,
+        skipped_count: skip.size,
+      });
       toastManager.add({ type: "success", title: `${u.title} done`, description: summary || u.empty });
       onClose();
     } catch (e) {

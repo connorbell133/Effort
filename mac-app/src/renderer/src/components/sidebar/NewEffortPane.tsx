@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { usePostHog } from "@posthog/react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -22,6 +23,7 @@ const DEFAULT = "__default__"; // the effort Select's value for "the harness's o
 
 export function NewEffortPane() {
   const navigate = useNavigate();
+  const posthog = usePostHog();
   const efforts = useEfforts() ?? [];
   const live = efforts.filter((e) => e.live && e.effort);
   const liveKey = live.map((e) => e.name).join("\n");
@@ -55,11 +57,19 @@ export function NewEffortPane() {
         ...(target && choice ? { agent: choice.agent, model: choice.model } : {}),
         ...(target && level !== DEFAULT ? { effort: level } : {}),
       });
+      posthog?.capture("effort_started", {
+        agent: choice?.agent ?? "default",
+        model: choice?.model ?? "default",
+        reasoning_level: level === DEFAULT ? "default" : level,
+      });
+      posthog?.logger.info("effort started", { agent: choice?.agent ?? "default" });
       toastManager.add({ type: "success", title: `${made.session} started`, description: "Its Orchestrator window is open in Rex." });
       void refreshEfforts();
       setBusy(false);
       void navigate({ to: "/$host/$effort", params: { host: "local", effort: made.name } });
     } catch (e) {
+      posthog?.capture("effort_start_failed");
+      posthog?.logger.error("effort start failed", { agent: choice?.agent ?? "default" });
       toastManager.add({ type: "error", title: "Could not start the effort", description: String(e) });
       setBusy(false);
     }
