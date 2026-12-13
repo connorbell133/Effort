@@ -1,3 +1,4 @@
+import type { RecordingSuccess } from "../shared/finishOperations.ts";
 import { actions, loadState, record, sendText, updateState, type Bag } from "./core.ts";
 import { fill, starter } from "./burst.ts";
 
@@ -24,6 +25,8 @@ export const prKey = (pr: Bag) => pr.repo + "#" + pr.n;
 export const proofHold = (key: string) => "proof:" + key;
 /** Harness prompt marks before a typed request on a recorder's screen: Codex `›`, Claude `>` or `❯`. */
 const PROMPT = "[›>❯] ";
+export class RecordingRefusal extends Error {}
+
 const PR_SPEC = /^(?:([\w.-]+\/[\w.-]+))?#?(\d+)$/;
 
 function age(date: string) {
@@ -105,10 +108,10 @@ export function requestProof(
 /** A PR named on the command line: 12, #12, or owner/repo#12. */
 export function findPr(prs: Bag[], spec: string): Bag {
   const m = PR_SPEC.exec(spec.trim());
-  if (!m) throw Error(spec + ": expected a PR number or owner/repo#N");
+  if (!m) throw new RecordingRefusal(spec + ": expected a PR number or owner/repo#N");
   const hits = prs.filter((p) => String(p.n) === m[2] && (!m[1] || p.repo === m[1]));
-  if (!hits.length) throw Error("no PR " + spec + " in this effort's repositories");
-  if (hits.length > 1) throw Error(spec + " is in " + hits.map(prKey).join(" and ") + ": name the repo (owner/repo#N)");
+  if (!hits.length) throw new RecordingRefusal("no PR " + spec + " in this effort's repositories");
+  if (hits.length > 1) throw new RecordingRefusal(spec + " is in " + hits.map(prKey).join(" and ") + ": name the repo (owner/repo#N)");
   return hits[0]!;
 }
 
@@ -118,11 +121,11 @@ export function findPr(prs: Bag[], spec: string): Bag {
  * then run `rex-effort record`, which comes back here direct. A direct request on a shared dev server holds the
  * recorder (`proof:owner/repo#n`) until it answers, and refuses one that already holds another PR's proof.
  */
-export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean }): string {
+export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean }): RecordingSuccess {
   const rc = d.recorder;
-  if (!rc) throw Error("No recorder configured for this effort (config recorder)");
-  if (!covers(rc, p)) throw Error(prKey(p) + " is not in recorder.repos");
-  if (!p.worktree) throw Error(prKey(p) + " has no local worktree to record from");
+  if (!rc) throw new RecordingRefusal("No recorder configured for this effort (config recorder)");
+  if (!covers(rc, p)) throw new RecordingRefusal(prKey(p) + " is not in recorder.repos");
+  if (!p.worktree) throw new RecordingRefusal(prKey(p) + " has no local worktree to record from");
   const texts = d.conf?.texts || starter.texts;
   const otherProof = (r: Bag, mine: string[]) =>
     mine.find((h) => h.startsWith("proof:") && h !== proofHold(prKey(p)) && !printedAnswer(rc, r, h));
@@ -131,20 +134,20 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
     const spec = opts.recorder;
     target = d.recorders.find((b: Bag) => b.name === spec || b.id === spec || (spec.length >= 6 && b.id.endsWith(spec)));
     if (!target)
-      throw Error("no recorder " + spec + " (recorders: " + (d.recorders.map((b: Bag) => b.name).join(", ") || "none") + ")");
-    if (!idle([target]).length) throw Error(target.name + " is busy: wait until it is idle");
+      throw new RecordingRefusal("no recorder " + spec + " (recorders: " + (d.recorders.map((b: Bag) => b.name).join(", ") || "none") + ")");
+    if (!idle([target]).length) throw new RecordingRefusal(target.name + " is busy: wait until it is idle");
   } else {
     // Prefer a recorder that holds no other PR's proof, so one still held does not block a free one.
     const holds = rc.setup === "orchestrator" ? loadState(cfg).holds : {};
     const free = idle(d.recorders);
     target = free.find((r) => !otherProof(r, holds[r.id] ?? [])) ?? free[0];
-    if (!target) throw Error("no idle recorder (rex-effort recorder-add starts one)");
+    if (!target) throw new RecordingRefusal("no idle recorder (rex-effort recorder-add starts one)");
   }
   if (!opts.direct) {
     const o = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
-    if (!o) throw Error("No orchestrator block in this effort");
+    if (!o) throw new RecordingRefusal("No orchestrator block in this effort");
     sendText(o.id, viaOrchestrator(p, target, texts), o.app);
-    return "Recording requested through " + o.name;
+    return { status: "requested", pr: prKey(p), recorder: target.name, message: "Recording requested through " + o.name };
   }
   const r = target;
   return updateState(cfg, (st) => {
@@ -152,11 +155,12 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
       const mine: string[] = st.holds[r.id] ?? [];
       const other = otherProof(r, mine);
       if (other)
-        throw Error(`${r.name} holds ${other}: it answers that one first (rex-effort recorded / record-blocked in its block), or rex-effort release ${r.name} ${other}`);
+        throw new RecordingRefusal(`${r.name} holds ${other}: it answers that one first (rex-effort recorded / record-blocked in its block), or rex-effort release ${r.name} ${other}`);
       const answered = (h: string) => h.startsWith("proof:") && printedAnswer(rc, r, h);
       st.holds[r.id] = [...new Set([...mine.filter((h) => !answered(h)), proofHold(prKey(p))])];
     }
-    return "sent to " + r.name + ": " + requestProof(rc, p, r, st, false, texts, cfg);
+    const line = requestProof(rc, p, r, st, false, texts, cfg);
+    return { status: "requested", pr: prKey(p), recorder: r.name, message: "sent to " + r.name + ": " + line };
   });
 }
 
@@ -166,17 +170,17 @@ export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: st
  * the recorder's proof hold. PR is N, #N or owner/repo#N; N alone is matched against this recorder's requests,
  * and refused when it is pending in two repos. Requests still pending come before answered ones, which stay in state.
  */
-export function recorderAnswer(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag) {
+export function recorderAnswerOutcome(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag): RecordingSuccess {
   const m = PR_SPEC.exec(spec.trim());
-  if (!m) throw Error(spec + ": expected a PR number or owner/repo#N");
-  if (!text.trim()) throw Error(kind === "recorded" ? "recorded: give the proof URL" : "record-blocked: say why");
+  if (!m) throw new RecordingRefusal(spec + ": expected a PR number or owner/repo#N");
+  if (!text.trim()) throw new RecordingRefusal(kind === "recorded" ? "recorded: give the proof URL" : "record-blocked: say why");
   const key = updateState(cfg, (st) => {
     const all = Object.keys(st.requested).filter((k) => (m[1] ? k === m[1] + "#" + m[2] : k.endsWith("#" + m[2])));
     const pending = all.filter((k) => !st.requested[k].answered);
     const keys = pending.length ? pending : all;
     const ours = keys.filter((k) => st.requested[k].block === by.id || st.requested[k].recorder === by.name);
     const hits = ours.length ? ours : keys;
-    if (hits.length > 1) throw Error("#" + m[2] + " is in " + hits.join(" and ") + ": name the repo (owner/repo#N)");
+    if (hits.length > 1) throw new RecordingRefusal("#" + m[2] + " is in " + hits.join(" and ") + ": name the repo (owner/repo#N)");
     const key = hits[0] ?? (m[1] || "") + "#" + m[2];
     const req = st.requested[key];
     if (req)
@@ -195,7 +199,20 @@ export function recorderAnswer(cfg: Bag, kind: "recorded" | "record_blocked", sp
   if (kind === "recorded") fields.url = text.trim();
   else fields.text = text.trim();
   record(cfg, kind, fields);
-  return (kind === "recorded" ? "recorded " : "record-blocked recorded for ") + key + " by " + by.name;
+  return {
+    status: kind === "recorded" ? "recorded" : "blocked",
+    pr: key,
+    recorder: by.name,
+    message: (kind === "recorded" ? "recorded " : "record-blocked recorded for ") + key + " by " + by.name,
+  };
+}
+
+export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean }): string {
+  return requestRecordingOutcome(cfg, d, p, opts).message;
+}
+
+export function recorderAnswer(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag): string {
+  return recorderAnswerOutcome(cfg, kind, spec, text, by).message;
 }
 
 /** The effort's recorder actions (`record`, `recorded`, `record_blocked`), oldest first. */

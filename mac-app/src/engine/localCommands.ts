@@ -109,8 +109,7 @@ export function note(cfg: Bag, a: Bag) {
 }
 
 /** The calling block's id and burst record: what it was started on. Null for a block no burst started. */
-export function callerBurst(cfg: Bag, texts: Bag): { id: string; rec: Bag | null } {
-  const env = process.env.REX_BLOCK;
+export function callerBurst(cfg: Bag, texts: Bag, env = process.env.REX_BLOCK): { id: string; rec: Bag | null } {
   if (!env) throw Error(texts.no_block);
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   const st = loadState(cfg),
@@ -128,9 +127,9 @@ export function finishTexts(cfg: Bag, path?: string): Bag {
 }
 
 /** The effort's block this command runs in ($REX_BLOCK, across switches and reopens): its id and name. */
-export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg)): { id: string; name: string; rec: Bag | null } {
-  if (!process.env.REX_BLOCK) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
-  const { id, rec } = callerBurst(cfg, texts);
+export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg), env = process.env.REX_BLOCK): { id: string; name: string; rec: Bag | null } {
+  if (!env) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
+  const { id, rec } = callerBurst(cfg, texts, env);
   const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);
   return { id, name, rec };

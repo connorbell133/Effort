@@ -951,7 +951,7 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   earlier burst's on the same branch name, and is not counted by `pr`, `checks` or `done`. After an amend or rebase
   of commits already pushed the push is refused with `texts.finish_commands.push_rejected`; `--force` pushes with
   `--force-with-lease`, which is refused the same way when someone else has moved origin's branch since. A push that fails
-  otherwise says the last 500 characters git and its pre-push hook printed. The push has 15 minutes (a pre-push hook may run tests); the other git and gh calls have two. It says how many
+  otherwise says the last 500 characters git and its pre-push hook printed. The push has 15 minutes (a pre-push hook may run tests). After a timeout the remote may have accepted the branch. The command reads GitHub again before creating a PR and checks for an existing PR after a lost create response. The other git and gh calls have two minutes. It says how many
   uncommitted paths are not in the PR. The body is `texts.finish_commands.pr_body` (`{task}`, `{name}`, `{base}`).
 - `rex-effort checks [--wait] [--json]` shows the PR's checks (`gh pr checks`), the last 25 lines of each failing job's
   log, then each of the burst's finish checks as the engine judges it (`report`, `pr`, `green`, `proof` and its
@@ -969,7 +969,7 @@ command runs in the burst's block and reads what the burst recorded: its checkou
   proof check reads: `Proof of <head SHA>` as the first line, then the URL or the text file's contents, which must
   hold `proof_marker` (default `user-attachments/assets`, GitHub's upload URLs). It refuses a PR that is not open, a checkout
   whose commit is not the PR's head, whatever its branch or a detached HEAD (push first, or check out the head; a jj-only
-  workspace has no Git HEAD to compare and is refused), a binary file (upload it to GitHub and post the URL), and proof without the marker.
+  workspace has no Git HEAD to compare and is refused), a binary file (upload it to GitHub and post the URL), and proof without the marker. An identical proof already visible in the PR's last 10 comments is reused.
 
 BLOCK is a block label, a block id, or its last 6+ characters.
 
