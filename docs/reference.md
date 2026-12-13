@@ -939,6 +939,8 @@ burst's local commit as its handoff ("no PR"), the orchestrator accepts it.
 
 A burst finishes through rex-effort, not raw `git` / `gh` (the starter's finish texts, nudges and prompts say so). Each
 command runs in the burst's block and reads what the burst recorded: its checkout, branch, base, report and checks.
+The messages for incomplete GitHub replies are configurable under `texts.finish_commands` as `pr_lookup_unavailable`,
+`pr_base_unavailable`, and `pr_create_unconfirmed`.
 
 - `rex-effort pr [--draft] [--force] [--title T] [--body B]` pushes the branch the burst was started on (`git push -u origin`)
   and opens its PR on the base the burst was made from when GitHub has that branch (`HEAD`, a commit, a tag or a
