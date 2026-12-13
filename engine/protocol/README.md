@@ -95,7 +95,7 @@ Observation times represent when the host saw the data. A stale GitHub result ca
 
 ## Burst, delivery and review contracts
 
-The [workflow schemas](workflow-v1.schema.json) cover burst preflight and creation, sends, signals, verdicts and queue operations. They describe the wire shape. The selected host separately checks checkout policy, caller authority, dependent placements and current work identity. Keep skill names within the host's 1,024 UTF-16 code-unit limit.
+The [workflow schemas](workflow-v1.schema.json) cover burst preflight and creation, sends, signals, verdicts and queue operations. They describe the wire shape. The selected host separately checks checkout policy, caller authority, dependent placements and current work identity. The `x-effort-maxUtf16CodeUnits` assertion is required alongside ordinary schema validation. For each Unicode code point, count one unit in the Basic Multilingual Plane and two units above U+FFFF. Enforce the limit of 1,024 units on each skill name. Ordinary JSON Schema `maxLength` counts code points.
 
 A fresh connection ID only correlates a reply. The caller retains the durable request ID with its qualified host and effort. Scope a write to the original selection and never issue a replacement write after uncertain dispatch. For a lost create reply, use operation.lookup with the original effort and request ID. The host can return a pending or uncertain receipt and compare an explicit repeat against its stored input fingerprint. Reusing a request ID for different inputs fails. A confirmed admission failure can occur before a persistent receipt exists.
 

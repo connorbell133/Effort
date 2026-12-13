@@ -31,7 +31,8 @@ function matches(schema, value, root = wire) {
       case "minimum": return value >= rule;
       case "maximum": return value <= rule;
       case "pattern": return typeof value !== "string" || new RegExp(rule, "u").test(value);
-      case "maxLength": return typeof value !== "string" || [...value].length <= rule;
+      // Supplementary code points require two code units. Honor the deployed host's limit.
+      case "x-effort-maxUtf16CodeUnits": return typeof value !== "string" || value.length <= rule;
       case "items": return !Array.isArray(value) || value.every(item => check(rule, item));
       case "required": return !object || rule.every(key => Object.hasOwn(value, key));
       case "properties": return !object || Object.entries(rule).every(([key, child]) =>
