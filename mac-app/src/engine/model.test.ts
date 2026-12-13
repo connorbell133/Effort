@@ -18,7 +18,29 @@ const { actions, defaults, loadState, updateState, stateDir, workRound } = await
 assert.equal(stateDir, join(scratch, "state"));
 const { collect, doctor, folder, held, home, mergeReady, role, roles, patchBlocks, signals, triage, unmet, handoff, handoffText, inbox, summary } =
   await import("./model.ts");
-const { closeEffort, archived, sweep, sweepable } = await import("./upkeep.ts");
+const { closePlanned, archived, inside, sweep: runSweep, sweepable } = await import("./upkeep.ts");
+const { UpkeepPlan } = await import("./upkeepPlan.ts");
+
+async function sweep(cfg: Bag, d: Bag, dry = true, skip = new Set<string>(), got: Bag = {}) {
+  const initial = new UpkeepPlan(cfg.state);
+  const use = (_cfg: Bag, _sid: string | null, path: string, retired = new Set<string>()) => ({
+    blocks: d.blocks.filter((b: Bag) => b.cwd && inside(path, b.cwd) && !retired.has(b.id)), queued: false,
+  });
+  await runSweep(cfg, d, initial, skip, got, () => d.blocks, use);
+  if (dry) return initial.lines;
+  const confirmed = new UpkeepPlan(cfg.state, initial.preview.resources);
+  await runSweep(cfg, d, confirmed, skip, got, () => d.blocks, use);
+  return confirmed.finish().lines;
+}
+
+async function closeEffort(cfg: Bag, d: Bag, dry = true) {
+  const initial = new UpkeepPlan(cfg.state);
+  await closePlanned(cfg, d, initial, () => d.blocks);
+  if (dry) return initial.lines;
+  const confirmed = new UpkeepPlan(cfg.state, initial.preview.resources);
+  await closePlanned(cfg, d, confirmed, () => d.blocks);
+  return confirmed.finish().lines;
+}
 const { effortKpis } = await import("../renderer/src/components/dashboard/dashboard.logic.ts");
 const cfg: Bag = {
   ...defaults,

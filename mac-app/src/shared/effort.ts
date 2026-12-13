@@ -2,6 +2,7 @@
 // The engine emits these shapes (snake_case keys are converted nowhere: keys here ARE the JSON keys).
 // Change this file first, in its own commit, when a shape changes.
 
+import type { UpkeepAction, UpkeepPreview, UpkeepResult, UpkeepSelection } from "./upkeep.ts";
 import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "./projectOpen.ts";
 import type { DictationModels, DictationState } from "./dictation.ts";
 import type { ReviewAction } from "./reviewActions.ts";
@@ -892,6 +893,8 @@ export interface EffortActions {
   burstCheck?(effort: string, req: Omit<BurstRequest, "task">): Promise<SkillCheck>;
   /** dry = what would be done. */
   /** skip: block names, worktree paths and burst names (as the dry run's lines give them) to leave alone. */
+  upkeepPreview?(effort: string, action: UpkeepAction, skip?: string[]): Promise<UpkeepPreview>;
+  upkeepApply?(effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]): Promise<UpkeepResult>;
   sweep?(effort: string, dry: boolean, skip?: string[]): Promise<string[]>;
   retire?(effort: string, dry: boolean): Promise<string[]>;
   doctor?(effort: string): Promise<string[]>;

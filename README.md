@@ -174,6 +174,8 @@ For a configured effort, the local engine serves `holds`, `hold`, `release`, `wr
 
 The dashboard’s checkout actions and the CLI use the same host engine when it is available. The CLI can still run fork, checkpoint, merge-back, catch-up and abandon on its own. If a merge-back reports conflicts, choose where to resolve them, commit there, and run merge-back again. A harness switch preserves the original Rex block or records its successor. If the replacement fails before it is confirmed, return to the original block and check its session before retrying.
 
+Sweep and Archive effort show a preview before applying changes. Sweep reports each resource it changed or kept. A checkout whose branch, claims, uncommitted paths or ignored files changed is kept for another preview. `rex-effort sweep`, `retire` and `archive` show the same preview in a terminal. Their `--yes` commands make and check a fresh plan.
+
 The checkout commands also work in native Jujutsu workspaces. A native fork runs the project’s checkout bootstrap, and a checkpoint in a shared workspace respects the writer’s area. Sweep archives native merged-back forks, and you can keep or abandon orphan checkouts by path. [Jujutsu checkout commands](docs/reference.md#native-jujutsu-workspaces)
 
 **Checkout policy** decides where bursts work. By default (`automatic`) each burst that changes code gets its own worktree from the latest remote default branch, read-only bursts join as helpers, and a new effort starts its orchestrator in a worktree of its own, leaving your main checkout untouched (`rex-effort new … --in-place` keeps the old behaviour). Set it globally, per project or per effort, in **Settings → Agents → Checkout policy** or with `rex-effort config set burst.checkout_policy.mode ask`:

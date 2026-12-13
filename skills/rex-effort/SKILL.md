@@ -373,6 +373,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
 
+After a partial sweep, inspect the kept resources, then run a new preview before retrying. Sweep checks again for
+checkout identity, active work, and changes to tracked, untracked, and ignored files before it removes anything.
+
 `burst`, `send`, `retire`, `sweep --yes`, `archive --yes`, `note`, `new`, `done`, `ask`, `accept`, `reject` and `queue` record each action in the effort's action log
 (`<state>/actions.jsonl`, with the time and your block): the Mac app shows each as a card on the tool call that ran it
 (not yet `accept`, `reject` and `queue`).

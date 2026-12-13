@@ -12,6 +12,7 @@ import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finis
 import { hostDelivery } from "./hostDelivery.ts";
 import { isReviewOperation, type ReviewRequest } from "../shared/reviewActions.ts";
 import { ADVANCED_WORKFLOW_TIMEOUT_MS } from "../shared/advancedWorkflow.ts";
+import { UPKEEP_TIMEOUT_MS } from "./upkeepOperation.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
@@ -1042,6 +1043,9 @@ export async function serveCommand(args: string[]) {
             case "signal.done":
               return runWorkflowInWorker(signalEntry, request.op, request.params, { signal: disconnected.signal, timeoutMs: 120_000 });
             case "queue.start": return bursts.manualQueue(request.params);
+            case "upkeep.preview":
+            case "upkeep.apply":
+              return runWorkflowInWorker(new URL("./upkeepOperation.ts", import.meta.url), request.op, request.params, { timeoutMs: UPKEEP_TIMEOUT_MS });
             case "checkout.action":
             case "checkout.run":
             case "switch.check":

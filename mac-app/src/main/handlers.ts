@@ -3,6 +3,9 @@ import { EngineError, checkDependentPlacement, validOperationId } from "../share
 import { UnknownDelivery, type SendBinding } from "../shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
 import { ADVANCED_WORKFLOW_TIMEOUT_MS, type CheckoutIdentity } from "../shared/advancedWorkflow.ts";
+import { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } from "../engine/upkeepOperation.ts";
+import { withCommandDeadline } from "../engine/commandDeadline.ts";
+import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../shared/upkeep.ts";
 import type { EngineResult } from "../shared/engineProtocol.ts";
 import { recoveryAgentArgs } from "../shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
@@ -22,7 +25,7 @@ import { dirname, join } from "node:path";
 import { appPath } from "./appPath.ts";
 import { availableActions, checkoutActionArgs, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
-import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs, upkeepArgs } from "./args.ts";
+import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "./args.ts";
 import { createBlockSender } from "./blockSend.ts";
 import { resolveLeadBinding } from "./leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../shared/projectOpen.ts";
@@ -47,7 +50,7 @@ import type {
   SwitchTarget,
 } from "../shared/effort.ts";
 import * as rex from "./rexConnection.ts";
-import { cli, which } from "./cli.ts";
+import { cli, loginPath, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
 import { blockHarness } from "./commands.ts";
 import { harnessFor } from "./harness/index.ts";
@@ -285,11 +288,27 @@ async function cliCheckoutActions(): Promise<string[]> {
   }
 }
 
-/** Runs an upkeep command that prints a JSON list of lines; dry leaves out --yes. */
-async function lines(effort: string, cmd: "sweep" | "retire" | "archive", dry: boolean, extra: string[] = []): Promise<string[]> {
-  const out: string[] = JSON.parse(await cli("rex-effort", ...upkeepArgs(effort, cmd, dry, extra)));
-  if (!dry) rex.changed({ effort });
-  return out;
+const upkeepTimeout = { timeoutMs: UPKEEP_TIMEOUT_MS + 2000 };
+const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[]): UpkeepRequest => {
+  if (!validUpkeepAction(action) || !validUpkeepSkip(skip)) throw Error("Invalid upkeep action or skip list.");
+  return { effort: effortArg(effort), action, ...(skip?.length ? { skip } : {}) };
+};
+async function localUpkeep<T>(params: UpkeepRequest, call: (cfg: ReturnType<typeof loadConfig>) => Promise<T>): Promise<T> {
+  await loginPath();
+  return withCommandDeadline(Date.now() + UPKEEP_TIMEOUT_MS, () => call(loadConfig(params.effort, { allowPath: false })));
+}
+const readUpkeep = (params: UpkeepRequest) =>
+  rex.viaEngineMutation("upkeep.preview", params, () => localUpkeep(params, cfg => previewUpkeep(cfg, params)), undefined, upkeepTimeout);
+async function writeUpkeep(params: UpkeepRequest, expected?: UpkeepSelection[]) {
+  const result = await rex.viaEngineMutation("upkeep.apply", { ...params, expected },
+    () => localUpkeep(params, cfg => applyUpkeep(cfg, params, expected)), undefined, upkeepTimeout);
+  rex.changed({ effort: params.effort, ...(params.action === "close" ? { portfolio: true } : {}), ...(params.block ? { block: params.block } : {}) });
+  return result;
+}
+/** Older dialogs can still list the work. Their unbound confirmation cannot safely apply that list. */
+async function legacyUpkeep(effort: string, action: UpkeepAction, dry: boolean, skip?: string[]): Promise<string[]> {
+  if (dry !== true) throw Error("Refresh Effort and confirm a new cleanup preview before applying it.");
+  return (await readUpkeep(upkeepRequest(effort, action, skip))).lines;
 }
 
 /**
@@ -540,11 +559,13 @@ export const handlers = {
     rex.changed({ effort: target });
     return result;
   },
-  sweep: (effort: string, dry: boolean, skip: unknown = []) => {
-    if (!Array.isArray(skip) || !skip.every((s) => typeof s === "string")) throw new Error("skip: a list of names");
-    return lines(effort, "sweep", dry, skip.map((s) => `--skip=${s}`)); // = form: a name can never read as a flag
+  upkeepPreview: (effort: string, action: UpkeepAction, skip?: string[]) => readUpkeep(upkeepRequest(effort, action, skip)),
+  upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]) => {
+    if (!validUpkeepSelection(expected) || !expected.length) throw Error("Confirm a current cleanup preview before applying it.");
+    return writeUpkeep(upkeepRequest(effort, action, skip), expected);
   },
-  retire: (effort: string, dry: boolean) => lines(effort, "retire", dry),
+  sweep: (effort: string, dry: boolean, skip?: string[]) => legacyUpkeep(effort, "sweep", dry, skip),
+  retire: (effort: string, dry: boolean) => legacyUpkeep(effort, "retire", dry),
   doctor: async (effort: string): Promise<string[]> =>
     JSON.parse(await cli("rex-effort", ...effortArgs(effort, "doctor", "--json"))).problems,
   checkoutActions: async (effort: string) => {
@@ -567,16 +588,14 @@ export const handlers = {
     return typeof result === "string" ? result : result.text;
   },
   closeBlock: async (effort: string, blockId: string): Promise<string[]> => {
-    const out: string[] = JSON.parse(await cli("rex-effort", ...effortArgs(effort, "retire", "--json", "--", blockId)));
-    rex.changed({ effort, block: blockId }); // its own views switch to the saved screen and transcript
-    return out;
+    if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw Error("Invalid Rex block ID.");
+    const result = await writeUpkeep({ effort: effortArg(effort), action: "retire", block: blockId, exactBlock: true });
+    const trouble = result.resources.find(item => item.status !== "applied");
+    if (trouble) throw Error(trouble.reason || "Rex did not close the block.");
+    return result.lines;
   },
   archived: (effort: string) => readEffort("archived", effort),
-  closeEffort: async (effort: string, dry: boolean) => {
-    const out = await lines(effort, "archive", dry);
-    if (!dry) rex.changed({ portfolio: true }); // the effort is not live any more: the list again
-    return out;
-  },
+  closeEffort: (effort: string, dry: boolean) => legacyUpkeep(effort, "close", dry),
   handoff: (effort: string) => readEffort("handoff", effort),
   notes: async (effort: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...effortArgs(effort, "note", "--json"))),
   addNote: async (effort: string, text: string): Promise<Note[]> => JSON.parse(await cli("rex-effort", ...noteArgs(effort, text))),

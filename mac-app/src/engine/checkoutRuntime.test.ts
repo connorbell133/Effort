@@ -352,7 +352,8 @@ test("service start leases a port, starts one block per name and cleans up; port
       const made = () => (fs.existsSync(D + "/blocks") ? fs.readFileSync(D + "/blocks", "utf8").trim().split("\\n").map((l) => JSON.parse(l)) : []);
       fs.appendFileSync(D + "/calls", JSON.stringify(a) + "\\n");
       let r = {};
-      if (a[0] === "do") r = { blocks: made().map(([id, label]) => ({ block: { creator_name: "com.superlogical.terminal", block_id: id, label }, process: { foreground: { cwd: D } } })), view: { windows: [] } };
+      if (a[0] === "session" && a[1] === "list") r = { sessions: [{ session_id: "session:svc", label: "svc" }] };
+      else if (a[0] === "do") r = { blocks: made().map(([id, label]) => ({ block: { creator_name: "com.superlogical.terminal", block_id: id, label }, process: { foreground: { cwd: D } } })), view: { windows: [] } };
       else if (a[0] === "window" && a[1] === "new") {
         if (a[2] === "broken") process.exit(1);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
