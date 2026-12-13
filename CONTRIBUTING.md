@@ -28,13 +28,8 @@ Use a separate test effort, test checkout, settings directory, and bridge port f
 
 From the repository root:
 
-```sh
-pnpm --dir apps/desktop typecheck
-pnpm --dir apps/desktop test
-pnpm --dir apps/desktop build
-
-uv run python -m unittest discover tests
-```
+Run the checks listed under **Tests** in [AGENTS.md](AGENTS.md#tests) for the packages you changed, and build the
+desktop app once with `pnpm --dir apps/desktop build`. That list matches CI and is kept in one place for people and agents.
 
 Python and uv are needed only for the release-script tests, not the TypeScript runtime.
 
@@ -109,7 +104,7 @@ Read [AGENTS.md](AGENTS.md) before changing behavior.
 - Keep settings in global, project, or effort state outside the repository. Project settings are keyed by host and canonical checkout root.
 - Keep built-in defaults in `starter/burst.json` or the effort defaults in `core.ts`. Personal files contain overrides, rather than copies of every default.
 - Put messages to agents in configured text, nudges, conventions, or prompt files.
-- Document new settings in the [README configuration table](README.md#how-it-works) and [reference](docs/reference.md). Update `skills/rex-effort/SKILL.md` in the same PR as behavior it describes.
+- Document new settings in the [README configuration table](README.md#how-it-works) and the [reference](docs/reference/config.md#config-all-keys-optional). Update `skills/rex-effort/SKILL.md` in the same PR as behavior it describes.
 - Bump the plugin version in `.claude-plugin/plugin.json` when skills change.
 - Preserve third-party attribution, including the T3 Code license notice.
 
