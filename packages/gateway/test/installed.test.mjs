@@ -53,7 +53,7 @@ test("installed gateway serves a browser Board, rejects private operations, and 
   const isolatedExec = (command, args, cwd) =>
     execFileSync(command, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-  let daemon, server, browser, client;
+  let daemon, server, peer, browser, client;
   try {
     for (const directory of [gateway, tarballs, bin, repo, join(home, "efforts"), state, worktrees]) mkdirSync(directory, { recursive: true });
     cpSync(join(root, "engine/node/dist"), engine, { recursive: true });
@@ -104,8 +104,16 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     const launcher = join(gateway, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs");
     const password = isolatedExec(node, [launcher, "--password", "show"], gateway).trim();
     assert.match(password, /^[A-Za-z0-9_-]{20,}$/);
+    const portOf = service => until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(service.stderr())?.[1], "gateway port");
+    const peerHome = join(temp, "peer-home");
+    const peerPassword = "independent-fixture-peer";
+    peer = child(gateway, { ...env, REX_EFFORT_HOME: peerHome, REX_EFFORT_BRIDGE_PASSWORD: peerPassword }, launcher,
+      "--socket", socket, "--port", "0");
+    const peerUrl = "http://127.0.0.1:" + await portOf(peer);
+    writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: peerUrl } }));
+    writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: peerPassword }), { mode: 0o600 });
     server = child(gateway, env, launcher, "--socket", socket, "--port", "0", "--web-root", web);
-    const port = await until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(server.stderr())?.[1], "gateway port");
+    const port = await portOf(server);
     const url = "http://127.0.0.1:" + port;
     const auth = { authorization: "Bearer " + password };
     const data = args => ({ method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(args) });
@@ -122,6 +130,15 @@ test("installed gateway serves a browser Board, rejects private operations, and 
       assert.equal(res.status, 200, await res.text());
       return true;
     }, "gateway Board");
+    await until(async () => {
+      const response = await fetch(url + "/bridge/board", data([effort + "@studio"]));
+      if (response.status === 202 || response.status === 500) return false;
+      assert.equal(response.status, 200);
+      const board = await response.json();
+      assert.equal(board.name, effort + "@studio");
+      assert.equal(board.host, "studio");
+      return true;
+    }, "authenticated Board from the named peer");
 
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
     const context = await browser.newContext();
@@ -145,11 +162,14 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.equal(receipt.status, 200);
     const result = await receipt.json();
     assert.equal(result.phase, "queued", JSON.stringify(result));
-    await page.waitForFunction(name => window.gatewayProof.patches.some(patch => patch.effort === name), effort);
+    await page.waitForFunction(name => [name, name + "@studio"].every(id =>
+      window.gatewayProof.patches.some(patch => patch.effort === id)), effort);
     await page.locator('[data-checkout-plan="queued"]').getByText("Queued", { exact: true }).first().waitFor();
     await context.close();
     assert.deepEqual(await stop(server), [0, null]);
     server = undefined;
+    assert.deepEqual(await stop(peer), [0, null]);
+    peer = undefined;
 
     const gatewayRequire = createRequire(join(gateway, "package.json"));
     const { createClient } = await import(pathToFileURL(gatewayRequire.resolve("@effort/client-ts")).href);
@@ -162,12 +182,13 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.equal(lookup?.result.requestId, requestId);
     console.log("Installed Browser Board, authenticated named routes, and engine lookup after gateway exit verified.");
   } catch (error) {
-    console.error({ daemon: daemon?.stderr(), gateway: server?.stderr() });
+    console.error({ daemon: daemon?.stderr(), gateway: server?.stderr(), peer: peer?.stderr() });
     throw error;
   } finally {
     client?.stop();
     await browser?.close();
     if (server) await stop(server);
+    if (peer) await stop(peer);
     if (daemon) await stop(daemon);
     rmSync(temp, { recursive: true, force: true });
   }
