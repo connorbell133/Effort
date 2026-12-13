@@ -1,0 +1,75 @@
+name: EFT-158 client layout workbench
+on:
+  push:
+    branches: [codex/eft-155-migration-workbench]
+    paths: ['.github/workflows/eft-158-workbench.yml', '.codex-migration/apps-*.mjs']
+permissions:
+  contents: read
+env:
+  BASE_COMMIT: bc3cc851a51f4b62fa8e169f07284e8365fef191
+  CANDIDATE_BRANCH: connor/eft-158-organize-effort-clients-under-appsdesktop
+  CHROMIUM_PATH: /usr/bin/google-chrome
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - name: Apply the app moves and build both renderer entry points
+        run: |
+          work="$RUNNER_TEMP/effort"
+          git worktree add --detach "$work" "$BASE_COMMIT"
+          node .codex-migration/apps-layout.mjs "$work"
+          git -C "$work" add -A
+          node .codex-migration/workflows.mjs "$work" apps
+          node .codex-migration/apps-integration.mjs "$work"
+          pnpm --dir "$work/apps/web" install --lockfile-only
+          pnpm --dir "$work/engine/node" install --frozen-lockfile
+          pnpm --dir "$work/apps/web" install --frozen-lockfile
+          pnpm --dir "$work/apps/desktop" install --frozen-lockfile
+          pnpm --dir "$work/apps/web" build
+          pnpm --dir "$work/apps/desktop" typecheck
+          pnpm --dir "$work/apps/desktop" build
+          git -C "$work" add -A
+          git -C "$work" diff --cached --check
+          git -C "$work" diff --cached --binary --full-index > "$RUNNER_TEMP/apps.patch"
+      - name: Exercise the browser with the standalone artifact
+        run: |
+          cd "$RUNNER_TEMP/effort"
+          command -v strace || sudo apt-get install -y strace
+          pnpm --dir engine/node build
+          pnpm --dir engine/node smoke
+          EFFORT_BURST_ENGINE_ENTRY="$PWD/engine/node/dist/bin/rex-effort" node apps/desktop/scripts/burst-launch.test.mjs --trace
+          node apps/desktop/scripts/burst-launch.test.mjs --mixed-version --trace
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: apps-patch
+          path: ${{ runner.temp }}/apps.patch
+          if-no-files-found: error
+  publish-candidate:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_BRANCH }}
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
+        with:
+          name: apps-patch
+          path: ${{ runner.temp }}
+      - name: Commit the checked client sources
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_COMMIT"
+          git apply --check --exclude='.github/workflows/*' "$RUNNER_TEMP/apps.patch"
+          git apply --index --exclude='.github/workflows/*' "$RUNNER_TEMP/apps.patch"
+          git diff --cached --check
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "EFT-158 Move the desktop, CLI, and browser clients"
+          git push origin "HEAD:refs/heads/$CANDIDATE_BRANCH"
