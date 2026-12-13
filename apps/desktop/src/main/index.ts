@@ -19,7 +19,7 @@ if (process.env.REX_EFFORT_USER_DATA) app.setPath("userData", process.env.REX_EF
 const windowlessBridge = process.env.REX_EFFORT_WINDOWLESS_BRIDGE === "1";
 if (windowlessBridge) app.setActivationPolicy("prohibited");
 
-const indexHtml = join(__dirname, "../../../web/index.html");
+const indexHtml = join(__dirname, "../renderer/index.html");
 const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(indexHtml).href;
 const enableUpdates = app.isPackaged && process.platform === "darwin" && !windowlessBridge && !process.env.ELECTRON_RENDERER_URL;
 let watchIncidents: ((win: BrowserWindow) => void) | undefined;

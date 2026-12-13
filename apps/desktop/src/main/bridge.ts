@@ -37,7 +37,7 @@ export function registerBridge() {
       void flushed.then(() => app.quit());
     }
   });
-  const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../../../web/index.html")).href;
+  const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
   ipcMain.handle("desktop:openRexApp", async (event) => {
     if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
       throw Error("Opening Rex requires the trusted desktop main frame");

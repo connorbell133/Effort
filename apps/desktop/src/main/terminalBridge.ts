@@ -52,7 +52,7 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
   });
   for (const method of ["open", "refresh", "read", "input", "size", "resize", "close"] as const) {
     ipcMain.handle(`desktop:terminal:${method}`, (event, ...args) => {
-      const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../../../web/index.html")).href;
+      const expected = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
       if (!trustedCredentialFrame(event.senderFrame, event.sender.mainFrame, event.senderFrame?.url ?? "", expected))
         throw Error("Terminal requires the trusted desktop window.");
       return (terminal(event.sender.id)[method] as (...args: unknown[]) => unknown)(...args);
