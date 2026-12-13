@@ -570,7 +570,7 @@ export const handlers = {
     const result = await rex.launchViaServe({
       effort: target, profile, repo, dir, base, name, parent, after, skills, without, task, requestId,
     }, async () => (await cli("rex-effort", ...burstArgs(target, req))).trim().split("\n").pop() ?? "");
-    rex.changed({ effort: target });
+    rex.burstChanged(target, result);
     return result;
   },
   upkeepPreview: (effort: string, action: UpkeepAction, skip?: string[]) => readUpkeep(upkeepRequest(effort, action, skip)),

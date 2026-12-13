@@ -1057,6 +1057,12 @@ export async function serveCommand(args: string[]) {
   const stop = () => finish();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
+  async function captureBurstSession(session: string) {
+    const sid: unknown = session.startsWith("session:") ? session : (await link.request("snap", { args: { name: session } })).sid;
+    if (typeof sid !== "string" || !sid) return;
+    const raw = await link.request("snap", { args: { sid } });
+    if (completeTimingSnapshot(raw)) return { sid, raw };
+  }
   async function lookupOperation(effort: string, requestId: string) {
     const receipt = await lookupBurstOperation(effort, requestId);
     if (!receipt || receipt.result.phase !== "uncertain") return receipt;
@@ -1104,7 +1110,7 @@ export async function serveCommand(args: string[]) {
         const request = validateEngineRequest(q);
         const result = await traceOperation("host", request.op, (): Promise<unknown> => {
           switch (request.op) {
-            case "burst.check": return checkBurstInWorker(request.params);
+            case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
             case "profiles":

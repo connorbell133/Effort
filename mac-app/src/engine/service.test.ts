@@ -285,7 +285,7 @@ function fakeRex(dir: string) {
         'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
         'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
         'if(q.method==="session.list")result={sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]};',
-        'else if(q.op==="snap"&&q.args.name) result={sid:"session:1"};',
+        'else if(q.op==="snap"&&q.args.name) {if(fs.existsSync(dir+"/reject-assisted-snap")){send({id:q.id,error:"fixture link lookup lost"});return;} result={sid:"session:1"};}',
         'else if(q.op==="snap") {result={view:{windows:[]},blocks:q.args.only?blocks.filter(b=>b.block.block_id===q.args.only):blocks};if(fs.existsSync(dir+"/slow-board")){setTimeout(()=>send({id:q.id,result}),80);return;}}',
         'else if(q.op==="screen") {if(q.block==="block:private-invalid") {send({id:q.id,error:"private error message"});return;}result="screen:"+q.block;}',
         'else if(q.method==="emit") {send({event:"terminal.program_status_changed",session:"session:1",block:"block:b"});result={ok:true};}',
@@ -299,6 +299,59 @@ function fakeRex(dir: string) {
     { mode: 0o700 },
   );
 }
+
+test("connected dashboard reads match CLI output and burst preflight shares the fresh Rex link", async t => {
+  const { dir, env } = fixture();
+  const checkout = join(dir, "checkout-root-dir");
+  mkdirSync(checkout);
+  writeFileSync(join(dir, "checkout-root"), checkout);
+  writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({
+    session: "Fixture", orchestrator: "Captain", interval: 120, pr_poll_seconds: 120,
+    burst: { profiles: { local: { agent: "opencode", place: "dir" } }, default: "local" },
+  }));
+  updateState({ state: join(dir, "Fixture", "state.json") }, st => {
+    st.notes = ["legacy note", "2026-01-16 12:20 a dated note\nwith a second line"];
+  });
+  fakeRex(dir);
+  const daemon = runner(env, "--daemon");
+  const relay = serveLink({
+    start: () => runner(env, "--connect").child, engine: "typescript", onEvent() {}, onState() {},
+  });
+  t.after(async () => {
+    relay.stop();
+    daemon.child.kill("SIGTERM");
+    await daemon.exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(join(dir, "serve.sock")), daemon.errors);
+  relay.start();
+  await until(relay.up, daemon.errors);
+  assert.equal((await relay.requestEngine("board", { effort: "Fixture" })).name, "Fixture");
+
+  const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [entry, ...args], { env, encoding: "utf8" }));
+  const paramsForEffort = { effort: "Fixture" };
+  const params = { ...paramsForEffort, dir: checkout };
+  const calls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const before = calls().length;
+  const hosted = await relay.requestEngine("burst.check", params);
+  const preflight = calls().slice(before);
+  assert.ok(preflight.some(call => call.op === "snap" && call.args?.name === "Fixture"));
+  assert.ok(preflight.some(call => call.op === "snap" && call.args?.sid === "session:1"));
+  assert.ok(!preflight.some(call => Array.isArray(call) && call[0] === "do"));
+  assert.deepEqual(hosted, cli("-e", "Fixture", "burst", "--check", "--approved", "--from-orchestrator", "--dir", checkout));
+
+  writeFileSync(join(dir, "reject-assisted-snap"), "");
+  const lookupLost = calls().length;
+  assert.deepEqual(await relay.requestEngine("burst.check", params), hosted);
+  assert.ok(calls().slice(lookupLost).some(call => Array.isArray(call) && call[0] === "do"));
+
+  assert.deepEqual(await relay.requestEngine("profiles", paramsForEffort), cli("-e", "Fixture", "profiles", "--json"));
+  assert.deepEqual(await relay.requestEngine("settings", paramsForEffort), cli("-e", "Fixture", "settings", "--json"));
+  assert.deepEqual(await relay.requestEngine("settings.global", {}), cli("settings", "--global", "--json"));
+  assert.deepEqual(await relay.requestEngine("project.config", paramsForEffort), cli("-e", "Fixture", "project-config", "--json"));
+  assert.deepEqual(await relay.requestEngine("notes", paramsForEffort), cli("-e", "Fixture", "note", "--json"));
+});
 
 test("HTTP and CLI decide the same round once and queue starts recover safely across host restart", async (t) => {
   const { dir, env: fixtureEnv } = fixture();

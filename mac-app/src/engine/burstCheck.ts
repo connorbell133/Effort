@@ -3,7 +3,7 @@ import { realpathSync, statSync } from "node:fs";
 import type { BurstLayout, SkillCheck } from "../shared/effort.ts";
 import { burstChecks, expand, kind, loadBurst, modelChoice, nextName, resolveProfile } from "./burst.ts";
 import { burstFlagClash, planCheckout } from "./checkoutPolicy.ts";
-import { findBlock, loadState, rawBlocks, sessionId, sessions, successor, type Bag } from "./core.ts";
+import { findBlock, loadState, projectBlocks, rawBlocks, sessionId, sessions, successor, type Bag } from "./core.ts";
 import { jjOnly, topLevel } from "./gitinfo.ts";
 import { noRemote, PR_CHECKS, roles } from "./model.ts";
 import { withProjectResolution } from "./projectConfig.ts";
@@ -121,16 +121,18 @@ export function replacementTarget(
 }
 
 /** Check a burst with live reads only. The caller owns argument parsing and presentation. */
-export function burstCheck(cfg: Bag, a: BurstCheckOptions): Promise<SkillCheck> {
-  return withProjectResolution(async () => {
-    const c = loadBurst(cfg, undefined, { initialize: false });
-    const clash = burstFlagClash(a);
-    if (clash) throw Error(clash);
+export type BurstCheckSnapshot = { sid: string; raw: Bag };
 
-    let live: Bag[] | undefined, state: Bag | undefined, session: string | undefined;
+export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheckSnapshot): Promise<SkillCheck> {
+  return withProjectResolution(async () => {
+    let raw: Bag[] | undefined, live: Bag[] | undefined, state: Bag | undefined, session = snapshot?.sid;
     const stateNow = () => state ??= loadState(cfg);
     const sidOf = () => session ??= sessionId(cfg.session);
-    const blocksNow = () => live ??= roles(cfg, rawBlocks(sidOf(), cfg));
+    const rawNow = () => raw ??= snapshot ? projectBlocks(snapshot.raw, cfg) : rawBlocks(sidOf(), cfg);
+    const blocksNow = () => live ??= roles(cfg, rawNow());
+    const c = loadBurst(cfg, undefined, { initialize: false, readProjectBlocks: rawNow });
+    const clash = burstFlagClash(a);
+    if (clash) throw Error(clash);
     let replacing: ReturnType<typeof replacementTarget> | null = null;
     if (a.replace) {
       if (!cfg._path) throw Error("--replace needs an effort");

@@ -185,6 +185,58 @@ test("a lost reply from a supporting engine returns an uncertain receipt and sen
   assert.doesNotMatch(result.stderr, /rex-effort -e Fixture burst/);
 });
 
+test("confirmed bursts use an observed configured Board stream and keep legacy or uncertain invalidation", async t => {
+  const dir = mkdtempSync("/tmp/effort-burst-refresh-");
+  const revision = { host: "local", epoch: "current-host", sequence: 1, observedAt: "2026-12-13T00:00:00Z" };
+  const server = createServer(socket => {
+    const send = (value: object) => socket.write(JSON.stringify(value) + "\n");
+    send({ link: "up", engine: "typescript", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params } = JSON.parse(line);
+      if (op === "ping") {
+        send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio", "burst.create"] } } });
+      } else if (op === "portfolio") {
+        send({ version: 1, patch: { effort: "Fixture", fields: { at: revision.observedAt }, revision } });
+        send({ id, version: 1, result: ["Fixture", "Older"].map(name => ({ name, session: name, effort: true, live: true })) });
+      } else if (op === "burst.create") {
+        const { requestId, effort } = params;
+        const result = requestId === "uncertain"
+          ? { phase: "uncertain", effort, requestId, message: "confirmation lost" }
+          : { phase: "started", effort, requestId, block: "block:fixture", name: "Burst", label: "Burst", harness: "settled" };
+        send({ id, version: 1, result });
+      }
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const program = `
+    import assert from "node:assert/strict";
+    import { setTimeout as delay } from "node:timers/promises";
+    import * as rex from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
+    const changes = [];
+    const off = rex.subscribe(event => { if (event.effort) changes.push(event.effort); });
+    rex.start();
+    try {
+      await handlers.portfolio();
+      assert.equal((await handlers.burst("Fixture", { task: "Normal", requestId: "known" })).phase, "started");
+      await delay(350);
+      assert.deepEqual(changes, []);
+      assert.equal((await handlers.burst("Fixture", { task: "Uncertain", requestId: "uncertain" })).phase, "uncertain");
+      assert.equal((await handlers.burst("Older", { task: "Older host", requestId: "older" })).phase, "started");
+      await delay(350);
+      assert.deepEqual(changes, ["Fixture", "Older"]);
+    } finally { off(); rex.stop(); }
+    process.exit(0);
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env, timeout: 10_000 });
+});
+
 test("the browser bridge returns a saved receipt while the engine is disconnected from Rex", async (t) => {
   const dir = mkdtempSync("/tmp/effort-offline-receipt-");
   const params = { effort: "Fixture", requestId: "known-id" };

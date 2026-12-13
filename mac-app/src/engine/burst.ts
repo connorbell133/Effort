@@ -45,7 +45,8 @@ export function merge(a: Bag, b: Bag): Bag {
 }
 
 export function loadBurst(
-  cfg: Bag, path = join(effortHome, "burst.json"), { initialize = true }: { initialize?: boolean } = {},
+  cfg: Bag, path = join(effortHome, "burst.json"),
+  { initialize = true, readProjectBlocks }: { initialize?: boolean; readProjectBlocks?: () => Bag[] } = {},
 ): Bag {
   const home = dirname(path);
   if (initialize && !existsSync(path)) {
@@ -63,7 +64,7 @@ export function loadBurst(
       rmSync(temp, { recursive: true, force: true });
     }
   }
-  const identity = projectIdentity(cfg), project = identity ? projectConfig(cfg, identity, true) : null;
+  const identity = projectIdentity(cfg, undefined, readProjectBlocks), project = identity ? projectConfig(cfg, identity, true) : null;
   if (project?.conflicts.length) throw Error("Project configuration conflict: " + project.conflicts.map(c => c.key + " (" + c.efforts.join(", ") + ")").join("; ") + ". Set an explicit project override with project-config --update.");
   const mine = structuredClone(cfg.burst || {});
   if (project) { delete mine.profiles; delete mine.default; }
