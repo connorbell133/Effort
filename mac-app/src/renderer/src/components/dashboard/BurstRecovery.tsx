@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { burstResultLine } from "../../../../shared/burstResult";
-import type { BurstCreateReceipt } from "../../../../shared/effort";
+import type { BurstCreateReceipt, OperationReceipt } from "../../../../shared/effort";
 import { api } from "~/lib/api";
 import { burstRequests, subscribeBurstRequests, withBurstRequestLock } from "~/lib/burstRecovery";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -10,7 +10,7 @@ import { toastManager } from "../ui/toast";
 
 export function useBurstRecovery(effort: string, onStarted?: () => void) {
   const requestId = useSyncExternalStore(subscribeBurstRequests, () => burstRequests.get(effort));
-  const [notice, setNotice] = useState<{ id: string; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ id: string; message: string; checkout?: string } | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const checks = useRef(new Set<string>());
   const activeEffort = useRef<string | null>(null);
@@ -20,25 +20,28 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
   }, [effort]);
 
   const checking = !!requestId && requestId === checkingId;
-  const message = notice?.id === requestId ? notice.message : "The host has not confirmed this burst.";
-  const report = (id: string, message: string) => {
-    if (activeEffort.current === effort && burstRequests.get(effort) === id) setNotice({ id, message });
+  const currentNotice = notice?.id === requestId ? notice : null;
+  const report = (id: string, message: string, checkout?: string) => {
+    if (activeEffort.current === effort && burstRequests.get(effort) === id) setNotice({ id, message, checkout });
   };
-  const present = (id: string, result: string | BurstCreateReceipt, after?: string) => {
+  const present = (id: string, result: string | BurstCreateReceipt, details: Pick<OperationReceipt, "resources" | "evidence"> & { after?: string } = {}) => {
     if (burstRequests.get(effort) !== id) return;
     if (typeof result !== "string" && result.requestId !== id) {
       report(id, "The host replied with a different request ID.");
       return;
     }
     if (typeof result !== "string" && "message" in result && result.phase !== "failed") {
-      report(id, result.message);
+      const message = result.phase === "uncertain" && details.evidence?.rexBlock === "present"
+        ? "Rex still shows the block from this request. Its launch did not finish confirming."
+        : result.message;
+      report(id, message, details.resources?.checkout);
       return;
     }
     // Settle the original effort's request even if the user has navigated away. Its reply does not close another dialog.
     burstRequests.clear(effort, id);
     if (activeEffort.current !== effort) return;
     if (typeof result === "string") {
-      toastManager.add({ type: "success", title: after ? "Burst submitted" : "Burst started", description: result });
+      toastManager.add({ type: "success", title: details.after ? "Burst submitted" : "Burst started", description: result });
     } else if ("message" in result) {
       toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
       return;
@@ -54,9 +57,7 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
     setCheckingId(requestId);
     try {
       const receipt = await api.operationLookup(effort, requestId);
-      if (receipt?.result.phase === "uncertain" && receipt.evidence?.rexBlock === "present") {
-        report(requestId, "Rex still shows the block from this request. Its launch did not finish confirming.");
-      } else if (receipt) present(requestId, receipt.result);
+      if (receipt) present(requestId, receipt.result, receipt);
       else report(requestId, "The host has no saved result for this request yet.");
     } catch (error) {
       report(requestId, String(error));
@@ -74,16 +75,17 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
       report(requestId, String(error));
     }
   };
-  return { requestId, message, checking, check, dismiss, present, report };
+  return { requestId, notice: currentNotice, checking, check, dismiss, present, report };
 }
 
 export function BurstRecoveryNotice({ recovery, busy = false }: { recovery: ReturnType<typeof useBurstRecovery>; busy?: boolean }) {
   if (!recovery.requestId) return null;
   return (
     <div className="space-y-2">
-      <p role="status" className="break-words text-xs text-muted-foreground">
-        {recovery.message} Check the Board or Rex for the burst. Request {recovery.requestId}.
-      </p>
+      <div role="status" className="break-words text-xs text-muted-foreground">
+        <p>{recovery.notice?.message ?? "The host has not confirmed this burst."} Check the Board or Rex for the burst. Request {recovery.requestId}.</p>
+        {recovery.notice?.checkout && <p className="mt-1">Checkout to inspect <code className="break-all">{recovery.notice.checkout}</code></p>}
+      </div>
       <div className="flex flex-wrap gap-2">
         {api.operationLookup && <Button type="button" size="sm" variant="outline" disabled={busy || recovery.checking} onClick={() => void recovery.check()}>Check request</Button>}
         <Button type="button" size="sm" variant="ghost" disabled={busy || recovery.checking} onClick={() => void recovery.dismiss()}>Dismiss after checking</Button>

@@ -149,7 +149,7 @@ function BurstDialogForEffort({
           task: task.trim(),
           ...(plan.without.length ? { without: plan.without } : {}),
         });
-        recovery.present(requestId, result, after);
+        recovery.present(requestId, result, { after });
       });
     } catch (e) {
       if (burstRequests.get(home.name) === requestId) recovery.report(requestId, String(e));
