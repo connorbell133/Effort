@@ -7,21 +7,10 @@ import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } fro
 import { MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
 import type { BridgeEvent } from "../../../../engine/node/src/shared/effort.ts";
 import { authorized, passwordMatches, SESSION_COOKIE, sessionToken, signInPage } from "./bridgeAuth.ts";
+import { PENDING, type Handlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import { allowedHost } from "../../../../packages/gateway/src/hostAddress.ts";
 
-/** The bridge's methods, by name: the same table IPC registers. */
-export type Handlers = Record<string, (...args: any[]) => Promise<unknown>>;
-/** What a handler answers for "nothing loaded yet; a change event follows": 202 with a null body. */
-export const PENDING = Symbol("pending");
-
-/**
- * localhost, a tailnet name, or one of `names` (burst.json `bridgeNames`; `*.example.com` is every name under it):
- * anything else is a page on another site reaching us through DNS rebinding.
- */
-export function allowedHost(host: string | undefined, names: readonly string[] = []): boolean {
-  const name = (host ?? "").replace(/:\d+$/, "").toLowerCase();
-  return ["localhost", "127.0.0.1", "[::1]"].includes(name) || name.endsWith(".ts.net")
-    || names.some((n) => (n.startsWith("*.") ? name.endsWith(n.slice(1)) && name.length > n.length - 1 : name === n));
-}
+export { allowedHost, PENDING, type Handlers };
 
 /**
  * A browser page's Origin, when it sends one: the app's own pages only (the dev server the main process loads,

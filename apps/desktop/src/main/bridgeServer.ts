@@ -7,7 +7,8 @@ import { appVersion } from "./appPath.ts";
 import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
 import { cli } from "./cli.ts";
 import { STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
-import { addLocalProject, dictateWith, handlers, httpHandlers, noteEvent, stopHandlers } from "./handlers.ts";
+import { httpHandlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import { addLocalProject, dictateWith, handlers, noteEvent, stopHandlers } from "./handlers.ts";
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";
 import * as rex from "./rexConnection.ts";
@@ -49,9 +50,9 @@ export function startBridge() {
      * from another Effort is answered for this host alone.
      */
     listen(port: number, root?: string) {
-      return serveBridge(httpHandlers(router.handlers, router.offlineReads), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
+      return serveBridge(httpHandlers(router.handlers, { ready: rex.up, offlineReads: router.offlineReads }), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
         info: { version: appVersion(), boardRevisions: true },
-        own: { handlers: httpHandlers(router.own), subscribe: rex.subscribe },
+        own: { handlers: httpHandlers(router.own, { ready: rex.up }), subscribe: rex.subscribe },
         auth: () => ({ password: password(), names: names() }),
       }).listen(port, "127.0.0.1");
     },

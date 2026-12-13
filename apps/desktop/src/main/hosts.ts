@@ -1,45 +1,21 @@
 // Other hosts: each runs its own engine and HTTP bridge (`rex-effort serve --http`, or the desktop app), and this
-// process is one more client of it. A connection keeps the host's portfolio and event stream; the router sends each
-// bridge call to the host its ids name (shared/hostIds.ts) and answers the portfolio of every host as one list.
+// process is one more client of it. This adapter keeps each host's HTTP and event stream connection.
 // Nothing of a host's efforts is stored here except its last portfolio, shown while it is not reachable.
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Agent } from "undici";
 import { advancedWorkflowTimeout } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
-import { patchSummaries, type BridgeEvent, type EffortSummary, type NewEffort } from "../../../../engine/node/src/shared/effort.ts";
-import {
-  argsToHost, callHost, eventFromHost, hostOf, type HostStatus, resultFromHost, summaryFromHost, validHostName,
-} from "../../../../engine/node/src/shared/hostIds.ts";
-import { allowedHost, type Handlers, PENDING } from "./http.ts";
-import type { GlossarySource } from "./handlers.ts";
+import type { BridgeEvent, EffortSummary } from "../../../../engine/node/src/shared/effort.ts";
+import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
+import type { Handlers } from "../../../../packages/gateway/src/bridgePolicy.ts";
+import type { HostConfig } from "../../../../packages/gateway/src/hostAddress.ts";
+import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "../../../../packages/gateway/src/hostIds.ts";
+import { routeHosts as createRouter, type RouterOptions as GatewayOptions } from "../../../../packages/gateway/src/router.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 
 /** Marks a request as another Effort's, not a browser's: the bridge answers it for its own host only (no chains, no loops). */
 export const VIA_HEADER = "x-effort-via";
-
-export interface HostConfig {
-  name: string;
-  url: string;
-}
-
-/**
- * A connection's address: http(s) to a tailnet name (`tailscale serve`) or to this machine (an SSH tunnel, a second
- * engine), the only Hosts a bridge answers. No path, query or credentials.
- */
-export function checkHostUrl(url: unknown): string {
-  if (typeof url !== "string") throw new Error("A connection's address is a URL, as `tailscale serve status` prints it.");
-  let u: URL;
-  try {
-    u = new URL(url.trim());
-  } catch {
-    throw new Error(`${url} is not a URL.`);
-  }
-  if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash || !["", "/"].includes(u.pathname))
-    throw new Error("A connection's address is http(s) with no path, as `tailscale serve status` prints it.");
-  if (u.protocol !== "https:" && !allowedHost(u.host)) throw new Error("A connection's address outside your tailnet (….ts.net) and localhost is https: the host's password travels with every request.");
-  return u.origin;
-}
 
 /**
  * Before a connection is saved: a host that answers and asks for a password must accept the one given. A host that
@@ -82,21 +58,6 @@ export function hostPasswords(file = join(effortHome(), "host-passwords.json")):
       await rename(`${file}.tmp`, file);
     },
   };
-}
-
-/** burst.json `hosts` (name → URL) as connections; an entry that is not one is left out and named in `problems`. */
-export function parseHosts(raw: unknown, problems: string[] = []): HostConfig[] {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
-  const out: HostConfig[] = [];
-  for (const [name, url] of Object.entries(raw)) {
-    try {
-      if (!validHostName(name)) throw new Error(`${name} is not a name (lowercase letters, digits and -, not "local").`);
-      out.push({ name, url: checkHostUrl(url) });
-    } catch (e) {
-      problems.push(`burst.json hosts: ${(e as Error).message}`);
-    }
-  }
-  return out;
 }
 
 // Asked often and answered from the host's memory: a host that does not answer one within this is not answering.
@@ -355,213 +316,15 @@ export class HostConnection {
   }
 }
 
-export interface RouterOptions {
-  /** This host's own events. */
-  subscribe: (cb: (event: BridgeEvent) => void) => () => void;
-  /** burst.json `hosts`, read again whenever settings change. */
-  hosts: () => unknown;
-  /** Writes burst.json `hosts`. */
-  saveHosts: (hosts: Record<string, string>) => Promise<void>;
-  /** The hosts' bridge passwords, by connection name; none: no connection has one. */
-  passwords?: { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
-  /** A project lead for a checkout on this host. */
-  addProject: (path: string, agent?: string) => Promise<NewEffort>;
-  /** Speech to text on this machine, its glossary read from the effort's own host. */
-  dictate: (from: GlossarySource, effort: string, blockId: string | null, pcm: string) => Promise<unknown>;
-  version: string;
-  stateDir?: string;
-  fetch?: typeof fetch;
-  retryMs?: readonly number[];
-}
+export { checkHostUrl, parseHosts } from "../../../../packages/gateway/src/hostAddress.ts";
 
-/**
- * `local` (this host's handlers) with every call sent to the host it names, and the three methods only a router has.
- * `own`: the same for a request that came from another Effort (VIA_HEADER): this host alone, so two hosts that list
- * each other never answer in circles.
- */
-export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
-  const connections = new Map<string, HostConnection>();
-  const subscribers = new Set<(event: BridgeEvent) => void>();
-  const emit = (event: BridgeEvent) => subscribers.forEach((cb) => cb(event));
-  const names = () => [...connections.keys()];
-  let problems: string[] = [];
-  let localRows: EffortSummary[] | null = null;
-  let haveLocalSnapshot = false;
-  const localPatches = new Map<string, EffortSummary>();
-  let localRead: Promise<unknown> | null = null;
-  const remoteRows = () => [...connections.values()].flatMap((c) => c.summaries);
-  const offlinePortfolio = () => {
-    const remote = remoteRows();
-    return localRows || remote.length ? [...(localRows ?? []), ...remote] : PENDING;
-  };
+type RouterOptions = Omit<GatewayOptions, "connect" | "checkPassword"> &
+  Pick<ConnectionOptions, "version" | "stateDir" | "fetch" | "retryMs">;
 
-  /** The connections as burst.json has them now: new ones started, removed or moved ones stopped. */
-  function sync() {
-    problems = [];
-    let wanted: HostConfig[] = [];
-    try {
-      wanted = parseHosts(opts.hosts(), problems);
-    } catch (e) {
-      problems.push((e as Error).message);
-    }
-    const passwords = opts.passwords?.read() ?? {};
-    let changed = false;
-    for (const [name, c] of connections)
-      if (!wanted.some((w) => w.name === name && w.url === c.url && passwords[name] === c.password)) {
-        c.stop();
-        connections.delete(name);
-        changed = true;
-      }
-    for (const config of wanted)
-      if (!connections.has(config.name)) {
-        const c = new HostConnection(config, { emit, version: opts.version, stateDir: opts.stateDir, fetch: opts.fetch, retryMs: opts.retryMs, password: passwords[config.name] });
-        connections.set(config.name, c);
-        void c.start();
-        changed = true;
-      }
-    if (changed) emit({ hosts: true, portfolio: true });
-  }
-
-  const offLocal = opts.subscribe((event) => {
-    if ("patch" in event) {
-      if ("summary" in event.patch) {
-        const { summary } = event.patch;
-        localRows = patchSummaries(localRows ?? [], summary);
-        if (!haveLocalSnapshot || localRead) localPatches.set(summary.name, summary);
-      }
-    } else if (event.setup) sync(); // a `config set` anywhere on this host
-    emit(event);
+export function routeHosts<T extends Handlers>(local: T, { version, stateDir, fetch, retryMs, ...options }: RouterOptions) {
+  return createRouter(local, {
+    ...options,
+    connect: (config, peer) => new HostConnection(config, { ...peer, version, stateDir, fetch, retryMs }),
+    checkPassword: (name, url, password) => checkPassword(name, url, password, fetch ?? globalThis.fetch),
   });
-
-  const on = (host: string) => {
-    const c = connections.get(host);
-    if (!c) throw new Error(`no connection named ${host}`);
-    return c;
-  };
-  const route = (method: string) => async (...args: unknown[]) => {
-    const host = callHost(method, args, names());
-    if (host === "local") return local[method]!(...args);
-    const connection = on(host);
-    const value = await connection.call(method, args);
-    if (method === "board" && connections.get(host) !== connection) return null;
-    return value;
-  };
-  const routed = Object.fromEntries(Object.keys(local).map((method) => [method, route(method)])) as Handlers;
-
-  const addProject = async (host: unknown, path: unknown, agent?: unknown): Promise<NewEffort> => {
-    if (typeof path !== "string" || !path.startsWith("/")) throw new Error("addProject: the checkout's absolute path on that host");
-    if (agent != null && agent !== "claude" && agent !== "codex") throw new Error("addProject: agent is claude or codex");
-    if (host === "local" || host == null) return opts.addProject(path, agent ?? undefined);
-    if (typeof host !== "string") throw new Error("addProject: a host");
-    return on(host).call("addProject", [host, path, ...(agent ? [agent] : [])]) as Promise<NewEffort>;
-  };
-
-  const own = {
-    ...local,
-    hosts: async (): Promise<HostStatus[]> => [],
-    hostSet: async (): Promise<HostStatus[]> => { throw new Error("Connections are set on the machine you are using, not through another host."); },
-    addProject: (_host: unknown, path: unknown, agent?: unknown) => addProject("local", path, agent),
-  };
-
-  const portfolio = () => {
-    if (localRead) return localRead;
-    localRead = Promise.resolve().then(async () => {
-      try {
-        const mine = await local.portfolio!();
-        if (!Array.isArray(mine)) {
-          const retained = offlinePortfolio();
-          return retained === PENDING ? mine : retained;
-        }
-        // Patches can arrive before the first full snapshot or while this read is in flight.
-        localRows = Array.from(localPatches.values()).reduce(patchSummaries, mine as EffortSummary[]);
-        haveLocalSnapshot = true;
-        return [...localRows, ...remoteRows()];
-      } catch (error) {
-        const retained = offlinePortfolio();
-        if (retained !== PENDING) return retained;
-        throw error;
-      }
-    }).finally(() => {
-      if (haveLocalSnapshot) localPatches.clear();
-      localRead = null;
-    });
-    return localRead;
-  };
-
-  const handlers = {
-    ...routed,
-    portfolio,
-    poll: async (effort?: unknown) => {
-      if (typeof effort === "string") return route("poll")(effort);
-      await Promise.all([local.poll!(), ...[...connections.values()].map((c) => (["down", "locked"].includes(c.status.state) ? null : c.call("poll", []).catch(() => null)))]);
-    },
-    // An upload's image is asked for by path alone: this host's first, then whichever host has it.
-    file: async (path: unknown) => {
-      try {
-        return await local.file!(path);
-      } catch (first) {
-        for (const c of connections.values()) {
-          if (["down", "locked"].includes(c.status.state)) continue;
-          try {
-            return await c.call("file", [path]);
-          } catch {
-            // not that host's either
-          }
-        }
-        throw first;
-      }
-    },
-    dictate: async (effort: unknown, blockId: unknown, pcm: unknown) => {
-      const host = hostOf(effort, names());
-      if (!host) return local.dictate!(effort, blockId, pcm);
-      if (typeof effort !== "string" || typeof pcm !== "string" || (blockId !== null && typeof blockId !== "string")) throw new Error("dictate: effort, block, pcm");
-      const from = { board: routed.board, settings: routed.settings, diff: routed.diff } as unknown as GlossarySource;
-      return opts.dictate(from, effort, blockId, pcm);
-    },
-    hosts: async (): Promise<HostStatus[]> => [
-      ...[...connections.values()].map((c) => c.status),
-      ...problems.map((error): HostStatus => ({ name: "", url: "", state: "down", version: null, error, efforts: 0, at: null })),
-    ],
-    hostSet: async (name: unknown, url: unknown, password?: unknown): Promise<HostStatus[]> => {
-      if (!validHostName(name)) throw new Error('A connection\'s name: lowercase letters, digits and -, and not "local".');
-      if (password != null && (typeof password !== "string" || !password.trim())) throw new Error("A connection's password is the host's bridge password, or none.");
-      const next: Record<string, string> = Object.fromEntries(parseHosts(opts.hosts()).map((h) => [h.name, h.url]));
-      const passwords = { ...opts.passwords?.read() };
-      if (url === null || url === undefined) {
-        delete next[name];
-        delete passwords[name];
-      } else {
-        next[name] = checkHostUrl(url);
-        if (typeof password === "string") passwords[name] = password.trim();
-        else if (password === null) delete passwords[name];
-        if (password !== undefined && !opts.passwords) throw new Error("This Effort keeps no passwords for connections.");
-        await checkPassword(name, next[name]!, passwords[name], opts.fetch ?? fetch);
-      }
-      if (opts.passwords) await opts.passwords.save(passwords);
-      await opts.saveHosts(next);
-      sync();
-      return handlers.hosts();
-    },
-    addProject,
-  };
-
-  sync();
-  return {
-    handlers: handlers as T & typeof handlers,
-    own: own as T & typeof own,
-    /** The browser can keep using reachable hosts while this bridge's own engine is starting. */
-    offlineReads: {
-      portfolio: offlinePortfolio,
-      board: (effort: string) => hostOf(effort, names()) ? route("board")(effort) : PENDING,
-    },
-    subscribe: (cb: (event: BridgeEvent) => void) => {
-      subscribers.add(cb);
-      return () => subscribers.delete(cb);
-    },
-    stop: () => {
-      offLocal();
-      for (const c of connections.values()) c.stop();
-      connections.clear();
-    },
-  };
 }
