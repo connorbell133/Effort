@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,52 @@ const blocks = [
   { id: "block-aaaaaaaa", name: "web", ports: [5173] },
   { id: "block-bbbbbbbb", name: "api", ports: [] },
 ];
+
+test("checkout claims protect the canonical destination across processes and cancel only their own lock", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-checkout-claim-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const real = join(dir, "real");
+  const alias = join(dir, "alias");
+  mkdirSync(real);
+  symlinkSync(real, alias);
+  const first = join(real, "first");
+  const second = join(real, "second");
+  const source = new URL("./checkoutRuntime.ts", import.meta.url).href;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { claimCheckout } from ${JSON.stringify(source)};
+    const release = await claimCheckout(${JSON.stringify(first)});
+    process.once("SIGTERM", () => { release(); process.exit(0); });
+    console.log("claimed");
+    setInterval(() => {}, 1_000);
+  `], { env: { ...process.env, REX_EFFORT_STATE: dir }, stdio: ["ignore", "pipe", "inherit"] });
+  const stopped = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  t.after(async () => { child.kill(); await stopped; });
+  const ready = await Promise.race([
+    new Promise<string>((resolve) => child.stdout.once("data", (data) => resolve(String(data)))),
+    stopped.then(() => "exited"),
+  ]);
+  assert.match(ready, /claimed/);
+  // The first holder claimed a missing path. A second caller sees a directory through a symlink.
+  mkdirSync(first);
+  const probe = `
+    import assert from "node:assert/strict";
+    import { claimCheckout } from ${JSON.stringify(source)};
+    const alias = ${JSON.stringify(join(alias, "first"))};
+    const second = ${JSON.stringify(second)};
+  `;
+  const check = (program: string) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", probe + program], {
+    env: { ...process.env, REX_EFFORT_STATE: dir }, timeout: 5000,
+  });
+  await check(`
+    await assert.rejects(claimCheckout(alias), /Another launch/);
+    const free = await claimCheckout(second);
+    free();
+    await assert.rejects(claimCheckout(alias), /Another launch/);
+  `);
+  child.kill();
+  await stopped;
+  await check("const release = await claimCheckout(alias); release();");
+});
 
 test("hold names its block only by an exact name or id; otherwise the caller holds every word", () => {
   assert.equal(exactBlock(blocks, "web")?.id, "block-aaaaaaaa");

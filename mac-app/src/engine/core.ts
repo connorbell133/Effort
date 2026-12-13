@@ -1,6 +1,7 @@
 import { commandTimeout } from "./commandDeadline.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import {
@@ -200,12 +201,14 @@ export function withLock<T>(path: string, fn: () => T): T {
     release();
   }
 }
-export async function acquireLock(path: string, nonblocking = false): Promise<(() => void) | null> {
+export async function acquireLock(path: string, nonblocking = false, signal?: AbortSignal): Promise<(() => void) | null> {
+  signal?.throwIfAborted();
   if (nonblocking) return lock(path, 6);
   for (;;) {
     const release = lock(path, 6);
     if (release) return release;
-    await new Promise((r) => setTimeout(r, 50));
+    await delay(50, undefined, { signal });
+    signal?.throwIfAborted();
   }
 }
 export function engineOf(cfg: Bag): string | null {

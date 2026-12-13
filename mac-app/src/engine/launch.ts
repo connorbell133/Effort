@@ -5,7 +5,7 @@ import { ProjectLeadError } from "./projectLeadError.ts";
 import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, claim, claimCheckout, conflicts, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -535,17 +535,21 @@ async function spawnBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, context: BurstCreate
   // Names, shared checkouts and holds all come from the same Rex snapshot.
   // Serialize the check and the creation so concurrent CLI callers see the first burst.
   // Pinned checkouts are shared by every effort: one burst at a time may claim one.
-  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock")) : null;
-  const lock = { release: await acquireLock(cfg.state + ".burst.lock") };
+  const pins = policyOf(c).pinned.length ? await acquireLock(join(effortHome, "pinned.lock"), false, context.signal) : null;
+  const lock: LaunchLocks = { release: null, checkout: null };
   try {
+    lock.release = await acquireLock(cfg.state + ".burst.lock", false, context.signal);
     return await startBlock(cfg, c, p, a, lock, context);
   } finally {
+    lock.checkout?.();
     lock.release?.();
     pins?.();
   }
 }
+type LaunchLocks = { release: (() => void) | null; checkout: (() => void) | null };
+
 async function startBlock(
-  cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (() => void) | null }, context: BurstCreateContext,
+  cfg: Bag, c: Bag, p: Bag, a: Bag, lock: LaunchLocks, context: BurstCreateContext,
 ) {
   context.signal?.throwIfAborted();
   let { name } = a;
@@ -620,6 +624,8 @@ async function startBlock(
     path = realpathSync(src);
     const top = topLevel(path);
     key = top || path;
+    lock.checkout = await claimCheckout(key);
+    context.signal?.throwIfAborted();
     owns = parseOwns(a.owns, key);
     if (!owns.length && a.replaces?.owns?.length && role !== "helper") owns = a.replaces.owns;
     here = blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top);
@@ -655,6 +661,8 @@ async function startBlock(
     if (!main) throw Error(src + " is not a git checkout");
     path = join(expand(c.worktrees), basename(main) + "-" + slug);
     if (jjOnly(main)) main = src; // A colocated secondary has a Git checkout of its own.
+    lock.checkout = await claimCheckout(path);
+    context.signal?.throwIfAborted();
     if (existsSync(path)) throw Error(path + " exists");
     owns = parseOwns(a.owns, path); // before anything is made
     newBranch = a.branch || slug;
@@ -679,7 +687,6 @@ async function startBlock(
     lock.release = null;
     ({ boot, pristine } = await bootstrapNewWorktree(main, topLevel(src) || main, path, newBranch!, baseCommit, bootstrapSettings(main), context.signal));
     if (boot) context.report?.("diagnostic", bootstrapLine(boot));
-    lock.release = await acquireLock(cfg.state + ".burst.lock");
   }
   const state = dirname(cfg.state),
     briefPath = join(state, "briefs", name + (a.replaces?.movedFrom ? `.move-${Date.now()}-${process.pid}` : "") + ".md"),
@@ -690,6 +697,8 @@ async function startBlock(
   try {
     // While the lock was free for the setup, another block may have taken this name or one of the holds.
     if (main) {
+      lock.release = await acquireLock(cfg.state + ".burst.lock", false, context.signal);
+      context.signal?.throwIfAborted();
       const now = rawBlocks(sid, cfg);
       if (now.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
       refuseHeld(now, loadState(cfg).holds);
