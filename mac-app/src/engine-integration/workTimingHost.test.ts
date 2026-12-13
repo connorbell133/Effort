@@ -78,6 +78,8 @@ test("the owning host durably records normalized timing without writing on each 
   appendFileSync(join(dir, "actions.jsonl"), JSON.stringify({
     action: "ask", at: new Date().toISOString(), by: "block:worker", block: "block:worker", text: "private question",
   }) + "\n");
+  // Give the fixture a measured working interval before the next observation.
+  await delay(100);
   writeFileSync(status, "idle");
   await until(async () => {
     const home = await board();
@@ -86,6 +88,7 @@ test("the owning host durably records normalized timing without writing on each 
   await delay(100);
   writeFileSync(status, "working");
   await until(async () => (await board()).blocks[0]?.state === "working");
+  await delay(100);
   writeFileSync(status, "unavailable");
   await until(async () => (await board()).blocks.length === 0);
   assert.equal(statSync(timing, { bigint: true }).mtimeNs, firstWrite, "Rex events share a batched write");
