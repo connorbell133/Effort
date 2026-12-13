@@ -10,7 +10,7 @@ Stage the five artifacts outside the source checkout. The manifest has `version:
 
 Use the revisions and archive checksums from the artifact jobs. The harness verifies archive hashes and checks the resolved entry strictly within its installation root. Preserve the build job's extraction manifest to establish provenance. The acceptance JSON omits machine paths.
 
-For the [Milestone 8 installed build](engine-package-isolation.md), select `mode: "milestone-8"`. Use its packaged CLI launcher for `gateway`, retaining the packaged bridge assets alongside it. The older entries may share an installed root and archive.
+For the [Milestone 8 installed build](engine-package-isolation.md), select `mode: "milestone-8"`. Use its packaged CLI launcher for `gateway`, retaining the packaged bridge assets alongside it. The older entries may share an installed root and archive. The Milestone 8 bundle's headless launcher also needs the [EFT-159 packaged resource aliases](https://github.com/connorbell133/Effort/pull/127) for `undici` and `transcribe-cpp`. Stage the relative links in Resources, pointing at the modules already included under `app/node_modules`. Keep the Milestone 8 executable and source bytes intact and include the links in the staged archive checksum.
 
 ## Run
 

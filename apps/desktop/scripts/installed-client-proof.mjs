@@ -86,13 +86,14 @@ async function runCycle(layout, fixture, kit, options) {
       ? [artifacts.gateway.entry, "--socket", engineSocket, "--port", String(browserPort), "--web-root", dirname(artifacts.web.entry)]
       : [artifacts.gateway.entry, "serve", "--http"];
     gateway = fixture.start(args, false, "installed-gateway", { ...paths, REX_EFFORT_HTTP_PORT: String(browserPort) });
-    if (engineSocket === socket) {
-      await eventual(async () => (await post(url, "board", effort).catch(() => null))?.status === 200,
-        "the installed gateway exposes the shared Board");
-    } else {
-      await eventual(async () => (await fetch(url + "/bridge/info").catch(() => null))?.ok,
-        "the gateway connected to the incompatible fixture");
-    }
+    await eventual(async () => {
+      if (gateway.child.exitCode !== null || gateway.child.signalCode !== null) {
+        const error = gateway.stderr().trim().replaceAll(fixture.dir, "<fixture>");
+        throw Error("The installed gateway exited before becoming ready. " + error);
+      }
+      if (engineSocket === socket) return (await post(url, "board", effort).catch(() => null))?.status === 200;
+      return (await fetch(url + "/bridge/info").catch(() => null))?.ok;
+    }, "the installed gateway becomes ready");
   };
   const startDesktop = async () => {
     let executablePath = artifacts.desktop.entry;
@@ -256,14 +257,17 @@ async function runCycle(layout, fixture, kit, options) {
 
     const config = join(fixture.env.REX_EFFORT_HOME, "efforts", effort + ".json");
     const allowed = JSON.parse(readFileSync(config, "utf8"));
-    allowed.burst.checkout_policy = { protected: [] };
-    writeFileSync(config, JSON.stringify(allowed));
+    const setProtected = protectedPaths => {
+      allowed.burst.checkout_policy = { protected: protectedPaths };
+      writeFileSync(config + ".next", JSON.stringify(allowed));
+      renameSync(config + ".next", config);
+    };
+    setProtected([]);
     const denied = request("Denied", { dir: fixture.repo, requestId: "installed-approval-changed" });
     const preflight = await post(url, "burstCheck", effort, { profile: denied.profile, dir: denied.dir });
     assert.equal(preflight.status, 200);
     assert.ok(preflight.body.layout && preflight.body.layout.refused === null);
-    allowed.burst.checkout_policy.protected = ["main"];
-    writeFileSync(config, JSON.stringify(allowed));
+    setProtected(["main"]);
     const rejected = await post(url, "burst", effort, denied);
     assert.equal(rejected.body.phase, "failed");
     assert.match(rejected.body.message, /protected/);
