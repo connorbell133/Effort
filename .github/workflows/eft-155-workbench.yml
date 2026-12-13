@@ -1,0 +1,29 @@
+name: EFT-155 migration workbench
+on:
+  push:
+    branches: [codex/eft-155-migration-workbench]
+    paths: ['.github/workflows/eft-155-workbench.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b3e05b532deb8f16ea3e55947a933ac410a8a257
+          persist-credentials: false
+      - name: Map engine imports and external paths
+        run: |
+          git ls-files mac-app .github bin rex rex_effort starter hooks
+          printf '\nEngine and Node references out of their directories\n'
+          git grep -n -E 'from ["\x27]\.\./(main|renderer|preload|shared)/|import\(["\x27]\.\./(main|renderer|preload|shared)/' -- mac-app/src/engine mac-app/src/node || true
+          printf '\nExplicit desktop paths\n'
+          git grep -l 'mac-app' -- . ':!mac-app/pnpm-lock.yaml' ':!*.svg' || true
+          printf '\nNode package dependencies and application packaging\n'
+          cat mac-app/package.json
+          cat mac-app/tsconfig.json
+          cat mac-app/electron-builder.yml
+          printf '\nEngine resources and path resolutions\n'
+          git grep -n -E 'export const root|new URL\(|node_modules|fileURLToPath\(import.meta.url\)|process\.resourcesPath' -- bin mac-app/src/engine mac-app/src/node || true
