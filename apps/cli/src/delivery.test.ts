@@ -1,4 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test } from "node:test";
 import { EngineError, type Client } from "@effort/client-ts";
 import { runDelivery } from "./delivery.ts";
@@ -50,4 +58,56 @@ test("a lost PR operation is reported without repeating the push through the sta
   await assert.rejects(pr.run(), /Inspect the original branch/);
   assert.deepEqual(pr.calls.map(({ op }) => op), ["pr.open"]);
   assert.equal(pr.local(), 0);
+});
+
+test("the public CLI carries the resolved caller into one hosted PR attempt", async t => {
+  const dir = mkdtempSync("/tmp/effort-cli-delivery-");
+  const calls: { op: string; params: unknown }[] = [];
+  let drop = false;
+  const server = createServer(socket => {
+    const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
+    write({ link: "down", engine: "typescript", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params } = JSON.parse(line);
+      if (op === "ping") {
+        write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "pr.open"] } } });
+        return;
+      }
+      calls.push({ op, params });
+      if (op === "pr.open" && drop) {
+        socket.destroy();
+        return;
+      }
+      const result = op === "caller.resolve" ? caller : {
+        status: "created", branch: "worker", pr: { n: 3, url: "https://example.invalid/3" }, uncommitted: 0,
+        display: "pushed worker; opened https://example.invalid/3",
+      };
+      write({ version: 1, id, result });
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "block:caller", PATH: "/usr/bin:/bin" };
+  const cli = () => promisify(execFile)(process.execPath,
+    [entry, "-e", "Fixture", "pr", "--title", "Fixture"], { cwd: dir, env, timeout: 12_000 });
+  const opened = await cli();
+  assert.equal(opened.stdout, "pushed worker; opened https://example.invalid/3\n");
+  assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
+  assert.deepEqual(calls[1]?.params, { ...caller, draft: false, force: false, title: "Fixture", format: "text" });
+
+  calls.splice(0);
+  drop = true;
+  await assert.rejects(cli(), error => {
+    const result = error as Error & { code?: number; stderr?: string };
+    assert.equal(result.code, 1);
+    assert.match(result.stderr ?? "", /Inspect the original branch/);
+    return true;
+  });
+  assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
 });
