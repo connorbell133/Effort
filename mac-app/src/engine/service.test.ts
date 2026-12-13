@@ -285,7 +285,7 @@ function fakeRex(dir: string) {
         'if(a.includes("--all")) {const {fifo}=JSON.parse(a.at(-1));',
         'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
         'if(q.method==="session.list")result={sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]};',
-        'else if(q.op==="snap"&&q.args.name) {if(fs.existsSync(dir+"/reject-assisted-snap")){send({id:q.id,error:"fixture link lookup lost"});return;} result={sid:"session:1"};}',
+        'else if(q.op==="snap"&&q.args.name) {if(fs.existsSync(dir+"/drop-assisted-snap"))return;result={sid:"session:1"};}',
         'else if(q.op==="snap") {result={view:{windows:[]},blocks:q.args.only?blocks.filter(b=>b.block.block_id===q.args.only):blocks};if(fs.existsSync(dir+"/slow-board")){setTimeout(()=>send({id:q.id,result}),80);return;}}',
         'else if(q.op==="screen") {if(q.block==="block:private-invalid") {send({id:q.id,error:"private error message"});return;}result="screen:"+q.block;}',
         'else if(q.method==="emit") {send({event:"terminal.program_status_changed",session:"session:1",block:"block:b"});result={ok:true};}',
@@ -341,9 +341,9 @@ test("connected dashboard reads match CLI output and burst preflight shares the 
   assert.ok(!preflight.some(call => Array.isArray(call) && call[0] === "do"));
   assert.deepEqual(hosted, cli("-e", "Fixture", "burst", "--check", "--approved", "--from-orchestrator", "--dir", checkout));
 
-  writeFileSync(join(dir, "reject-assisted-snap"), "");
+  writeFileSync(join(dir, "drop-assisted-snap"), "");
   const lookupLost = calls().length;
-  assert.deepEqual(await relay.requestEngine("burst.check", params), hosted);
+  assert.deepEqual(await relay.requestEngine("burst.check", params, undefined, { timeoutMs: 6_000 }), hosted);
   assert.ok(calls().slice(lookupLost).some(call => Array.isArray(call) && call[0] === "do"));
 
   assert.deepEqual(await relay.requestEngine("profiles", paramsForEffort), cli("-e", "Fixture", "profiles", "--json"));
