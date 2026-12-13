@@ -23,12 +23,14 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
   const owner = { scope: realpathSync(stateDir), epoch: randomUUID() };
   const running = new Map<string, RunningWorker & { fingerprint: string; result: Promise<BurstCreateReceipt> }>();
   const launched = new Map<string, RunningWorker>();
+  const startupRecovery = new AbortController();
+  const settlement = new AbortController();
   let stopping = false;
   const slots = () => MAX_MUTATIONS - running.size - launched.size;
   const available = () => { if (!stopping) onCapacity(); };
   const track = (worker: Worker): RunningWorker => ({
     stopped: new Promise<void>(resolve => worker.once("exit", () => resolve())),
-    cancel: () => worker.postMessage("stop" satisfies Command),
+    cancel: () => { if (worker.threadId !== -1) worker.postMessage("stop" satisfies Command); },
   });
 
   function startQueue(cfg: Bag, name: string, token: string) {
@@ -39,15 +41,20 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
     });
     worker.stdout.resume();
     worker.stderr.resume();
-    launched.set(token, track(worker));
+    const tracked = track(worker);
     let problem: string | undefined;
     worker.once("message", (reply: Reply) => { if ("error" in reply) problem = reply.error; });
     worker.once("error", error => { problem = error instanceof Error ? error.message : String(error); });
-    worker.once("exit", () => {
+    const stopped = tracked.stopped.then(async () => {
+      try {
+        await finishHostQueueClaim(cfg, name, token, stopping, problem, settlement.signal);
+      } catch (error) {
+        if (!settlement.signal.aborted) log(error);
+      }
       launched.delete(token);
-      try { finishHostQueueClaim(cfg, name, token, stopping, problem); } catch (error) { log(error); }
       available();
     });
+    launched.set(token, { ...tracked, stopped });
     worker.unref();
   }
 
@@ -105,19 +112,27 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
   /** Stop admissions before taking the snapshot and let workers clean up owned setup subprocesses. */
   async function stop(): Promise<boolean> {
     stopping = true;
+    startupRecovery.abort();
     const workers = [...running.values(), ...launched.values()];
     if (!workers.length) return true;
     for (const worker of workers) worker.cancel();
     let timer: NodeJS.Timeout | undefined;
     try {
-      return await Promise.race([
+      const drained = await Promise.race([
         Promise.all(workers.map(worker => worker.stopped)).then(() => true),
         new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 10_000); }),
       ]);
+      if (!drained) settlement.abort();
+      return drained;
     } finally { clearTimeout(timer); }
   }
 
-  return { create, schedule, recover: (cfg: Bag) => recoverHostQueue(cfg, owner), stop };
+  function recover(cfg: Bag) {
+    void recoverHostQueue(cfg, owner, startupRecovery.signal).catch(error => {
+      if (!startupRecovery.signal.aborted) log(error);
+    });
+  }
+  return { create, schedule, recover, stop };
 }
 
 if (!isMainThread) {

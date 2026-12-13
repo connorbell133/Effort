@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
   engineOf,
@@ -19,6 +20,7 @@ import {
   tryAcquireLock,
   tryUpdateState,
   updateState,
+  updateStateWhenUnlocked,
   workLockPath,
   workRound,
   type Bag,
@@ -272,6 +274,9 @@ export function queueBurst(
 const cli = join(root, "bin/rex-effort");
 /** Claim an eligible batch without waiting on standalone state writers. The worker waits for the harness. */
 export function autoQueue(cfg: Bag, start = startDetached, working: string[] = [], owner?: QueueOwner, limit?: number): string[] {
+  return tryStartQueue(cfg, start, working, owner, limit) ?? [];
+}
+function tryStartQueue(cfg: Bag, start: typeof startDetached, working?: string[], owner?: QueueOwner, limit?: number) {
   if (!cfg._path) return [];
   const due = tryUpdateState(cfg, (st) => {
     if (owner) recoverPriorOwner(st, owner);
@@ -282,7 +287,8 @@ export function autoQueue(cfg: Bag, start = startDetached, working: string[] = [
       entry.started_at = new Date().toISOString();
       return { name: entry.name, token: entry.claim.token };
     });
-  }) ?? [];
+  });
+  if (!due) return;
   for (const { name, token } of due) {
     try {
       start(cfg, name, token);
@@ -293,12 +299,23 @@ export function autoQueue(cfg: Bag, start = startDetached, working: string[] = [
   return due.map((entry) => entry.name);
 }
 /** Standalone automation may publish claims only while it can hold the daemon's own lease. */
-export const startStandaloneQueue: QueueScheduler = (cfg, working) => {
+function tryStandaloneQueue(cfg: Bag, working?: string[]) {
   const release = tryAcquireLock(join(stateDir, "serve.lock"));
   if (!release) return [];
-  try { return autoQueue(cfg, startDetached, working); }
+  try { return tryStartQueue(cfg, startDetached, working); }
   finally { release(); }
-};
+}
+export const startStandaloneQueue: QueueScheduler = (cfg, working) => tryStandaloneQueue(cfg, working) ?? [];
+
+/** Unlike the Board, a one-shot command has no next tick to see the eligible queue. */
+export async function startStandaloneQueueWhenReady(cfg: Bag, signal?: AbortSignal): Promise<string[]> {
+  for (;;) {
+    signal?.throwIfAborted();
+    const started = tryStandaloneQueue(cfg);
+    if (started) return started;
+    await delay(50, undefined, { signal });
+  }
+}
 
 const claimEnv = "REX_EFFORT_QUEUE_CLAIM";
 function startDetached(cfg: Bag, name: string, token: string) {
@@ -330,8 +347,8 @@ function recoverPriorOwner(st: Bag, owner: QueueOwner) {
 }
 
 /** Recover lost daemon claims even before the Rex link reconnects. */
-export function recoverHostQueue(cfg: Bag, owner: QueueOwner) {
-  if (existsSync(cfg.state)) tryUpdateState(cfg, (st) => recoverPriorOwner(st, owner));
+export async function recoverHostQueue(cfg: Bag, owner: QueueOwner, signal?: AbortSignal) {
+  if (existsSync(cfg.state)) await updateStateWhenUnlocked(cfg, (st) => recoverPriorOwner(st, owner), signal);
 }
 
 function recoverQueueClaim(entry: QueueEntry, message: string) {
@@ -340,14 +357,16 @@ function recoverQueueClaim(entry: QueueEntry, message: string) {
 }
 
 /** Only the daemon's exact in-progress claim may be recovered when its worker exits. */
-export function finishHostQueueClaim(cfg: Bag, name: string, token: string, interrupted: boolean, error?: string) {
-  updateState(cfg, (st) => {
+export async function finishHostQueueClaim(
+  cfg: Bag, name: string, token: string, interrupted: boolean, error?: string, signal?: AbortSignal,
+) {
+  await updateStateWhenUnlocked(cfg, (st) => {
     const entry = findQueued(st, name);
     if (entry?.status !== "starting" || entry.claim?.token !== token || !entry.claim.owner) return;
     const message = error || "The launch worker stopped before the queue start was confirmed.";
     if (interrupted) recoverQueueClaim(entry, message);
     else Object.assign(entry, { status: "failed", error: message.slice(0, 300) });
-  });
+  }, signal);
 }
 
 function requeue(entry: QueueEntry) {

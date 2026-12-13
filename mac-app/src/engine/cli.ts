@@ -165,7 +165,7 @@ async function execute(cmd: string, raw: string[], effort: string) {
   }
   if (cmd === "wait") return console.log(await (await import("./blockControl.ts")).waitFor(cfg, a.name, a.until, a.timeout));
   if (cmd === "accept" || cmd === "reject")
-    return console.log((await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
+    return console.log(await (await import("./verdicts.ts")).verdictCommand(cfg, cmd, a.block, a.text.join(" ")));
   if (cmd === "queue") return console.log(await (await import("./queue.ts")).queueCommand(cfg, a));
   if (cmd === "record") {
     const { findPr, requestRecording } = await import("./recorder.ts");

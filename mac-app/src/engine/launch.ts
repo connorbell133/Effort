@@ -1125,7 +1125,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
   let forked: Bag | null = null;
   const forks = a.fork && !isRecorder ? await import("./forks.ts") : null;
   if (a.after && !isRecorder) {
-    const { queueBurst, startStandaloneQueue } = await import("./queue.ts");
+    const { queueBurst, startStandaloneQueueWhenReady } = await import("./queue.ts");
     // A brief read from stdin is kept beside the effort's briefs until the burst starts.
     const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName ?? null : null,
       undefined, a.brief === "-" ? text : undefined, undefined, context);
@@ -1133,7 +1133,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       by: context.callerBlock || context.actor || null, request_id: context.requestId,
       name: entry.name, after: entry.after, text: "after " + entry.after_name,
     });
-    const starting = context.scheduleQueue ? await context.scheduleQueue(cfg) : startStandaloneQueue(cfg);
+    const starting = context.scheduleQueue ? await context.scheduleQueue(cfg) : await startStandaloneQueueWhenReady(cfg, context.signal);
     const result: BurstCreateResult = {
       phase: starting.includes(entry.name) ? "starting" : "queued",
       requestId: context.requestId, effort: cfg.name, name: entry.name,

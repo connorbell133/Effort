@@ -264,6 +264,14 @@ export function tryUpdateState<T>(cfg: Bag, fn: (st: Bag) => T): T | undefined {
   try { return editState(cfg, fn); }
   finally { release(); }
 }
+export async function updateStateWhenUnlocked<T>(cfg: Bag, fn: (st: Bag) => T, signal?: AbortSignal): Promise<T> {
+  const release = (await acquireLock(cfg.state + ".lock", false, signal))!;
+  try {
+    signal?.throwIfAborted();
+    return editState(cfg, fn);
+  }
+  finally { release(); }
+}
 function editState<T>(cfg: Bag, fn: (st: Bag) => T): T {
   const st = loadState(cfg);
   const before = JSON.stringify(st);

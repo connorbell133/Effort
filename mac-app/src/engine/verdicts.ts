@@ -19,7 +19,7 @@ import {
 } from "./core.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { roles } from "./model.ts";
-import { startStandaloneQueue } from "./queue.ts";
+import { startStandaloneQueueWhenReady } from "./queue.ts";
 
 export type VerdictKind = "accepted" | "rejected";
 export interface Verdict {
@@ -79,7 +79,7 @@ function target(cfg: Bag, st: Bag, spec: string, live: boolean): Bag {
   }
 }
 
-export function verdictCommand(cfg: Bag, cmd: "accept" | "reject", spec: string, text: string) {
+export async function verdictCommand(cfg: Bag, cmd: "accept" | "reject", spec: string, text: string) {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   text = text.trim();
   if (cmd === "reject" && !text) throw Error('say what is missing: rex-effort reject BLOCK "what is missing"');
@@ -106,7 +106,7 @@ export function verdictCommand(cfg: Bag, cmd: "accept" | "reject", spec: string,
     record(cfg, cmd, { block: id, name: b.name, text, ...(done?.at ? { done: done.at } : {}) });
   });
   // The engine starts what was queued after this block; with nothing acting for the effort, start it from here.
-  const started = cmd === "accept" && !engineOf(cfg) ? startStandaloneQueue(cfg) : [];
+  const started = cmd === "accept" && !engineOf(cfg) ? await startStandaloneQueueWhenReady(cfg) : [];
   return kind + " " + b.name + (text ? ": " + text : "") + (cmd === "reject" ? " (sent to the block)" : "") +
     (started.length ? "; starting " + started.join(", ") : "");
 }
