@@ -12,7 +12,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move",
   ].includes(operation);
 }
@@ -66,7 +66,7 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & {
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
@@ -247,7 +247,12 @@ const validators: Validators = {
   },
   "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText },
   "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false },
+  "pr.status": finishCaller,
   "proof.post": {
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
+    pr: value => value === undefined || validBytes(value),
+  },
+  "proof.scope": {
     ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
     pr: value => value === undefined || validBytes(value),
   },
@@ -289,7 +294,8 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
     throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const fields: Record<string, Field> = validators[value.op as EngineOperation];
   const params = value.params;
-  if (!matchesFields(params, fields))
+  const hasOneReopenTarget = value.op !== "terminal.reopen" || (params.block === undefined) !== (params.target === undefined);
+  if (!matchesFields(params, fields) || !hasOneReopenTarget)
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;
 }

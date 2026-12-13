@@ -3,6 +3,7 @@ import type { TranscriptQuery, TranscriptSlice } from "./effort.ts";
 type Effort = { effort: string };
 type Block = Effort & { block: string };
 type Mutation = Effort & { requestId: string };
+type ReopenTarget = { block: string; target?: never } | { target: string; block?: never };
 type Receipt<T> =
   | { status: "done"; value: T }
   | { status: "in_progress" | "uncertain"; message: string };
@@ -14,7 +15,7 @@ export interface TerminalOperations {
   "terminal.key": [Block & Mutation & { keys: string[] }, Receipt<{ block: string; name: string; keys: string[] }>];
   "terminal.place": [Mutation, Receipt<{ moved: string[] }>];
   "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];
-  "terminal.reopen": [Block & Mutation, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
+  "terminal.reopen": [Mutation & ReopenTarget, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
   "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
     Receipt<{ block: string; name: string; port: number; label: string; cwd: string }>];
@@ -54,7 +55,7 @@ export const terminalValidators = {
   "terminal.key": { ...mutation, block, keys: words(32, 128) },
   "terminal.place": mutation,
   "terminal.detach": mutation,
-  "terminal.reopen": { ...mutation, block },
+  "terminal.reopen": { ...mutation, block: optional(block), target: optional(value => text(value) && !!value.trim()) },
   "port.lease": { ...mutation, block },
   "service.start": {
     ...mutation,

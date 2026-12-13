@@ -1,3 +1,4 @@
+import { fill } from "../shared/template.ts";
 import type { SkillCheck } from "../shared/effort.ts";
 import { projectConfig, projectIdentity } from "./projectConfig.ts";
 import {
@@ -32,8 +33,7 @@ const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirec
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 const read = (p: string): Bag => JSON.parse(readFileSync(p, "utf8"));
 const own = (o: Bag, k: string) => Object.hasOwn(o, k);
-export const fill = (text: string, values: Bag) =>
-  Object.entries(values).reduce((s, [k, v]) => s.replaceAll("{" + k + "}", () => String(v)), text);
+export { fill } from "../shared/template.ts";
 
 export function merge(a: Bag, b: Bag): Bag {
   const out = structuredClone(a);

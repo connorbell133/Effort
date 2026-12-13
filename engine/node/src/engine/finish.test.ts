@@ -639,6 +639,22 @@ test("proof post refuses a closed PR and a missing target with the starter's tex
   await assert.rejects(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
 });
 
+test("status polling and proof scope use the caller's recorded Git checkout without running finish effects", async t => {
+  const f = fixture(t);
+  f.setWorld({ pr: currentPr, head: f.git(f.dir, "rev-parse", "HEAD"), ci: "PENDING" });
+  const before = readFileSync(f.cfg.state, "utf8");
+  assert.deepEqual(await runFinishOperation(f.cfg, "pr.status", typedCaller),
+    { status: "observed", pr: { n: 7, state: "OPEN", ci: "PENDING" } });
+  assert.equal(readFileSync(f.cfg.state, "utf8"), before);
+  assert.ok(f.calls().some(args => args[1] === "graphql"));
+  assert.ok(!f.calls().some(args => args[0] === "pr" && args[1] === "checks"));
+
+  const url = { ...typedCaller, cwd: f.dir, target: "https://example.invalid/proof" };
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", url), { mode: "hosted" });
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, cwd: f.root }), { mode: "caller" });
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, target: "proof.md" }), { mode: "caller" });
+});
+
 test("checks --wait right after a push waits for CI to start, but not forever in a repository with none", async (t) => {
   const f = fixture(t);
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "OPEN" }, head: f.git(f.dir, "rev-parse", "HEAD"), ciSeq: ["", "", "PENDING", "SUCCESS"] });

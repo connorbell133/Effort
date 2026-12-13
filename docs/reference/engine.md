@@ -297,3 +297,9 @@ The dashboard nests bursts under whoever started them. The orchestrator receives
 ### CLI checkout and terminal routing
 
 The CLI resolves its effort and Rex block with the local engine. Its caller context includes an explicit checkout directory and actor when required. A waiting hold retries only an explicit busy response. A lost acknowledgement stops the request. The CLI builds its service JSON command field from the input it supplied. The engine projects the service result without shell text.
+
+## CLI cleanup and reopen
+
+The CLI previews upkeep against the selected effort and sends the exact resource IDs and fingerprints when applying a change. An explicit `retire BLOCK` still retires that block without `--yes`. `archive` and `close` show the same plan when run without confirmation. If the engine connection is lost during apply, preview the effort again before trying another change.
+
+`reopen` resolves a saved agent name or block on the host. The engine follows that agent's recorded successor and returns an uncertainty receipt if it loses confirmation of the Rex replacement. Explicit offline administration still uses the invoking configuration and environment.

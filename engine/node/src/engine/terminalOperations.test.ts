@@ -133,6 +133,16 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.equal("cmd" in serviceStarted.value, false);
   assert.deepEqual(await run("service.start", service), serviceStarted);
 
+  const byName = { ...scope, target: "agent", requestId: "reopen-by-name" };
+  assert.deepEqual(await run("terminal.reopen", byName), {
+    status: "done", value: { effort: "Fixture", block: "block:agent", session: "Fixture", agent: "block:previous-agent", reopened: false },
+  });
+  const namedLookup = readFileSync(log, "utf8");
+  assert.deepEqual(await run("terminal.reopen", byName), {
+    status: "done", value: { effort: "Fixture", block: "block:agent", session: "Fixture", agent: "block:previous-agent", reopened: false },
+  });
+  assert.equal(readFileSync(log, "utf8"), namedLookup);
+
   const reopen = { ...selected, requestId: "interrupted-reopen" };
   const journal = operationJournal("terminal.reopen", "terminal-reopen-receipts");
   const release = await journal.lock(reopen.requestId);

@@ -44,11 +44,14 @@ export type PrChecksReport = {
   left: string[];
 };
 export type PrChecksResult = FinishFailure | PrChecksReport;
+export type PrStatusResult = FinishFailure | { status: "observed"; pr: { n: number; state: string; ci: string } | null };
 
 export type FinishOperations = {
   "pr.open": [PrOpenParams, PrOpenResult];
   "pr.checks": [PrChecksParams, PrChecksResult];
+  "pr.status": [BurstCaller, PrStatusResult];
   "proof.post": [ProofPostParams, ProofPostResult];
+  "proof.scope": [ProofPostParams, FinishFailure | { mode: "hosted" | "caller" }];
   "recorder.request": [RecordingRequestParams, RecordingResult];
   "recorder.answer": [RecordingAnswerParams, RecordingResult];
 };

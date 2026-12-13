@@ -3,6 +3,7 @@ import { help, parse, type CommandSchema } from "./arguments.ts";
 
 export type Output =
   | { kind: "text"; text: string }
+  | { kind: "progress"; text: string }
   | { kind: "json"; value: unknown; pretty?: boolean }
   | { kind: "raw"; text: string };
 
@@ -49,7 +50,8 @@ const node: ShellStreams = {
 export async function runShell(argv: string[], schema: CommandSchema, adapter: CommandAdapter, streams = node): Promise<void> {
   const jsonError = argv.includes("--json");
   const write = (output: Output) => {
-    if (output.kind === "raw") streams.stdout(output.text);
+    if (output.kind === "progress") streams.stderr(output.text + "\n");
+    else if (output.kind === "raw") streams.stdout(output.text);
     else if (output.kind === "json") streams.stdout(String(JSON.stringify(output.value, null, output.pretty ? 2 : undefined)) + "\n");
     else streams.stdout(output.text + "\n");
   };

@@ -116,8 +116,13 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
         };
       }
       case "terminal.reopen": {
-        agentBlock(cfg, loadState(cfg), input.params.block);
-        return async () => done(await reopen(cfg, input.params.block, signal));
+        const target = input.params.target ?? input.params.block;
+        if (!target) throw new EngineError("invalid_request", "Choose an agent to reopen.");
+        const block = agentBlock(cfg, loadState(cfg), target);
+        return async () => {
+          const result = await reopen(cfg, block, signal);
+          return done(result);
+        };
       }
       case "terminal.place": return async () => done({ moved: await changePlacement(cfg, false, signal) });
       case "terminal.detach": return async () => done({ moved: await changePlacement(cfg, true, signal) });

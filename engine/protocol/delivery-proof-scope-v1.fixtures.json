@@ -1,0 +1,46 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "proof.scope",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:caller",
+          "cwd": "/tmp/project",
+          "target": "https://example.invalid/diff"
+        }
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": {
+          "mode": "hosted"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "proof.scope",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:caller",
+          "cwd": "/tmp/project",
+          "target": "https://example.invalid/diff",
+          "other": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "mode": "both"
+    }
+  ]
+}

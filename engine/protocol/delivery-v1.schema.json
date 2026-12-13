@@ -1717,6 +1717,90 @@
           "additionalProperties": false
         }
       ]
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "statusResult": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/failure"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "observed"
+            },
+            "pr": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "$ref": "wire-v1.schema.json#/$defs/requestId"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "ci": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "state",
+                    "ci"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "pr"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "proofScope": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/failure"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "hosted",
+                "caller"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

@@ -361,6 +361,16 @@
     "result": "delivery-v1.schema.json#/$defs/checksResult",
     "fixtures": "delivery-pr-checks-v1.fixtures.json"
   },
+  "pr.status": {
+    "version": 1,
+    "advertise": "pr.status",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/status",
+    "result": "delivery-v1.schema.json#/$defs/statusResult",
+    "fixtures": "delivery-pr-status-v1.fixtures.json"
+  },
   "proof.post": {
     "version": 1,
     "advertise": "proof.post",
@@ -370,6 +380,16 @@
     "params": "delivery-v1.schema.json#/$defs/proof",
     "result": "delivery-v1.schema.json#/$defs/proofResult",
     "fixtures": "delivery-proof-post-v1.fixtures.json"
+  },
+  "proof.scope": {
+    "version": 1,
+    "advertise": "proof.scope",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/proof",
+    "result": "delivery-v1.schema.json#/$defs/proofScope",
+    "fixtures": "delivery-proof-scope-v1.fixtures.json"
   },
   "recorder.request": {
     "version": 1,

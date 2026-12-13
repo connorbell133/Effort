@@ -3,7 +3,7 @@ import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type FinishOperations 
 import { executeCallerOperation, type CallerExecutionContext } from "./callerExecution.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { loadConfig, type Bag } from "./core.ts";
-import { checkBurstPr, finishFailure, openBurstPr, postBurstProof } from "./finish.ts";
+import { checkBurstPr, finishFailure, observeBurstPr, openBurstPr, postBurstProof } from "./finish.ts";
 import { topLevel } from "./gitinfo.ts";
 import { callerBlock, callerBurst, finishTexts } from "./localCommands.ts";
 import { collect } from "./model.ts";
@@ -18,7 +18,9 @@ type Options = { signal?: AbortSignal; onWait?: (text: string) => void };
 const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Options) => Result<K> | Promise<Result<K>> } = {
   "pr.open": (cfg, params) => openBurstPr(cfg, params, loadBurst(cfg)),
   "pr.checks": (cfg, params, options) => checkBurstPr(cfg, params, loadBurst(cfg), options),
+  "pr.status": (cfg, params) => observeBurstPr(cfg, params, loadBurst(cfg)),
   "proof.post": (cfg, params, options) => postBurstProof(cfg, params, loadBurst(cfg), options.signal),
+  "proof.scope": (cfg, params) => ({ mode: hostedFinish(cfg, params) ? "hosted" : "caller" }),
   "recorder.request": async (cfg, params) => {
     const board = await collect(cfg, { forcePoll: true });
     return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), { recorder: params.recorder, direct: true, by: params.block ?? null });
