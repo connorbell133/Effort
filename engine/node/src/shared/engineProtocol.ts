@@ -49,6 +49,7 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & {
   "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
+  "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
   "checkout.release": [CheckoutHoldParams, CheckoutHold];
   "checkout.holds": [Effort, CheckoutHold[]];
   "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
@@ -63,7 +64,7 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & {
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
+  | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
@@ -221,6 +222,7 @@ const validators: Validators = {
   },
   "operation.lookup": { effort: validEffort, requestId: validOperationId },
   "checkout.hold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
+  "checkout.tryHold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
   "checkout.release": holdFields,
   "checkout.holds": { effort: validEffort },
   "checkout.writer": {

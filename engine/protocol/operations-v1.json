@@ -502,5 +502,25 @@
     "params": "terminal-v1.schema.json#/$defs/service-startParams",
     "result": "terminal-v1.schema.json#/$defs/service-startResult",
     "fixtures": "service-start-v1.fixtures.json"
+  },
+  "terminal.resolve": {
+    "version": 1,
+    "advertise": "terminal.resolve",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-resolveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-resolveResult",
+    "fixtures": "terminal-resolve-v1.fixtures.json"
+  },
+  "checkout.tryHold": {
+    "version": 1,
+    "advertise": "checkout.tryHold",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/hold",
+    "result": "delivery-v1.schema.json#/$defs/tryHold",
+    "fixtures": "delivery-checkout-try-hold-v1.fixtures.json"
   }
 }

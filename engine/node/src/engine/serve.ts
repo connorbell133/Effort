@@ -1021,6 +1021,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
             case "terminal.history": return history.query(request.params);
+            case "terminal.resolve":
             case "terminal.capture":
 
             case "terminal.key":

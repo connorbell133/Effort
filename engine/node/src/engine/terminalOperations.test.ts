@@ -53,6 +53,7 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
     transcripts: { "block:agent": { session_id: "other-session", kind: "claude", transcript_path: join(dir, "outside.jsonl") } },
   }));
   const { runWorkflowOperation } = await import("./terminalOperations.ts");
+  const { runWorkflowOperation: checkout } = await import("./checkoutOperations.ts");
   const { acquireLock, loadConfig } = await import("./core.ts");
   const { operationFingerprint, operationJournal } = await import("./operationJournal.ts");
   const { createTerminalHistoryReader } = await import("./terminalHistoryWorker.ts");
@@ -105,6 +106,17 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   } finally {
     lockPlacement();
   }
+
+  assert.deepEqual(await run("terminal.resolve", { ...scope, target: "second" }), { block: "block:second", name: "second" });
+  const beforeHold = { ...scope, items: ["fixture-resource"], forBlock: "block:agent" };
+  const blockedHold = { ...scope, items: beforeHold.items, forBlock: "block:second" };
+  assert.deepEqual(await checkout("checkout.tryHold", beforeHold),
+    { status: "held", hold: { block: "agent", items: ["fixture-resource"] } });
+  assert.deepEqual(await checkout("checkout.tryHold", blockedHold),
+    { status: "busy", taken: ["fixture-resource (held by agent)"] });
+  await checkout("checkout.release", beforeHold);
+  assert.deepEqual(await checkout("checkout.tryHold", blockedHold),
+    { status: "held", hold: { block: "second", items: ["fixture-resource"] } });
 
   const first = { ...selected, requestId: "port-one" };
   const second = { ...scope, block: "block:second", requestId: "port-two" };

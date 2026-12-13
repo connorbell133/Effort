@@ -2,9 +2,10 @@ import { lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Checkout } from "../shared/effort.ts";
 import type { CheckoutTouchResult, EngineOperation, EngineRequest } from "../shared/engineProtocol.ts";
-import { canonicalCheckoutPath, changeHold, holdsIn } from "./checkoutRuntime.ts";
+import { canonicalCheckoutPath, changeHold, HeldError, holdsIn } from "./checkoutRuntime.ts";
 import { configFiles, loadConfig, loadState, type Bag } from "./core.ts";
 import { collect } from "./model.ts";
+import { topLevel } from "./gitinfo.ts";
 import { guardDir, readRegistry } from "./ownership.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 import { changedOf, runTouch, writerCommand } from "./sharedCheckouts.ts";
@@ -75,6 +76,15 @@ export async function runWorkflowOperation(op: CheckoutOperation, params: Checko
     }
     const cfg = loadConfig(request.params.effort, { allowPath: false });
     switch (request.op) {
+      case "checkout.tryHold": {
+        const { items, forBlock, caller } = request.params;
+        try {
+          return { status: "held", hold: await changeHold(cfg, "hold", items, forBlock, caller) };
+        } catch (error) {
+          if (error instanceof HeldError) return { status: "busy", taken: error.taken };
+          throw error;
+        }
+      }
       case "checkout.hold":
       case "checkout.release": {
         const { items, forBlock, caller } = request.params;
@@ -83,7 +93,8 @@ export async function runWorkflowOperation(op: CheckoutOperation, params: Checko
       case "checkout.holds":
         return holdsIn(cfg);
       case "checkout.writer": {
-        const { path, by } = request.params;
+        const { by } = request.params;
+        const path = request.params.path ? topLevel(request.params.path) ?? request.params.path : undefined;
         const warnings: string[] = [];
         const message = await writerCommand(cfg, request.params, { path, by, signal, warn: (warning) => warnings.push(warning) });
         return { message, warnings };
