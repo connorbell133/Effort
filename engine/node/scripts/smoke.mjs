@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { address } from "../src/engine/supervisor.ts";
+import { verifyOfflineInstall } from "./verify-offline.mjs";
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-engine-smoke-")));
 const supervisors = [];
@@ -46,7 +47,6 @@ try {
   run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
   const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
-  rmSync(legacy);
 
   for (const dir of [bin, repo, trees, state, join(home, "efforts")]) mkdirSync(dir, { recursive: true });
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" });
@@ -70,6 +70,8 @@ try {
   writeFileSync(join(temp, "events.jsonl"), "");
   const rex = readFileSync(new URL("./fixtures/smoke-rex.cjs", import.meta.url), "utf8");
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
+  await verifyOfflineInstall({ entry, legacy, temp, home, state, env });
+  rmSync(legacy);
   for (const name of ["Launch", "Failed"]) {
     const peer = createServer(socket => socket.once("data", data => {
       assert.equal(JSON.parse(data), "status");

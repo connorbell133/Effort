@@ -32,6 +32,17 @@ A standalone installation runs `bin/rex-effort-engine serve --daemon` from the e
 manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
+Run `rex-effort -e EFFORT doctor` or `rex-effort -e EFFORT doctor --json` with the daemon stopped.
+Diagnosis uses the installed engine executable and reads local state and Rex. It
+does not take the service lease. Text mode exits 1 when it reports problems. JSON mode returns the same
+findings with exit 0. Settings, profiles, configuration repair, scorecards and stdin hooks continue to
+work without an Effort owner. The installed engine smoke test checks these paths and concurrent config
+edits with a private state directory.
+
+A launchd install validates the replacement engine before unloading the current service. Uninstall
+remains available if that executable is missing. Unit tests cover bootstrap and uninstall with an
+isolated home and a fake launchd runner.
+
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an

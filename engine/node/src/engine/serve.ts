@@ -18,10 +18,12 @@ import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
+import { manageLaunchAgent } from "./launchAgent.ts";
+export { plist } from "./launchAgent.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
 import { clearLinearCaches } from "./tickets.ts";
 import { projectFiles, projectIdentity, withProjectResolution } from "./projectConfig.ts";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   closeSync,
@@ -39,7 +41,7 @@ import {
 } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -50,7 +52,6 @@ import {
   configFiles,
   effortHome,
   engineOf,
-  engineExecutable,
   loadConfig,
   loadState,
   projectBlocks,
@@ -840,56 +841,6 @@ async function relay({ socket, buffered }: EngineConnection) {
   }
 }
 
-const launchLabel = "com.rex-effort.serve";
-const bridgeLabel = "com.rex-effort.bridge"; // serve --http: the bridge for browsers and other hosts
-export function plist(argv: string[], pathEnv: string, workdir: string, logPath: string, electron = false, label = launchLabel) {
-  const element = (s: string) =>
-    "<string>" + s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</string>";
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0"><dict>',
-    "<key>Label</key>" + element(label),
-    "<key>ProgramArguments</key><array>" + argv.map(element).join("") + "</array>",
-    "<key>RunAtLoad</key><true/>",
-    "<key>KeepAlive</key><true/>",
-    "<key>EnvironmentVariables</key><dict><key>PATH</key>" +
-      element(pathEnv) +
-      (electron ? "<key>ELECTRON_RUN_AS_NODE</key><string>1</string>" : "") +
-      "</dict>",
-    "<key>StandardErrorPath</key>" + element(logPath),
-    "<key>StandardOutPath</key>" + element(logPath),
-    "<key>WorkingDirectory</key>" + element(workdir),
-    "</dict></plist>",
-    "",
-  ].join("\n");
-}
-
-function install(remove: boolean, http: boolean, entry = engineExecutable) {
-  if (process.platform !== "darwin") throw new Error("launchd requires macOS");
-  const label = http ? bridgeLabel : launchLabel,
-    mode = http ? "--http" : "--daemon",
-    log = join(stateDir, http ? "bridge.log" : "serve.log");
-  const file = join(homedir(), "Library", "LaunchAgents", label + ".plist"),
-    domain = "gui/" + process.getuid!();
-  spawnSync("launchctl", ["bootout", domain + "/" + label], { stdio: "ignore" });
-  if (remove) {
-    rmSync(file, { force: true });
-    console.log("removed " + file);
-    return;
-  }
-  const args = [process.execPath, entry, "serve", mode];
-  if (existsSync(join(effortHome, ".env.onepass"))) args.unshift(run("/usr/bin/which", "dev-env").trim(), "--");
-  mkdirSync(dirname(file), { recursive: true });
-  mkdirSync(effortHome, { recursive: true });
-  mkdirSync(stateDir, { recursive: true });
-  writeFileSync(file, plist(args, process.env.PATH || "", effortHome, log, !!process.versions.electron, label), {
-    mode: 0o600,
-  });
-  run("launchctl", "bootstrap", domain, file);
-  console.log(file + ": rex-effort serve " + mode + " runs now and at every login");
-}
-
 export type ServeBridge = { entry: string; http: () => Promise<void>; password: (action?: string) => unknown };
 
 export async function serveCommand(args: string[], bridge?: ServeBridge) {
@@ -900,7 +851,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
   if (args.includes("--install") || args.includes("--uninstall")) {
     if (args.includes("--http") && !bridge) throw Error("The HTTP bridge requires an Effort client");
     const http = args.includes("--http");
-    return install(args.includes("--uninstall"), http, http ? bridge?.entry : undefined);
+    return console.log(manageLaunchAgent(args.includes("--uninstall"), http, http ? bridge?.entry : undefined));
   }
   delete process.env.REX_BLOCK;
   delete process.env.REX_SESSION;
