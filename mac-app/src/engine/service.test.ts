@@ -281,10 +281,13 @@ function fakeRex(dir: string) {
         'const raw=(id,name)=>({block:{block_id:id,label:name,placement:"detached",creator_name:"com.superlogical.terminal"},status:{records:[{state:"idle",app:"claude",updated_at:"2020-01-01T00:00:00Z"}]},screen:{content:""},process:{foreground:{cwd:"",name:"claude"}}});',
         'const blocks=[raw("block:c","Captain"),raw("block:b","Worker")];',
         'readline.createInterface({input:fs.createReadStream(fifo)}).on("line",l=>{const q=JSON.parse(l);save(q);let result;',
-        'if(q.method==="session.list")result={sessions:[{session_id:"session:1",label:"Fixture"}]};',
-        'else if(q.op==="snap") result={view:{windows:[]},blocks:q.args.only?blocks.filter(b=>b.block.block_id===q.args.only):blocks};',
+        'if(q.method==="session.list")result={sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]};',
+        'else if(q.op==="snap"&&q.args.name) result={sid:"session:1"};',
+        'else if(q.op==="snap") {result={view:{windows:[]},blocks:q.args.only?blocks.filter(b=>b.block.block_id===q.args.only):blocks};if(fs.existsSync(dir+"/slow-board")){setTimeout(()=>send({id:q.id,result}),80);return;}}',
         'else if(q.op==="screen") {if(q.block==="block:private-invalid") {send({id:q.id,error:"private error message"});return;}result="screen:"+q.block;}',
         'else if(q.method==="emit") {send({event:"terminal.program_status_changed",session:"session:1",block:"block:b"});result={ok:true};}',
+        'else if(q.method==="emit_close") {fs.writeFileSync(dir+"/session-closed","");send({event:"session_destroyed",session:"session:1"});result={ok:true};}',
+        'else if(q.method==="emit_reopen") {fs.unlinkSync(dir+"/session-closed");send({event:"session_created",session:"session:1"});result={ok:true};}',
         "else result={};send({id:q.id,result});});}",
       ].join("\n"),
     { mode: 0o700 },
@@ -292,6 +295,33 @@ function fakeRex(dir: string) {
 }
 
 // Real stdio, socket, FIFO and file locks. All Rex calls resolve to this isolated fake executable.
+test("overlapping clients share one unconfigured Board sample and one revision", async (t) => {
+  const { dir, env } = fixture();
+  fakeRex(dir);
+  writeFileSync(join(dir, "slow-board"), "");
+  const daemon = runner(env, "--daemon");
+  t.after(async () => {
+    daemon.child.kill("SIGTERM");
+    await daemon.exited;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(join(dir, "serve.sock")), daemon.errors);
+  const relay = runner(env, "--connect");
+  t.after(() => relay.child.kill());
+  const ask = (id: number) => JSON.stringify({ id, op: "board", effort: "Fixture" });
+  relay.child.stdin.write(`${ask(1)}\n${ask(2)}\n`);
+  const reply = (id: number) => until(() => relay.messages().find((m) => m.id === id), () => [daemon.errors(), relay.errors()].join("\n"));
+  const [first, overlapping] = await Promise.all([reply(1), reply(2)]);
+  assert.equal(first.result?.revision?.sequence, 1, JSON.stringify(first));
+  assert.deepEqual(overlapping.result, first.result);
+  const snapCalls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n")
+    .map((line) => JSON.parse(line)).filter((call) => call.op === "snap" && call.args?.sid);
+  assert.equal(snapCalls().length, 1);
+  relay.child.stdin.write(`${ask(3)}\n`);
+  assert.ok((await reply(3)).result.revision.sequence > first.result.revision.sequence);
+  assert.equal(snapCalls().length, 2);
+});
+
 test("one trace follows the IPC handler, relay and engine socket for successful and failed reads", async (t) => {
   const { dir, env } = fixture();
   fakeRex(dir);
@@ -472,6 +502,26 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
   assert.equal(sent.length, 1, JSON.stringify(sent));
   assert.equal(sent[0][2], "block:c");
   assert.equal(readFileSync(join(dir, "fixture/engine.lock"), "utf8").trim(), "serve " + daemon.child.pid);
+
+  const lifecycle = runner(env, "--connect");
+  t.after(() => lifecycle.child.kill());
+  const send = (id: number, op: string, fields: Bag) => lifecycle.child.stdin.write(JSON.stringify({ id, op, ...fields }) + "\n");
+  const answer = (id: number) => until(() => lifecycle.messages().find((m) => m.id === id), daemon.errors);
+  send(1, "board", { effort: "fixture" });
+  const live = (await answer(1)).result;
+  send(2, "call", { method: "emit_close" });
+  const closing = await until(() => lifecycle.messages().find((m) => m.patch?.summary?.name === "fixture" && m.patch.boardRevision), daemon.errors);
+  const closed = lifecycle.messages().find((m) => m.patch?.home?.blocks.length === 0)?.patch;
+  assert.ok(closed);
+  assert.deepEqual(closing.patch.boardRevision, closed.revision);
+  assert.equal(closed.revision.epoch, live.revision.epoch);
+  assert.ok(closed.revision.sequence > live.revision.sequence);
+  send(3, "call", { method: "emit_reopen" });
+  const reopened = await until(() => lifecycle.messages().find((m) => m.patch?.home?.blocks.length > 0 && m.patch.revision.sequence > closed.revision.sequence), daemon.errors);
+  assert.equal(reopened.patch.revision.epoch, closed.revision.epoch);
+  assert.ok(reopened.patch.revision.sequence > closed.revision.sequence);
+  lifecycle.child.stdin.end();
+  assert.equal((await lifecycle.exited)[0], 0);
 });
 
 test("the terminal Board runs in a PTY, applies the theme, handles keyboard and right-click copy, and restores the terminal", async (t) => {

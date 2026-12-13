@@ -26,15 +26,25 @@ export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () 
   let timer: ReturnType<typeof setInterval> | undefined;
   type Patch = (value: T) => T | null;
   let duringLoad: Patch[] | null = null;
+  let retryingPending = false;
   const refresh = serial(async () => {
+    const allowPendingRetry = !retryingPending;
+    retryingPending = false;
     duringLoad = [];
     state = { ...state, loading: true };
     for (const s of subs) s();
     try {
       const incoming = await load();
-      // HTTP 202 is waiting for a snapshot. Buffered patches have already had a chance to update the saved value.
-      // A new observation or connection event will retry; polling a pending reply here can loop on its own patches.
-      if (reconcile && incoming === null) return;
+      // HTTP 202 is waiting for a snapshot. If a gap arrived in flight, allow one repair even if it was the host's
+      // final observation. After that a change or reconnect must trigger the next read.
+      if (reconcile && incoming === null) {
+        const current = state.value;
+        if (allowPendingRetry && duringLoad.some((apply) => current === null || apply(current) === null)) {
+          retryingPending = true;
+          void refresh();
+        }
+        return;
+      }
       let value: T | null = reconcile ? reconcile(state.value, incoming) : incoming;
       for (const apply of duringLoad) {
         value = value === null ? null : apply(value);
