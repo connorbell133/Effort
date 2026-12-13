@@ -48,3 +48,34 @@ test("desktop retains the note ID across a lost reply and still permits intentio
   await app.note("Fixture", "Fixture", never);
   assert.deepEqual(seen, ["id-1", "id-1", "id-2"]);
 });
+
+test("a missing receipt reuses the original typed setup ID and checks the prepared project identity", async t => {
+  const dir = mkdtempSync("/tmp/effort-desktop-setup-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const effort = { host: "local", name: "Fixture", session: "Fixture", path: "/engine/Fixture.json" } as const;
+  const writes: string[] = [];
+  let first = true;
+  const send = (async (op: string, params: { requestId: string; expectedProject?: string }) => {
+    if (op === "provisioning.resume") return null;
+    writes.push(params.requestId + " " + params.expectedProject);
+    if (first) {
+      first = false;
+      throw new EngineError("operation_failed", "Busy before writing a receipt", { afterDispatch: true });
+    }
+    return { phase: "complete", operation: "effort.create", requestId: params.requestId, effort } as const;
+  }) as Parameters<typeof setupRequests>[0];
+  const selection = { host: "local" as const, name: "Fixture", checkout: "/tmp/project" };
+  const original = async () => ({ ...selection, expectedProject: "original-project" });
+  const changed = async () => ({ ...selection, expectedProject: "changed-project" });
+  const never = async (): Promise<never> => assert.fail("unexpected CLI fallback");
+  const firstApp = setupRequests(send, () => "request-1");
+  firstApp.useJournal(dir);
+  await assert.rejects(firstApp.provision("effort.create", selection, original, never), /request-1/);
+
+  const restarted = setupRequests(send, () => assert.fail("must reuse the original request"));
+  restarted.useJournal(dir);
+  await assert.rejects(restarted.provision("effort.create", selection, changed, never), /request-1/);
+  assert.deepEqual(writes, ["request-1 original-project"]);
+  assert.deepEqual(await restarted.provision("effort.create", selection, original, never), effort);
+  assert.deepEqual(writes, ["request-1 original-project", "request-1 original-project"]);
+});

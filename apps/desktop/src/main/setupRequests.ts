@@ -10,6 +10,8 @@ type Dispatch = <K extends SetupMutation | "provisioning.resume" | "notes.append
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ) => Promise<Note[] | ProvisioningReceipt | null | F>;
 
+type Attempt = { id: string; payload?: string; standalone?: true };
+const hash = /^[a-f0-9]{64}$/;
 const uncertain = (id: string) => Error("Effort has not confirmed this setup request. Retry the same action to check its receipt (" + id + ").");
 
 function journalKey(operation: string, params: object) {
@@ -22,7 +24,7 @@ const unclear = (error: unknown) => error instanceof Error && "afterDispatch" in
 export function setupRequests(
   send: Dispatch, makeId: () => string = randomUUID, formatProblem = (problem: Record<string, unknown>) => String(problem.message),
 ) {
-  const pending = new Map<string, string>();
+  const pending = new Map<string, Attempt>();
   let journal: string | undefined;
   let journalError: Error | undefined;
   const budget = 1024 * 1024;
@@ -35,12 +37,14 @@ export function setupRequests(
         if (!file.isFile() || file.size > budget) throw Error("Invalid setup recovery file");
         const bytes = Buffer.alloc(file.size + 1);
         const size = readSync(fd, bytes, 0, bytes.length, 0);
-        const records = JSON.parse(bytes.toString("utf8", 0, size)) as Record<string, string>;
+        const records = JSON.parse(bytes.toString("utf8", 0, size)) as Record<string, Attempt>;
         if (!records || typeof records !== "object" || Array.isArray(records)) throw Error("Invalid setup recovery records");
-        for (const [key, id] of Object.entries(records)) {
-          if (!/^[a-f0-9]{64}$/.test(key) || !/^[a-z0-9_-]{1,128}$/i.test(id)) throw Error("Invalid setup recovery identity");
+        for (const [key, attempt] of Object.entries(records)) {
+          if (!hash.test(key) || typeof attempt?.id !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(attempt.id)
+            || (attempt.payload !== undefined && !hash.test(attempt.payload)) || (attempt.standalone !== undefined && attempt.standalone !== true))
+            throw Error("Invalid setup recovery identity");
         }
-        for (const [key, id] of Object.entries(records)) pending.set(key, id);
+        for (const [key, attempt] of Object.entries(records)) pending.set(key, attempt);
       } finally { closeSync(fd); }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
@@ -59,16 +63,37 @@ export function setupRequests(
       renameSync(tmp, journal);
     } finally { rmSync(tmp, { force: true }); }
   }
-  function reserve(key: string) {
-    const id = makeId();
-    pending.set(key, id);
-    try { persist(); } catch (error) { pending.delete(key); throw error; }
-    return id;
+  function save(key: string, next: Attempt) {
+    const previous = pending.get(key);
+    pending.set(key, next);
+    try { persist(); }
+    catch (error) {
+      if (previous) pending.set(key, previous);
+      else pending.delete(key);
+      throw error;
+    }
+    return next;
   }
   function forget(key: string, requestId: string) {
-    if (pending.get(key) !== requestId) return;
+    const previous = pending.get(key);
+    if (previous?.id !== requestId) return;
     pending.delete(key);
-    try { persist(); } catch { pending.set(key, requestId); }
+    try { persist(); } catch { pending.set(key, previous); }
+  }
+
+  function seal(key: string, requestId: string, payload: string) {
+    const current = pending.get(key);
+    if (current?.id !== requestId || current.standalone || (current.payload && current.payload !== payload)) throw uncertain(requestId);
+    if (current.payload === undefined) save(key, { id: requestId, payload });
+  }
+
+  function standaloneAttempt<T>(key: string, requestId: string, fallback: () => Promise<T>) {
+    return async () => {
+      const current = pending.get(key);
+      if (current?.id !== requestId || current.standalone) throw uncertain(requestId);
+      save(key, { ...current, standalone: true });
+      return fallback();
+    };
   }
 
   async function provision<K extends SetupMutation>(
@@ -77,20 +102,26 @@ export function setupRequests(
   ): Promise<NewEffort> {
     const key = journalKey(op, selection);
     const prior = pending.get(key);
-    const requestId = prior ?? reserve(key);
-    const params = prior ? null : await prepare().catch(error => {
-      forget(key, requestId);
-      throw error;
-    });
+    const { id: requestId } = prior ?? save(key, { id: makeId() });
+    if (prior?.standalone) throw uncertain(requestId);
     const standalone = Symbol("standalone setup");
-    const direct = async () => ({ [standalone]: await fallback() });
-    let result: Note[] | ProvisioningReceipt | Awaited<ReturnType<typeof direct>> | null;
+    const direct = standaloneAttempt(key, requestId, async () => ({ [standalone]: await fallback() }));
+    const blocked = async (): Promise<never> => { throw uncertain(requestId); };
+    let result: Note[] | ProvisioningReceipt | Awaited<ReturnType<typeof direct>> | null = null;
     try {
-      result = prior
-        ? await send("provisioning.resume", { requestId }, async () => null)
-        : params
-          ? await send(op, { ...params, requestId } as EngineParams<K>, direct, undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 })
-          : await direct();
+      if (prior) result = await send("provisioning.resume", { requestId }, blocked);
+      if (result === null) {
+        const params = await prepare();
+        if (!params) {
+          if (prior) throw uncertain(requestId);
+          result = await direct();
+        } else {
+          // A missing receipt can race admission. Reuse the request ID and the exact prepared inputs.
+          seal(key, requestId, journalKey(op, params));
+          result = await send(op, { ...params, requestId } as EngineParams<K>, prior ? blocked : direct,
+            undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 });
+        }
+      }
     } catch (error) {
       if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);
@@ -111,10 +142,12 @@ export function setupRequests(
   async function note(effort: string, text: string, fallback: () => Promise<Note[]>): Promise<Note[]> {
     const key = journalKey("notes.append", { effort, text });
     const prior = pending.get(key);
-    const requestId = prior ?? reserve(key);
+    const { id: requestId } = prior ?? save(key, { id: makeId() });
+    if (prior?.standalone) throw uncertain(requestId);
     let result: Note[] | ProvisioningReceipt | null;
     try {
-      result = await send("notes.append", { effort, text, requestId }, prior ? async () => { throw uncertain(requestId); } : fallback);
+      result = await send("notes.append", { effort, text, requestId },
+        prior ? async () => { throw uncertain(requestId); } : standaloneAttempt(key, requestId, fallback));
     } catch (error) {
       if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);
