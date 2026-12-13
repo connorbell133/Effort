@@ -1,0 +1,111 @@
+name: EFT-155 matched release proof
+on:
+  push:
+    branches: [codex/eft-155-migration-workbench]
+    paths: ['.github/workflows/eft-155-proof.yml']
+permissions:
+  contents: read
+env:
+  PREVIOUS: b3e05b532deb8f16ea3e55947a933ac410a8a257
+  CANDIDATE: cac9e72aa21db18feff1c41b1f09da745f6c5af3
+  CHROMIUM_PATH: /usr/bin/google-chrome
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - name: Build the two pinned worktrees
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/m7" "$PREVIOUS"
+          git worktree add --detach "$RUNNER_TEMP/m8" "$CANDIDATE"
+          pnpm --dir "$RUNNER_TEMP/m7/mac-app" install --frozen-lockfile
+          pnpm --dir "$RUNNER_TEMP/m7/mac-app" build
+          cd "$RUNNER_TEMP/m8"
+          pnpm --dir engine/node install --frozen-lockfile
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/desktop install --frozen-lockfile
+          pnpm --dir engine/node build
+          pnpm --dir apps/desktop build
+      - name: Repeat ten timed cycles from each revision on one runner
+        run: |
+          (cd "$RUNNER_TEMP/m7" && node mac-app/scripts/burst-launch.test.mjs --samples=10) > "$RUNNER_TEMP/m7.json"
+          cd "$RUNNER_TEMP/m8"
+          EFFORT_BURST_ENGINE_ENTRY="$PWD/engine/node/dist/bin/rex-effort" node apps/desktop/scripts/burst-launch.test.mjs --samples=10 > "$RUNNER_TEMP/m8.json"
+          node --input-type=module - "$RUNNER_TEMP" <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          const report = {};
+          for (const rev of ["m7", "m8"]) {
+            const d = JSON.parse(fs.readFileSync(path.join(process.argv[2], rev + ".json"), "utf8"));
+            const rows = {};
+            for (const [kind, item] of Object.entries(d.timings[0])) {
+              if (!item || typeof item !== "object") continue;
+              for (const [key, first] of Object.entries(item)) {
+                if (typeof first !== "number") continue;
+                const values = d.timings.map(row => row[kind]?.[key]).filter(x => typeof x === "number").sort((a,b) => a-b);
+                const n = values.length;
+                const median = (values[Math.floor((n-1)/2)] + values[Math.floor(n/2)]) / 2;
+                rows[kind + "." + key] = [Math.round(median), Math.round(values[Math.ceil(0.9*n) - 1])];
+              }
+            }
+            report[rev] = { host: d.host, build: d.build, n: d.timings.length, rows };
+          }
+          console.log("Matched baseline and extracted engine median and p90");
+          console.log(JSON.stringify(report));
+          NODE
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: m7-m8-launch-timings
+          path: |
+            ${{ runner.temp }}/m7.json
+            ${{ runner.temp }}/m8.json
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with: { version: '10.26.2' }
+      - name: Build the engine, desktop, and browser
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/m7" "$PREVIOUS"
+          pnpm --dir "$RUNNER_TEMP/m7/mac-app" install --frozen-lockfile
+          pnpm --dir engine/node install --frozen-lockfile
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/desktop install --frozen-lockfile
+          pnpm --dir engine/node build
+          pnpm --dir engine/node smoke
+          pnpm --dir apps/web build
+          pnpm --dir apps/desktop build
+      - name: Trace the browser and verify rollback with the standalone engine
+        run: |
+          command -v strace || sudo apt-get install -y strace
+          export EFFORT_BURST_ENGINE_ENTRY="$PWD/engine/node/dist/bin/rex-effort"
+          node apps/desktop/scripts/burst-launch.test.mjs --trace
+          node apps/desktop/scripts/burst-launch.test.mjs --recovery
+          node apps/desktop/scripts/burst-launch.test.mjs --file-recovery-from="$RUNNER_TEMP/m7"
+          node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
+          unset EFFORT_BURST_ENGINE_ENTRY
+          node apps/desktop/scripts/burst-launch.test.mjs --mixed-version --trace
+      - name: Start a burst in the packaged Electron application
+        run: |
+          command -v xvfb-run || sudo apt-get install -y xvfb
+          pnpm --dir apps/desktop exec electron-builder --linux dir --x64 --publish never
+          packaged="$PWD/apps/desktop/dist/linux-unpacked"
+          test -s "$packaged/resources/engine/node/engine-artifact.json"
+          test -s "$packaged/resources/engine/node/node_modules/@opentelemetry/sdk-trace/package.json"
+          printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/rex-effort-mac" --no-sandbox "$@"' > "$packaged/fixture-electron"
+          chmod +x "$packaged/fixture-electron"
+          xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --desktop-executable="$packaged/fixture-electron" --trace
