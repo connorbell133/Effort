@@ -447,7 +447,7 @@ test("finish keeps explicit execution context local and does not repeat a lost h
         REX_BLOCK: "block:me", REX_EFFORT_TRACE_FILE: traces, ...options.environment },
       cwd: options.cwd ?? f.dir, timeout: 8000,
     });
-  const expectedFrames = [{ op: "pr.open", params: { ...typedCaller, title: "Lost reply" } }];
+  const expectedFrames = [{ op: "pr.open", params: { ...typedCaller, draft: false, force: false, title: "Lost reply" } }];
   await assert.rejects(run(["pr", "--title", "Lost reply"]), /disconnected|exited/i);
   assert.deepEqual(frames, expectedFrames);
   assert.equal(existsSync(join(bin, "calls")), false, "losing a dispatched response must not run a local GitHub command");
