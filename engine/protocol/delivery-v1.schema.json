@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 checkout, delivery, upkeep and harness operations",
+  "$defs": {
+    "effort": {
+      "type": "object",
+      "properties": {"effort":{"$ref":"operations-v1.schema.json#/$defs/effort"}},
+      "required": ["effort"],
+      "additionalProperties": false
+    },
+    "hold": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "items": {
+          "type": "array",
+          "items": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+          "maxItems": 1024,
+          "minItems": 1
+        },
+        "forBlock": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "caller": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192}
+      },
+      "required": ["effort","items"],
+      "additionalProperties": false
+    },
+    "release": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "items": {
+          "type": "array",
+          "items": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+          "maxItems": 1024
+        },
+        "forBlock": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "caller": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192}
+      },
+      "required": ["effort","items"],
+      "additionalProperties": false
+    },
+    "claim": {
+      "type": "object",
+      "properties": {"block":{"type":"string"},"items":{"type":"array","items":{"type":"string"}}},
+      "required": ["block","items"],
+      "additionalProperties": false
+    },
+    "claims": {"type":"array","items":{"$ref":"#/$defs/claim"}},
+    "writer": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "name": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "checkout": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "path": {"type":"string","pattern":"^/[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "owns": {
+          "type": "array",
+          "items": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+          "maxItems": 1024
+        },
+        "by": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192}
+      },
+      "required": ["effort","name","checkout"],
+      "additionalProperties": false
+    },
+    "writerResult": {
+      "type": "object",
+      "properties": {"message":{"type":"string"},"warnings":{"type":"array","items":{"type":"string"}}},
+      "required": ["message","warnings"],
+      "additionalProperties": false
+    },
+    "changed": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "block": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192}
+      },
+      "required": ["effort","block"],
+      "additionalProperties": false
+    },
+    "changes": {
+      "type": "object",
+      "properties": {
+        "block": {"type":"string"},
+        "checkout": {"type":"string"},
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"type":"string"},
+              "how": {"type":"array","items":{"type":"string"}},
+              "committed": {"type":"boolean"}
+            },
+            "required": ["path","how","committed"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["block","checkout","rows"],
+      "additionalProperties": false
+    },
+    "touched": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {"type":"string","pattern":"^/[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+          "maxItems": 1024
+        },
+        "block": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "session": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "tool": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192},
+        "check": {"type":"boolean"},
+        "failed": {"type":"boolean"},
+        "by": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":8192}
+      },
+      "required": ["files","tool","check","failed"],
+      "additionalProperties": false
+    },
+    "touchResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const":"done"},
+            "output": {"type":"string"},
+            "warnings": {"type":"array","items":{"type":"string"}}
+          },
+          "required": ["status","output","warnings"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"status":{"const":"use-local"}},
+          "required": ["status"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "checkout": {
+      "type": "object",
+      "properties": {
+        "path": {"type":"string"},
+        "main": {"type":"string"},
+        "kind": {"enum":["main","worktree","jj","folder"]},
+        "branch": {"type":["string","null"]},
+        "head": {"type":["string","null"]},
+        "base": {"type":["string","null"]},
+        "base_commit": {"type":["string","null"]},
+        "parent": {"type":["string","null"]},
+        "made_by": {"type":["string","null"]},
+        "by_effort": {"type":"boolean"},
+        "fork": {"type":["string","null"]},
+        "own": {"type":"boolean"},
+        "merged_forks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type":"string"},
+              "branch": {"type":"string"},
+              "into": {"type":"string"},
+              "commit": {"type":"string"},
+              "at": {"type":"string"},
+              "files": {"type":"integer","minimum":0}
+            },
+            "required": ["name","branch","into","commit","at","files"],
+            "additionalProperties": false
+          }
+        },
+        "writer": {"type":["string","null"]},
+        "helpers": {"type":"array","items":{"type":"string"}},
+        "writers": {"type":"integer","minimum":0},
+        "blocks": {"type":"array","items":{"type":"string"}},
+        "changes": {"oneOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+        "pr": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "repo": {"type":"string"},
+                "n": {"type":"integer"},
+                "state": {"type":"string"},
+                "url": {"type":"string"}
+              },
+              "required": ["repo","n","state","url"],
+              "additionalProperties": false
+            },
+            {"type":"null"}
+          ]
+        },
+        "orphan": {"type":"boolean"},
+        "missing": {"type":"boolean"},
+        "queued": {"type":"array","items":{"type":"string"}},
+        "areas": {
+          "type": "object",
+          "additionalProperties": {"type":"array","items":{"type":"string"}}
+        },
+        "overlap": {"type":"boolean"},
+        "collisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"type":"string"},
+              "blocks": {"type":"array","items":{"type":"string"}}
+            },
+            "required": ["path","blocks"],
+            "additionalProperties": false
+          }
+        },
+        "outside": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"type":"string"},
+              "block": {"type":"string"},
+              "owns": {"type":"array","items":{"type":"string"}}
+            },
+            "required": ["path","block","owns"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "path",
+        "main",
+        "kind",
+        "branch",
+        "head",
+        "base",
+        "base_commit",
+        "parent",
+        "made_by",
+        "writer",
+        "helpers",
+        "writers",
+        "blocks",
+        "changes",
+        "pr",
+        "orphan",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "list": {"type":"array","items":{"$ref":"#/$defs/checkout"}},
+    "caller": {
+      "type": "object",
+      "properties": {
+        "cwd": {"type":"string","pattern":"^/[^\\u0000]*$"},
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "actor": {"type":"string","pattern":"^[^\\u0000]*$"}
+      },
+      "required": ["cwd"],
+      "additionalProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "main": {"type":"string","pattern":"^/[^\\u0000]*$"},
+        "branch": {
+          "oneOf": [{"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},{"type":"null"}]
+        },
+        "head": {
+          "oneOf": [{"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},{"type":"null"}]
+        },
+        "parent": {"oneOf":[{"type":"string","pattern":"^/[^\\u0000]*$"},{"type":"null"}]},
+        "baseCommit": {
+          "oneOf": [{"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},{"type":"null"}]
+        },
+        "fork": {
+          "oneOf": [{"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},{"type":"null"}]
+        }
+      },
+      "required": ["main","branch","head","parent","baseCommit","fork"],
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "action": {"enum":["fork","merge-back","catch-up","abandon"]},
+        "path": {"type":"string","pattern":"^/[^\\u0000]*$"},
+        "name": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "expected": {"$ref":"#/$defs/identity"}
+      },
+      "required": ["effort","action","path"],
+      "additionalProperties": false
+    },
+    "command": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "command": {"const":"fork"},
+            "name": {"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},
+            "from": {"type":"string","pattern":"^[^\\u0000]*$"},
+            "base": {"type":"string","pattern":"^[^\\u0000]*$"},
+            "branch": {"type":"string","pattern":"^[^\\u0000]*$"},
+            "fromLastCommit": {"type":"boolean"},
+            "askWriter": {"type":"boolean"}
+          },
+          "required": ["command","name"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {"const":"checkpoint"},
+            "what": {"type":"string","pattern":"^[^\\u0000]*$"}
+          },
+          "required": ["command","what"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {"const":"merge-back"},
+            "name": {"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},
+            "resolve": {"enum":["parent","fork"]}
+          },
+          "required": ["command","name"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {"const":"catch-up"},
+            "checkout": {"type":"string","pattern":"^[^\\u0000]*$"},
+            "allowConflicts": {"type":"boolean"}
+          },
+          "required": ["command"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {"const":"abandon"},
+            "name": {"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},
+            "force": {"type":"boolean"}
+          },
+          "required": ["command","name"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "request": {"$ref":"#/$defs/command"},
+        "caller": {"$ref":"#/$defs/caller"}
+      },
+      "required": ["effort","request","caller"],
+      "additionalProperties": false
+    },
+    "commandResult": {
+      "type": "object",
+      "properties": {
+        "command": {"enum":["fork","checkpoint","merge-back","catch-up","abandon"]},
+        "path": {"type":["string","null"]},
+        "parent": {"type":["string","null"]},
+        "branch": {"type":["string","null"]},
+        "commit": {"type":["string","null"]},
+        "state": {"type":["string","null"]},
+        "conflicts": {"type":"array","items":{"type":"string"}},
+        "output": {"type":"object"},
+        "text": {"type":"string"},
+        "exitCode": {"enum":[0,1]}
+      },
+      "required": [
+        "command",
+        "path",
+        "parent",
+        "branch",
+        "commit",
+        "state",
+        "conflicts",
+        "output",
+        "text",
+        "exitCode"
+      ],
+      "additionalProperties": false
+    },
+    "switch": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "target": {"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},
+        "agent": {"type":"string","pattern":"^(?=[\\s\\S]*\\S)[^\\u0000]*$"},
+        "model": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "level": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "without": {"type":"array","items":{"$ref":"workflow-v1.schema.json#/$defs/skillName"}},
+        "interrupt": {"type":"boolean"},
+        "caller": {"$ref":"#/$defs/caller"},
+        "exact": {"type":"boolean"}
+      },
+      "required": ["effort","target","agent"],
+      "additionalProperties": false
+    },
+    "switched": {
+      "type": "object",
+      "properties": {
+        "block": {"type":"string"},
+        "previousBlock": {"type":"string"},
+        "session": {"type":"string"},
+        "checkout": {"type":["string","null"]},
+        "warnings": {"type":"array","items":{"type":"string"}}
+      },
+      "required": ["block","previousBlock","session","checkout"],
+      "additionalProperties": false
+    },
+    "selection": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+        "fingerprint": {"type":"string","pattern":"^[a-f0-9]{64}$"}
+      },
+      "required": ["id","fingerprint"],
+      "additionalProperties": false
+    },
+    "preview": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "action": {"enum":["retire","sweep","close"]},
+        "block": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1,
+          "x-effort-maxUtf16CodeUnits": 1024
+        },
+        "exactBlock": {"type":"boolean"},
+        "skip": {
+          "type": "array",
+          "items": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":4096},
+          "maxItems": 2000
+        }
+      },
+      "required": ["effort","action"],
+      "additionalProperties": false
+    },
+    "apply": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "action": {"enum":["retire","sweep","close"]},
+        "block": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1,
+          "x-effort-maxUtf16CodeUnits": 1024
+        },
+        "exactBlock": {"type":"boolean"},
+        "skip": {
+          "type": "array",
+          "items": {"type":"string","pattern":"^[^\\u0000]*$","x-effort-maxUtf16CodeUnits":4096},
+          "maxItems": 2000
+        },
+        "expected": {
+          "type": "array",
+          "items": {"$ref":"#/$defs/selection"},
+          "maxItems": 2000,
+          "x-effort-uniqueBy": "id"
+        },
+        "actor": {
+          "type": ["string","null"],
+          "pattern": "^[^\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 128
+        }
+      },
+      "required": ["effort","action"],
+      "additionalProperties": false
+    },
+    "previewResult": {
+      "type": "object",
+      "properties": {
+        "lines": {"type":"array","items":{"type":"string"}},
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+              "fingerprint": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+              "label": {"type":"string"},
+              "skipKey": {"type":"string"}
+            },
+            "required": ["id","fingerprint","label"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["lines","resources"],
+      "additionalProperties": false
+    },
+    "applyResult": {
+      "type": "object",
+      "properties": {
+        "lines": {"type":"array","items":{"type":"string"}},
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+              "label": {"type":"string"},
+              "status": {"enum":["applied","kept","stale","failed"]},
+              "reason": {"type":"string"}
+            },
+            "required": ["id","label","status"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["lines","resources"],
+      "additionalProperties": false
+    },
+    "open": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "draft": {"type":"boolean"},
+        "force": {"type":"boolean"},
+        "title": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "body": {"type":"string","pattern":"^[^\\u0000]*$"}
+      },
+      "required": ["effort"],
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "wait": {"const":false}
+      },
+      "required": ["effort"],
+      "additionalProperties": false
+    },
+    "proof": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "cwd": {"type":"string","pattern":"^/[^\\u0000]*$"},
+        "target": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "pr": {"$ref":"wire-v1.schema.json#/$defs/requestId"}
+      },
+      "required": ["effort","cwd","target"],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "pr": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "recorder": {"type":"string","pattern":"^[^\\u0000]*$"}
+      },
+      "required": ["effort","pr"],
+      "additionalProperties": false
+    },
+    "answer": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "kind": {"enum":["recorded","record_blocked"]},
+        "pr": {"type":"string","pattern":"^[^\\u0000]*$"},
+        "text": {"type":"string","pattern":"^[^\\u0000]*$"}
+      },
+      "required": ["effort","kind","pr","text"],
+      "additionalProperties": false
+    },
+    "pr": {
+      "type": "object",
+      "properties": {"n":{"type":"integer"},"url":{"type":"string"}},
+      "required": ["n","url"],
+      "additionalProperties": false
+    },
+    "failure": {
+      "type": "object",
+      "properties": {
+        "status": {"enum":["refused","unavailable","uncertain"]},
+        "message": {"type":"string"},
+        "pr": {"$ref":"#/$defs/pr"},
+        "push": {
+          "type": "object",
+          "properties": {"branch":{"type":"string"},"status":{"const":"confirmed"}},
+          "required": ["branch","status"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["status","message"],
+      "additionalProperties": false
+    },
+    "openResult": {
+      "oneOf": [
+        {"$ref":"#/$defs/failure"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {"enum":["created","updated","reconciled"]},
+            "branch": {"type":"string"},
+            "pr": {"$ref":"#/$defs/pr"},
+            "uncommitted": {"type":"integer","minimum":0}
+          },
+          "required": ["status","branch","pr","uncommitted"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "proofResult": {
+      "oneOf": [
+        {"$ref":"#/$defs/failure"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {"enum":["posted","already_posted"]},
+            "pr": {"$ref":"#/$defs/pr"},
+            "head": {"type":"string"}
+          },
+          "required": ["status","pr","head"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "recordResult": {
+      "oneOf": [
+        {"$ref":"#/$defs/failure"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {"enum":["requested","recorded","blocked"]},
+            "pr": {"type":"string"},
+            "recorder": {"type":"string"},
+            "message": {"type":"string"}
+          },
+          "required": ["status","pr","recorder","message"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "checked": {
+      "type": "object",
+      "properties": {
+        "n": {"type":"integer"},
+        "url": {"type":"string"},
+        "state": {"type":"string"},
+        "draft": {"type":"boolean"},
+        "ci": {"type":"string"},
+        "head": {"type":"string"},
+        "proof": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {"sha":{"type":"string"},"url":{"type":"string"}},
+              "required": ["sha","url"],
+              "additionalProperties": false
+            },
+            {"type":"null"}
+          ]
+        },
+        "proof_ok": {"type":"boolean"}
+      },
+      "required": ["n","url","state","draft","ci","head","proof","proof_ok"],
+      "additionalProperties": false
+    },
+    "checksResult": {
+      "oneOf": [
+        {"$ref":"#/$defs/failure"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const":"checked"},
+            "availability": {"enum":["pr","local_only","no_branch","missing"]},
+            "name": {"type":"string"},
+            "dir": {"type":"string"},
+            "pr": {"oneOf":[{"$ref":"#/$defs/checked"},{"type":"null"}]},
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type":"string"},
+                  "bucket": {"type":"string"},
+                  "link": {"type":"string"},
+                  "workflow": {"type":"string"},
+                  "log": {"type":"string"}
+                },
+                "required": ["name","bucket"],
+                "additionalProperties": false
+              }
+            },
+            "finish": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type":"string"},
+                  "ok": {"type":"boolean"},
+                  "left": {"type":["string","null"]}
+                },
+                "required": ["name","ok","left"],
+                "additionalProperties": false
+              }
+            },
+            "merge_gates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type":"string"},
+                  "ok": {"type":"boolean"},
+                  "output": {"type":"string"}
+                },
+                "required": ["name","ok","output"],
+                "additionalProperties": false
+              }
+            },
+            "left": {"type":"array","items":{"type":"string"}}
+          },
+          "required": [
+            "status",
+            "availability",
+            "name",
+            "dir",
+            "pr",
+            "checks",
+            "finish",
+            "merge_gates",
+            "left"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

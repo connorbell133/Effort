@@ -1,0 +1,68 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.touched",
+        "params": {
+          "files": ["/work/demo/src/a"],
+          "block": "block:worker",
+          "tool": "edit",
+          "check": true,
+          "failed": false
+        }
+      },
+      "reply": {"version":1,"id":1,"result":{"status":"done","output":"","warnings":[]}}
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "checkout.touched",
+        "params": {
+          "files": ["/other/a"],
+          "block": "block:worker",
+          "tool": "edit",
+          "check": true,
+          "failed": false
+        }
+      },
+      "reply": {"version":1,"id":2,"result":{"status":"use-local"}}
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.touched",
+        "params": {
+          "files": ["/work/demo/src/a"],
+          "block": "block:worker",
+          "tool": "edit",
+          "check": true,
+          "failed": false,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.touched",
+        "params": {
+          "files": ["src/a"],
+          "block": "block:worker",
+          "tool": "edit",
+          "check": true,
+          "failed": false
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"status":"use-local","output":"unexpected"}]
+}

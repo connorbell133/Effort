@@ -1,0 +1,57 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "pr.checks",
+        "params": {"effort":"Fixture","block":"block:worker","wait":false}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "checked",
+          "availability": "pr",
+          "name": "worker",
+          "dir": "/work/demo",
+          "pr": {
+            "n": 7,
+            "url": "https://example.invalid/demo/pull/7",
+            "state": "open",
+            "draft": false,
+            "ci": "passing",
+            "head": "abc123",
+            "proof": null,
+            "proof_ok": false
+          },
+          "checks": [{"name":"Build","bucket":"pass"}],
+          "finish": [{"name":"Proof","ok":false,"left":"Record proof"}],
+          "merge_gates": [],
+          "left": ["Proof"]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "pr.checks",
+        "params": {"effort":"Fixture","block":"block:worker","wait":false,"extra":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "pr.checks",
+        "params": {"effort":"Fixture","block":"block:worker","wait":true}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{"status":"checked","availability":"pr"}]
+}

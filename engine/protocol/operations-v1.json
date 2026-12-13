@@ -250,5 +250,185 @@
     "params": "workflow-v1.schema.json#/$defs/queueMove",
     "result": "workflow-v1.schema.json#/$defs/text",
     "fixtures": "workflow-queue-move-v1.fixtures.json"
+  },
+  "upkeep.preview": {
+    "version": 1,
+    "advertise": "upkeep.preview",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/preview",
+    "result": "delivery-v1.schema.json#/$defs/previewResult",
+    "fixtures": "delivery-upkeep-preview-v1.fixtures.json"
+  },
+  "upkeep.apply": {
+    "version": 1,
+    "advertise": "upkeep.apply",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/apply",
+    "result": "delivery-v1.schema.json#/$defs/applyResult",
+    "fixtures": "delivery-upkeep-apply-v1.fixtures.json"
+  },
+  "checkout.hold": {
+    "version": 1,
+    "advertise": "checkout.hold",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/hold",
+    "result": "delivery-v1.schema.json#/$defs/claim",
+    "fixtures": "delivery-checkout-hold-v1.fixtures.json"
+  },
+  "checkout.release": {
+    "version": 1,
+    "advertise": "checkout.release",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/release",
+    "result": "delivery-v1.schema.json#/$defs/claim",
+    "fixtures": "delivery-checkout-release-v1.fixtures.json"
+  },
+  "checkout.holds": {
+    "version": 1,
+    "advertise": "checkout.holds",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/effort",
+    "result": "delivery-v1.schema.json#/$defs/claims",
+    "fixtures": "delivery-checkout-holds-v1.fixtures.json"
+  },
+  "checkout.writer": {
+    "version": 1,
+    "advertise": "checkout.writer",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/writer",
+    "result": "delivery-v1.schema.json#/$defs/writerResult",
+    "fixtures": "delivery-checkout-writer-v1.fixtures.json"
+  },
+  "checkout.changed": {
+    "version": 1,
+    "advertise": "checkout.changed",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/changed",
+    "result": "delivery-v1.schema.json#/$defs/changes",
+    "fixtures": "delivery-checkout-changed-v1.fixtures.json"
+  },
+  "checkout.list": {
+    "version": 1,
+    "advertise": "checkout.list",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/effort",
+    "result": "delivery-v1.schema.json#/$defs/list",
+    "fixtures": "delivery-checkout-list-v1.fixtures.json"
+  },
+  "checkout.touched": {
+    "version": 1,
+    "advertise": "checkout.touched",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/touched",
+    "result": "delivery-v1.schema.json#/$defs/touchResult",
+    "fixtures": "delivery-checkout-touched-v1.fixtures.json"
+  },
+  "pr.open": {
+    "version": 1,
+    "advertise": "pr.open",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/open",
+    "result": "delivery-v1.schema.json#/$defs/openResult",
+    "fixtures": "delivery-pr-open-v1.fixtures.json"
+  },
+  "pr.checks": {
+    "version": 1,
+    "advertise": "pr.checks",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/checks",
+    "result": "delivery-v1.schema.json#/$defs/checksResult",
+    "fixtures": "delivery-pr-checks-v1.fixtures.json"
+  },
+  "proof.post": {
+    "version": 1,
+    "advertise": "proof.post",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/proof",
+    "result": "delivery-v1.schema.json#/$defs/proofResult",
+    "fixtures": "delivery-proof-post-v1.fixtures.json"
+  },
+  "recorder.request": {
+    "version": 1,
+    "advertise": "recorder.request",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/record",
+    "result": "delivery-v1.schema.json#/$defs/recordResult",
+    "fixtures": "delivery-recorder-request-v1.fixtures.json"
+  },
+  "recorder.answer": {
+    "version": 1,
+    "advertise": "recorder.answer",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/answer",
+    "result": "delivery-v1.schema.json#/$defs/recordResult",
+    "fixtures": "delivery-recorder-answer-v1.fixtures.json"
+  },
+  "checkout.action": {
+    "version": 1,
+    "advertise": "checkout.action",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/action",
+    "result": "delivery-v1.schema.json#/$defs/commandResult",
+    "fixtures": "delivery-checkout-action-v1.fixtures.json"
+  },
+  "checkout.run": {
+    "version": 1,
+    "advertise": "checkout.run",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/run",
+    "result": "delivery-v1.schema.json#/$defs/commandResult",
+    "fixtures": "delivery-checkout-run-v1.fixtures.json"
+  },
+  "switch.check": {
+    "version": 1,
+    "advertise": "switch.check",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/switch",
+    "result": "workflow-v1.schema.json#/$defs/skillCheck",
+    "fixtures": "delivery-switch-check-v1.fixtures.json"
+  },
+  "switch.harness": {
+    "version": 1,
+    "advertise": "switch.harness",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": false,
+    "params": "delivery-v1.schema.json#/$defs/switch",
+    "result": "delivery-v1.schema.json#/$defs/switched",
+    "fixtures": "delivery-switch-harness-v1.fixtures.json"
   }
 }
