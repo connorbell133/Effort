@@ -16,10 +16,10 @@ type Pending = { status: "pending" };
 type Completed = TerminalOperations[Mutation][1];
 const uncertain = { status: "uncertain", message: "The host cannot confirm the effect. Inspect its original effort and block before trying again." } as const;
 
-function liveBlock(cfg: Bag, block: string) {
+function liveBlock(cfg: Bag, block: string, followSuccessor = true) {
   const sid = sessionId(cfg.session);
   const list = rawBlocks(sid, cfg);
-  const exact = successor(loadState(cfg), block);
+  const exact = followSuccessor ? successor(loadState(cfg), block) : block;
   const current = list.find(row => row.id === exact);
   if (!current) throw new EngineError("operation_failed", "The selected block is absent from this effort.");
   return { list, current, sid };
@@ -94,7 +94,8 @@ export async function runWorkflowOperation(operation: Operation, params: Params<
   return mutate(input, async () => {
     switch (input.operation) {
       case "terminal.key": {
-        const { current } = liveBlock(cfg, input.params.block);
+        // A key is sent to the exact terminal the user saw, never to a replacement.
+        const { current } = liveBlock(cfg, input.params.block, false);
         const keys = keyArgs(input.params.keys);
         return async () => {
           rex("send-key", "-b", current.id, ...keys);

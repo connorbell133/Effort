@@ -159,10 +159,10 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     if (result.status !== "delivered") throw Object.assign(Error(result.message), { exitCode: result.status === "timeout" ? 124 : 1 });
     return result.message;
   }
+  if (cmd === "place") return (await changePlacement(cfg, false)).join("\n") || "nothing detached";
   const sid = sessionId(cfg.session);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
-  if (cmd === "place") return (await changePlacement(cfg, false)).join("\n") || "nothing detached";
   if (cmd === "service") {
     const r = await startService(cfg, a.name, a.command, a.dir ? resolve(a.dir) : process.cwd());
     return a.json ? JSON.stringify(r) : r.label + " " + r.block + " on port " + r.port;

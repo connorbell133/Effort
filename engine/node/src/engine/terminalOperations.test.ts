@@ -44,6 +44,7 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   writeFileSync(join(config, "efforts", "Fixture.json"), JSON.stringify({ session: "Fixture", port_range: [37000, 37100] }));
   writeFileSync(join(state, "Fixture", "state.json"), JSON.stringify({
     archived: archiveState,
+    predecessors: { "block:agent": "block:previous-agent" },
     transcripts: { "block:second": { session_id: "fixture-session", kind: "claude", transcript_path: transcript } },
     spawned: { "block:agent": { name: "agent" }, "block:second": { name: "second" } },
   }));
@@ -76,6 +77,7 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   await assert.rejects(run("terminal.capture", { ...scope, block: "block:absent", lines: 2 }), /absent from this effort/);
 
   const keys = { ...selected, keys: ["enter"], requestId: "single-key" };
+  await assert.rejects(run("terminal.key", { ...keys, block: "block:previous-agent", requestId: "stale-key-target" }), /absent from this effort/);
   const applied = await run("terminal.key", keys);
   assert.equal((applied as { status: string }).status, "done");
   assert.deepEqual(await run("terminal.key", keys), applied);
