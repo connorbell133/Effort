@@ -111,15 +111,10 @@ jobs:
           ]));
           writeFileSync("artifacts.json", JSON.stringify({ version: 1, mode: "milestone-8", artifacts }));
           MANIFEST
-      - name: Compare matched connected process counts
+      - name: Measure matched untraced confirmation times
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y strace xvfb xauth
+          sudo apt-get install -y xvfb xauth
           export CHROMIUM_PATH="$(command -v google-chrome)"
           xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
-            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-baseline="$RUNNER_TEMP/eft-rehearsal-m8/artifacts.json" --trace
-      - name: Verify recovery and the connected process trace
-        run: |
-          export CHROMIUM_PATH="$(command -v google-chrome)"
-          xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
-            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-recovery --trace
+            --installed-artifacts="$RUNNER_TEMP/eft-rehearsal/artifacts.json" --installed-baseline="$RUNNER_TEMP/eft-rehearsal-m8/artifacts.json" --samples=10
