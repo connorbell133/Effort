@@ -31,6 +31,32 @@ jobs:
           pnpm --dir apps/desktop build:engine
           pnpm --dir apps/desktop build
           pnpm --dir apps/desktop exec electron-builder --linux dir --publish never
+      - name: Add local trace assertions to the test runner only
+        run: |
+          node --input-type=module <<'PROBE'
+          import assert from "node:assert/strict";
+          import { readFileSync, writeFileSync } from "node:fs";
+          const path = "apps/desktop/scripts/burst-launch.test.mjs";
+          let text = readFileSync(path, "utf8");
+          function insert(before, after) {
+            assert.equal(text.split(before).length, 2);
+            text = text.replace(before, after);
+          }
+          insert("    EFFORT_BURST_FIXTURE: dir,", '    EFFORT_BURST_FIXTURE: dir,\n    REX_EFFORT_TRACE_FILE: join(dir, "native-ipc-spans.jsonl"),');
+          const line = '    assert.equal(ownerSurvivedQuit, true, "closing the desktop leaves the owned engine running");';
+          insert(line, line + '\n' + [
+            '    const proof = readFileSync(join(f.dir, "native-ipc-spans.jsonl"), "utf8").trim().split("\\n").map(JSON.parse);',
+            '    const attached = proof.filter(span => span.name === "effort.host.burst.create");',
+            '    assert.equal(attached.length, 2, JSON.stringify(proof.map(span => span.name)));',
+            '    for (const host of attached) {',
+            '      const client = proof.find(s => s.name === "effort.client.burst.create" && s.traceId === host.traceId && s.spanId === host.parentSpanId);',
+            '      assert.ok(client, "engine span is a child of the desktop SDK client span");',
+            '      assert.ok(proof.some(s => s.name === "effort.ipc.burst" && s.traceId === client.traceId && s.spanId === client.parentSpanId), "desktop client span is a child of trusted IPC");',
+            '    }',
+            '    console.log("Verified two native IPC → SDK client → engine host trace chains.");',
+          ].join('\n'));
+          writeFileSync(path, text);
+          PROBE
       - name: Verify packaged IPC and recovery
         shell: bash
         run: |
