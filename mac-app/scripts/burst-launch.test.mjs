@@ -15,6 +15,8 @@ import { serveLink } from "../src/main/serve.ts";
 import { burstResultLine } from "../src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../src/main/args.ts";
 import { burstRequestKey } from "../src/renderer/src/lib/burstRecovery.ts";
+import { INCIDENT_STORAGE_KEY } from "../src/shared/incidents.ts";
+import { BURST_CONFIRMATION_PREFIX } from "../src/renderer/src/lib/burstConfirmationMetrics.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const entry = join(root, "bin/rex-effort");
@@ -27,6 +29,7 @@ const denied = /Checkout policy .* refuses this burst: .* is protected/;
 const failed = /Failed exited right after starting/;
 const recovery = process.argv.includes("--recovery");
 const clientRecovery = process.argv.includes("--client-recovery");
+const confirmation = process.argv.includes("--confirmation");
 const fileRecoveryFlag = "--file-recovery-from=";
 const fileRecoveryFrom = process.argv.find(arg => arg.startsWith(fileRecoveryFlag))?.slice(fileRecoveryFlag.length);
 const cliOnly = recovery || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
@@ -312,6 +315,19 @@ async function browserTests(browser) {
     assert.equal(invalid.status, 500);
     assert.match(invalid.body.error, /effort: a name, not a path/);
     const context = await browser.newContext({ reducedMotion: "reduce" });
+    if (confirmation) await context.addInitScript(effortName => {
+      const Source = window.EventSource;
+      window.EventSource = class extends Source {
+        set onmessage(callback) {
+          super.onmessage = event => {
+            const update = JSON.parse(event.data);
+            const target = update.patch?.effort || update.effort;
+            if (window.dropConfirmationUpdates && target === effortName) return;
+            callback(event);
+          };
+        }
+      };
+    }, effort);
     await context.route("**/*", route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
     try {
       const page = await context.newPage();
@@ -332,6 +348,110 @@ async function browserTests(browser) {
       };
       const waitForCall = method => page.waitForResponse(r =>
         r.url() === url + "/bridge/" + method && r.request().method() === "POST");
+      if (confirmation) {
+        const launchUrl = url + "/bridge/burst", boardUrl = url + "/bridge/board";
+        const observations = () => page.evaluate(key => Object.keys(localStorage).filter(name => name.startsWith(key))
+          .map(name => JSON.parse(localStorage.getItem(name))).sort((a, b) => a.submittedAt - b.submittedAt), BURST_CONFIRMATION_PREFIX);
+        const incidents = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '{"incidents":[]}').incidents, INCIDENT_STORAGE_KEY);
+        const stale = () => incidents().then(rows => rows.find(item => item.code === "ui.stale-view"));
+        const launch = async (name, after) => {
+          await open(name);
+          if (after) await dialog.getByLabel("Run", { exact: true }).selectOption(after);
+          const [response] = await Promise.all([
+            waitForCall("burst"), dialog.getByRole("button", { name: after ? "Approve and queue" : "Start burst", exact: true }).click(),
+          ]);
+          assert.equal(response.status(), 200);
+          const result = await response.json();
+          await dialog.waitFor({ state: "hidden" });
+          return result;
+        };
+        let releaseBoard;
+        const recoveryRead = new Promise(resolve => { releaseBoard = resolve; });
+        await page.route(boardUrl, async route => {
+          if (!(await stale())) return route.fulfill({ json: board.body });
+          await recoveryRead;
+          await route.continue();
+        });
+        try {
+          await page.evaluate(() => { window.dropConfirmationUpdates = true; });
+          const result = await launch("Cold");
+          assert.equal(result.phase, "started");
+          await page.getByText("Burst started", { exact: true }).waitFor();
+          const incident = await eventual(stale, "one stale-view incident after a dropped Board patch");
+          assert.equal(incident.cause, "not_in_board");
+          assert.equal(incident.phase, "started");
+          assert.equal((await observations())[0].status, "unconfirmed");
+          assert.ok(f.state().spawned[result.block]);
+          assert.equal(await page.getByRole("main").getByRole("link", { name: "Cold", exact: true }).count(), 0);
+          releaseBoard();
+          await page.getByRole("main").getByRole("link", { name: "Cold", exact: true }).waitFor();
+          const recovered = await eventual(async () => (await incidents()).find(item => item.code === "ui.recovered"), "late recovery recorded");
+          assert.equal(recovered.correlation, incident.correlation);
+          assert.deepEqual((await incidents()).filter(item => item.code.startsWith("ui.")).map(item => [item.code, item.count]),
+            [["ui.recovered", 1], ["ui.stale-view", 1]]);
+          const [saved] = await observations();
+          assert.equal(saved.id, incident.correlation);
+          assert.equal(saved.status, "confirmed");
+          assert.ok(saved.recoveredAt && saved.elapsedMs >= 5000);
+          const kept = JSON.stringify([saved, incident, recovered]);
+          for (const forbidden of [result.requestId, result.block, effort, f.repo, task])
+            assert.ok(!kept.includes(forbidden), "timing projection and incident contain no operation details");
+        } finally { releaseBoard(); }
+        await page.unroute(boardUrl);
+        await page.evaluate(() => { window.dropConfirmationUpdates = false; });
+        // A response slower than the incident threshold is still pending. The exact queued row can arrive first.
+        await page.route(launchUrl, async route => {
+          const response = await route.fetch();
+          await delay(5600);
+          await route.fulfill({ response });
+        });
+        assert.equal((await launch("Queued", f.ids.Predecessor)).phase, "queued");
+        await page.getByText("Burst submitted", { exact: true }).waitFor();
+        await page.locator('[data-checkout-plan="queued"]').getByText("Queued", { exact: true }).first().waitFor();
+        const queuedMetric = await eventual(async () => (await observations()).find(item => item.phase === "queued" && item.status === "confirmed"),
+          "slow queue confirmation");
+        assert.ok(queuedMetric.elapsedMs >= 5600);
+        assert.equal(queuedMetric.recoveredAt, null);
+        // Give another full confirmation window to catch a late notification false positive.
+        await delay(5200);
+        assert.deepEqual((await incidents()).filter(item => item.code.startsWith("ui.")).map(item => item.code),
+          ["ui.recovered", "ui.stale-view"]);
+
+        await page.unroute(launchUrl);
+        const hideToast = await page.addStyleTag({ content: '[data-slot="toast-viewport"] { visibility: hidden !important; }' });
+        assert.equal((await launch("Feedback", f.ids.Predecessor)).phase, "queued");
+        const missedFeedback = await eventual(async () => (await incidents()).find(item => item.code === "ui.notification-failed"),
+          "a rendered Board with missing notification");
+        await hideToast.evaluate(element => element.remove());
+        assert.equal(missedFeedback.cause, "notification_missing");
+        assert.equal((await observations()).find(item => item.id === missedFeedback.correlation).status, "confirmed");
+
+        await page.route(boardUrl, route => route.fulfill({ json: board.body }));
+        const exclude = async (name, action) => {
+          await page.evaluate(() => { window.dropConfirmationUpdates = true; });
+          assert.equal((await launch(name, f.ids.Predecessor)).phase, "queued");
+          const current = (await observations()).at(-1);
+          assert.equal(current.status, "pending");
+          await action();
+          await eventual(async () => (await observations()).find(item => item.id === current.id)?.status === "excluded", name);
+        };
+        await exclude("Background", () => page.evaluate(() => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+          document.dispatchEvent(new Event("visibilitychange"));
+          delete document.visibilityState;
+        }));
+        await exclude("Sleep", () => page.evaluate(() => {
+          const clock = Date.now;
+          Date.now = () => clock() + 4000;
+          setTimeout(() => { Date.now = clock; }, 600);
+        }));
+        await delay(700);
+        await exclude("Navigation", () => page.getByRole("main").getByRole("link", { name: "Predecessor", exact: true }).click());
+        assert.equal((await observations()).filter(item => item.status === "excluded").length, 3);
+        assert.equal((await incidents()).filter(item => item.code === "ui.stale-view").length, 1);
+        assert.deepEqual(errors, []);
+        return { droppedPatchIncidents: 1, lateRecovery: true, slowQueueIncidents: 0, notificationFailure: true, excludedObservations: 3 };
+      }
       if (clientRecovery) {
         const launchUrl = url + "/bridge/burst";
         const boardUrl = url + "/bridge/board";
@@ -721,7 +841,7 @@ if (fileRecoveryFrom !== undefined) {
   console.log(JSON.stringify(await fileRecoveryTests(fileRecoveryFrom), null, 2));
 } else if (recovery) {
   console.log(JSON.stringify(await recoveryTests(), null, 2));
-} else if (clientRecovery) {
+} else if (clientRecovery || confirmation) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
   try { console.log(JSON.stringify(await browserTests(browser), null, 2)); }
   finally { await browser.close(); }

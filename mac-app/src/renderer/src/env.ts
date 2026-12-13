@@ -1,10 +1,12 @@
 import type { NativeTerminal } from "../../shared/terminal";
 import type { NewEffort } from "../../shared/effort";
+import type { BurstConfirmationMetric } from "../../shared/burstConfirmationMetrics";
 declare global {
   interface Window {
     /** The desktop app's own calls (preload): not Bridge methods, so never served over HTTP. */
     desktopBridge?: {
       platform: string;
+      recordBurstConfirmation?(value: BurstConfirmationMetric): Promise<void>;
       updates?: import("../../shared/appUpdate").DesktopUpdates;
       terminal?: NativeTerminal;
       openRexApp?(): Promise<void>;

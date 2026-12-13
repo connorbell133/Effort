@@ -4,6 +4,7 @@ import { Toast } from "@base-ui/react/toast";
 import { msg, useGT } from "~/lib/i18n";
 import {
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
   type ComponentPropsWithoutRef,
@@ -36,6 +37,7 @@ import {
 import { SharedTooltipTrigger } from "./shared-tooltip";
 
 export type ThreadToastData = {
+  onPresented?: () => void;
   threadRef?: ScopedThreadRef | null;
   threadId?: ThreadId | null;
   leadingIcon?: ReactNode;
@@ -568,6 +570,29 @@ function ToastProvider({ children, position = "top-right", ...props }: ToastProv
   );
 }
 
+/** Notify a caller only after its named toast has a foreground, on-screen frame. */
+function ToastPresentation({ onPresented, collapsed }: { onPresented: () => void; collapsed: boolean }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let request: number;
+    const inspect = () => {
+      const root = anchor.current?.parentElement;
+      if (!root) return;
+      const shown = !root.hasAttribute("data-limited") && !root.hasAttribute("data-starting-style")
+        && !root.hasAttribute("data-ending-style") && (!collapsed || root.hasAttribute("data-expanded"));
+      const box = shown ? root.getBoundingClientRect() : null;
+      if (box && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth
+        && box.width > 0 && box.height > 0 && document.visibilityState === "visible" && document.hasFocus()
+        && !root.closest("[inert], [aria-hidden=true]") && getComputedStyle(root).visibility === "visible") {
+        onPresented();
+      } else request = requestAnimationFrame(inspect);
+    };
+    request = requestAnimationFrame(inspect);
+    return () => cancelAnimationFrame(request);
+  }, [collapsed, onPresented]);
+  return <span ref={anchor} hidden />;
+}
+
 function Toasts({ position }: { position: ToastPosition }) {
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   const activeThreadRef = useActiveThreadRefFromRoute();
@@ -675,6 +700,7 @@ function Toasts({ position }: { position: ToastPosition }) {
               }
               toast={toast}
             >
+              {toast.data?.onPresented && <ToastPresentation onPresented={toast.data.onPresented} collapsed={hideCollapsedContent} />}
               <ThreadToastVisibleAutoDismiss
                 dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}
                 toastId={toast.id}

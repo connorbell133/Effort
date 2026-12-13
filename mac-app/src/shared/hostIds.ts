@@ -161,6 +161,8 @@ export function resultFromHost(method: string, value: unknown, host: string): un
       const config = stamp(value, host, false) as ProjectConfig;
       return { ...config, conflicts: config.conflicts?.map((c) => ({ ...c, efforts: c.efforts.map((e) => qualify(e, host)) })) };
     }
+    case "burst":
+    case "operationLookup":
     case "transcript":
     case "transcriptSlice":
       return stamp(value, host, true);
