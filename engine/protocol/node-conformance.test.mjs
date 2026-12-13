@@ -1,8 +1,9 @@
+import "./portable.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, engineRejection, rexEvent, validateEngineRequest,
+  ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, engineOperationNeedsRex, engineRejection, rexEvent, validateEngineRequest,
 } from "../node/src/shared/engineProtocol.ts";
 
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -34,3 +35,16 @@ test("portable replies and pushes use the current v1 envelope", () => {
     if (Object.hasOwn(push, "event")) assert.ok(rexEvent(push.event));
   }
 });
+
+for (const [op, contract] of Object.entries(json("./operations-v1.json"))) {
+  test(op + " contract matches Node capabilities and rejection codes", () => {
+    assert.equal(contract.version, ENGINE_PROTOCOL_VERSION);
+    assert.ok(engineCapabilities.operations.includes(contract.advertise));
+    assert.equal(contract.needsRex, engineOperationNeedsRex(op));
+    const { accepted, rejected } = json(contract.fixtures);
+    for (const { request } of accepted) assert.deepEqual(validateEngineRequest(request), request);
+    for (const { request, code } of rejected) {
+      assert.throws(() => validateEngineRequest(request), error => error instanceof EngineError && error.code === code);
+    }
+  });
+}
