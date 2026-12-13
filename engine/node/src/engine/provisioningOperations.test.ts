@@ -8,6 +8,18 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serveLink } from "../node/engineClient.ts";
+import type { EngineOperation, EngineParams, EngineResult } from "../shared/engineProtocol.ts";
+
+async function send<K extends EngineOperation>(peer: ReturnType<typeof serveLink>, op: K, params: EngineParams<K>): Promise<EngineResult<K>> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await peer.requestEngine(op, params); }
+    catch (error) {
+      // A worker can reply before releasing its slot. Retry only the explicit pre-admission rejection.
+      if (attempt === 20 || !(error instanceof Error) || error.message !== "The engine is busy running commands. Try again.") throw error;
+      await delay(30);
+    }
+  }
+}
 
 async function waitFor(predicate: () => boolean) {
   for (let i = 0; i < 250; i++) {
@@ -60,20 +72,20 @@ test("typed provisioning deduplicates effort and project ownership and never res
   }
   const peer = await start();
   const selection = { host: "local" as const, checkout: repo };
-  const project = await peer.requestEngine("project.inspect", selection);
+  const project = await send(peer, "project.inspect", selection);
   assert.equal(project.key, JSON.stringify(["local", repo]));
   const command = { ...selection, expectedProject: project.key, name: "Typed Effort", requestId: "one-effort", agent: "fixture" };
-  const [a, b] = await Promise.all([peer.requestEngine("effort.create", command), peer.requestEngine("effort.create", command)]);
+  const [a, b] = await Promise.all([send(peer, "effort.create", command), send(peer, "effort.create", command)]);
   assert.ok([a.phase, b.phase].includes("complete"), JSON.stringify([a, b]));
-  const created = await peer.requestEngine("effort.create", command);
+  const created = await send(peer, "effort.create", command);
   assert.equal(created.phase, "complete");
   assert.equal(rows().filter(row => row.label === command.name).length, 1);
-  await assert.rejects(peer.requestEngine("effort.create", { ...command, name: "Different" }), /already belongs/);
+  await assert.rejects(send(peer, "effort.create", { ...command, name: "Different" }), /already belongs/);
 
   const lead = { ...selection, expectedProject: project.key, agent: "fixture" };
   const [leadA, leadB] = await Promise.all([
-    peer.requestEngine("project.lead.open", { ...lead, requestId: "lead-a" }),
-    peer.requestEngine("project.lead.open", { ...lead, requestId: "lead-b" }),
+    send(peer, "project.lead.open", { ...lead, requestId: "lead-a" }),
+    send(peer, "project.lead.open", { ...lead, requestId: "lead-b" }),
   ]);
   assert.equal(leadA.phase, "complete", JSON.stringify(leadA));
   assert.equal(leadB.phase, "complete", JSON.stringify(leadB));
@@ -81,7 +93,7 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal(rows().filter(row => row.label.includes(" lead-")).length, 1);
 
   const interrupted = { ...command, name: "Interrupted", requestId: "lost-effort" };
-  const pending = peer.requestEngine("effort.create", interrupted).then(() => false, error => error.afterDispatch === true);
+  const pending = send(peer, "effort.create", interrupted).then(() => false, error => error.afterDispatch === true);
   await waitFor(() => existsSync(join(dir, "created-without-ack")));
   const exited = once(daemon!, "exit");
   daemon!.kill("SIGKILL");
@@ -90,9 +102,9 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal(await pending, true);
   writeFileSync(join(dir, "release-create"), "");
   const after = await start();
-  assert.equal((await after.requestEngine("provisioning.lookup", { requestId: interrupted.requestId }))?.phase, "uncertain");
-  assert.equal((await after.requestEngine("provisioning.resume", { requestId: interrupted.requestId }))?.phase, "uncertain");
-  assert.equal((await after.requestEngine("effort.create", interrupted)).phase, "uncertain");
+  assert.equal((await send(after, "provisioning.lookup", { requestId: interrupted.requestId }))?.phase, "uncertain");
+  assert.equal((await send(after, "provisioning.resume", { requestId: interrupted.requestId }))?.phase, "uncertain");
+  assert.equal((await send(after, "effort.create", interrupted)).phase, "uncertain");
   assert.equal(rows().filter(row => row.label === interrupted.name).length, 1);
   assert.equal(rows().length, 3, "one effort, one lead, and the single unacknowledged session");
 
@@ -106,23 +118,23 @@ test("typed provisioning deduplicates effort and project ownership and never res
 
   const reopened = { ...lead, requestId: "lead-reopen" };
   writeFileSync(join(dir, "delay-lead"), "");
-  const preparing = await after.requestEngine("project.lead.open", reopened);
+  const preparing = await send(after, "project.lead.open", reopened);
   assert.equal(preparing.phase, "uncertain", JSON.stringify(preparing));
   if (preparing.phase === "uncertain") assert.equal(preparing.problem?.code, "lead_starting", JSON.stringify(preparing));
   const replacement = rows().find(row => row.label === oldLead.label)!;
   assert.notEqual(replacement.session_id, oldLead.session_id);
   rmSync(join(dir, "delay-lead"));
-  const finished = await after.requestEngine("provisioning.resume", { requestId: reopened.requestId });
+  const finished = await send(after, "provisioning.resume", { requestId: reopened.requestId });
   assert.equal(finished?.phase, "complete", JSON.stringify(finished));
   if (finished?.phase === "complete") assert.equal(finished.effort.orchestrator, replacement.block);
-  assert.deepEqual(await after.requestEngine("project.lead.open", reopened), finished);
+  assert.deepEqual(await send(after, "project.lead.open", reopened), finished);
   assert.deepEqual(rows().filter(row => row.label.includes(" lead-")), [replacement]);
 
   const manual = { label: "Manual Effort", session_id: "session:manual-fixture", block: "block:manual-fixture" };
   writeFileSync(rexDB, JSON.stringify([...rows(), manual]));
   const registration = { host: "local" as const, requestId: "register-effort", session: manual.session_id };
-  const registered = await after.requestEngine("effort.init", registration);
+  const registered = await send(after, "effort.init", registration);
   assert.equal(registered.phase, "complete", JSON.stringify(registered));
-  assert.deepEqual(await after.requestEngine("provisioning.lookup", { requestId: registration.requestId }), registered);
+  assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
   assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
 });
