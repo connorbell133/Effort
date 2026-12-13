@@ -14,7 +14,7 @@ Direct CLI launches, automatic queue workers and the engine service enter the sa
 
 The host shares two mutation worker slots across immediate bursts and automatic queue starts. The Board still reconciles Rex snapshots, Git status and changes written by standalone commands while those workers are running. Before creating the successor, the worker rechecks the predecessor’s exact identity, live status, checkout, branch and accepted round.
 
-On restart, the host resumes its prior queue claims that had not reached Rex dispatch. If a dispatched start has no confirmed result, the queue holds its place and the saved operation reports uncertainty. Explicit starts, older rows and claims owned by another host scope keep their existing recovery rules. Startup recovery and worker exit wait for other processes to release the state lock without blocking socket requests. A standalone command that must schedule a queue start waits for the state lock with the host lease released between attempts.
+On restart, the host resumes its prior queue claims that had not reached Rex dispatch. If a dispatched start has no confirmed result, the queue holds its place and the saved operation reports uncertainty. Explicit starts, older rows and claims owned by another host scope keep their existing recovery rules. Startup recovery and worker exit wait for other processes to release the state lock without blocking socket requests. Standalone commands wait for a contested state lock with the host lease released between attempts. A listening host takes over queue scheduling when it acquires the lease.
 
 | Order | Lock | Scope |
 | --- | --- | --- |

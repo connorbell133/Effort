@@ -2,7 +2,6 @@
 // is the orchestrator's; these commands only record it, deliver a rejection to the block, and let queued bursts start.
 import {
   actions,
-  engineOf,
   findBlock,
   loadState,
   rawBlocks,
@@ -105,8 +104,8 @@ export async function verdictCommand(cfg: Bag, cmd: "accept" | "reject", spec: s
     }
     record(cfg, cmd, { block: id, name: b.name, text, ...(done?.at ? { done: done.at } : {}) });
   });
-  // The engine starts what was queued after this block; with nothing acting for the effort, start it from here.
-  const started = cmd === "accept" && !engineOf(cfg) ? await startStandaloneQueueWhenReady(cfg) : [];
+  // The host owns this transition when present. A standalone Board's pass can overlap this verdict.
+  const started = cmd === "accept" ? await startStandaloneQueueWhenReady(cfg) : [];
   return kind + " " + b.name + (text ? ": " + text : "") + (cmd === "reject" ? " (sent to the block)" : "") +
     (started.length ? "; starting " + started.join(", ") : "");
 }

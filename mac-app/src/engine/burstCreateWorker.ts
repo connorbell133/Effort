@@ -6,7 +6,7 @@ import { BURST_WORKER_TIMEOUT_MS, EngineError, engineRejection } from "../shared
 import { burstFingerprint, receiptBeforeAdmissionFailure, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { stateDir, type Bag } from "./core.ts";
-import { autoQueue, finishHostQueueClaim, recoverHostQueue, startQueued, type QueueScheduler } from "./queue.ts";
+import { autoQueue, finishHostQueueClaim, recoverHostQueue, startQueued } from "./queue.ts";
 
 type Work = (
   | { kind: "burst"; params: BurstSubmission }
@@ -58,7 +58,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
     worker.unref();
   }
 
-  const schedule: QueueScheduler = (cfg, working) => stopping ? [] : autoQueue(cfg, startQueue, working, owner, slots());
+  const schedule = (cfg: Bag, working?: string[]) => stopping ? [] : autoQueue(cfg, startQueue, working, owner, slots());
 
   /** A connection can disappear while its worker is running. The receipt belongs to the host. */
   function create(params: BurstSubmission): Promise<BurstCreateReceipt> {

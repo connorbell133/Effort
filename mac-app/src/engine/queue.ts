@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -14,8 +15,9 @@ import {
   record,
   root,
   run,
+  serveLockPath,
+  serveSocketPath,
   sessionId,
-  stateDir,
   successor,
   tryAcquireLock,
   tryUpdateState,
@@ -34,7 +36,7 @@ import { roles } from "./model.ts";
 import { runtimeCommand } from "./supervisor.ts";
 
 export type QueueStatus = "queued" | "starting" | "failed";
-export type QueueScheduler = (cfg: Bag, working?: string[]) => string[];
+export type QueueScheduler = (cfg: Bag, working?: string[]) => string[] | Promise<string[]>;
 interface QueueOwner {
   scope: string;
   epoch: string;
@@ -300,19 +302,34 @@ function tryStartQueue(cfg: Bag, start: typeof startDetached, working?: string[]
 }
 /** Standalone automation may publish claims only while it can hold the daemon's own lease. */
 function tryStandaloneQueue(cfg: Bag, working?: string[]) {
-  const release = tryAcquireLock(join(stateDir, "serve.lock"));
-  if (!release) return [];
+  const release = tryAcquireLock(serveLockPath);
+  if (!release) return;
   try { return tryStartQueue(cfg, startDetached, working); }
   finally { release(); }
 }
 export const startStandaloneQueue: QueueScheduler = (cfg, working) => tryStandaloneQueue(cfg, working) ?? [];
 
+/** A held serve.lock may be another standalone command publishing claims. */
+function serveListening(): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(serveSocketPath);
+    const finish = (listening: boolean) => { socket.destroy(); resolve(listening); };
+    socket.once("connect", () => finish(true));
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ECONNREFUSED") finish(false);
+      else { socket.destroy(); reject(error); }
+    });
+    socket.setTimeout(250, () => finish(false));
+  });
+}
+
 /** Unlike the Board, a one-shot command has no next tick to see the eligible queue. */
-export async function startStandaloneQueueWhenReady(cfg: Bag, signal?: AbortSignal): Promise<string[]> {
+export async function startStandaloneQueueWhenReady(cfg: Bag, working?: string[], signal?: AbortSignal): Promise<string[]> {
   for (;;) {
     signal?.throwIfAborted();
-    const started = tryStandaloneQueue(cfg);
+    const started = tryStandaloneQueue(cfg, working);
     if (started) return started;
+    if (await serveListening()) return [];
     await delay(50, undefined, { signal });
   }
 }

@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { acquireLock, actions, api, sendText, stateDir, updateState, type Bag } from "./core.ts";
+import { acquireLock, actions, api, sendText, serveLockPath, updateState, type Bag } from "./core.ts";
 import { typing } from "./blockControl.ts";
 import { fill } from "./burst.ts";
 import { seen, unmet } from "./model.ts";
@@ -10,7 +10,7 @@ import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 
 // Every Board entry point yields to serve, including a one-shot board while serve is still loading its first snapshot.
 export async function holdEngine(cfg: Bag, who: "serve" | "board", existing: (() => void) | null = null) {
-  const probe = who === "board" ? await acquireLock(join(stateDir, "serve.lock"), true) : null;
+  const probe = who === "board" ? await acquireLock(serveLockPath, true) : null;
   if (who === "board" && !probe) {
     existing?.();
     return null;
@@ -162,15 +162,15 @@ export function autoNotify(cfg: Bag, d: Bag) {
 }
 
 /** Start the queued bursts whose block was accepted (`burst --after`) and is not working. */
-export function startDue(cfg: Bag, blocks: Bag[], schedule: QueueScheduler = startStandaloneQueue) {
+export async function startDue(cfg: Bag, blocks: Bag[], schedule: QueueScheduler = startStandaloneQueue) {
   try {
-    schedule(cfg, blocks.filter((b) => b.state === "working").map((b) => b.id));
+    await schedule(cfg, blocks.filter((b) => b.state === "working").map((b) => b.id));
   } catch (error) {
     console.error("rex-effort: queued bursts: " + error);
   }
 }
 
-export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true, schedule?: QueueScheduler) {
+export async function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true, schedule?: QueueScheduler) {
   const rc = d.recorder;
   if (full && rc?.auto && rc.setup === "self" && d.todo.length) {
     const free = idle(d.recorders);
@@ -206,7 +206,7 @@ export function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true, schedul
   });
   autoNotify(cfg, d);
   autoCheckouts(cfg, d);
-  startDue(cfg, d.blocks, schedule);
+  await startDue(cfg, d.blocks, schedule);
   for (const b of dueDetach(cfg, d.blocks, memo)) {
     try {
       api(d.sid, "session.set_block_label", { block_id: b.id, label: b.folder + "/" + b.name });

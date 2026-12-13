@@ -45,6 +45,8 @@ import {
   projectBlocks,
   root,
   run,
+  serveLockPath,
+  serveSocketPath,
   stateDir,
   type Bag,
 } from "./core.ts";
@@ -423,8 +425,8 @@ class Live {
     if (acts) {
       if (fromLog) {
         autoNotify(cfg, d);
-        startDue(cfg, d.blocks, this.model.scheduleQueue);
-      } else autoAct(cfg, d, this.detach, full, this.model.scheduleQueue);
+        await startDue(cfg, d.blocks, this.model.scheduleQueue);
+      } else await autoAct(cfg, d, this.detach, full, this.model.scheduleQueue);
     }
     if (d.blocks.some((b: Bag) => b.role === "agent" && b.done && b.done !== prev.get(b.id))) {
       this.poked = true;
@@ -714,13 +716,11 @@ export class ServiceModel {
     await Promise.all([...this.lives.values()].map((lv) => lv.running));
   }
 }
-const socketPath = () => join(stateDir, "serve.sock");
-const lockPath = () => join(stateDir, "serve.lock");
 const executable = () => join(root, "bin", "rex-effort");
 
 async function connect(): Promise<Socket | null> {
   return new Promise((resolve, reject) => {
-    const socket = createConnection({ path: socketPath(), allowHalfOpen: true });
+    const socket = createConnection({ path: serveSocketPath, allowHalfOpen: true });
     const fail = (e: NodeJS.ErrnoException) => {
       socket.destroy();
       if (e.code === "ECONNREFUSED" || e.code === "ENOENT") resolve(null);
@@ -819,7 +819,7 @@ async function connectDaemon() {
   try {
     socket = await connect();
     if (!socket) {
-      const probe = await acquireLock(lockPath(), true);
+      const probe = await acquireLock(serveLockPath, true);
       if (probe) {
         probe();
         const fd = openSync(join(stateDir, "serve.log"), "a", 0o600);
@@ -916,7 +916,7 @@ export async function serveCommand(args: string[]) {
       const socket = await connect();
       if (socket) return relay(socket);
     }
-    lease = await acquireLock(lockPath(), true);
+    lease = await acquireLock(serveLockPath, true);
     if (!lease) {
       if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
       await delay(100);
@@ -1040,7 +1040,7 @@ export async function serveCommand(args: string[]) {
     socket.once("close", () => sockets.delete(socket));
     void client(socket, socket, socket);
   });
-  const path = socketPath();
+  const path = serveSocketPath;
   let bound = false;
   try {
     const prior = lstatSync(path, { throwIfNoEntry: false });

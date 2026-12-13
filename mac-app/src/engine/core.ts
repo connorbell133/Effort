@@ -30,6 +30,8 @@ export type Bag = Record<string, any>;
 export const root = fileURLToPath(new URL("../../../", import.meta.url));
 export const effortHome = homePath();
 export const stateDir = STATE_DIR;
+export const serveSocketPath = join(stateDir, "serve.sock");
+export const serveLockPath = join(stateDir, "serve.lock");
 export const defaults: Bag = {
   ticket: "\\b[A-Z][A-Z0-9]+-\\d+\\b",
   since_days: 14,
