@@ -44,7 +44,7 @@ function untilDispatch<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 
 /**
  * Requests, answers and Rex events as JSON lines over a serve child or Unix socket.
- * Reconnect after close. Requests only run while the peer reports its Rex link is up.
+ * Reconnect after close. Only receipt lookups can run on a TypeScript service with its Rex link down.
  */
 type Peer = ChildProcess | Socket;
 
@@ -61,16 +61,27 @@ export function serveLink(opts: {
   let connecting = false;
   const writer = () => child && ("stdin" in child ? child.stdin : child);
   let up = false;
+  let identified = false;
   let stopped = false;
   let next = 1;
-  let negotiation: Promise<Negotiated> | undefined;
-  const pending = new Map<number, { versioned: boolean; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  // The receipt probe survives Rex loss. Keep Rex-dependent discovery on its own probe so it still fails immediately.
+  const negotiation: Record<"rex" | "receipt", Promise<Negotiated> | undefined> = { rex: undefined, receipt: undefined };
+  const pending = new Map<number, {
+    versioned: boolean;
+    needsRex: boolean;
+    resolve: (v: unknown) => void;
+    reject: (e: Error) => void;
+    timer: NodeJS.Timeout;
+  }>();
+  const ready = (op: EngineOperation) => op === "operation.lookup" ? identified : up;
   const setUp = (v: boolean) => {
     if (v !== up) opts.onState((up = v));
   };
-  const failAll = (why: string) => {
-    negotiation = undefined;
+  const failPending = (why: string, onlyRex = false) => {
+    negotiation.rex = undefined;
+    if (!onlyRex) negotiation.receipt = undefined;
     for (const [id, p] of pending) {
+      if (onlyRex && !p.needsRex) continue;
       clearTimeout(p.timer);
       p.reject(new EngineError("disconnected_after_dispatch", why));
       pending.delete(id);
@@ -104,9 +115,11 @@ export function serveLink(opts: {
       }
       if (!engineRecord(m)) return;
       if (m.link === "up" || m.link === "down") {
-        const ready = m.link === "up" && (!opts.engine || m.engine === opts.engine);
-        if (!ready) failAll("Rex link down");
-        setUp(ready);
+        const matching = !opts.engine || m.engine === opts.engine;
+        identified = matching && m.engine === "typescript";
+        const rexUp = matching && m.link === "up";
+        if (!rexUp) failPending("Rex link down", identified);
+        setUp(rexUp);
       } else if (rexEvent(m.event) && (!opts.engine || up)) opts.onEvent(m.event);
       else if (engineRecord(m.patch) && (!opts.engine || up)) opts.onPatch?.(m.patch as Patch);
       else if (typeof m.id === "number") {
@@ -123,17 +136,20 @@ export function serveLink(opts: {
     c.on("close", () => {
       if (child !== c) return;
       child = null;
+      identified = false;
       setUp(false);
-      failAll("rex-effort serve exited");
+      failPending("rex-effort serve exited");
       retry();
     });
   };
   const unavailable = (cause?: unknown) => new EngineError("unavailable_before_dispatch",
     opts.engine ? "TypeScript engine is disconnected" : "rex-effort serve is not up", { cause });
 
-  function dispatch<T>(op: string, params: object = {}, versioned = false, traceparent?: string): Promise<T> {
+  function dispatch<T>(op: string, params: object = {}, {
+    versioned = false, traceparent, needsRex = true,
+  }: { versioned?: boolean; traceparent?: string; needsRex?: boolean } = {}): Promise<T> {
     const input = writer();
-    if (!up || !input?.writable) return Promise.reject(unavailable());
+    if (!(needsRex ? up : identified) || !input?.writable) return Promise.reject(unavailable());
     const id = next++;
     const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
     const line = JSON.stringify(message) + "\n";
@@ -144,7 +160,7 @@ export function serveLink(opts: {
         pending.delete(id);
         reject(new EngineError("timeout_after_dispatch", `rex-effort serve: no answer to ${op}`));
       }, timeout);
-      pending.set(id, { versioned, resolve: resolve as (v: unknown) => void, reject, timer });
+      pending.set(id, { versioned, needsRex, resolve: resolve as (v: unknown) => void, reject, timer });
       input.write(line);
     });
   }
@@ -152,6 +168,7 @@ export function serveLink(opts: {
   return {
     start: launch,
     up: () => up,
+    ready,
     pid: () => child && "pid" in child ? child.pid : undefined,
     request: <T>(op: string, params?: object) => dispatch<T>(op, params),
     requestEngine<K extends EngineOperation>(op: K, params: EngineParams<K>, signal?: AbortSignal): Promise<EngineResult<K>> {
@@ -161,26 +178,29 @@ export function serveLink(opts: {
         validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params });
         // Take a snapshot, including skill arrays, before the asynchronous ping runs.
         const payload = structuredClone(params);
-        if (!up || !writer()?.writable) throw unavailable();
-        const probe = negotiation ??= dispatch<unknown>("ping").then(negotiate).catch(error => {
-          if (negotiation === probe) negotiation = undefined;
+        if (!ready(op) || !writer()?.writable) throw unavailable();
+        const needsRex = op !== "operation.lookup";
+        const scope = needsRex ? "rex" : "receipt";
+        const probe = negotiation[scope] ??= dispatch<unknown>("ping", {}, { needsRex }).then(negotiate).catch(error => {
+          if (negotiation[scope] === probe) negotiation[scope] = undefined;
           throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
         });
         const capability = await untilDispatch(probe, signal);
         if (signal?.aborted) throw cancelled();
-        if (negotiation !== probe || !up) throw unavailable();
+        if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
         const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
         if (!(versioned ? capability.operations.includes(op) : legacyOperations.has(op)))
           throw new EngineError("unsupported_operation", "Unsupported engine operation");
         // The caller can cancel before this write. Once dispatched, preserve the response or report uncertainty.
-        return dispatch<EngineResult<K>>(op, payload, versioned, versioned && capability.traceContext ? traceparent : undefined);
+        return dispatch<EngineResult<K>>(op, payload, { versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex });
       });
     },
     /** Quit: its stdin closes, and serve exits with its Rex link child. */
     stop() {
       stopped = true;
+      identified = false;
       setUp(false);
-      failAll("rex-effort serve stopped");
+      failPending("rex-effort serve stopped");
       if (child && !("stdin" in child)) child.destroy();
       else child?.stdin?.end();
     },

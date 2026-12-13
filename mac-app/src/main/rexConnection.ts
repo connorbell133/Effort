@@ -50,11 +50,12 @@ export async function viaServe<K extends EngineRead>(
   op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>, mode?: "compatibility",
 ): Promise<EngineResult<K>> {
   await serveStarted;
-  if (legacyOwner) {
+  const ready = serve.ready(op);
+  if (legacyOwner && !ready) {
     if (mode === "compatibility") return fallback();
     throw new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
   }
-  if (serve.up()) {
+  if (ready) {
     try {
       return await serve.requestEngine(op, params);
     } catch (e) {

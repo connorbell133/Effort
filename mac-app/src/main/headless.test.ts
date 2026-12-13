@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
+import type { OperationReceipt } from "../shared/effort.ts";
 
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
 // make a host need the desktop app again.
@@ -142,4 +143,55 @@ test("a lost reply from a supporting engine returns an uncertain receipt and sen
   assert.equal(receipt.requestId, "known-id");
   assert.deepEqual(sends, ["known-id"]);
   assert.doesNotMatch(result.stderr, /rex-effort -e Fixture burst/);
+});
+
+test("the browser bridge returns a saved receipt while the engine is disconnected from Rex", async (t) => {
+  const dir = mkdtempSync("/tmp/effort-offline-receipt-");
+  const params = { effort: "Fixture", requestId: "known-id" };
+  const receipt: OperationReceipt = {
+    operation: "burst.create", host: "fixture-host", createdAt: "2026-12-13T00:00:00Z", updatedAt: "2026-12-13T00:00:00Z",
+    result: { phase: "uncertain", ...params, message: "Launch confirmation was lost." }, evidence: { rexBlock: "unavailable" },
+  };
+  const requests: object[] = [];
+  const server = createServer(socket => {
+    socket.write('{"link":"down","engine":"typescript","version":1}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const message = JSON.parse(line);
+      if (message.op === "ping") socket.write(JSON.stringify({
+        id: message.id, result: { runtime: "typescript", protocol: { version: 1, operations: ["operation.lookup"] } },
+      }) + "\n");
+      else {
+        requests.push(message);
+        socket.write(JSON.stringify({ id: message.id, version: 1, result: receipt }) + "\n");
+      }
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const program = `
+    import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
+    import { once } from "node:events";
+    const bridge = startBridge();
+    const http = bridge.listen(0);
+    await once(http, "listening");
+    try {
+      const reply = await fetch("http://127.0.0.1:" + http.address().port + "/bridge/operationLookup", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: ${JSON.stringify(JSON.stringify([params.effort, params.requestId]))},
+      });
+      if (reply.status !== 200) throw Error(await reply.text());
+      console.log(JSON.stringify(await reply.json()));
+    } finally {
+      bridge.stop();
+      http.close();
+    }
+  `;
+  const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env, timeout: 10_000 });
+  assert.deepEqual(JSON.parse(result.stdout), receipt);
+  assert.deepEqual(requests, [{ id: 2, op: "operation.lookup", version: 1, params }]);
 });
