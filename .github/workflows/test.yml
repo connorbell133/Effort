@@ -61,6 +61,19 @@ jobs:
       - run: pnpm --dir engine/node test
       - run: pnpm --dir engine/node build
       - run: pnpm --dir engine/node smoke
+      - name: Stage the built engine for desktop packaging without engine source
+        env:
+          DESKTOP_STAGE: ${{ runner.temp }}/effort-desktop-engine
+        run: |
+          artifact="$GITHUB_WORKSPACE/engine/node/dist"
+          desktop="$DESKTOP_STAGE/apps/desktop"
+          mkdir -p "$desktop/scripts"
+          cp apps/desktop/package.json "$desktop/"
+          cp apps/desktop/scripts/build-engine.mjs "$desktop/scripts/"
+          EFFORT_DESKTOP_ENGINE_ARTIFACT="$artifact" node "$desktop/scripts/build-engine.mjs"
+          test ! -e "$DESKTOP_STAGE/engine/node/src"
+          cmp "$artifact/engine-artifact.json" "$DESKTOP_STAGE/engine/node/dist/engine-artifact.json"
+          "$DESKTOP_STAGE/engine/node/dist/bin/rex-effort-engine" --help | grep -F 'Usage: rex-effort-engine'
   release-scripts:
     runs-on: ubuntu-latest
     steps:
