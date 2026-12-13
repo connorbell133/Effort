@@ -35,6 +35,9 @@ on desktop and mobile. Activity never redirects either page. Direct effort and c
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
+When using the private SDK, choose global or effort scope explicitly and use the project operation for project overrides.
+If a note append loses its reply, recover on the same host with the same effort, request ID and exact text.
+Without that identity, inspect the notes first. A fresh CLI append can duplicate the note.
 The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
@@ -228,7 +231,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   the same launch. Effort records late confirmation when the matching row appears. It keeps bounded local timing and
   incident summaries on the desktop or in the browser, using times, outcome categories, and generated identifiers.
   See **Settings → Setup → Local incident history** for recent incidents.
-  If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or the Rex session is gone. Dismiss the notice only after checking the Board or Rex.
+  If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or Rex is disconnected while the Effort engine is running. Dismiss the notice only after checking the Board or Rex.
   In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides. For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.

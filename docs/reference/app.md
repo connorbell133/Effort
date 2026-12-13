@@ -55,6 +55,8 @@ by default.
 ## HTTP bridge, phone and attachments
 
 The app's main process also serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199), and
+Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. A launch uses the compatibility CLI only if capability discovery fails before dispatch.
+
 `rex-effort serve --http` serves the same bridge with no app (`apps/web/server/headless.ts`; both share
 `bridgeServer.ts` and `handlers.ts`, which load no Electron). Only one of them holds the port: the app carries on over
 IPC when it is taken, the command says so and exits. `rex-effort serve --http --install` writes a second launchd agent

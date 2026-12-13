@@ -159,6 +159,8 @@ Effort Core runs as a persistent Node service. Its package under `engine/node/` 
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
+Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
+
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
 The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference/engine.md#local-work-timing)
@@ -199,7 +201,7 @@ After the host confirms a burst, the dashboard looks for its queue entry under *
 
 Effort stores bounded launch timing observations and incident history in the desktop’s local state or in the browser’s storage. The records use times, outcome categories, and randomly generated identifiers. Recent incidents are available under **Settings → Setup → Local incident history**. [Verify visibility incidents](docs/burst-launch-baseline.md#verify-visibility-incidents)
 
-If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text.
+If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text. The desktop app can check the saved request while Rex is disconnected, as long as the Effort engine is running.
 
 | Setting | What it does |
 | --- | --- |

@@ -50,6 +50,15 @@ and `pnpm test`. Tests read protocol fixtures from the checkout and install
 the packed SDK offline into a blank project. Run `pnpm pack` to produce a
 standalone tarball. Install that file with `npm install ./effort-client-ts-0.1.0.tgz`.
 
+## Scoped configuration
+
+Use `configuration(client)` on a trusted local connection. The returned
+`set`, `patch`, `unset`, `updateProject`, `readPrompt`, `writePrompt` and
+`appendNote` methods take the corresponding v1 parameters and an optional
+abort signal. For example, call `edits.set({ scope: { kind: "effort", effort: "Demo" }, key: "theme", value: "light" })`.
+Keep the same request ID with the exact note text if explicitly recovering
+a lost append reply against the same effort. No automatic retry occurs.
+
 Board clients can use `createBoardCache()` to keep observations scoped by host and effort. Pass the source host from authenticated routing to `snapshot` and `patch`. A `refresh` disposition asks the caller to fetch only that scope. The previous board stays available while the refresh runs. A streamed replacement follows revision ordering. A reconnected snapshot can establish a new daemon epoch.
 
 Use `client.subscribe({ onPatch, onEvent, onConnectionState })` to observe updates and release the subscription when its consumer closes. `connectionState()` distinguishes a recognized engine with Rex down from a lost engine connection. Request readiness and explicit receipt lookup work independently of view updates.

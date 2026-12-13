@@ -28,10 +28,6 @@ later connections reuse it, including after the app quits. Existing effort confi
 transcripts and locks keep their paths and formats. If the previous service owns the socket, restart it
 using the new CLI. For a launchd installation run `rex-effort serve --install` from the new checkout.
 
-A standalone installation runs `bin/rex-effort-engine serve --daemon` from the engine artifact. The artifact's
-manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
-executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
-
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
@@ -87,6 +83,8 @@ version and supported operation names through the existing `ping` and caches the
 TypeScript service that returns the original ping result receives the original request format for its existing
 operations. An older client can still send that format to a current service. Direct HTTP and Electron callers
 continue to use the named bridge methods and their existing caller and host checks.
+
+**[Private edits and note recovery](#private-edits-and-note-recovery)** are available only when the engine advertises them.
 
 Version 1 requests carry `version`, a positive integer `id`, `op` and a `params` object. The service validates
 the envelope and parameters before dispatch. The Rex adapters exposed in version 1 cover session listing,
@@ -286,3 +284,18 @@ Codex shows `Working (… esc to interrupt)`, else idle, so it leaves Needs you.
 The dashboard shows completion reports under **Unread reports**. The notification panel's default **Inbox** shows both read and unread **Active** notifications. Each notification has a separate action footer: the outlined **Mark read** / **Mark unread** button changes read status only; **Archive** / **Restore** independently hides or restores that event in Active. Read status and **View report** stay in the metadata row, separate from these buttons. Compact filters select read status (**All / Unread / Read**), archive status (**Active / Archived / All**) and type (**All types / Completion / Question / Merge**). The Inbox tab count includes all nonarchived notifications, independently of the selected filters. **View report** opens a linked report in its owning block’s File tab; text-only reports offer **Open conversation**. Viewing either marks the completion read without archiving it. Opening Inbox or changing filters marks nothing read. Read and archive preferences persist on that device independently; existing visits never migrate to archives. Completion read state retains the per-block visit semantics used by the sidebar’s unread counts, including unread archived notifications. Questions and merge decisions remain actionable until resolved, even when their notifications are read or archived. Archives identify the exact event (completion time, question signal/activity time or PR head/update time, plus notification content and effort/host); a new event or revision appears active. Older notifications without a reliable generation remain visible with Archive unavailable. A missing block identity disables completion read controls but does not hide the report. Archived notifications are separate from archived Rex blocks/efforts and never delete reports. Retained bursts and unmet finish checks alone do not mean Working or Needs you.
 
 The dashboard nests bursts under whoever started them. The orchestrator receives their DONE and NEEDS YOU notices, and you can open a burst directly to inspect its work or reply.
+
+### Private edits and note recovery
+
+On the private socket, the SDK's `configuration(client)` selects global or effort scope for
+`settings.set`, `settings.patch` and `settings.unset`. Removing an override reveals the inherited value.
+Send project-owned changes through `project.config.update`. A null change removes an override.
+`prompt.read` and `prompt.write` resolve named Markdown files in the user's global prompts directory.
+A null write restores a built-in prompt. These operations add no HTTP methods or credential access.
+
+For `notes.append`, keep the host, effort, request ID and exact text before dispatch.
+If the reply is lost, use those same inputs on the original host to recover the current list.
+The effort state stores request and text hashes atomically with the note. Clearing a note keeps
+its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
+original state or ID is unavailable, inspect the notes before deciding whether to append again.
+The standalone CLI keeps its existing behavior and cannot recover a private request by ID.
