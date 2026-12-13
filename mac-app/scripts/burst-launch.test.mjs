@@ -1,4 +1,4 @@
-// Characterize the current CLI and built browser path against disposable Git, Rex and supervisor fixtures.
+// Exercise the CLI, browser and packaged desktop against disposable Git, Rex and supervisor fixtures.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -6,11 +6,11 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { arch, cpus, platform, release, tmpdir } from "node:os";
-import { basename, delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright-core";
+import { _electron, chromium } from "playwright-core";
 import { address } from "../src/engine/supervisor.ts";
 import { serveLink } from "../src/main/serve.ts";
 import { burstResultLine } from "../src/shared/burstResult.ts";
@@ -36,10 +36,16 @@ const fileRecoveryFlag = "--file-recovery-from=";
 const fileRecoveryFrom = process.argv.find(arg => arg.startsWith(fileRecoveryFlag))?.slice(fileRecoveryFlag.length);
 const cliOnly = recovery || mixedVersion || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
+const desktopFlag = "--desktop-executable=";
+const desktop = process.argv.find(arg => arg.startsWith(desktopFlag))?.slice(desktopFlag.length);
+if (desktop !== undefined) {
+  assert.ok(desktop && existsSync(resolve(desktop)), "Pass the executable from a packaged Effort desktop build");
+  assert.ok(trace && platform() === "linux", "The packaged desktop proof requires --trace and Linux strace");
+}
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
 assert.ok(Number.isSafeInteger(samples) && samples > 0, "--samples must be a positive integer");
-if (!cliOnly) {
+if (!cliOnly && desktop === undefined) {
   assert.ok(process.env.CHROMIUM_PATH, "Set CHROMIUM_PATH to an installed Chromium or Chrome");
   assert.ok(existsSync(join(root, "mac-app/out/renderer/index.html")), "Run pnpm --dir mac-app build first");
 }
@@ -80,9 +86,9 @@ async function withFixture(run) {
   };
   const launchers = [];
   const supervisors = [];
-  function start(args, ipc = false) {
-    const [cmd, ...argv] = trace && ipc
-      ? traceCommand(join(dir, "trace-bridge"), args, true)
+  function start(args, ipc = false, tracePrefix = ipc ? "trace-bridge" : undefined) {
+    const [cmd, ...argv] = trace && tracePrefix
+      ? traceCommand(join(dir, tracePrefix), args, true)
       : [process.execPath, ...args];
     const child = spawn(cmd, argv, { cwd: repo, env, stdio: ["ignore", "ignore", "pipe", ...(ipc ? ["ipc"] : [])] });
     let stderr = "";
@@ -173,22 +179,30 @@ function verifyState(f, names) {
   }
 }
 
-function traceCommand(path, args, detachedTracer = false) {
-  return ["strace", ...(detachedTracer ? ["-D"] : []), "-qq", "-ff", "-s", "256",
-    "-e", "trace=execve", "-o", path, process.execPath, ...args];
+function traceCommand(path, args, detachedTracer = false, executable = process.execPath) {
+  return ["strace", ...(detachedTracer ? ["-D"] : []), "-qq", "-ff", "-s", "4096",
+    "-e", "trace=execve,execveat", "-o", path, executable, ...args];
 }
 
-function tracedExecutables(dir, prefix) {
-  return readdirSync(dir).filter(name => name.startsWith(prefix + ".")).flatMap(file => {
-    // strace also creates files for threads and failed PATH lookups.
-    const exec = readFileSync(join(dir, file), "utf8").match(/^execve\("([^"]+)", (.*) = 0$/m);
-    return exec ? [{ executable: exec[1], args: exec[2] }] : [];
+function tracedExecutables(dir, prefix, firstPerPid = false) {
+  const files = readdirSync(dir).filter(name => name.startsWith(prefix + "."));
+  assert.ok(files.length, `No strace output for ${prefix}`);
+  return files.flatMap(file => {
+    // A process can exec several times, and strace also logs failed PATH lookups and threads.
+    const lines = readFileSync(join(dir, file), "utf8").split("\n");
+    const executions = lines.flatMap(line => {
+      const match = /^(?:execve\(|execveat\([^,]+, )("(?:[^"\\]|\\.)*"), \[((?:"(?:[^"\\]|\\.)*"|[^"\]])*)\].*= 0$/.exec(line);
+      if (!match) return [];
+      const unquote = value => value.slice(1, -1).replace(/\\(["\\])/g, "$1");
+      return [{ executable: unquote(match[1]), args: (match[2].match(/"(?:[^"\\]|\\.)*"/g) ?? []).map(unquote) }];
+    });
+    return firstPerPid ? executions.slice(0, 1) : executions;
   });
 }
 
 function cliProcesses(dir, prefix) {
   const totals = {};
-  for (const { executable } of tracedExecutables(dir, prefix)) {
+  for (const { executable } of tracedExecutables(dir, prefix, true)) {
     const name = basename(executable);
     const key = executable === process.execPath ? "cli" : name.startsWith("git-") ? "git" : name;
     totals[key] = (totals[key] ?? 0) + 1;
@@ -197,15 +211,26 @@ function cliProcesses(dir, prefix) {
   return totals;
 }
 
-function bridgeProcesses(dir) {
-  const cli = tracedExecutables(dir, "trace-bridge").filter(({ executable, args }) =>
-    executable === process.execPath && args.includes(JSON.stringify(entry)));
-  const bursts = cli.filter(({ args }) => args.includes(', "burst",'));
-  const preflightCli = bursts.filter(({ args }) => args.includes(', "--check"]')).length;
+function tracedCli(dir, prefix) {
+  return tracedExecutables(dir, prefix).flatMap(({ executable, args }) => {
+    const entryAt = args.findIndex(arg => /(?:^|\/)bin\/rex-effort$/.test(arg) || arg === "rex-effort");
+    if (entryAt >= 0) return [args.slice(entryAt + 1)];
+    return basename(executable) === "rex-effort" ? [args.slice(1)] : [];
+  });
+}
+
+function bridgeProcesses(dir, prefix = "trace-bridge") {
+  const commands = tracedCli(dir, prefix);
+  const relay = commands.filter(args => args.length === 2 && args[0] === "serve" && args[1] === "--connect").length;
+  const bursts = commands.filter(args => args[0] === "burst" || (args[0] === "-e" && args[2] === "burst"));
+  const preflightCli = bursts.filter(args => args.includes("--check")).length;
   const mutationCli = bursts.length - preflightCli;
-  assert.equal(mutationCli, 0, "a connected supporting engine launches without an intermediary CLI");
-  assert.equal(preflightCli, 0, "a connected engine serves preflight without an intermediary CLI");
-  return { mutationCli, preflightCli, otherCli: cli.length - bursts.length };
+  const otherCli = commands.length - bursts.length - relay;
+  const counts = { relay, mutationCli, preflightCli, otherCli };
+  const otherCommands = commands.filter(args => args[0] !== "serve").map(args => args[args[0] === "-e" ? 2 : 0]);
+  assert.deepEqual(counts, { relay: 1, mutationCli: 0, preflightCli: 0, otherCli: 0 },
+    `Connected app must use only its startup relay; traced command names: ${otherCommands.join(", ")}`);
+  return counts;
 }
 
 async function cliCase(f, name, where, expected) {
@@ -679,6 +704,72 @@ async function browserTests(browser) {
   });
 }
 
+async function desktopTests(executable) {
+  const resources = join(dirname(executable), "resources");
+  const packagedEntry = join(resources, "bin/rex-effort");
+  assert.ok(existsSync(packagedEntry), "The packaged resources must include bin/rex-effort");
+  return withFixture(async f => {
+    const daemon = f.start([packagedEntry, "serve", "--daemon"], false, "trace-daemon");
+    const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
+    await eventual(() => existsSync(socket), "owned serve daemon socket");
+    const port = createServer().listen(0, "127.0.0.1");
+    await once(port, "listening");
+    const httpPort = port.address().port;
+    await new Promise(resolve => port.close(resolve));
+
+    const tracePrefix = "trace-desktop";
+    const traceRun = join(f.dir, "trace-electron");
+    const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+    const traceArgs = traceCommand(join(f.dir, tracePrefix), [], true, executable);
+    writeFileSync(traceRun, `#!/bin/sh\nexec ${traceArgs.map(quote).join(" ")} "$@"\n`, { mode: 0o700 });
+    const app = await _electron.launch({ executablePath: traceRun, args: ["--disable-gpu"], cwd: f.repo, env: {
+      ...f.env, DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "",
+      REX_EFFORT_USER_DATA: join(f.dir, "app-data"), REX_EFFORT_HTTP_PORT: String(httpPort),
+    } });
+    let electron;
+    try {
+      electron = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, version: process.versions.electron }));
+      assert.equal(electron.packaged, true, "The runner requires a packaged desktop, not Electron pointed at a checkout");
+      assert.equal(realpathSync(await app.evaluate(() => process.resourcesPath)), realpathSync(resources));
+      const page = await app.firstWindow();
+      const errors = [];
+      const browserBridge = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("request", request => {
+        const url = new URL(request.url());
+        if (["http:", "https:"].includes(url.protocol) && url.pathname.startsWith("/bridge/")) browserBridge.push(url.pathname);
+      });
+      page.setDefaultTimeout(20_000);
+      assert.equal(new URL(page.url()).protocol, "file:");
+      await page.waitForFunction(() => typeof window.rexEffort?.burst === "function");
+      await page.evaluate(name => { window.location.hash = "/local/" + encodeURIComponent(name) + "/"; }, effort);
+      await page.getByRole("main").getByRole("link", { name: "Predecessor", exact: true }).waitFor();
+      const dialog = page.getByRole("dialog", { name: "Start a burst" });
+      await page.getByRole("button", { name: "Burst", exact: true }).click();
+      await dialog.getByLabel("Task", { exact: true }).fill(task);
+      await dialog.getByLabel("Name", { exact: true }).fill("Cold");
+      await dialog.getByRole("button", { name: "Start burst", exact: true }).click();
+      await page.getByText("Burst started", { exact: true }).waitFor();
+      await page.getByRole("main").getByRole("link", { name: "Cold", exact: true }).waitFor();
+      await dialog.waitFor({ state: "hidden" });
+      const launched = f.state().spawned[f.ids.Cold];
+      assert.ok(launched && /^[a-f0-9]{32}$/.test(launched.request_id));
+      assert.equal(launched.task, task);
+      assert.equal(launched.dir, join(f.trees, "repo-cold"));
+      assert.deepEqual(f.actions().filter(row => row.action === "burst").map(row => row.block), [f.ids.Cold]);
+      assert.deepEqual(browserBridge, []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await app.close();
+      await stop(daemon);
+    }
+    const engineCommands = tracedCli(f.dir, "trace-daemon");
+    assert.deepEqual(engineCommands, [["serve", "--daemon"]], "The owned daemon must not invoke another CLI during the burst");
+    return { transport: "electron-preload-ipc", ...electron, launches: 1, visibleConfirmation: true,
+      daemonBootstrap: engineCommands.length, ...bridgeProcesses(f.dir, tracePrefix) };
+  });
+}
+
 async function recoveryTests() {
   return withFixture(async f => {
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
@@ -929,6 +1020,8 @@ if (fileRecoveryFrom !== undefined) {
   console.log(JSON.stringify(await mixedVersionTests(), null, 2));
 } else if (recovery) {
   console.log(JSON.stringify(await recoveryTests(), null, 2));
+} else if (desktop !== undefined) {
+  console.log(JSON.stringify(await desktopTests(realpathSync(desktop)), null, 2));
 } else if (clientRecovery || confirmation) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
   try { console.log(JSON.stringify(await browserTests(browser), null, 2)); }
