@@ -71,7 +71,7 @@ import { recorderConf } from "./recorder.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
-import { checkExistingCodex, serverStart, interruptThread, threadHold } from "./codex.ts";
+import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -651,6 +651,7 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     briefPath = join(state, "briefs", name + (a.replaces?.movedFrom ? `.move-${Date.now()}-${process.pid}` : "") + ".md"),
     report = join(state, "reports", name + ".md");
   let thread: Bag | null = null,
+    turn: FirstTurn | null = null,
     bid = "";
   try {
     // While the lock was free for the setup, another block may have taken this name or one of the holds.
@@ -698,7 +699,9 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
     );
     // Validation has passed. Retire the old block before the daemon starts its successor's turn.
     a.replaces?.stop?.();
-    [thread, cmd] = await serverStart(c, p, fallback, path, first, cmd);
+    // A Codex thread's first turn waits until its block is recorded and in the checkout guard, so the guard knows
+    // the block of its very first edit (EFT-99).
+    [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
     const made = JSON.parse(
       rex("window", "new", name, "-s", sid, "-c", path, "--focus=false", "--json", "--", ...supervisorCommand(cmd, undefined, thread && threadHold(h, thread.session_id))),
     );
@@ -784,8 +787,19 @@ async function startBlock(cfg: Bag, c: Bag, p: Bag, a: Bag, lock: { release: (()
         console.error("warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + (e as Error).message);
       }
     }
+    const firstTurn = turn;
+    turn = null;
+    if (firstTurn) {
+      try {
+        await firstTurn.start();
+      } catch (e) {
+        // The block is up and recorded: it waits at Codex's prompt, where its brief can still be sent.
+        console.error("warning: " + name + ": Codex did not start its first turn (" + (e as Error).message + "); send it the brief with rex-effort send " + name);
+      }
+    }
     return { label: fold + "/" + name + " " + bid, bid, saved };
   } catch (e) {
+    turn?.drop();
     if (thread) await interruptThread(thread.session_id);
     if (bid) rex("block", "close", "-s", sid, bid);
     if (pinnedFrom) {
