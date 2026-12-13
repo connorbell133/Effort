@@ -1,6 +1,6 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
-import { EngineError, engineRejection } from "../shared/engineProtocol.ts";
+import { BURST_WORKER_TIMEOUT_MS, EngineError, engineRejection } from "../shared/engineProtocol.ts";
 import { burstFingerprint, submitBurst, type BurstSubmission } from "./burstReceipts.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 
@@ -38,7 +38,7 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
     return existing.result;
   }
   if (running.size >= 2) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
-  const timeoutMs = 120_000;
+  const timeoutMs = BURST_WORKER_TIMEOUT_MS;
   const work: Work = { params, deadline: Date.now() + timeoutMs };
   let worker: Worker;
   try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }

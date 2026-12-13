@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { traceOperation } from "../node/telemetry.ts";
 import type { Patch } from "../shared/effort.ts";
 import {
-  ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, engineRecord, engineRejection, rexEvent, validateEngineRequest,
+  BURST_WORKER_TIMEOUT_MS, ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, engineRecord, engineRejection, rexEvent, validateEngineRequest,
   type EngineOperation, type EngineParams, type EngineResult, type RexEvent,
 } from "../shared/engineProtocol.ts";
 
@@ -137,11 +137,13 @@ export function serveLink(opts: {
     const id = next++;
     const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
     const line = JSON.stringify(message) + "\n";
+    // The launch worker reports its outcome just after its execution deadline.
+    const timeout = versioned && op === "burst.create" ? BURST_WORKER_TIMEOUT_MS + 5_000 : opts.timeoutMs ?? 30_000;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new EngineError("timeout_after_dispatch", `rex-effort serve: no answer to ${op}`));
-      }, opts.timeoutMs ?? 30_000);
+      }, timeout);
       pending.set(id, { versioned, resolve: resolve as (v: unknown) => void, reject, timer });
       input.write(line);
     });
