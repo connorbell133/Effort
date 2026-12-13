@@ -24,13 +24,14 @@ try {
   }
   const shell = join(stage, "shell");
   mkdirSync(shell);
-  for (const file of ["arguments.ts", "run.ts"])
+  for (const file of ["arguments.ts", "gateway.ts", "run.ts"])
     cpSync(join(repo, "apps/cli/src/shell", file), join(shell, file));
   writeFileSync(join(shell, "main.ts"), [
     'import commands from "../src/engine/commands.json" with { type: "json" };',
     'import { runShell } from "./run.ts";',
-    'export const main = (argv: string[]) => runShell(argv, commands, async request =>',
-    '  (await import("../src/engine/cli.ts")).runEngineCommand(request));',
+    'import { withGateway } from "./gateway.ts";',
+    'export const main = (argv: string[]) => runShell(argv, commands, request =>',
+    '  withGateway(request, async invocation => (await import("../src/engine/cli.ts")).runEngineCommand(invocation)));',
     '',
   ].join("\n"));
   const manifest = {
