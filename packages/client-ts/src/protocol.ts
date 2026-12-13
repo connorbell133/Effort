@@ -189,6 +189,7 @@ type Contracts = TerminalOperations & {
   "checkout.holds": [Effort, CheckoutHold[]];
   board: [BoardParams, Board];
   "operation.lookup": [LookupParams, OperationReceipt | null];
+  "burst.check": [Omit<BurstParams, "task" | "requestId">, WireObject];
   "burst.create": [BurstParams, BurstCreateReceipt];
   portfolio: [Record<string, never>, WireObject[]];
   screen: [{ block: string; bytes?: number }, string];
