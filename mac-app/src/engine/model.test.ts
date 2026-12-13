@@ -181,6 +181,51 @@ test("offline close previews preserve records, apply files dead bursts and final
   assert.match(saved.text, /implementation, investigation, reviews and fixes/);
   assert.match(saved.text, /recover or reassign/);
 });
+test("archive observes an unborn Git checkout, retains its files, and restores its hooks", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { realpathSync } = await import("node:fs");
+  const { installGuard } = await import("./ownership.ts");
+  const { gitCleanupState } = await import("./upkeepPlan.ts");
+  const checkout = realpathSync(mkdtempSync(join(scratch, "unborn-checkout-")));
+  const stateDir = join(scratch, "unborn-effort");
+  const fixture: Bag = { ...cfg, name: "unborn", state: join(stateDir, "state.json") };
+  const work = join(checkout, "work.txt");
+  const originalHooks = join(checkout, "own-hooks");
+  const git = (...args: string[]) => execFileSync("git", ["-C", checkout, ...args], { encoding: "utf8" }).trim();
+  git("init", "-qb", "main");
+  git("config", "extensions.worktreeConfig", "true");
+  git("config", "--worktree", "core.hooksPath", originalHooks);
+  writeFileSync(work, "uncommitted work");
+  const members = {
+    "block:old": { name: "Old", role: "writer" as const, owns: ["src"] },
+    "block:helper": { name: "Helper", role: "helper" as const, owns: [] },
+  };
+  updateState(fixture, st => {
+    st.spawned["block:old"] = { name: "Old", dir: checkout };
+    st.checkout_policy = { [checkout]: members };
+  });
+  const guard = installGuard({ stateDir, checkout, effort: fixture.name, state: fixture.state, texts: defaults.texts, members });
+  const d = { sid: null, blocks: [] };
+
+  const preview = new UpkeepPlan(fixture.state);
+  await closePlanned(fixture, d, preview, () => []);
+  assert.ok(preview.lines.some(line => line.includes("?? work.txt")));
+  assert.ok(preview.lines.some(line => line.includes("would put back the Git hooks")));
+  writeFileSync(work, "new uncommitted work");
+  const stale = new UpkeepPlan(fixture.state, preview.preview.resources);
+  await closePlanned(fixture, d, stale, () => []);
+  assert.ok(stale.finish().resources.some(item => item.status === "stale"));
+  assert.equal(loadState(fixture).closed, undefined);
+  assert.equal(git("config", "--worktree", "--get", "core.hooksPath"), guard);
+
+  const applied = await closeEffort(fixture, d, false);
+  assert.ok(applied.some(line => line.includes("put back the Git hooks")));
+  assert.ok(loadState(fixture).closed);
+  assert.equal(loadState(fixture).archived["block:old"].cwd, checkout);
+  assert.equal(git("config", "--worktree", "--get", "core.hooksPath"), originalHooks);
+  assert.equal(readFileSync(work, "utf8"), "new uncommitted work");
+  assert.throws(() => gitCleanupState(checkout), /HEAD|single revision/);
+});
 test("archive flags unchecked live jj edits and sweep leaves the surrounding Git checkout alone", async () => {
   const root = join(scratch, "outer"), inner = join(root, "workspace");
   mkdirSync(join(root, ".git"), { recursive: true });

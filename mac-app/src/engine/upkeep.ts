@@ -281,7 +281,7 @@ export async function closePlanned(
   const checkoutStates = (state: Bag, blocks: Bag[]) => [...new Set([
     ...Object.values<Bag>(state.spawned).map(item => item.dir), ...blocks.map(b => b.cwd),
   ].map(path => topLevel(path)).filter((path): path is string => !!path && !jjOnly(path)))].sort()
-    .map(path => [path, gitCleanupState(path).fingerprint]);
+    .map(path => [path, gitCleanupState(path, "archive").fingerprint]);
   const observation = (state: Bag, blocks: Bag[]) => upkeepFingerprint([
     blocks.map(cleanupBlockIdentity).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     checkoutStates(state, blocks), state.spawned, state.checkout_policy, pending(state), guards(),
