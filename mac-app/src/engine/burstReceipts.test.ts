@@ -110,6 +110,14 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   ]);
   assert.ok(reads, "ping and cached board were available while Git was stalled");
   await assert.rejects(first.link.requestEngine("burst.create", { ...params, task: "different" }), { code: "invalid_request" });
+  // The first worker still holds a slot. The next two messages arrive in order.
+  const second = first.link.requestEngine("burst.create", { ...params, requestId: "fixture-second", profile: "does-not-exist" });
+  const refused = await first.link.requestEngine("burst.create", { ...params, requestId: "fixture-busy" });
+  assert.deepEqual(refused, {
+    phase: "failed", effort: "Fixture", requestId: "fixture-busy", message: "The engine is busy starting bursts. Try again.",
+  });
+  assert.equal(await first.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: "fixture-busy" }), null);
+  assert.equal((await second).phase, "failed");
   writeFileSync(gitRelease, "");
   const one = await pending;
   assert.equal(one.phase, "uncertain");

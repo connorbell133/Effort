@@ -37,12 +37,20 @@ export function createBurstInWorker(params: BurstSubmission): Promise<BurstCreat
       return Promise.reject(new EngineError("invalid_request", "This request ID was already used for different burst settings."));
     return existing.result;
   }
-  if (running.size >= 2) return Promise.reject(Error("The engine is busy starting bursts. Try again."));
+  // These failures occur before dispatch, so clients can safely offer another attempt.
+  if (running.size >= 2) return Promise.resolve({
+    phase: "failed", effort, requestId, message: "The engine is busy starting bursts. Try again.",
+  });
   const timeoutMs = BURST_WORKER_TIMEOUT_MS;
   const work: Work = { params, deadline: Date.now() + timeoutMs };
   let worker: Worker;
   try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
-  catch (error) { return Promise.reject(error); }
+  catch (error) {
+    return Promise.resolve({
+      phase: "failed", effort, requestId,
+      message: "Could not start the launch worker: " + (error instanceof Error ? error.message : String(error)),
+    });
+  }
   const stopped = new Promise<void>(resolve => { worker.once("exit", () => resolve()); });
   const result = new Promise<BurstCreateReceipt>((resolve, reject) => {
     const uncertain = () => resolve({
