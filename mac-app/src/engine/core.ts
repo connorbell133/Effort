@@ -307,6 +307,21 @@ function clipped(value: any, n: number): any {
   return value;
 }
 export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded = false): string {
+  return recordAction(cfg, action, fields, workRecorded);
+}
+
+/** The host must yield while a delivery owns this block's work lock. */
+export async function recordScreenSignal(cfg: Bag, action: "done" | "ask", fields: Bag, signal: AbortSignal) {
+  const release = (await acquireLock(workLockPath(cfg, fields.by), false, signal))!;
+  try {
+    signal.throwIfAborted();
+    return recordAction(cfg, action, fields, false, true);
+  } finally {
+    release();
+  }
+}
+
+function recordAction(cfg: Bag, action: string, fields: Bag, workRecorded: boolean, workLocked = false): string {
   const item = {
     action,
     effort: cfg.name,
@@ -340,7 +355,7 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
   };
   const worked = action === "send" ? fields.block : action === "done" || action === "ask" ? item.by : null;
   if (!worked || !cfg.state || workRecorded) return append();
-  return withLock(workLockPath(cfg, worked), () => {
+  const recordWork = () => {
     if (fields.via === "screen") {
       const recorded = actions(cfg, null).filter(a => a.by === worked && a.action === action && typeof a.text === "string");
       const previous = recorded.findLast(a => !a.via) ?? recorded.at(-1);
@@ -351,7 +366,8 @@ export function record(cfg: Bag, action: string, fields: Bag = {}, workRecorded 
     const done = action === "done" ? String(item.text ?? "") : undefined;
     const fresh = updateState(cfg, (st) => advanceWork(st, worked, item.at, done));
     return fresh ? append() : JSON.stringify(item);
-  });
+  };
+  return workLocked ? recordWork() : withLock(workLockPath(cfg, worked), recordWork);
 }
 
 interface WorkRound {
