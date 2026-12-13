@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   PREVIOUS: b3e05b532deb8f16ea3e55947a933ac410a8a257
-  CANDIDATE: aa7218abe88ec610eeefec1774457c0463710fa1
+  CANDIDATE: 261b1ae3d2897dab72537ed41cdb42454d18447c
   CHROMIUM_PATH: /usr/bin/google-chrome
 jobs:
   fixtures:
@@ -50,6 +50,7 @@ jobs:
       - name: Start a burst in the packaged Electron application
         run: |
           command -v xvfb-run || sudo apt-get install -y xvfb
+          pnpm --dir apps/desktop build:engine
           pnpm --dir apps/desktop exec electron-builder --linux dir --x64 --publish never
           packaged="$PWD/apps/desktop/dist/linux-unpacked"
           for resource in engine-artifact.json node_modules/@opentelemetry/sdk-trace/package.json; do
@@ -58,6 +59,24 @@ jobs:
           home="$(mktemp -d)"
           HOME="$home" REX_EFFORT_HOME="$home/config" REX_EFFORT_STATE="$home/state" REX_EFFORT_TRACE_FILE="$home/trace.jsonl" ELECTRON_RUN_AS_NODE=1 "$packaged/rex-effort-mac" "$packaged/resources/bin/rex-effort" settings --global --json > "$home/settings.json"
           test -s "$home/trace.jsonl" || { echo "Packaged CLI did not write its OpenTelemetry trace"; exit 1; }
+          node --input-type=module - "$home" "$packaged/resources/engine/node/engine-artifact.json" <<'NODE'
+          import assert from "node:assert/strict";
+          import { readFileSync, readdirSync } from "node:fs";
+          import { join } from "node:path";
+          const [home, manifest] = process.argv.slice(2);
+          const pkg = JSON.parse(readFileSync("apps/desktop/package.json", "utf8"));
+          assert.equal(JSON.parse(readFileSync(manifest, "utf8")).desktopRelease, pkg.version);
+          const directory = join(home, "state", "command-outcomes");
+          const rows = readFileSync(join(directory, readdirSync(directory)[0]), "utf8").trim().split("\n").map(JSON.parse);
+          assert.equal(rows[0].release, pkg.version);
+          NODE
           printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/rex-effort-mac" --no-sandbox "$@"' > "$packaged/fixture-electron"
           chmod +x "$packaged/fixture-electron"
           xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --desktop-executable="$packaged/fixture-electron" --trace
+      - name: Replace the installed package while its previous daemon is alive
+        run: |
+          pnpm --dir "$RUNNER_TEMP/m7/mac-app" build
+          pnpm --dir "$RUNNER_TEMP/m7/mac-app" exec electron-builder --linux dir --x64 --publish never
+          EFFORT_PREVIOUS_RESOURCES="$RUNNER_TEMP/m7/mac-app/dist/linux-unpacked/resources" \
+          EFFORT_CANDIDATE_RESOURCES="$PWD/apps/desktop/dist/linux-unpacked/resources" \
+          node apps/desktop/scripts/burst-launch.test.mjs --live-package-upgrade
