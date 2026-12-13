@@ -433,7 +433,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   const admitted = loadState(state).queue[0].claim;
   assert.equal(admitted.dispatching, true);
   assert.equal(admitted.resources.checkout, realpathSync(checkout));
-  assert.equal(admitted.owner?.scope, dir);
+  assert.equal(admitted.owner?.scope, realpathSync(dir));
   daemon.child.kill("SIGKILL");
   assert.deepEqual(await daemon.exited, [null, "SIGKILL"]);
   assert.notEqual((await launch).status, 200);
@@ -639,7 +639,8 @@ test("a daemon owns the engine across relay disconnects, emits per-block updates
       );
       send(4, "call", { method: "emit" });
       await until(() => readFileSync(join(dir, "calls"), "utf8").includes('"only":"block:b"'), daemon.errors);
-      assert.ok(relay.messages().some(m => m.event?.block === "block:b" && m.version === 1));
+      await until(() => relay.messages().some(m => m.event?.block === "block:b" && m.version === 1),
+        () => relay.errors() + daemon.errors());
     }
     relay.child.stdin.end();
     const [code] = await relay.exited;
