@@ -1,0 +1,43 @@
+name: Checkout cancellation PID proof
+on:
+  push:
+    branches: [codex/eft-201-checkout-cancel-proof]
+permissions:
+  contents: read
+jobs:
+  red-green:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - name: Reproduce the old failure during an explicitly held empty file
+        run: |
+          path=engine/node/src/engine/checkoutRuntime.test.ts
+          git show '09eece871dafc0268af79b7df024d6434f13e53d:'"$path" > "$path"
+          node .github/scripts/checkout-cancel-probe.mjs old
+          if node --test --test-name-pattern 'cancelling a worker bootstrap' "$path" > "$RUNNER_TEMP/old" 2>&1; then
+            cat "$RUNNER_TEMP/old"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/old"
+          grep -F 'selected=zero; real shell ESRCH; worktree and branch removed' "$RUNNER_TEMP/old"
+          grep -F 'Missing expected exception' "$RUNNER_TEMP/old"
+      - name: Wait for the true PID through the same held empty file
+        run: |
+          path=engine/node/src/engine/checkoutRuntime.test.ts
+          git checkout -- "$path"
+          node .github/scripts/checkout-cancel-probe.mjs fixed
+          node --test --test-name-pattern 'cancelling a worker bootstrap' "$path" > "$RUNNER_TEMP/fixed" 2>&1 || { cat "$RUNNER_TEMP/fixed"; exit 1; }
+          cat "$RUNNER_TEMP/fixed"
+          grep -F 'selected=positive; real shell ESRCH; worktree and branch removed' "$RUNNER_TEMP/fixed"
+      - name: Run exact uninstrumented checkout regression
+        run: |
+          path=engine/node/src/engine/checkoutRuntime.test.ts
+          git checkout -- "$path"
+          git diff --exit-code
+          node --test "$path"
