@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -145,10 +146,23 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   await delay(2200);
   assert.equal(sent().length, 0, "clearing the old draft cannot dispatch a cancelled send");
 
-  writeFileSync(typing, "");
+  const locks = join(dir, "work-locks");
+  mkdirSync(locks, { recursive: true });
+  const lock = join(locks, createHash("sha256").update(marked).digest("hex") + ".lock");
+  const perl = 'open(my $f, ">>", $ARGV[0]) or die $!; flock($f, 2) or die $!; $|=1; print "ready"; alarm 12; <STDIN>;';
+  const holder = spawn("/usr/bin/perl", ["-e", perl, lock]);
+  const unlocked = once(holder, "exit");
+  t.after(() => holder.stdin.end());
+  await once(holder.stdout, "data");
   checkpoint = lines(captures).length;
   const messages = run("send", "Recipient", "--queue", "--timeout", "30", "Typed CLI message");
-  await eventually(() => lines(captures).length > checkpoint, "the next send's draft guard");
+  await eventually(() => lines(captures).length > checkpoint, "the next send's first draft guard");
+  // The prompt was clear at the first guard but the user starts drafting while work is locked.
+  writeFileSync(typing, "");
+  holder.stdin.end();
+  await unlocked;
+  await eventually(() => lines(captures).length > checkpoint + 1, "the guarded read after work-lock acquisition");
+  assert.equal(sent().length, 0, "a newly typed draft must survive the queued launch");
   rmSync(typing);
   assert.match((await messages).stdout, /sent to Recipient/);
 
