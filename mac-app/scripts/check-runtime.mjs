@@ -4,17 +4,33 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 
+const shellWord = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+function rexWrapper(binary, endpoint, workerFile, switchedFile) {
+  // Host workers keep the fixture's PATH. The wrapper owns its endpoint and reads controls from the private fixture.
+  return `#!/bin/sh
+if [ "$1" = block ] && [ "$2" = call ] && [ "$7" = program_status ] && [ -e ${shellWord(switchedFile)} ]; then
+  if IFS= read -r worker < ${shellWord(workerFile)} && [ "$6" = "$worker" ]; then
+    printf '%s\\n' '{"records":[{"app":"opencode","state":"idle"}]}'
+    exit 0
+  fi
+fi
+exec ${shellWord(binary)} -S ${shellWord(endpoint)} --autostart=false "$@"
+`;
+}
+
 const dir = await mkdtemp("/tmp/rex-ts-e2e-"),
   appDir = fileURLToPath(new URL("../", import.meta.url));
-const realRex = execFileSync("/usr/bin/which", ["rex"], { encoding: "utf8" }).trim();
+const realRex = resolve(execFileSync("/usr/bin/which", ["rex"], { encoding: "utf8" }).trim());
 const bin = join(dir, "bin"),
   home = join(dir, "config"),
-  endpoint = "unix://" + join(dir, "rex.sock");
+  endpoint = "unix://" + join(dir, "rex.sock"),
+  workerFile = join(dir, "worker"),
+  switchedFile = join(dir, "switched");
 const probe = createServer().listen(0, "127.0.0.1");
 await once(probe, "listening");
 const port = probe.address().port;
@@ -29,8 +45,6 @@ const env = {
   REX_EFFORT_STATE: dir,
   REX_EFFORT_USER_DATA: join(dir, "app"),
   REX_EFFORT_HTTP_PORT: String(port),
-  REX_TEST_BIN: realRex,
-  REX_TEST_SERVER: endpoint,
 };
 for (const k of [
   "REX_BLOCK",
@@ -72,18 +86,7 @@ try {
   await mkdir(bin);
   await mkdir(join(home, "efforts"), { recursive: true });
   await writeFile(join(dir, "rex.lua"), "");
-  await writeFile(
-    join(bin, "rex"),
-    `#!/bin/sh
-if [ "$1" = do ] && [ -n "$REX_TEST_REFERENCE_SID" ]; then shift; set -- do -s "$REX_TEST_REFERENCE_SID" "$@"; fi
-if [ "$1" = block ] && [ "$2" = call ] && [ "$6" = "$REX_TEST_WORKER" ] && [ "$7" = program_status ] && [ -e "$HOME/switched" ]; then
-  echo '{"records":[{"app":"opencode","state":"idle"}]}'
-  exit 0
-fi
-exec "$REX_TEST_BIN" -S "$REX_TEST_SERVER" --autostart=false "$@"
-`,
-    { mode: 0o700 },
-  );
+  await writeFile(join(bin, "rex"), rexWrapper(realRex, endpoint, workerFile, switchedFile), { mode: 0o700 });
   for (const k of ["git", "mkfifo", "cat", "sh", "env"])
     await symlink(execFileSync("/usr/bin/which", [k], { encoding: "utf8" }).trim(), join(bin, k));
   server = spawn(
@@ -184,10 +187,10 @@ exec "$REX_TEST_BIN" -S "$REX_TEST_SERVER" --autostart=false "$@"
   assert.match(effort("handoff", "--json"), /sample report|worker/);
   // The replacement shell stands in for a program-status-reporting harness.
   const replacement = join(dir, "replacement");
-  await writeFile(replacement, '#!/bin/sh\necho ready > "' + join(dir, "switched") + '"\nexec /bin/sleep 120\n', {
+  await writeFile(replacement, "#!/bin/sh\necho ready > " + shellWord(switchedFile) + "\nexec /bin/sleep 120\n", {
     mode: 0o700,
   });
-  env.REX_TEST_WORKER = worker;
+  await writeFile(workerFile, worker + "\n", { mode: 0o600 });
   effort("config", "set", "burst.agents.stub", JSON.stringify({ cmd: replacement, kind: "opencode" }));
   assert.equal(effort("switch", worker, "--agent", "stub").trim(), worker);
   const afterSwitch = JSON.parse(await readFile(join(dir, "WriteTest", "state.json"), "utf8"));
