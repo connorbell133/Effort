@@ -3,6 +3,7 @@ import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runTerminal, terminalOperation } from "./terminal.ts";
 import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
+import { configurationRead, isConfigurationRead, runConfigurationRead } from "./configurationReads.ts";
 import { runSignal, signalOperation } from "./signals.ts";
 import { manualQueueEdit, runQueueEdit } from "./queueEdits.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
@@ -69,17 +70,19 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
     return;
   }
   // The source adapter owns command reporting including parse failures. Keep that path intact.
-  if (installed && invocation.command === "project-lead") {
+  if (installed && (invocation.command === "project-lead" || isConfigurationRead(invocation.command))) {
     const options = invocation.options();
     if (!options) return;
-    const request = provisioningRead(invocation, options);
-    if (!request) return legacy(invocation);
+    const project = provisioningRead(invocation, options);
+    const config = configurationRead(invocation, options);
+    if (!project && !config) return legacy(invocation);
     const engine = await loadCliEngine();
     if (!engine) return legacy(invocation);
-    // Inspection is host-only. Never start a daemon or require a live Rex session for a read.
+    // Host-only inspection never starts a daemon or requires a live Rex session.
     return invocation.withInterruption(signal => engine.withCliEngine(
-      client => runProvisioningRead(request, invocation, client, signal),
-      { startIfNeeded: false, operation: request.op, signal },
+      client => project ? runProvisioningRead(project, invocation, client, signal)
+        : runConfigurationRead(config!, invocation, client, signal),
+      { startIfNeeded: false, operation: project?.op ?? config!.op, signal },
     ));
   }
   const cleanup = usesCleanup(invocation.command);
@@ -89,7 +92,8 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
   const burst = invocation.command === "burst";
   const signal = signalOperation(invocation.command);
   const project = invocation.command === "note" || invocation.command === "project-config";
-  const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command);
+  const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command)
+    || (installed && invocation.command === "checkouts");
   if ((!read && !terminal && !queue && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }

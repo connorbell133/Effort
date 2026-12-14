@@ -1,10 +1,12 @@
 import type { Client, WireObject } from "@effort/client-ts";
+import { assertCheckoutList, checkoutLine } from "./checkoutList.ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 type Options = Record<string, unknown>;
 
 /** Text portfolio needs per-program counts. A text Board can own automation. */
-export function snapshotOperation(command: string, options: Options): "portfolio" | "handoff" | "board" | undefined {
+export function snapshotOperation(command: string, options: Options): "portfolio" | "handoff" | "board" | "checkout.list" | undefined {
+  if (command === "checkouts") return "checkout.list";
   if (command === "portfolio" && options.json) return "portfolio";
   if (command === "handoff") return "handoff";
   if (command === "inbox" || (command === "board" && options.json)) return "board";
@@ -35,6 +37,13 @@ export async function runSnapshot(
     return true;
   }
   if (!effort) return false;
+  if (op === "checkout.list") {
+    const rows = await client.requestEngine(op, { effort });
+    assertCheckoutList(rows);
+    if (options.json) shell.write({ kind: "json", value: rows });
+    else for (const text of rows.map(row => checkoutLine(row))) shell.write({ kind: "text", text });
+    return true;
+  }
   if (op === "handoff") {
     const value = await client.requestEngine("handoff", { effort });
     if (!value || typeof value !== "object" || !("final" in value) || typeof value.final !== "boolean" ||
