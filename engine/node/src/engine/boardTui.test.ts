@@ -5,6 +5,25 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { boardCliInvocation } from "./boardTui.ts";
+import { effortHome } from "./core.ts";
+
+test("engine-only Board actions pass a registered name to the independent CLI", t => {
+  const dir = mkdtempSync("/tmp/effort-board-cli-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bundled = join(dir, "rex-effort");
+  const external = join(dir, "external effort.json");
+  const registered = join(effortHome, "efforts", "Fixture.json");
+  const cfg = { name: "Fixture", session: "Fixture session", _path: registered };
+  const args = ["burst", "A task with spaces"];
+  assert.deepEqual(boardCliInvocation(cfg, args, bundled), ["rex-effort", ["-e", "Fixture", ...args]]);
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled), ["rex-effort", ["-e", external, ...args]]);
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: undefined }, args, bundled), ["rex-effort", ["-e", cfg.session, ...args]]);
+
+  writeFileSync(bundled, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  assert.deepEqual(boardCliInvocation(cfg, args, bundled), [process.execPath, [bundled, "-e", registered, ...args]]);
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled), [process.execPath, [bundled, "-e", external, ...args]]);
+});
 
 function fakeRex(dir: string) {
   writeFileSync(join(dir, "rex"), "#!" + process.execPath + "\n" + String.raw`

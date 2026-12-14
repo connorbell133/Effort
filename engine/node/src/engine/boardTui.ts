@@ -186,6 +186,13 @@ const help: Record<Page, string> = {
   Recorders: "Esc back  ↑↓ choose  R record  A toggle automatic  o open  j jump  y copy",
 };
 
+export function boardCliInvocation(cfg: Bag, args: string[], bundled = join(root, "bin/rex-effort")): [string, string[]] {
+  const local = existsSync(bundled);
+  const registered = cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
+  const effort = !local && registered ? cfg.name : cfg._path || cfg.session;
+  return [local ? process.execPath : "rex-effort", [...(local ? [bundled] : []), "-e", effort, ...args]];
+}
+
 export async function tuiCommand(initial: Bag): Promise<void> {
   const input = process.stdin,
     output = process.stdout;
@@ -263,13 +270,8 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     return o;
   };
   async function cli(...args: string[]) {
-    const bundled = join(root, "bin/rex-effort");
-    const local = existsSync(bundled);
-    const result = await promisify(execFile)(
-      local ? process.execPath : "rex-effort",
-      [...(local ? [bundled] : []), "-e", cfg._path || cfg.session, ...args],
-      { maxBuffer: 8 << 20 },
-    );
+    const [executable, argv] = boardCliInvocation(cfg, args);
+    const result = await promisify(execFile)(executable, argv, { maxBuffer: 8 << 20 });
     return result.stdout.trim();
   }
   const screen = (b: Bag) => (b.id === screenId ? screenText : b.screen || "");
