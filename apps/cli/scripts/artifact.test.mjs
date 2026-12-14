@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { assertSnapshotsThroughOwner } from "../src/fixtures/snapshotOwner.ts";
 import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 
 const suppliedArtifact = process.env.EFFORT_CLI_ARTIFACT_ROOT;
@@ -116,4 +117,5 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
 
   await assertServiceThroughOwner(t, entry);
+  await assertSnapshotsThroughOwner(t, entry);
 });

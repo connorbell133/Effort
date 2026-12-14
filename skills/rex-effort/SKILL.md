@@ -367,6 +367,8 @@ For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve
 
 An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
 
+With the independently installed CLI, `portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running engine. They never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select a configured effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Text Board and portfolio commands, direct mode, and explicit config paths need the compatibility CLI.
+
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|

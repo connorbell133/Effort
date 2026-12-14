@@ -7,6 +7,8 @@ import { engineExecutable } from "./shell/engineExecutable.ts";
 import { createClient, EngineError, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
 
+export { canUseLegacyPath } from "@effort/client-ts";
+
 const CONNECT_MS = 10_000;
 const socketPath = () => {
   const path = process.env.REX_EFFORT_STATE || "~/.local/state/rex-effort";
@@ -35,6 +37,7 @@ export function terminalCaller(effort: string): EngineParams<"caller.resolve"> {
 /** Connect directly while an owner is already running. The launcher is used only when startup is needed. */
 export async function withCliEngine<T>(
   work: (client: Client, waitFor: (operation: EngineOperation) => Promise<void>) => Promise<T>,
+  { startIfNeeded = true, operation = "caller.resolve" }: { startIfNeeded?: boolean; operation?: EngineOperation } = {},
 ): Promise<T> {
   const path = socketPath();
   const client = createClient({ connect: socketTransport(path) });
@@ -53,14 +56,15 @@ export async function withCliEngine<T>(
         throw new EngineError("unavailable_before_dispatch", "Start or update the Effort engine and try again.");
       }
       if (ownedSocket(path)) client.start();
-      if (!launcher && client.connectionState() === "disconnected" && performance.now() - waiting >= 1000) startOwner();
+      if (startIfNeeded && !launcher && client.connectionState() === "disconnected" && performance.now() - waiting >= 1000) startOwner();
       await delay(25);
     }
   }
   try {
-    if (!ownedSocket(path)) startOwner();
-    else client.start();
-    await waitFor("caller.resolve");
+    if (ownedSocket(path)) client.start();
+    else if (startIfNeeded) startOwner();
+    else throw new EngineError("unavailable_before_dispatch", "Start the Effort engine before running this command.");
+    await waitFor(operation);
     return await work(client, waitFor);
   } finally {
     client.stop();
