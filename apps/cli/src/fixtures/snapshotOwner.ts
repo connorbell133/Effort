@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-export async function assertSnapshotsThroughOwner(t: TestContext, entry: string) {
+export async function assertSnapshotsThroughOwner(t: TestContext, entry: string, desktopEntry?: string) {
   // A short path leaves room for the Unix socket name on macOS.
   const dir = mkdtempSync("/tmp/effort-cli-snapshots-");
   const bootstrap = join(dir, "bootstrap");
@@ -181,11 +181,11 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
   assert.match(readFileSync(local, "utf8"), /^board --effort Alias --dry-run --json$/m,
     "a managed Board read remains observational when it uses the private projection");
 
-  await t.test("the installed terminal Board renders and reconnects on its own owner socket", async t => {
+  async function verifyTerminalBoard(launcher: string, t: TestContext) {
     const worker = {
       id: "block:worker", name: "Review worker", role: "agent", folder: "Engine", state: "blocked", since: null,
       question: "Continue?", done: "", tickets: ["EFT-193"], prs: [], task: "", holds: [], ports: [],
-      shared: [], signalAt: "2026-01-01T00:00:00Z",
+      shared: [], signalAt: "2026-01-01T00:00:00Z", questionKey: "6".repeat(64),
     };
     answers["board.details"] = {
       ...details, blocks: [worker], agents: [worker.id], asks: [worker.id], engine: "serve", prs: [],
@@ -194,11 +194,12 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     answers["terminal.capture"] = { block: worker.id, text: "Screen from installed owner" };
     answers["board.focus"] = { ok: true };
     answers["board.itemAction"] = { ok: true };
+    answers["terminal.detach"] = { status: "done", value: { moved: ["Detached Review worker"] } };
     requests.length = 0;
 
     const launch = join(dir, "board.sh");
     writeFileSync(launch, '#!/bin/sh\n/bin/stty cols 140 rows 36\nexec ' +
-      [process.execPath, cli, "-e", "Alias", "tui"].map(word => "'" + word.replaceAll("'", "'\\''") + "'").join(" ") + "\n", { mode: 0o700 });
+      [process.execPath, launcher, "-e", "Alias", "tui"].map(word => "'" + word.replaceAll("'", "'\\''") + "'").join(" ") + "\n", { mode: 0o700 });
     const mac = process.platform === "darwin";
     const argv = mac
       ? ["-c", [
@@ -235,8 +236,12 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     proc.stdin.write("eProceed\r");
     await until(() => requests.some(([op]) => op === "board.itemAction"));
     assert.deepEqual(requests.find(([op]) => op === "board.itemAction"), ["board.itemAction", {
-      effort, block: worker.id, kind: "ask", expected: worker.signalAt, reply: "Proceed",
+      effort, block: worker.id, kind: "ask", expected: worker.questionKey, reply: "Proceed",
     }]);
+    proc.stdin.write("2s");
+    await until(() => out.includes("Detached Review worker"));
+    assert.deepEqual(requests.filter(([op]) => op === "terminal.detach").map(([, params]) => (params as { effort: string }).effort), [effort]);
+    proc.stdin.write("1");
 
     const down = out.length;
     for (const socket of sockets) socket.write('{"engine":"typescript","link":"down","version":1}\n');
@@ -254,5 +259,9 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     assert.equal((await exit)[0], 0);
     assert.match(out, /\x1b\[\?1049l/);
     assert.equal(existsSync(bootstrap), false, "connected terminal reads and controls never start another owner");
-  });
+  }
+
+  await t.test("the installed terminal Board runs child actions and reconnects", async t => verifyTerminalBoard(cli, t));
+  if (desktopEntry) await t.test("the desktop terminal Board runs child actions through its stable launcher", async t =>
+    verifyTerminalBoard(desktopEntry, t));
 }

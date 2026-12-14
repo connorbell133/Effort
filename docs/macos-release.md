@@ -126,3 +126,20 @@ Run the file storage drill to check shared host state with both executable revis
    ```
 
 4. Install A from its verified DMG in Applications. Start a Rex block in a test workspace and note its ID. Check from A while B is draft, then while B is published as a prerelease. A should report it is current in both cases. Mark B stable and latest in the test repository. Check from A again, defer B with **Later**, continue working in the same block, check again and download it. Defer restart, then explicitly choose **Restart to update**. Confirm About shows B, Gatekeeper accepts the installed B with `spctl --assess --type execute --verbose=2 /Applications/Effort.app`, the workspace preferences persist, and the same Rex block reconnects. Check again on B, both online and offline.
+
+## Signed upgrade verification record
+
+**14 December 2026 · Hold.** EFT-200 remains open. The available rehearsal environment ran Linux x86-64, and the Mac packaging evidence used an ad hoc signed app and scripted Rex. The signed upgrade needs the authorized previous and candidate builds and an isolated Apple Silicon Mac with working Rex and a signed-in harness. [EFT-200](https://linear.app/connorbell/issue/EFT-200/rehearse-a-signed-mac-upgrade-and-rollback-with-a-live-agent) · [Mounted macOS packaging evidence](https://github.com/connorbell133/Effort/actions/runs/49196647107/job/151344138756)
+
+| Trial | Previous build | Candidate build | Evidence |
+| --- | --- | --- | --- |
+| Linux package and state fixtures | Milestone 8 source `a994ca5bb717c9481df67f7d15ec6cd0f13cd87c` for client compatibility | Fixture-specific revisions and archive digests | Scripted Rex and temporary Git exercised shared ownership, receipt recovery and state preservation. [Installed client acceptance](installed-client-acceptance.md) |
+| Mounted Mac package preflight | — | Ad hoc package from the EFT-192 preflight for PR #189 | The image mounted and passed the packaging verifier. [Build and run details](https://github.com/connorbell133/Effort/pull/189) |
+| Authorized signed forward replacement and rollback | Build ID, source SHA and signed archive digest pending | Build ID, source SHA and signed archive digest pending | Live Mac rehearsal pending. |
+
+Complete the signed record after the combined artifact rehearsal in [EFT-199](installed-client-acceptance.md). Record sanitized evidence for these observations on the isolated Mac.
+
+- Verify both authorized packages against their originating build records. Capture build IDs, full source SHAs, signed archive SHA-256 digests, signature and notarization checks, and the macOS and Rex versions.
+- Record the pre-upgrade owner PID, live block, request and work round identities, queued entries, and checksums of disposable uncommitted work. Keep the prior owner running through the forward replacement. Verify settings, Board, the live block, a real harness first turn, queued and immediate launches, and the installed headless entry point. Confirm one Rex creation for the test request.
+- Stop the owner and confirm it releases the socket before restoring the prior executable against the current state. Compare the same identities and file checksums after downgrade. Resolve any uncertain receipt against the original request before submitting again.
+- Link sanitized evidence, note deviations and record a go or hold recommendation for the rehearsal. Distribution approval is a separate decision.

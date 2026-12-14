@@ -1,5 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
@@ -237,8 +238,11 @@ export async function runBoardTui(client: Client, effort: string): Promise<void>
   };
   async function cli(...args: string[]) {
     try {
+      const launcher = ["../bin/rex-effort", "../../../bin/rex-effort"]
+        .map(path => new URL(path, import.meta.url)).find(path => existsSync(path));
+      if (!launcher) throw Error("The Effort CLI launcher is missing. Reinstall Effort.");
       const result = await promisify(execFile)(process.execPath,
-        [fileURLToPath(new URL("../bin/rex-effort", import.meta.url)), "-e", effort, ...args], { maxBuffer: 8 << 20, signal });
+        [fileURLToPath(launcher), "-e", effort, ...args], { maxBuffer: 8 << 20, signal });
       return result.stdout.trim();
     } catch (error) {
       throw Error((error as { stderr?: string }).stderr?.trim() || (error as Error).message, { cause: error });
@@ -438,7 +442,8 @@ export async function runBoardTui(client: Client, effort: string): Promise<void>
   }
   const focus = (b: Bag) => client.requestEngine("board.focus", { effort, block: b.id }, signal);
   const handleItem = (b: Bag, kind: "ask" | "done", reply?: string) => client.requestEngine("board.itemAction", {
-    effort, block: b.id, kind, expected: b.signal?.at || (kind === "ask" ? b.question : b.done), reply,
+    effort, block: b.id, kind, reply,
+    expected: (kind === "ask" ? b.questionKey : undefined) || b.signal?.at || (kind === "ask" ? b.question : b.done),
   }, signal);
   async function submit() {
     const box = prompt;

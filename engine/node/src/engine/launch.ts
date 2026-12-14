@@ -1,4 +1,5 @@
 import { burstResultLine } from "../shared/burstResult.ts";
+import { resolveBoardCli } from "./boardCli.ts";
 import { advancedWorkflowTimeout, type SwitchOperation } from "../shared/advancedWorkflow.ts";
 import { currentCheckoutCaller } from "./forks.ts";
 import { requestLocalOperation } from "./operationClient.ts";
@@ -13,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
 import { clashes, describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
@@ -89,8 +90,7 @@ function openBoard(cfg: Bag) {
     view = JSON.parse(rex("session", "inspect", sid, "--json"));
   if (view.windows.some((w: Bag) => w.label?.startsWith("Board"))) throw Error("a Board window already exists");
   const managed = process.env.REX_EFFORT_DIRECT_ENGINE !== "1" && cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
-  const publicCLI = managed && [join(root, "bin/rex-effort"), join(root, "../../cli/bin/rex-effort"),
-    ...(process.env.PATH || "").split(delimiter).filter(Boolean).map(dir => resolve(dir, "rex-effort"))].find(path => executable(path));
+  const publicCLI = managed && resolveBoardCli();
   const cmd = publicCLI ? runtimeCommand(publicCLI, "-e", cfg.name, "tui")
     : ["/usr/bin/env", "REX_EFFORT_DIRECT_ENGINE=1", ...runtimeCommand(engineExecutable, "tui", "--effort", cfg._path || cfg.session)];
   if (existsSync(join(effortHome, ".env.onepass"))) cmd.unshift("dev-env", "--");

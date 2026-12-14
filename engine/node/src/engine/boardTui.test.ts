@@ -5,6 +5,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { resolveBoardCli } from "./boardCli.ts";
+
+test("opening a managed Board finds the desktop launcher and its independent sibling without PATH", t => {
+  const resources = mkdtempSync("/tmp/effort-board-launch-");
+  t.after(() => rmSync(resources, { recursive: true, force: true }));
+  const engine = join(resources, "engine", "node");
+  const stable = join(resources, "bin", "rex-effort");
+  const sibling = join(resources, "cli", "bin", "rex-effort");
+  mkdirSync(join(resources, "bin"), { recursive: true });
+  mkdirSync(join(resources, "cli", "bin"), { recursive: true });
+  assert.equal(resolveBoardCli(engine, ""), undefined);
+  writeFileSync(sibling, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  assert.equal(resolveBoardCli(engine, ""), sibling);
+  writeFileSync(stable, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  assert.equal(resolveBoardCli(engine, ""), stable);
+});
 
 function fakeRex(dir: string) {
   writeFileSync(join(dir, "rex"), "#!" + process.execPath + "\n" + String.raw`

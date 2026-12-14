@@ -23,6 +23,7 @@ export interface ProjectionBlock {
   app: string | null;
   cwd: string;
   signalAt: string | null;
+  questionKey?: string;
 }
 
 export interface ProjectionTicket {

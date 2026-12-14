@@ -27,6 +27,8 @@ export async function readInstalledArtifacts(path, sourceCheckout) {
   const manifest = JSON.parse(await readFile(path, "utf8"));
   assert.equal(manifest.version, 1, "installed-client manifest version");
   assert.ok(manifest.mode === "isolated" || manifest.mode === "milestone-8", "known layout mode");
+  assert.ok(manifest.desktopAssembly === undefined || (manifest.desktopAssembly === "isolated" && manifest.mode === "isolated"),
+    "isolated desktop assembly requires independently installed artifacts");
   const directory = dirname(resolve(path));
   const checkout = await realpath(sourceCheckout);
   const artifacts = {};
@@ -50,7 +52,7 @@ export async function readInstalledArtifacts(path, sourceCheckout) {
         assert.ok(!owns(root, value.root) && !owns(value.root, root), `${name} and ${other} need distinct installation roots`);
     artifacts[name] = { root, entry, revision: artifact.revision, sha256: actual };
   }
-  return { mode: manifest.mode, artifacts };
+  return { mode: manifest.mode, desktopAssembly: manifest.desktopAssembly, artifacts };
 }
 
 export function artifactEvidence(layout) {

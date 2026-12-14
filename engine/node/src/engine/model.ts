@@ -310,40 +310,62 @@ export function unmet(
   }
   return left;
 }
-export function triage(cfg: Bag, bl: Bag[], st: Bag, conf: Bag = {}): [Bag[], Bag[]] {
-  for (const b of bl) {
-    const left = (b.left = b.role === "agent" ? unmet(b, conf.check_commands, conf.texts) : []);
-    const idle = ["idle", "done"].includes(b.state);
-    // The orchestrator accepted this work and nothing new has happened since: it is finished, whatever its checks say,
-    // and only a question it asks after the acceptance needs you (not its screen's "waiting for approval" or a "?").
-    if (accepted(b.verdict)) {
-      // Nothing left, so nothing nudges it either (dueNudges reads b.left).
-      b.left = [];
-      b.unfinished = "";
-      if (!(b.signal?.action === "ask" && Date.parse(b.signal.at) > Date.parse(b.verdict.at))) b.question = "";
-      continue;
-    }
-    b.unfinished = idle || b.done ? left.map(([, text]) => text).join("; ") : "";
-    if (left.length) {
-      b.done = "";
-      const n = st.nudged[b.id]?.n || 0;
-      if (n >= cfg.nudge_max && idle && !b.question) {
-        b.question = `still unfinished after ${n} nudges: ${b.unfinished}`;
-        b.sure = true;
-      }
+function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
+  b.left = left;
+  const idle = ["idle", "done"].includes(b.state);
+  // Accepted work needs attention only if the block later asks another question.
+  if (accepted(b.verdict)) {
+    b.left = [];
+    b.unfinished = "";
+    if (!(b.signal?.action === "ask" && Date.parse(b.signal.at) > Date.parse(b.verdict.at))) b.question = "";
+    return;
+  }
+  b.unfinished = idle || b.done ? left.map(([, text]) => text).join("; ") : "";
+  if (left.length) {
+    b.done = "";
+    const n = st.nudged[b.id]?.n || 0;
+    if (n >= cfg.nudge_max && idle && !b.question) {
+      b.question = `still unfinished after ${n} nudges: ${b.unfinished}`;
+      b.sure = true;
     }
   }
+}
+
+function triagedRows(bl: Bag[], st: Bag): [Bag[], Bag[]] {
   return [
-    bl.filter((b) => b.question && ![b.question, b.signal?.at ?? b.question].includes(st.answered[b.id])),
-    bl.filter(
-      (b) =>
-        b.role === "agent" &&
-        b.done &&
-        !seen(st.done_seen[b.id], b.signal) &&
-        !(b.prs?.length && b.prs.every((p: Bag) => ["MERGED", "CLOSED"].includes(p.state))),
-    ),
+    bl.filter(b => b.question && ![b.question, b.signal?.at ?? b.question].includes(st.answered[b.id])),
+    bl.filter(b => b.role === "agent" && b.done && !seen(st.done_seen[b.id], b.signal)
+      && !(b.prs?.length && b.prs.every((p: Bag) => ["MERGED", "CLOSED"].includes(p.state)))),
   ];
 }
+
+export function triage(cfg: Bag, bl: Bag[], st: Bag, conf: Bag = {}): [Bag[], Bag[]] {
+  for (const b of bl) applyTriage(cfg, b, st, b.role === "agent" ? unmet(b, conf.check_commands, conf.texts) : []);
+  return triagedRows(bl, st);
+}
+
+export function boardQuestionKey(block: Bag) {
+  const at = block.signal?.action === "ask" ? block.signal.at : null;
+  return createHash("sha256").update(JSON.stringify([block.id, block.work_round, at, block.question])).digest("hex");
+}
+
+/** Observe the selected block again under its work lock without rerunning unrelated project checks. */
+export function currentBoardItem(cfg: Bag, b: Bag, prior: Bag, st: Bag, kind: SignalKind, screen: ScreenSignals): Bag | undefined {
+  b.role = role(cfg, b, st.project_lead?.block);
+  if (!agents([b]).length) return;
+  b.prs = prior.prs;
+  annotateState([b], st);
+  if (b.work_round !== prior.work_round) return;
+  const log = actions(cfg, null);
+  signals(cfg, [b], st, false, log, screen);
+  // A non-owner can still observe a printed marker. Its temporary timestamp should remain stable for the same marker.
+  const sig = b.signal, old = prior.signal;
+  if (sig?.via && !log.includes(sig) && old?.via === sig.via && old.action === sig.action &&
+      old.text === sig.text && old.generation === sig.generation) sig.at = old.at;
+  applyTriage(cfg, b, st, prior.left ?? []);
+  return triagedRows([b], st)[kind === "ask" ? 0 : 1][0];
+}
+
 export function mergeReady(pr: Bag, need: string[] = defaults.merge_ready, commands: Bag = {}): boolean {
   const builtins: Bag = {
     ready: !pr.draft,
