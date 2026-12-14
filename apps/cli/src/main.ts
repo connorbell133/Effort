@@ -11,6 +11,21 @@ import { runBurst, supportsBurst } from "./burst.ts";
 const finishCommands = new Set(["pr", "checks", "proof", "record", "recorded", "record-blocked"]);
 const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
 
+async function loadCliEngine() {
+  try {
+    return await import("./localEngine.ts");
+  } catch (error) {
+    if (installed || !(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") throw error;
+    if (error.message.startsWith("Cannot find package '@effort/client-ts' imported from ")) return;
+    // A source link may exist before either of the public SDK entry points has been built.
+    const { url } = error as Error & { url?: string };
+    if (url && ["@effort/client-ts", "@effort/client-ts/node"].some(entry => {
+      try { return import.meta.resolve(entry) === url; } catch { return false; }
+    })) return;
+    throw error;
+  }
+}
+
 const legacy = async (invocation: ShellInvocation, callerOwnedFinish = false) => {
   if (installed) throw Error("The " + invocation.command + " command requires the Effort compatibility installation.");
   return (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand({ ...invocation, callerOwnedFinish }, {
@@ -34,7 +49,8 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
   const callerGitEnvironment = Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
   if (callerGitEnvironment && (!cleanup || invocation.command === "sweep")) return legacy(invocation, !cleanup);
 
-  const engine = await import("./localEngine.ts");
+  const engine = await loadCliEngine();
+  if (!engine) return legacy(invocation, !cleanup);
   return engine.withCliEngine(async (client, waitFor) => {
     const caller = engine.terminalCaller(invocation.effort);
     if (caller.block || (!caller.effort && caller.session)) await waitFor("checkout.run");
@@ -64,15 +80,8 @@ async function dispatch(invocation: ShellInvocation) {
   if (burst && !supportsBurst(options)) return legacy(invocation);
   const snapshot = snapshotOperation(invocation.command, options);
   if (read && (!snapshot || process.env.REX_EFFORT_DIRECT_ENGINE === "1")) return legacy(invocation);
-  let engine: typeof import("./localEngine.ts");
-  try {
-    engine = await import("./localEngine.ts");
-  } catch (error) {
-    // Source compatibility while the CLI SDK artifact has not been installed.
-    if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND" &&
-        error instanceof Error && error.message.includes("'@effort/client-ts'")) return legacy(invocation);
-    throw error;
-  }
+  const engine = await loadCliEngine();
+  if (!engine) return legacy(invocation);
   if (snapshot) {
     let handled: boolean;
     try {
