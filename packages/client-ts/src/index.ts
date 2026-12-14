@@ -56,10 +56,34 @@ export interface Client {
 const engineRecord = (value: unknown): value is WireObject =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
+const effortName = (value: unknown) => typeof value === "string" && /^[^/\\\-\0][^/\\\0]*$/.test(value);
+const blockId = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
+const bytes = (value: unknown) => value === undefined || typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+type Field = (value: unknown) => boolean;
+
+// Unversioned owners predate the v1 request validator.
+const legacyFields = {
+  portfolio: {},
+  board: { effort: effortName },
+  archived: { effort: effortName },
+  handoff: { effort: effortName },
+  screen: { block: blockId, bytes },
+  call: { method: (value: unknown) => value === "session.list" },
+  block: { block: blockId, method: (value: unknown) => value === "process" },
+  poll: { effort: (value: unknown) => value === undefined || effortName(value) },
+  "linear-credential-changed": {},
+} satisfies Record<typeof legacyOperations[number], Record<string, Field>>;
+
 function validate(op: EngineOperation, params: unknown) {
   if (!operations.includes(op)) throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const invalid = () => new EngineError("invalid_request", "Invalid engine operation parameters");
   if (!engineRecord(params)) throw invalid();
+  if (Object.hasOwn(legacyFields, op)) {
+    const fields: Record<string, Field> = legacyFields[op as keyof typeof legacyFields];
+    if (Object.keys(params).some(key => !Object.hasOwn(fields, key))
+      || Object.entries(fields).some(([key, check]) => !check(Object.hasOwn(params, key) ? params[key] : undefined))) throw invalid();
+    return;
+  }
   if (op === "portfolio.programs") {
     if (Object.keys(params).length) throw invalid();
     return;

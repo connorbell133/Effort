@@ -1,35 +1,32 @@
 import { randomUUID } from "node:crypto";
-import { checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { UnknownDelivery, type SendBinding } from "../../../../engine/node/src/shared/signalProtocol.ts";
+import {
+  advancedWorkflowTimeout, checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, UPKEEP_TIMEOUT_MS,
+  validOperationId, validUpkeepAction, validUpkeepSelection, validUpkeepSkip,
+} from "./requestPolicy.ts";
 import { reviewAction } from "./reviewAction.ts";
-import { legacyCheckout, legacyCheckoutActions, legacySwitchCheck, legacySwitchHarness } from "./legacyWorkflow.ts";
 import { engineRequired } from "./engineRequired.ts";
-import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
-import { UPKEEP_TIMEOUT_MS, validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../../engine/node/src/shared/upkeep.ts";
-import type { EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import type { CheckoutIdentity } from "@effort/ui/advanced-workflow";
+import type { UpkeepAction, UpkeepRequest, UpkeepSelection } from "@effort/ui/upkeep";
+import type { EngineResult } from "./engineContracts.ts";
 import { leadFailureMessage, recoveryAgentArgs } from "@effort/ui/lead-recovery";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { loadConfig } from "../../../../engine/node/src/engine/core.ts";
-import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
 import { collectSetup, setupHarnessConfig, setupHarnessKind } from "./setup.ts";
-import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
-import { type FSWatcher, watch, watchFile } from "node:fs";
+import { manageLinearKey, retryLinearCredentialAccess } from "./linearKeychain.ts";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { effortRoot } from "./appPath.ts";
 import { CHECKOUT_ACTIONS } from "@effort/ui/checkout-actions";
 import { listFolders } from "./folders.ts";
-import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "../../../../engine/node/src/adapters/args.ts";
-import type { LeadBindingResult, ProjectSelection } from "@effort/ui/project-open";
-import { EngineError, type LocalProjectSelection } from "@effort/client-ts";
+import { assertSkillList, burstArgs, burstCheckArgs, effortArg, effortArgs, newEffortArgs, noteText } from "./legacyArguments.ts";
+import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "@effort/ui/project-open";
+import { EngineError, type LocalProjectSelection, type SettingsScope } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
 import {
   TERMINAL_KEYS,
   type BlockDiff,
   type BlockLive,
-  type BlockSession,
   type Bridge,
   type BridgeEvent,
   type BurstRequest,
@@ -45,17 +42,16 @@ import {
   type SwitchTarget,
 } from "@effort/ui/bridge";
 import * as rex from "./rexConnection.ts";
-import { cli, legacyDesktopRead, which } from "./cli.ts";
+import { cli, legacyDesktopConfig, legacyDesktopRead, legacyWorkflow, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
 import { harnessReads, profileCatalog } from "./harnessReads.ts";
-import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
 import { harnessTargets, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "@effort/ui/favorites";
 import type { HostMethod } from "@effort/ui/host-ids";
 import { PENDING } from "./http.ts";
-import { checkEffort, effortHome, STATE_DIR } from "./localPaths.ts";
+import { checkEffort, effortHome } from "./localPaths.ts";
 import { fileRoots, findTexts, readText } from "./files.ts";
-import { recordedLog, chatImage, chatSlice } from "../../../../engine/node/src/adapters/transcriptHistory.ts";
+import { desktopTranscript } from "./desktopTranscript.ts";
 import { readUpload, saveUpload } from "./uploads.ts";
 import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "@effort/ui/dictation";
 import { ollamaModels } from "./ollamaDictation.ts";
@@ -78,16 +74,14 @@ const legacyProject = async <T>(selection: LocalProjectSelection, ...opts: strin
   JSON.parse((await cli("rex-effort", ...selectionArgs(selection), ...opts)).trim().split("\n").at(-1)!);
 
 export const inspectSetupProject = (selection: LocalProjectSelection): Promise<ProjectSelection> =>
-  rex.viaServe("project.inspect", selection, () => legacyProject(selection, "--inspect"), "compatibility");
+  rex.viaServe("project.inspect", selection, () => legacyWorkflow("project.inspect", selection), "compatibility");
 
 export const setupProjectProvider = (selection: LocalProjectSelection) =>
-  rex.viaServe("project.provider", selection, () => legacyProject(selection, "--provider"), "compatibility");
+  rex.viaServe("project.provider", selection, () => legacyWorkflow("project.provider", selection), "compatibility");
 
 export function setupProjectGit(effort: string, expectedProject?: string) {
-  const selection = effortSelection(effort);
-  return rex.viaEngineMutation("project.git", { host: "local", effort: effortArg(effort), expectedProject },
-    () => legacyProject<EngineResult<"project.git">>(selection,
-      ...(expectedProject ? ["--initialize-git", "--project-key=" + expectedProject] : ["--git-state"])));
+  const params = { host: "local" as const, effort: effortArg(effort), expectedProject };
+  return rex.viaEngineMutation("project.git", params, () => legacyWorkflow("project.git", params));
 }
 
 export async function launchProjectLead(selection: LocalProjectSelection, agent?: string, expectedProject?: string): Promise<NewEffort> {
@@ -102,7 +96,7 @@ export async function launchProjectLead(selection: LocalProjectSelection, agent?
 
 function readEffort<K extends "board" | "archived" | "handoff">(command: K, name: string): Promise<EngineResult<K>> {
   const effort = effortArg(name);
-  return rex.viaServe(command, { effort }, async () => JSON.parse(await cli("rex-effort", "-e", effort, command, "--json")));
+  return rex.viaServe(command, { effort }, () => legacyDesktopRead(command, { effort }), "compatibility");
 }
 
 let credentialRefreshPending = false;
@@ -138,10 +132,11 @@ async function changeLinearKey(key: unknown, remove: boolean) {
 }
 /** Every setting with no effort's own: what a new effort starts with, and the global ones (model favourites). */
 export const globalSettings = (): Promise<SettingRow[]> => rex.viaServe("settings.global", {},
-  async () => JSON.parse(await cli("rex-effort", "settings", "--global", "--json")), "compatibility");
-export const setGlobalPreference = (key: string, value: string) =>
-  rex.viaEngineMutation("settings.set", { scope: { kind: "global" }, key: "burst." + key, value },
-    () => cli("rex-effort", "config", "set", key, value, "--global"));
+  () => legacyDesktopRead("settings.global", {}), "compatibility");
+export const setGlobalPreference = (key: string, value: string) => {
+  const params = { scope: { kind: "global" as const }, key: "burst." + key, value };
+  return rex.viaEngineMutation("settings.set", params, () => legacyDesktopConfig("settings.set", params));
+};
 const settingsScope = (effort: string, global: boolean | undefined): SettingsScope => {
   const name = effortArg(effort);
   return global ? { kind: "global" } : { kind: "effort", effort: name };
@@ -159,30 +154,7 @@ async function leadBinding(effort: string, block: string, project: string): Prom
   return rex.viaServe("project.lead.binding", params, () => legacyDesktopRead("project.lead.binding", params), "compatibility");
 }
 
-// Implementation note: watches every transcript ever viewed, until quit; drop old ones if that grows past a handful.
-// fs.watch is instant but misses two cases: a file not there yet when the chat opens (watch throws), and a file
-// replaced under its path (the watcher follows the old inode). A 2 s stat poll by path (watchFile) catches both,
-// and a "rename" drops the watcher so the next read arms a fresh one.
-const watchers = new Map<string, FSWatcher | null>();
-function watchTranscript(blockId: string, path: string) {
-  if (!watchers.has(path)) watchFile(path, { interval: 2000 }, (cur, prev) => {
-    if (cur.mtimeMs !== prev.mtimeMs || cur.size !== prev.size) rex.liveChanged(blockId);
-  });
-  if (watchers.get(path)) return;
-  try {
-    const w = watch(path, (event) => {
-      if (event === "rename") {
-        w.close();
-        watchers.set(path, null);
-      }
-      rex.liveChanged(blockId);
-    });
-    w.on("error", () => watchers.set(path, null));
-    watchers.set(path, w);
-  } catch {
-    watchers.set(path, null); // file not there yet: the poll says when it is
-  }
-}
+const transcript = desktopTranscript(rex.liveChanged);
 
 /**
  * The cwd and file roots of a block of this effort, live or closed: the effort's own board says, never the caller.
@@ -206,9 +178,9 @@ async function lookUpBlockFiles(effort: string, blockId: string): Promise<{ cwd:
 async function effortBlock(effort: string, id: string) {
   const home = await handlers.board(effort);
   const live = home.blocks.find((block) => block.id === id);
-  if (live) return { blocks: home.blocks, block: live, host: live.host ?? home.host, archived: false as const };
+  if (live) return { block: live, host: live.host ?? home.host, archived: false as const };
   const closed = (await handlers.archived(effort)).find((block) => block.id === id);
-  if (closed) return { blocks: home.blocks, block: closed, host: home.host, archived: true as const };
+  if (closed) return { block: closed, host: home.host, archived: true as const };
   throw new Error(`no block ${id} in ${effort}`);
 }
 
@@ -221,11 +193,20 @@ const prDiffs = new Map<string, { at: number; diff: BlockDiff }>();
  */
 async function blockDiff(effort: string, blockId: string, recorded = false): Promise<BlockDiff> {
   if (typeof effort !== "string" || typeof blockId !== "string" || !effort || !blockId) throw new Error("diff: effort and block id");
-  const { blocks, block, host, archived } = await effortBlock(effort, blockId);
+  const { block, host, archived } = await effortBlock(effort, blockId);
   if (host !== "local") return nothing("This block runs on another host.");
-  const own = block.cwd ? await checkoutDiff(block.cwd, recorded === true, () => {
-    try { return jjDiffProject(loadConfig(checkEffort(effort)), blocks, block.cwd); }
-    catch { return null; } // Ownership must resolve unambiguously before running jj.
+  const own = block.cwd ? await checkoutDiff(block.cwd, recorded === true, async () => {
+    try {
+      const [project, workspace] = await Promise.all([
+        handlers.projectConfig(effort),
+        inspectSetupProject(folderSelection(block.cwd)),
+      ]);
+      return project.host === "local" && project.key === workspace.key
+        ? { projectKey: project.key, enabled: project.jj_enabled === true }
+        : null;
+    } catch {
+      return null;
+    }
   }) : null;
   if (own || !archived) return own ?? nothing("Outside a Git or Jujutsu workspace.");
   const pr = block.prs[0];
@@ -317,24 +298,23 @@ export const handlers = {
   board: (effort: string) => readEffort("board", effort),
   // GitHub now: on window focus and after a merge. Without serve nothing polls: the next board asks gh itself.
   poll: rex.poll,
-  transcript: async (blockId: string) => (await chatSlice(STATE_DIR, blockId, null, watchTranscript)).messages,
-  transcriptSlice: (blockId: string, q: TranscriptQuery = {}) =>
-    chatSlice(STATE_DIR, blockId, q && typeof q === "object" ? q : {}, watchTranscript),
-  toolImage: async (blockId: string, tool: string, index: number) => {
-    if (typeof blockId !== "string" || !/^block:[0-9A-Za-z-]{1,64}$/.test(blockId)) throw new Error("bad block id");
-    if (typeof tool !== "string") throw new Error("bad tool id");
-    return chatImage(STATE_DIR, blockId, tool, index);
-  },
+  transcript: async (block: string) => (await transcript.read("slice", { block, query: null })).messages,
+  transcriptSlice: (block: string, query: TranscriptQuery = {}) =>
+    transcript.read("slice", { block, query: query && typeof query === "object" ? query : {} }),
+  toolImage: (block: string, tool: string, index: number) => transcript.read("image", { block, tool, index }),
   leadBinding,
-  send: async (effort: string, block: string, text: string, binding?: SendBinding) => {
+  send: async (effort: string, block: string, text: string, binding?: LeadBinding | TerminalLead) => {
     const params = { effort: effortArg(effort), block, text, binding };
     try {
       const result = await rex.viaEngineMutation("block.send", params, engineRequired, undefined, { timeoutMs: 120_000 });
       if (result.status !== "delivered") throw Error(result.message);
       rex.changed({ effort, block });
     } catch (error) {
-      if (error instanceof EngineError && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code))
-        throw new UnknownDelivery(error);
+      if (error instanceof EngineError && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code)) {
+        const unknown = new Error("The host could not confirm delivery. Check the block before sending the message again.", { cause: error });
+        unknown.name = "UnknownDelivery";
+        throw unknown;
+      }
       throw error;
     }
   },
@@ -384,30 +364,23 @@ export const handlers = {
     return switchTargets(block, await handlers.settings(effort), handlers.which, profileCatalog(rex.viaServe));
   },
   switchCheck: async (effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck> => {
-    const targets = await handlers.switchTargets(effort, blockId);
-    return rex.viaEngineMutation("switch.check", switchRequest(effort, blockId, agent, model, targets),
-      () => legacySwitchCheck(effort, blockId, agent, model, targets), undefined, advancedWorkflowTimeout("switch.check"));
+    const params = switchRequest(effort, blockId, agent, model, await handlers.switchTargets(effort, blockId));
+    const timeouts = advancedWorkflowTimeout("switch.check");
+    return rex.viaEngineMutation("switch.check", params,
+      () => legacyWorkflow("switch.check", params, timeouts.workerMs), undefined, timeouts);
   },
   switchHarness: async (effort: string, blockId: string, agent: string, model: string, without?: string[]): Promise<string> => {
-    const targets = await handlers.switchTargets(effort, blockId);
-    const result = await rex.viaEngineMutation("switch.harness", switchRequest(effort, blockId, agent, model, targets, without),
-      () => legacySwitchHarness(effort, blockId, agent, model, targets, without), undefined, advancedWorkflowTimeout("switch.harness"));
+    const params = switchRequest(effort, blockId, agent, model, await handlers.switchTargets(effort, blockId), without);
+    const timeouts = advancedWorkflowTimeout("switch.harness");
+    const result = await rex.viaEngineMutation("switch.harness", params,
+      () => legacyWorkflow("switch.harness", params, timeouts.workerMs), undefined, timeouts);
     rex.changed({ effort });
-    if (typeof result !== "string") for (const warning of result.warnings ?? []) console.error(warning);
-    return typeof result === "string" ? result : result.block;
+    for (const warning of result.warnings ?? []) console.error(warning);
+    return result.block;
   },
   live: (blockId: string): Promise<BlockLive> => rex.viaEngineMutation("terminal.live", { block: blockId },
     async () => ({ approvals: [], text: null })),
-  // The block's current session as its harness recorded it (the record names the file, never the caller), followed as
-  // the chat is: a write to it is the block's change.
-  session: async (blockId: string): Promise<BlockSession | null> => {
-    if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw new Error("session: a block id");
-    const known = await recordedLog(STATE_DIR, blockId);
-    const read = known && harnessFor(known.kind)?.session;
-    if (!known || !read) return null;
-    watchTranscript(blockId, known.path);
-    return read(known.path, known.session, homedir());
-  },
+  session: (block: string) => transcript.read("session", { block }),
   approve: async (effort: string, blockId: string, id: number | string, decision: string) => {
     if (typeof id !== "number" && typeof id !== "string") throw new Error("approve: a request id");
     if (typeof decision !== "string") throw new Error("approve: a decision");
@@ -426,55 +399,59 @@ export const handlers = {
     if (global) return globalSettings();
     const name = effortArg(effort);
     return rex.viaServe("settings", { effort: name },
-      async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "settings", "--json"))), "compatibility");
+      () => legacyDesktopRead("settings", { effort: name }), "compatibility");
   },
   projectConfig: async (effort: string, host = "local") => {
     if (host !== "local") throw Error("Project configuration on remote hosts is not supported yet");
     const name = effortArg(effort);
     return rex.viaServe("project.config", { effort: name },
-      async () => JSON.parse(await cli("rex-effort", ...projectConfigArgs(name, host))), "compatibility");
+      () => legacyDesktopRead("project.config", { effort: name }), "compatibility");
   },
   projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string) => {
     if (host !== undefined && host !== "local") throw Error("Project configuration on remote hosts is not supported yet");
-    const result = await rex.viaEngineMutation("project.config.update", { effort: effortArg(effort), changes },
-      async () => JSON.parse(await cli("rex-effort", ...projectConfigArgs(effort, host, changes))));
+    const params = { effort: effortArg(effort), changes };
+    const result = await rex.viaEngineMutation("project.config.update", params,
+      () => legacyDesktopConfig<"project.config.update", EngineResult<"project.config.update">>("project.config.update", params));
     rex.changed({});
     return result;
   },
   profiles: async (effort: string): Promise<Profile[]> => {
     const name = effortArg(effort);
     return rex.viaServe("profiles", { effort: name },
-      async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "profiles", "--json"))), "compatibility");
+      () => legacyDesktopRead("profiles", { effort: name }), "compatibility");
   },
   configPatch: async (effort: string, key: string, fields: Record<string, string>, global: boolean) => {
     const scope = settingsScope(effort, global);
-    const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "patch", key, JSON.stringify(fields), ...(global ? ["--global"] : [])));
-    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.patch", { scope, key, fields }, direct);
+    const params = { scope, key, fields };
+    const direct = () => legacyDesktopConfig("settings.patch", params);
+    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.patch", params, direct);
     else await direct();
     setupLoad = null; rex.changed({setup:true});
   },
   configSet: async (effort: string, key: string, value: string, global?: boolean) => {
     const scope = settingsScope(effort, global);
-    const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "set", key, value, ...(global ? ["--global"] : [])));
+    const params = { scope, key, value };
+    const direct = () => legacyDesktopConfig("settings.set", params);
     if (scopedSettingSetEditable(key, value, scope.kind === "global"))
-      await rex.viaEngineMutation("settings.set", { scope, key, value }, direct);
+      await rex.viaEngineMutation("settings.set", params, direct);
     else await direct();
     setupLoad = null; rex.changed({setup:true});
   },
   configUnset: async (effort: string, key: string, global?: boolean) => {
     const scope = settingsScope(effort, global);
-    const direct = () => cli("rex-effort", ...effortArgs(effort, "config", "unset", key, ...(global ? ["--global"] : [])));
-    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.unset", { scope, key }, direct);
+    const params = { scope, key };
+    const direct = () => legacyDesktopConfig("settings.unset", params);
+    if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.unset", params, direct);
     else await direct();
     setupLoad = null; rex.changed({setup:true});
   },
-  prompt: async (effort: string, name: string): Promise<PromptFile> =>
-    rex.viaServe("prompt.read", { effort: effortArg(effort), name },
-      async () => JSON.parse(await cli("rex-effort", ...effortArgs(effort, "prompt", "--json", "--", name))), "compatibility"),
+  prompt: async (effort: string, name: string): Promise<PromptFile> => {
+    const params = { effort: effortArg(effort), name };
+    return rex.viaServe("prompt.read", params, () => legacyDesktopRead("prompt.read", params), "compatibility");
+  },
   promptSet: async (effort: string, name: string, text: string | null) => {
-    // Options before "--", so neither name nor text can become a flag; --set=TEXT keeps a text starting with "-" whole.
-    await rex.viaEngineMutation("prompt.write", { effort: effortArg(effort), name, text },
-      () => cli("rex-effort", ...effortArgs(effort, "prompt", ...(text === null ? ["--unset"] : [`--set=${text}`]), "--", name)));
+    const params = { effort: effortArg(effort), name, text };
+    await rex.viaEngineMutation("prompt.write", params, () => legacyDesktopConfig("prompt.write", params));
   },
   which,
   folders: (path?: string | null) => listFolders(path),
@@ -515,21 +492,22 @@ export const handlers = {
   sweep: (effort: string, dry: boolean, skip?: string[]) => legacyUpkeep(effort, "sweep", dry, skip),
   retire: (effort: string, dry: boolean) => legacyUpkeep(effort, "retire", dry),
   doctor: async (effort: string): Promise<string[]> =>
-    JSON.parse(await cli("rex-effort", ...effortArgs(effort, "doctor", "--json"))).problems,
+    (await legacyDesktopRead<{ problems: string[] }>("diagnosis", { effort: effortArg(effort) })).problems,
   checkoutActions: async (effort: string) => {
     effortArg(effort);
-    return legacyCheckoutActions();
+    return CHECKOUT_ACTIONS.map(action => action.id);
   },
-  // The host rechecks the exact checkout from its own state. An older host can use the standalone CLI before dispatch.
+  // The host rechecks the exact checkout from its own state. An older host can use the installed engine before dispatch.
   checkoutAction: async (effort: string, action: string, path: string, name?: string, expected?: CheckoutIdentity): Promise<string> => {
     const choice = CHECKOUT_ACTIONS.find(item => item.id === action);
     if (!choice) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
-    const result = await rex.viaEngineMutation("checkout.action", { effort: effortArg(effort), action: choice.id, path, name, expected },
-      () => legacyCheckout(effort, action, path, name, expected, () => handlers.board(effort)),
-      undefined, advancedWorkflowTimeout("checkout.action", choice.id));
-    if (typeof result !== "string" && result.exitCode) throw new Error(result.text);
+    const params = { effort: effortArg(effort), action: choice.id, path, name, expected };
+    const timeouts = advancedWorkflowTimeout("checkout.action", choice.id);
+    const result = await rex.viaEngineMutation("checkout.action", params,
+      () => legacyWorkflow("checkout.action", params, timeouts.workerMs), undefined, timeouts);
+    if (result.exitCode) throw new Error(result.text);
     rex.changed({ effort });
-    return typeof result === "string" ? result : result.text;
+    return result.text;
   },
   closeBlock: async (effort: string, blockId: string): Promise<string[]> => {
     if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw Error("Invalid Rex block ID.");
@@ -544,11 +522,12 @@ export const handlers = {
   notes: async (effort: string): Promise<Note[]> => {
     const name = effortArg(effort);
     return rex.viaServe("notes", { effort: name },
-      async () => JSON.parse(await cli("rex-effort", ...effortArgs(name, "note", "--json"))), "compatibility");
+      () => legacyDesktopRead("notes", { effort: name }), "compatibility");
   },
   addNote: async (effort: string, text: string): Promise<Note[]> => {
-    const args = noteArgs(effort, text);
-    return setupWrites.note(effort, text.trim(), async () => JSON.parse(await cli("rex-effort", ...args)));
+    const name = effortArg(effort);
+    const note = noteText(text);
+    return setupWrites.note(name, note, requestId => legacyDesktopConfig("notes.append", { effort: name, text: note, requestId }));
   },
   newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, profileCatalog(rex.viaServe), null),
   newEffort: async (req: unknown): Promise<NewEffort> => {
@@ -620,6 +599,7 @@ export function noteEvent(event: BridgeEvent) {
 
 /** Stops what the handlers hold: the engine link and the speech model. */
 export function stopHandlers() {
+  transcript.stop();
   rex.stop();
   disposeModel();
 }

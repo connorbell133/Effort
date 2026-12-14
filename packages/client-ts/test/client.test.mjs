@@ -76,8 +76,8 @@ test("inventory, capability flags and examples agree with the portable contracts
       receive({ ...reply, id });
       assert.deepEqual(await pending, reply.result);
     }
-    // Other operations rely on the host validator for full parameter checks.
-    if (op !== "board" && op !== "operation.lookup") continue;
+    // Versioned-only operations rely on the host validator for full parameter checks.
+    if (!legacyOperations.includes(op) && op !== "operation.lookup") continue;
     for (const { request, code } of rejected) {
       // The SDK creates the envelope itself. Feed it only parameter failures.
       if (request.version !== 1 || request.op !== op || "extra" in request) continue;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 const execute = promisify(execFile);
 const program = `
@@ -32,7 +33,7 @@ function isolated(t: TestContext) {
     const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", program, input], { env });
     return JSON.parse(stdout);
   };
-  return { home, request };
+  return { env, home, request };
 }
 
 const effort = "Fixture", scope = { kind: "effort", effort };
@@ -127,4 +128,23 @@ test("forbidden paths, scope changes and trusted settings leave files untouched"
   await assert.rejects(request("prompt.write", { effort, name: "../ui.md", text: "bad" }), /Invalid engine/);
   await assert.rejects(request("notes.append", { effort: "Missing", text: "bad", requestId: "abc" }), /configured effort/);
   assert.deepEqual(snapshot(), before);
+});
+
+
+test("the desktop connection writer updates only scoped routing settings", async t => {
+  const { env, home, request } = isolated(t);
+  const global = { kind: "global" };
+  const hostFile = join(home, "burst.json");
+  const entry = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
+  const set = (hosts: Record<string, string>) => execute(process.execPath, [entry, "desktop-hosts", JSON.stringify(hosts)], { env });
+  await request("settings.set", { scope: global, key: "burst.profiles.ui.model", value: "kept" });
+  const hosts = { studio: "https://studio.example.test", dev: "http://127.0.0.1:5199" };
+  const { stdout } = await set(hosts);
+  assert.deepEqual(JSON.parse(stdout), { ok: true });
+  const saved = () => JSON.parse(readFileSync(hostFile, "utf8"));
+  assert.deepEqual(saved(), { hosts, profiles: { ui: { model: "kept" } } });
+  await assert.rejects(set({ studio: "http://studio.example.test" }), /Invalid desktop connection URL/);
+  await assert.rejects(set({ local: "https://studio.example.test" }), /Invalid desktop connection/);
+  assert.deepEqual(saved().hosts, hosts);
+  await assert.rejects(request("settings.set", { scope: global, key: "burst.hosts", value: "{}" }), /outside the selected scope/);
 });

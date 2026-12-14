@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -15,13 +15,10 @@ import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAge
 import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
 import { effortHome, stateDir } from "./paths.ts";
 import { routeHosts, type RoutedEvent } from "./router.ts";
+import { readRoutingSettings } from "./routingSettings.ts";
 
-interface Settings { hosts?: unknown; bridgeNames?: unknown }
-function config(): Settings {
-  try {
-    const value: unknown = JSON.parse(readFileSync(join(effortHome(), "burst.json"), "utf8"));
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Settings : {};
-  } catch { return {}; }
+function config() {
+  try { return readRoutingSettings(); } catch { return {}; }
 }
 
 function password(action: string) {

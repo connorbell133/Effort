@@ -139,7 +139,7 @@ export function setupRequests(
     throw result.phase === "failed" ? Error(result.message) : uncertain(requestId);
   }
 
-  async function note(effort: string, text: string, fallback: () => Promise<Note[]>): Promise<Note[]> {
+  async function note(effort: string, text: string, fallback: (requestId: string) => Promise<Note[]>): Promise<Note[]> {
     const key = journalKey("notes.append", { effort, text });
     const prior = pending.get(key);
     const { id: requestId } = prior ?? save(key, { id: makeId() });
@@ -147,7 +147,7 @@ export function setupRequests(
     let result: Note[] | ProvisioningReceipt | null;
     try {
       result = await send("notes.append", { effort, text, requestId },
-        prior ? async () => { throw uncertain(requestId); } : standaloneAttempt(key, requestId, fallback));
+        prior ? async () => { throw uncertain(requestId); } : standaloneAttempt(key, requestId, () => fallback(requestId)));
     } catch (error) {
       if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);

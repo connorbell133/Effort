@@ -1,14 +1,14 @@
 import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
-import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentEvent } from "@effort/ui/incidents";
-import { recordDesktopIncidentWithExport } from "../../../../engine/node/src/node/telemetryExport.ts";
-import { STATE_DIR } from "./localPaths.ts";
-import { desktopIncidentStore } from "../../../../engine/node/src/adapters/incidentStore.ts";
+import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, addIncident, emptyIncidentPreview, parseIncidentPreview, parseRendererIncident, type IncidentEvent } from "@effort/ui/incidents";
+import type { desktopDiagnostics } from "./desktopDiagnostics.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 import { windowHealth } from "./windowHealth.ts";
 
-export function registerDesktopIncidents(appUrl: string) {
-  const store = desktopIncidentStore(STATE_DIR, app.getVersion());
-  const record = (incident: IncidentEvent) => recordDesktopIncidentWithExport(store.record, incident);
+export function registerDesktopIncidents(appUrl: string, diagnostics: ReturnType<typeof desktopDiagnostics>) {
+  const version = app.getVersion();
+  let local = emptyIncidentPreview("desktop");
+  const record = (incident: IncidentEvent) => diagnostics.request("incident.record", incident)
+    .catch(() => { local = addIncident(local, incident, version); });
   const watched = new WeakSet<Electron.WebContents>();
   let quitting = false;
   app.on("before-quit", event => {
@@ -22,9 +22,12 @@ export function registerDesktopIncidents(appUrl: string) {
     const incident = parseRendererIncident(input);
     if (incident) await record(incident);
   });
-  ipcMain.handle(INCIDENT_PREVIEW_CHANNEL, event => {
+  ipcMain.handle(INCIDENT_PREVIEW_CHANNEL, async event => {
     if (!trusted(event)) throw Error("Incident history requires the trusted app window.");
-    return store.preview();
+    try {
+      const stored = parseIncidentPreview(await diagnostics.request("incident.read"), "desktop");
+      return stored.incidents.length ? stored : local;
+    } catch { return local; }
   });
 
   return (win: BrowserWindow) => {

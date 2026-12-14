@@ -1,4 +1,4 @@
-import { assertSkillList, effortArgs, listedModel, readyTarget, skillFlags } from "../../../../engine/node/src/adapters/args.ts";
+import { assertSkillList, listedModel, readyTarget } from "./legacyArguments.ts";
 import type { SwitchOperation } from "@effort/ui/advanced-workflow";
 import type { Block, Found, HarnessKind, SettingRow, SwitchTarget } from "@effort/ui/bridge";
 import { agentsFrom, executable, takesProfileModel } from "@effort/ui/harness-settings";
@@ -47,15 +47,10 @@ export async function harnessTargets(rows: SettingRow[], which: Which, catalog: 
   return targets;
 }
 
-/** check: `switch --check`, which starts nothing. without: skills left out for this switch only. */
+/** Use the exact listed target and preserve skill exclusions for this switch. */
 export function switchRequest(effort: string, id: string, agent: unknown, model: unknown, targets: readonly SwitchTarget[], without?: unknown): SwitchOperation {
   const target = readyTarget(agent, targets);
   const modelId = listedModel(target, model);
   assertSkillList(without);
   return { effort: checkEffort(effort), target: id, agent: target.agent, model: modelId, without, exact: true };
-}
-
-export function switchArgs(effort: string, id: string, agent: unknown, model: unknown, targets: readonly SwitchTarget[], without?: unknown, check = false): string[] {
-  const request = switchRequest(effort, id, agent, model, targets, without);
-  return effortArgs(request.effort, "switch", "--agent", request.agent, "--model", request.model!, ...skillFlags("--without-skill", request.without), ...(check ? ["--check"] : []), "--", request.target);
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ function write(dir, path, content) {
 }
 
 test("stage the desktop shell from extracted public packages and use the stable installed CLI entries", t => {
-  const dir = mkdtempSync(join(tmpdir(), "effort-desktop-build-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-desktop-build-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ui = join(dir, "ui");
   const sdk = join(dir, "sdk");

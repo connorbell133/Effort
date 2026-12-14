@@ -144,6 +144,11 @@ export interface TranscriptSlice {
 type Effort = { effort: string };
 type Block = Effort & { block: string };
 type Mutation = Effort & { requestId: string };
+type BlockSendBinding = Block & { project: string } & (
+  | { kind: "opencode" }
+  | { kind: "claude"; session: string }
+  | { kind: "codex"; session: string; terminal?: true }
+);
 type ReopenTarget = { block: string; target?: never } | { target: string; block?: never };
 type Receipt<T> =
   | { status: "done"; value: T }
@@ -378,6 +383,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "prompt.read": [PromptTarget, PromptFile];
   "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
   "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
+  "block.send": [Block & { text: string; binding?: BlockSendBinding }, { status: "delivered" | "timeout" | "unknown"; message: string }];
   "block.sendLocal": [Effort & {
     target: string; text: string; timeout: number; force: boolean; queue: boolean;
     caller?: { block?: string; codexThread?: string; actor?: "app" | "engine" };
@@ -392,7 +398,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
   "checkout.changed": [Effort & { block: string }, { block: string; checkout: string; rows: CheckoutChange[] }];
   "checkout.action": [Effort & {
-    action: "fork" | "catch-up" | "merge-back" | "abandon"; path: string; name?: string;
+    action: Exclude<CheckoutCommand["command"], "checkpoint">; path: string; name?: string;
     expected?: { main: string; branch: string | null; head: string | null; parent: string | null; baseCommit: string | null; fork: string | null };
   }, CheckoutResult];
   "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];

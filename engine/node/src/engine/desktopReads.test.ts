@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { desktopRead } from "./desktopReads.ts";
 
 test("desktop compatibility reads only accept scoped, validated read operations", async () => {
-  await assert.rejects(desktopRead(["portfolio", "{}"]), /Expected an archived screen or project lead binding read/);
+  await assert.rejects(desktopRead(["poll", "{}"]), /Expected a supported desktop read/);
   await assert.rejects(desktopRead(["archived.screen", JSON.stringify({ block: "block:b", path: "/tmp/screen" })]),
     /Invalid engine operation parameters/);
   await assert.rejects(desktopRead(["project.lead.binding", JSON.stringify({ host: "remote", effort: "fixture", block: "block:b", project: "project" })]),

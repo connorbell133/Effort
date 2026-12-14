@@ -2,12 +2,12 @@
 // hosts it is connected to, and the bridge over HTTP for browsers and for other Efforts.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { loadBurst } from "../../../../engine/node/src/engine/burst.ts";
 import { appVersion } from "./appPath.ts";
 import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
-import { cli } from "./cli.ts";
+import { writeDesktopHosts } from "./cli.ts";
 import { STATE_DIR } from "./localPaths.ts";
 import { httpHandlers } from "@effort/gateway";
+import { readRoutingSettings } from "@effort/gateway/node";
 import { addLocalProject, dictateWith, handlers, noteEvent, stopHandlers } from "./handlers.ts";
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";
@@ -19,7 +19,7 @@ const names = (() => {
   let at = 0;
   let value: string[] = [];
   return () => {
-    if (Date.now() - at > 2000) (at = Date.now()), (value = bridgeNames(loadBurst({}).bridgeNames));
+    if (Date.now() - at > 2000) (at = Date.now()), (value = bridgeNames(readRoutingSettings().bridgeNames));
     return value;
   };
 })();
@@ -29,9 +29,9 @@ export const bridgePort = () => Number(process.env.REX_EFFORT_HTTP_PORT) || 5199
 export function startBridge(sdk?: rex.SdkRelay) {
   const router = routeHosts(handlers, {
     subscribe: rex.subscribe,
-    hosts: () => loadBurst({}).hosts,
+    hosts: () => readRoutingSettings().hosts,
     saveHosts: async (hosts) => {
-      await cli("rex-effort", "config", "set", "hosts", JSON.stringify(hosts), "--global");
+      await writeDesktopHosts(hosts);
       rex.changed({ setup: true });
     },
     addProject: addLocalProject,

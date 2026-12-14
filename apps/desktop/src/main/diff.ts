@@ -101,13 +101,15 @@ export const nothing = (note: string): BlockDiff => ({ source: null, base: null,
  * uncommitted and untracked files. Read-only: no command here writes, and GIT_OPTIONAL_LOCKS=0 keeps `git diff` from
  * refreshing the index under the agent working there. An explicit recorded read in an enabled jj workspace compares @ with its parents.
  */
+type ProjectContext = { projectKey: string; enabled: boolean } | null;
+
 export async function checkoutDiff(cwd: string, recorded = false,
-  project?: () => { projectKey: string; enabled: boolean } | null): Promise<BlockDiff | null> {
+  project?: () => ProjectContext | Promise<ProjectContext>): Promise<BlockDiff | null> {
   const local = localWorkspace(cwd);
   if (!local) return null;
   const { root: workspace, git: hasGit } = local;
   const hasJj = !hasGit || (await stat(join(workspace, ".jj")).catch(() => null))?.isDirectory();
-  const owner = hasJj ? project?.() : null;
+  const owner = hasJj ? await project?.() : null;
   const jj = owner ? { ...owner, colocated: !!hasGit } : undefined;
   if (!hasGit && !(jj?.enabled && recorded)) {
     return { ...nothing(!jj ? "No owning local project for this workspace." : jj.enabled
