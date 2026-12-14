@@ -14,6 +14,7 @@ import { address } from "../src/engine/supervisor.ts";
 import { verifyOfflineInstall } from "./verify-offline.mjs";
 
 const externalPeer = process.argv.find(arg => arg.startsWith("--external-peer="))?.slice("--external-peer=".length);
+const engineOnlyArtifact = process.argv.find(arg => arg.startsWith("--engine-only-artifact="))?.slice("--engine-only-artifact=".length);
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-engine-smoke-")));
 const supervisors = [];
 let host, client;
@@ -29,15 +30,18 @@ async function until(check, detail) {
 }
 
 try {
-  const artifact = join(temp, "engine");
+  const artifact = engineOnlyArtifact === undefined ? join(temp, "engine") : realpathSync(engineOnlyArtifact);
   const state = join(temp, "state");
   const home = join(temp, "config");
   const repo = join(temp, "repo");
   const trees = join(temp, "trees");
   const bin = join(temp, "fixture-bin");
-  cpSync(fileURLToPath(new URL("../dist/", import.meta.url)), artifact, { recursive: true, verbatimSymlinks: true });
+  if (engineOnlyArtifact === undefined)
+    cpSync(fileURLToPath(new URL("../dist/", import.meta.url)), artifact, { recursive: true, verbatimSymlinks: true });
   const manifest = JSON.parse(readFileSync(join(artifact, "engine-artifact.json"), "utf8"));
   assert.equal(manifest.executable, "bin/rex-effort-engine");
+  if (engineOnlyArtifact !== undefined)
+    assert.equal(manifest.compatibilityExecutable, undefined, "the extracted artifact must be engine-only");
   for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
   const entry = join(artifact, manifest.executable);
   const legacy = manifest.compatibilityExecutable ? join(artifact, manifest.compatibilityExecutable) : undefined;
