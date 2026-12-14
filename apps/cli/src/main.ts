@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runSignal, signalOperation } from "./signals.ts";
+import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
 import { runCleanup, usesCleanup } from "./cleanup.ts";
@@ -73,17 +74,19 @@ async function dispatch(invocation: ShellInvocation) {
   }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
+  const queue = invocation.command === "queue";
   const burst = invocation.command === "burst";
   const signal = signalOperation(invocation.command);
   const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command);
-  if ((!read && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  if ((!read && !queue && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) return legacy(invocation);
-  const operation = signal ?? projectEditOperation(invocation.command, options);
+  if (queue && !manualQueueStartName(options)) return legacy(invocation);
+  const operation = queue ? "queue.start" : signal ?? projectEditOperation(invocation.command, options);
   const snapshot = snapshotOperation(invocation.command, options);
   const env = process.env;
   if ((read && !snapshot) || (project && !operation) ||
@@ -95,6 +98,7 @@ async function dispatch(invocation: ShellInvocation) {
   if (!engine) return legacy(invocation);
   if (operation) {
     let handled: boolean;
+    let selectingQueueEntry = false;
     try {
       handled = await invocation.withInterruption(abort =>
         engine.withCliEngine(async (client, waitFor) => {
@@ -114,11 +118,15 @@ async function dispatch(invocation: ShellInvocation) {
           }
           if (!selected) return false;
           await waitFor(operation);
-          if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
+          if (operation === "queue.start") {
+            selectingQueueEntry = true;
+            await runManualQueueStart(invocation, options, client, selected.effort, abort);
+          } else if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
           else await runProjectEdits(invocation, options, client, selected.effort, { signal: abort });
           return true;
         }, { startIfNeeded: installed, operation, signal: abort }));
     } catch (error) {
+      if (selectingQueueEntry) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
         throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
       if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
