@@ -392,7 +392,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   portfolio: [Record<string, never>, WireObject[]];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
-  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
+  "harness.profileModels": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] } | HarnessModel[]];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];

@@ -195,5 +195,8 @@ The first two resolve the qualified block through Rex on the host. An optional B
 harness hint takes precedence over process detection. A shell returns an empty command
 list and a null model picker. A recognized harness without a catalog retains its empty picker.
 Profile catalogs use the host's home directory and need no live Rex connection.
+`harness.profileModels` returns `{ models, efforts }` for the profile and switch pickers.
+Clients also accept the earlier bare model list with no advertised effort levels.
+They must not guess levels or retry a completed catalog read.
 Clients supply no process ID, command line, working directory, transcript path or session ID.
 See the [parameter and result schemas](harness-v1.schema.json).

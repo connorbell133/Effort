@@ -33,17 +33,18 @@
       }
     },
     "profileModels": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "id": {"type":"string"},
-          "label": {"type":"string"},
-          "description": {"type":"string"}
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "models": {"$ref":"#/$defs/modelList"},
+            "efforts": {"type":"array","items":{"type":"string"}}
+          },
+          "required": ["models","efforts"],
+          "additionalProperties": false
         },
-        "required": ["id","label","description"],
-        "additionalProperties": false
-      }
+        {"$ref":"#/$defs/modelList"}
+      ]
     },
     "models": {
       "oneOf": [
@@ -51,7 +52,7 @@
           "type": "object",
           "properties": {
             "harness": {"$ref":"#/$defs/kind"},
-            "models": {"$ref":"#/$defs/profileModels"},
+            "models": {"$ref":"#/$defs/modelList"},
             "efforts": {"type":"array","items":{"type":"string"}},
             "effortLine": {"type":"string"},
             "fast": {"type":"boolean"},
@@ -82,6 +83,19 @@
         },
         {"type":"null"}
       ]
+    },
+    "modelList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string"},
+          "label": {"type":"string"},
+          "description": {"type":"string"}
+        },
+        "required": ["id","label","description"],
+        "additionalProperties": false
+      }
     }
   }
 }

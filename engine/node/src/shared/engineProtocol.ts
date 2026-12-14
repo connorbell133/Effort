@@ -74,7 +74,7 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
-  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
+  "harness.profileModels": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] } | HarnessModel[]];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];

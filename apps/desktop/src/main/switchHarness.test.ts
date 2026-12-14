@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SettingRow } from "../../../../engine/node/src/shared/effort";
+import type { HarnessKind, SettingRow } from "@effort/ui/bridge";
 import { agentsFrom, takesProfileModel } from "../../../../engine/node/src/shared/harnessSettings.ts";
 import { harnessTargets, switchArgs, switchBlock, switchTargets } from "./switchHarness.ts";
 
@@ -32,15 +32,21 @@ test("the picker offers one ready, model-capable target per other kind", async (
   for (const [name, kind, cmd] of [["codex", "codex", "running"], ["claude", "claude", "missing"], ["claude-min", "claude", "installed --flag"], ["second", "claude", "installed"], ["other", "opencode", "unsupported"]]) {
     for (const [k, value] of Object.entries({kind, cmd, model: "--model {model}"})) rows.push({ key: `burst.agents.${name}.${k}`, value, area: "", source: "effort", problem: "" });
   }
+  const seen: HarnessKind[] = [];
+  const catalog = async (kind: HarnessKind) => {
+    seen.push(kind);
+    return { models: kind === "opencode" ? [] : [{ ...model, id: "opus" }], efforts: ["high"] };
+  };
   const choices = await switchTargets(block, rows, async cmds => {
     assert.deepEqual(cmds.sort(), ["installed", "missing"]);
     return { installed: {path: "/bin/installed", version: "1.0"}, missing: {path: "/bin/missing", version: null} };
-  }, "/home/test");
+  }, catalog);
+  assert.deepEqual(seen, ["claude", "opencode"]);
   assert.deepEqual(choices.map(t => [t.agent, t.kind]), [["claude-min", "claude"]]);
   assert(choices[0]!.models.some(m => m.id === "opus"));
   assert(choices[0]!.efforts.includes("high"));
   // a new effort's orchestrator: every ready kind, the block's own included (no block yet)
-  const all = await harnessTargets(rows, async () => ({ installed: {path: "/bin/installed", version: "1.0"}, running: {path: "/bin/running", version: "2"} }), "/home/test", null, null);
+  const all = await harnessTargets(rows, async () => ({ installed: {path: "/bin/installed", version: "1.0"}, running: {path: "/bin/running", version: "2"} }), catalog, null);
   assert.deepEqual(all.filter(t => t.kind === "claude").map(t => t.agent), ["claude-min"]);
 });
 

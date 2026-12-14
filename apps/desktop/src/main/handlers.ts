@@ -49,7 +49,7 @@ import type {
 import * as rex from "./rexConnection.ts";
 import { cli, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
-import { harnessReads } from "./harnessReads.ts";
+import { harnessReads, profileCatalog } from "./harnessReads.ts";
 import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
 import { harnessTargets, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "../../../../engine/node/src/shared/favorites.ts";
@@ -396,7 +396,7 @@ export const handlers = {
   ...harnessReads(rex.viaServe),
   switchTargets: async (effort: string, blockId: string): Promise<SwitchTarget[]> => {
     const block = await switchBlock(effort, blockId, handlers.board);
-    return switchTargets(block, await handlers.settings(effort), handlers.which, homedir());
+    return switchTargets(block, await handlers.settings(effort), handlers.which, profileCatalog(rex.viaServe));
   },
   switchCheck: async (effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck> => {
     const targets = await handlers.switchTargets(effort, blockId);
@@ -562,7 +562,7 @@ export const handlers = {
     const args = noteArgs(effort, text);
     return setupWrites.note(effort, text.trim(), async () => JSON.parse(await cli("rex-effort", ...args)));
   },
-  newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, homedir(), null, null),
+  newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, profileCatalog(rex.viaServe), null),
   newEffort: async (req: unknown): Promise<NewEffort> => {
     const args = newEffortArgs(req, (req as { agent?: unknown } | null)?.agent === undefined ? [] : await handlers.newTargets());
     const { name, dir, agent, model, effort: level } = req as NewEffortRequest;
