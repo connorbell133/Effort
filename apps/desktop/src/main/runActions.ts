@@ -23,7 +23,8 @@ export function createRunAction(bindRun: (params: EngineParams<"window.run">) =>
       try {
         receipt = await request.request() as RunReceipt | null;
       } catch (error) {
-        if (!prior && error instanceof EngineError && (!error.afterDispatch || error.code === "invalid_request"))
+        const peerRefused = error instanceof Error && "code" in error && error.code === "peer_run_unavailable_before_dispatch";
+        if (!prior && (peerRefused || (error instanceof EngineError && (!error.afterDispatch || error.code === "invalid_request"))))
           unresolved.delete(scope);
         if (error instanceof EngineError && (error.code === "disconnected_after_dispatch" || error.code === "timeout_after_dispatch"))
           throw Error("The host could not confirm whether the Rex window opened. Check the Board before trying again.", { cause: error });

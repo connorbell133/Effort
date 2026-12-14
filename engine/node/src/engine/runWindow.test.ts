@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 
 test("Run creates one unfocused Rex window in the exact source session and checkout", async t => {
   const fixture = mkdtempSync(join(tmpdir(), "effort-window-run-"));
@@ -174,7 +175,14 @@ console.log(JSON.stringify(await runWorkflowOperation("window.run", JSON.parse(p
     assert.deepEqual(await request(2, "window.run", { ...input, command: "proof", requestId: "wire-proof" }),
       { status: "done", value: { session: "session:example", block: "block:run", window: "window:run" } });
     assert.ok(events.some(event => JSON.stringify(event) === JSON.stringify({ event: "window_created", session: "session:example", block: "block:run" })));
-    const after = await request(3, "board", board);
-    assert.ok(after.blocks.some((block: { id: string }) => block.id === "block:run"), stderr);
+    const deadline = Date.now() + 5_000;
+    let nextId = 3;
+    let blockVisible = false;
+    while (!blockVisible && Date.now() < deadline) {
+      const after = await request(nextId++, "board", board);
+      blockVisible = after.blocks.some((block: { id: string }) => block.id === "block:run");
+      if (!blockVisible) await delay(25);
+    }
+    assert.ok(blockVisible, "The owner did not publish the new block on the Board. " + stderr);
   });
 });

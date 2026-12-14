@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { EngineError } from "@effort/client-ts";
 import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
@@ -84,6 +83,10 @@ export interface ConnectionOptions {
 class Locked extends Error {}
 
 export class PeerReplyUncertain extends Error {}
+
+class PeerRunUnavailable extends Error {
+  readonly code = "peer_run_unavailable_before_dispatch";
+}
 
 export class HostConnection {
   readonly name: string;
@@ -286,7 +289,7 @@ export class HostConnection {
   private async request(method: string, args: unknown[]): Promise<unknown> {
     const receiptRun = method === "runReceipt";
     if (receiptRun && !this.methods?.has(method))
-      throw new EngineError("unavailable_before_dispatch", this.name + " does not advertise Run receipts. Update Effort there or wait for the connection.");
+      throw new PeerRunUnavailable(this.name + " does not advertise Run receipts. Update Effort there or wait for the connection.");
     if (this.methods && !this.methods.has(method))
       throw new Error(`${this.name} runs Effort ${this.version ?? "from before 0.2"}, which has no ${method}. Update Effort there.`);
     let res: Response;
@@ -311,7 +314,7 @@ export class HostConnection {
       // Its password changed under an open connection: say so now, and let the connection find out the rest.
       this.stream?.abort(new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`));
       const message = `${this.name} did not accept the saved password. Enter the current one under Edit connection.`;
-      if (receiptRun) throw new EngineError("unavailable_before_dispatch", message);
+      if (receiptRun) throw new PeerRunUnavailable(message);
       throw new Error(message);
     }
     if (res.status === 202) return null;
@@ -333,7 +336,7 @@ export class HostConnection {
   async call(method: string, args: readonly unknown[]): Promise<unknown> {
     if (this.state === "down" || this.state === "locked") {
       const message = this.error ?? `${this.name} is not reachable`;
-      if (method === "runReceipt") throw new EngineError("unavailable_before_dispatch", message);
+      if (method === "runReceipt") throw new PeerRunUnavailable(message);
       throw new Error(message);
     }
     const forwarded = (this.opts.forwardArgs ?? argsToHost)(method, args, this.name);

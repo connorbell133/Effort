@@ -64,3 +64,21 @@ test("Run keeps an unresolved request across owner restart and allows a fresh ru
   assert.equal(calls[2]!.requireCwd, false);
   assert.equal(journal.size, 2);
 });
+
+test("Run forgets a peer refusal only if that attempt has no uncertain dispatch", async () => {
+  const ids: string[] = [];
+  const run = createRunAction(params => async () => {
+    ids.push(params.requestId);
+    if (ids.length === 2) throw new EngineError("disconnected_after_dispatch", "The peer may have opened the window.");
+    if (ids.length < 4)
+      throw Object.assign(Error("Peer unavailable."), { code: "peer_run_unavailable_before_dispatch" });
+    return { status: "done", value: { session: "session:fixture", block: "block:created" } };
+  });
+  const click = () => run("Board@studio", "block:source@studio", "/fixture", "printf fixture");
+  await assert.rejects(click(), /Peer unavailable/);
+  await assert.rejects(click(), /Check the Board/);
+  await assert.rejects(click(), /Peer unavailable/);
+  assert.equal(await click(), "block:created");
+  assert.notEqual(ids[0], ids[1]);
+  assert.deepEqual(ids.slice(1), [ids[1], ids[1], ids[1]]);
+});
