@@ -1,5 +1,5 @@
 import { cli, connectedAppIds } from "./cli.ts";
-import { openInRexPrefix, remoteControlHelp, remoteControlRefused } from "../../../../engine/node/src/shared/openInRexFeedback.ts";
+import { openInRexPrefix, remoteControlHelp, remoteControlRefused } from "@effort/ui/open-in-rex-feedback";
 
 // Selecting a client is an explicit external action. Only this path may change layout.
 export async function openInRex(blockId: string, run = cli) {

@@ -1,5 +1,5 @@
 import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { leadFailureMessage } from "../../../../engine/node/src/shared/leadRecovery.ts";
+import { leadFailureMessage } from "@effort/ui/lead-recovery";
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,7 +10,12 @@ import { appPath, effortRoot } from "./appPath.ts";
 const effortEntry = (appPath: string) => join(effortRoot(appPath), "bin/rex-effort");
 const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 
-const engineEntry = () => join(effortRoot(appPath()), "engine", "node", "bin", "rex-effort-engine");
+export function engineEntry() {
+  const configured = process.env.REX_EFFORT_ENGINE_ENTRY;
+  if (!configured) return join(effortRoot(appPath()), "engine", "node", "bin", "rex-effort-engine");
+  if (!isAbsolute(configured)) throw Error("REX_EFFORT_ENGINE_ENTRY requires an absolute engine executable path.");
+  return configured;
+}
 
 export function engineRelay() {
   return spawn(process.execPath, [engineEntry(), "serve", "--connect"], { env: nodeEnv(), stdio: ["pipe", "pipe", "inherit"] });
@@ -18,14 +23,20 @@ export function engineRelay() {
 
 const run = promisify(execFile);
 
-/** Only for owners without the discovery operation. The supplied engine performs the same validated read. */
-export async function legacyHarnessRead<T>(op: "harness.commands" | "harness.models" | "harness.profileModels", params: object): Promise<T> {
+async function installedRead<T>(entry: "harness-read" | "desktop-read", op: string, params: object): Promise<T> {
   await loginPath();
-  const { stdout } = await run(process.execPath, [engineEntry(), "harness-read", op, JSON.stringify(params)], {
+  const { stdout } = await run(process.execPath, [engineEntry(), entry, op, JSON.stringify(params)], {
     env: nodeEnv(), timeout: 30_000, maxBuffer: 64 << 20,
   });
   return JSON.parse(stdout);
 }
+
+/** The supplied engine reads host data when the live owner predates the matching operation. */
+export const legacyHarnessRead = <T>(op: "harness.commands" | "harness.models" | "harness.profileModels", params: object) =>
+  installedRead<T>("harness-read", op, params);
+
+export const legacyDesktopRead = <T>(op: "project.lead.binding" | "archived.screen", params: object) =>
+  installedRead<T>("desktop-read", op, params);
 
 let pathReady: Promise<void> | undefined;
 // A GUI app starts with launchd's bare PATH; add the user's login shell PATH so `rex-effort` and `rex` resolve.

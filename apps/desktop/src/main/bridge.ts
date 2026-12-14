@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { flushTelemetry, traceOperation } from "../../../../engine/node/src/node/telemetry.ts";
-import { desktopSetupMethods } from "../../../../packages/gateway/index.ts";
+import { desktopSetupMethods } from "@effort/gateway";
 import { setAppPath } from "./appPath.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";
 import { cli } from "./cli.ts";

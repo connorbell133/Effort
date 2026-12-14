@@ -1,8 +1,8 @@
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
+import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "@effort/ui/attachments";
 
-import { STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
+import { STATE_DIR } from "./localPaths.ts";
 
 /** One path segment: no separators, no dotfiles, nothing a shell or a message would split on. */
 export function safeName(name: string): string {

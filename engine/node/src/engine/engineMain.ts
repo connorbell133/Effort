@@ -28,6 +28,10 @@ export async function engineMain([command, ...args]: string[]) {
       process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
       return;
     }
+    case "desktop-read": {
+      console.log(JSON.stringify(await (await import("./desktopReads.ts")).desktopRead(args)));
+      return;
+    }
     case "read-serve":
       if (args.length) throw Error("Usage: rex-effort-engine read-serve");
       return (await import("./readObserver.ts")).serveReadObserver();

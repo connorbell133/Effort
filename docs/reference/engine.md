@@ -357,3 +357,15 @@ The CLI previews upkeep against the selected effort and sends the exact resource
 Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of a built engine directory before running `pnpm --dir apps/desktop package:mac`. This stages the artifact at `engine/node/dist` and packages it at `Contents/Resources/engine/node`. Packaging checks the declared resources and executable and preserves relative links and the manifest. With no supplied engine, the packaging command builds the engine from the checkout.
 
 Set `EFFORT_DESKTOP_CLI_ARTIFACT` to a built CLI directory to include its public dispatcher at `Contents/Resources/cli/bin/rex-effort` and `rex-effort-read` in the same directory. The bundled CLI can start the adjacent engine. A separate CLI installation finds `rex-effort-engine` on `PATH` and can connect to the running owner. The desktop retains `Contents/Resources/bin/rex-effort` for workflows that still use the compatibility dispatcher and keeps the previous-layout engine worker aliases. [macOS release](../macos-release.md)
+
+To use a supported engine installation with the desktop, set `REX_EFFORT_ENGINE_ENTRY` to the absolute path of its `bin/rex-effort-engine`. The relay connects through the usual state location and leaves the owner running when the desktop closes.
+
+For an isolated assembly, prepare extracted `@effort/ui`, `@effort/client-ts`, and `@effort/gateway` packages and built engine and CLI directories. The assembler builds the shell in an empty directory and packages it with the supplied engine and CLI:
+
+```sh
+node apps/desktop/scripts/build-isolated.mjs /absolute/desktop-build \
+  --ui /absolute/ui --sdk /absolute/sdk --gateway /absolute/gateway \
+  --engine /absolute/engine --cli /absolute/cli
+```
+
+The bundle runs its stable CLI entries with the installed CLI package and serves HTTP through the packaged gateway. Existing bundles can still resolve the previous engine worker paths during upgrades.
