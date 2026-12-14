@@ -54,6 +54,32 @@ test("a waiting hold does not retry a request whose reply was lost", async () =>
   assert.deepEqual(ops, ["checkout.tryHold"]);
 });
 
+test("a waiting hold interrupted during a claim accepts a settled success but never polls again", async () => {
+  for (const status of ["held", "busy"] as const) {
+    const controller = new AbortController();
+    const output: Output[] = [];
+    const ops: string[] = [];
+    const client = {
+      async requestEngine(op: string) {
+        ops.push(op);
+        assert.equal(ops.length, 1);
+        controller.abort(Error("interrupted"));
+        return status === "held" ? { status, hold: { block: "Worker", items: ["db:fixture"] } }
+          : { status, taken: ["db:fixture (held by Holder)"] };
+      },
+    } as unknown as Client;
+    const result = runCheckout({
+      command: "hold", effort: "Fixture", raw: [],
+      options: () => undefined, stdin: () => "", write: item => output.push(item),
+      withInterruption: work => work(controller.signal),
+    }, { items: ["db:fixture"], wait: true }, client, "Fixture", { cwd: "/repo", block: "block:worker" });
+    if (status === "held") await result;
+    else await assert.rejects(result, /interrupted/);
+    assert.deepEqual(ops, ["checkout.tryHold"]);
+    assert.deepEqual(output, status === "held" ? [{ kind: "text", text: "Worker holds db:fixture" }] : []);
+  }
+});
+
 test("the public CLI waits for Rex before resolving a caller and before starting a service", async t => {
   const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
   await assertServiceThroughOwner(t, entry);

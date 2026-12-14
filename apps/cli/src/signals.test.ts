@@ -24,7 +24,7 @@ test("installed signal commands use the owner and do not repeat dispatched sends
   const waitingForRex = Promise.withResolvers<void>();
   let rexReady = true;
   const waitingRequests: string[] = [];
-  const operations = ["caller.resolve", "block.sendLocal", "signal.ask", "signal.done", "signal.wait"];
+  const operations = ["caller.resolve", "block.sendLocal", "signal.ask", "signal.done", "signal.wait", "checkout.run", "checkout.tryHold"];
   const server = createServer(socket => {
     peers.add(socket);
     socket.once("close", () => peers.delete(socket));
@@ -42,6 +42,7 @@ test("installed signal commands use the owner and do not repeat dispatched sends
       if (!rexReady) waitingRequests.push(op);
       requests.push({ op, params });
       if (op === "caller.resolve") return reply({ effort: "Fixture", block: "block:successor" });
+      if (op === "checkout.tryHold") return reply({ status: "busy", taken: ["db:fixture (held by Holder)"] });
       if (op === "signal.ask") return reply({ text: "Question recorded" });
       if (op === "signal.done") return reply({ text: "Report recorded" });
       if (op === "signal.wait") return reply(params.timeout === 0
@@ -126,6 +127,19 @@ test("installed signal commands use the owner and do not repeat dispatched sends
   assert.match(interruption.stderr, /check the block before sending/i);
   assert.equal(interruption.operation.op, "block.sendLocal");
   assert.equal(interruption.operation.params.queue, true);
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    await t.test("a busy installed hold exits by " + signal + " between attempts", async () => {
+      const offset = requests.length;
+      const waiting = start("hold", "--wait", "db:fixture");
+      await Promise.race([once(waiting.child.stderr, "data"), waiting.finished.then(() => assert.fail("hold exited before waiting"))]);
+      assert.equal(waiting.child.kill(signal), true);
+      assert.deepEqual(await waiting.finished, {
+        status: null, signal, stdout: "", stderr: "waiting: db:fixture (held by Holder)\n",
+      });
+      assert.deepEqual(requests.slice(offset).map(request => request.op), ["caller.resolve", "checkout.tryHold"]);
+    });
+  }
 
   rexReady = false;
   const awaitingRex = start("send", "worker", "never dispatched");

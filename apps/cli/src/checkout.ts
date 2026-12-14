@@ -54,16 +54,22 @@ export async function runCheckout(
       const opts = { effort, items: words(args.items), forBlock: text(args.for_block), caller: caller.block };
       let result;
       if (command === "hold" && args.wait) {
-        result = await shell.withInterruption(async signal => {
-          let shown = "";
-          for (;;) {
-            const response = await client.requestEngine("checkout.tryHold", opts, signal);
-            if (response.status === "held") return response.hold;
-            const waiting = "waiting: " + response.taken.join(", ");
-            if (shown !== waiting) console.error((shown = waiting));
-            await delay(2000, undefined, { signal }).catch(error => { signal.throwIfAborted(); throw error; });
+        let shown = "";
+        for (;;) {
+          // Settle each attempted claim, but keep native shell signals between attempts.
+          const response = await shell.withInterruption(async signal => {
+            const reply = await client.requestEngine("checkout.tryHold", opts, signal);
+            if (reply.status === "busy") signal.throwIfAborted();
+            return reply;
+          });
+          if (response.status === "held") {
+            result = response.hold;
+            break;
           }
-        });
+          const waiting = "waiting: " + response.taken.join(", ");
+          if (shown !== waiting) console.error((shown = waiting));
+          await delay(2000);
+        }
       } else {
         result = await client.requestEngine(command === "hold" ? "checkout.hold" : "checkout.release", opts);
       }
