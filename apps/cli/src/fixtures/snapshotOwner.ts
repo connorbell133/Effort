@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import type { TestContext } from "node:test";
+import { promisify } from "node:util";
+
+export async function assertSnapshotsThroughOwner(t: TestContext, entry: string) {
+  // A short path leaves room for the Unix socket name on macOS.
+  const dir = mkdtempSync("/tmp/effort-cli-snapshots-");
+  const bootstrap = join(dir, "bootstrap");
+  writeFileSync(join(dir, "rex-effort-engine"),
+    '#!/bin/sh\nprintf "%s\\n" "$*" > "$EFFORT_SNAPSHOT_BOOTSTRAP"\n', { mode: 0o755 });
+
+  const effort = "Fixture";
+  const requests: [op: string, params: unknown][] = [];
+  const sockets = new Set<Socket>();
+  const portfolio = [{ name: effort, live: true, effort: true }, { name: "Closed", live: false, inbox: null }];
+  const home = {
+    name: effort, host: "local", session: "session:fixture", blocks: [], queue: [],
+    inbox: [
+      { kind: "merge", id: "pr:fixture", block: "block:writer", title: "Merge", text: "Review ready" },
+      { kind: "done", block: "block:agent", title: "Done", text: "Ready", verdict: { verdict: "reject", text: "" } },
+    ],
+  };
+  const board = { ...home, revision: { host: "local", epoch: "fixture-epoch", sequence: 3 } };
+  const handoff = { text: "# Handoff\n\nKeep exact whitespace.\n\n", at: "2026-01-01T00:00:00Z", final: false };
+  const answers: Record<string, unknown> = {
+    "caller.resolve": { effort, block: "block:caller" },
+    portfolio, board, handoff,
+  };
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
+    write({ engine: "typescript", link: "up", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params, version } = JSON.parse(line);
+      if (op === "ping") {
+        write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: Object.keys(answers) } } });
+        return;
+      }
+      assert.equal(version, 1, op);
+      requests.push([op, params]);
+      assert.ok(Object.hasOwn(answers, op), op);
+      write({ id, version: 1, result: answers[op] });
+    });
+  });
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+
+  const cli = resolve(entry);
+  const env = {
+    HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "block:caller",
+    PATH: dir, EFFORT_SNAPSHOT_BOOTSTRAP: bootstrap,
+  };
+  const run = (args: string[], state = dir) => promisify(execFile)(
+    process.execPath, [cli, ...args], { cwd: dir, env: { ...env, REX_EFFORT_STATE: state }, timeout: 12_000 },
+  );
+  const cases = [
+    { args: ["portfolio", "--json"], output: JSON.stringify(portfolio) + "\n" },
+    { args: ["-e", "Alias", "inbox"], output: JSON.stringify([
+      { id: "pr:fixture", title: "Merge", subtitle: "Review ready" },
+      { id: "block:agent", title: "Done", subtitle: "Ready (reject before: -)" },
+    ]) + "\n" },
+    { args: ["-e", "Alias", "board", "--json"], output: JSON.stringify(home) + "\n" },
+    { args: ["-e", "Alias", "handoff"], output: handoff.text },
+  ];
+
+  for (const { args, output } of cases) {
+    const { stdout, stderr } = await run(args);
+    assert.equal(stdout, output, args.join(" "));
+    assert.equal(stderr, "", args.join(" "));
+  }
+  const caller = { effort: "Alias", block: "block:caller" };
+  assert.deepEqual(requests, [
+    ["portfolio", {}],
+    ["caller.resolve", caller], ["board", { effort }],
+    ["caller.resolve", caller], ["board", { effort }],
+    ["caller.resolve", caller], ["handoff", { effort }],
+  ]);
+
+  const missing = join(dir, "missing");
+  mkdirSync(missing);
+  for (const { args } of cases) {
+    await assert.rejects(run(args, missing), {
+      code: 1, stdout: "", stderr: /start (?:or update )?(?:the )?Effort engine/i,
+    }, args.join(" "));
+  }
+  assert.equal(existsSync(bootstrap), false, "snapshot commands never launch an engine");
+}
