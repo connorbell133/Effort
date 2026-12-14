@@ -21,7 +21,7 @@ test("desktop setup recovers a lost provisioning reply after a client restart", 
   app.useJournal(dir);
   const selection = { host: "local" as const, name: "Fixture", checkout: "/tmp/project" };
   const prepare = async () => ({ ...selection, expectedProject: "same-project" });
-  const never = async (): Promise<never> => assert.fail("unexpected CLI fallback");
+  const never = async (): Promise<never> => assert.fail("unexpected installed engine fallback");
   await assert.rejects(app.provision("effort.create", selection, prepare, never), /request-1/);
   assert.doesNotMatch(readFileSync(join(dir, "setup-requests.json"), "utf8"), /Fixture|project/);
 
@@ -42,7 +42,7 @@ test("desktop retains the note ID across a lost reply and still permits intentio
     return [{ n: 1, at: null, text: "Fixture" }];
   }) as Parameters<typeof setupRequests>[0];
   const app = setupRequests(send, () => "id-" + ++next);
-  const never = async (): Promise<never> => assert.fail("unexpected CLI fallback");
+  const never = async (): Promise<never> => assert.fail("unexpected installed engine fallback");
   await assert.rejects(app.note("Fixture", "Fixture", never), /id-1/);
   await app.note("Fixture", "Fixture", never);
   await app.note("Fixture", "Fixture", never);
@@ -67,7 +67,7 @@ test("a missing receipt reuses the original typed setup ID and checks the prepar
   const selection = { host: "local" as const, name: "Fixture", checkout: "/tmp/project" };
   const original = async () => ({ ...selection, expectedProject: "original-project" });
   const changed = async () => ({ ...selection, expectedProject: "changed-project" });
-  const never = async (): Promise<never> => assert.fail("unexpected CLI fallback");
+  const never = async (): Promise<never> => assert.fail("unexpected installed engine fallback");
   const firstApp = setupRequests(send, () => "request-1");
   firstApp.useJournal(dir);
   await assert.rejects(firstApp.provision("effort.create", selection, original, never), /request-1/);
@@ -78,4 +78,26 @@ test("a missing receipt reuses the original typed setup ID and checks the prepar
   assert.deepEqual(writes, ["request-1 original-project"]);
   assert.deepEqual(await restarted.provision("effort.create", selection, original, never), effort);
   assert.deepEqual(writes, ["request-1 original-project", "request-1 original-project"]);
+});
+
+
+test("an older owner recovers the same installed-engine provisioning receipt after a lost reply", async t => {
+  const dir = mkdtempSync("/tmp/effort-desktop-setup-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const effort = { host: "local", name: "Fixture", session: "Fixture", path: "/engine/Fixture.json" } as const;
+  const attempts: [string, string][] = [];
+  const unsupported = (async (_op: string, _params: { requestId: string }, fallback: () => Promise<unknown>) => fallback()) as Parameters<typeof setupRequests>[0];
+  const installed = async (op: string, { requestId }: { requestId: string }) => {
+    attempts.push([op, requestId]);
+    if (op === "effort.create") throw Error("the installed engine closed the response after committing");
+    return { phase: "complete", operation: "effort.create", requestId, effort } as const;
+  };
+  const selection = { host: "local" as const, name: "Fixture", checkout: "/tmp/project" };
+  const first = setupRequests(unsupported, () => "request-1");
+  first.useJournal(dir);
+  await assert.rejects(first.provision("effort.create", selection, async () => ({ ...selection, expectedProject: "project-key" }), installed), /request-1/);
+  const restarted = setupRequests(unsupported, () => assert.fail("the request ID must be reused"));
+  restarted.useJournal(dir);
+  assert.deepEqual(await restarted.provision("effort.create", selection, async () => assert.fail("the receipt already exists"), installed), effort);
+  assert.deepEqual(attempts, [["effort.create", "request-1"], ["provisioning.resume", "request-1"]]);
 });

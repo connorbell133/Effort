@@ -5,3 +5,4 @@ export {
 } from "./src/bridgeAuth.ts";
 export { checkPassword, HostConnection, hostPasswords, VIA_HEADER, type ConnectionOptions } from "./src/peers.ts";
 export { installGatewayLogin, removeGatewayLogin } from "./src/launchAgent.ts";
+export { readRoutingSettings } from "./src/routingSettings.ts";

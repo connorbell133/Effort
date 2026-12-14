@@ -1,12 +1,10 @@
 import { execFile } from "node:child_process";
 import { setupAction } from "./setupTerminal.ts";
 import { effortHome } from "./localPaths.ts";
-import { homedir } from "node:os";
 import type { SettingRow } from "@effort/client-ts";
 import type { SetupItem, SetupSnapshot } from "@effort/ui/setup";
-import { keychainStore, validateLinearKey } from "../../../../engine/node/src/node/linearCredential.ts";
-import { claudeCommands, codexCommands } from "../../../../engine/node/src/adapters/commands.ts";
-import { loginPath } from "./cli.ts";
+import { keychainStore, validateLinearKey } from "./linearKeychain.ts";
+import { legacyDesktopRead, loginPath } from "./cli.ts";
 import { effortRoot } from "./appPath.ts";
 
 export interface Probe { code: number | null; out: string; missing?: boolean }
@@ -41,7 +39,7 @@ export async function githubItems(run: RunProbe, host = process.env.GH_HOST || "
 }
 interface HarnessSetup {
   default?: string;
-  profiles?: Record<string, { agent?: string; plugin?: string }>;
+  profiles?: Record<string, { agent?: string }>;
   agents?: Record<string, { kind?: string; cmd?: string }>;
 }
 
@@ -55,7 +53,7 @@ export function setupHarnessConfig(rows: readonly SettingRow[]): HarnessSetup {
   const agent = read("profiles." + profile + ".agent") || "claude";
   return {
     default: profile,
-    profiles: { [profile]: { agent, plugin: read("profiles." + profile + ".plugin") } },
+    profiles: { [profile]: { agent } },
     agents: { [agent]: { kind: read("agents." + agent + ".kind"), cmd: read("agents." + agent + ".cmd") } },
   };
 }
@@ -66,12 +64,16 @@ export function setupHarnessKind(conf: HarnessSetup) {
   return (kind === "claude" || kind === "codex") && new RegExp(`^${kind}(?:\\s|$)`).test(harness.cmd || "") ? kind : "custom";
 }
 
-export async function harnessItems(run: RunProbe, c: HarnessSetup, home = homedir()): Promise<SetupItem[]> {
+type DiscoverSkills = (kind: "claude" | "codex") => Promise<boolean>;
+
+export async function harnessItems(run: RunProbe, c: HarnessSetup,
+  discover: DiscoverSkills = kind => legacyDesktopRead("setup.skills", { kind }),
+): Promise<SetupItem[]> {
   const p = c.profiles?.[c.default ?? ""] ?? {};
   const name = p.agent || "claude", h = c.agents?.[name] ?? {};
   const kind = h.kind || name;
   // Only standard commands have known read-only status contracts. Never execute custom wrappers.
-  if (!["codex", "claude"].includes(kind) || !new RegExp(`^${kind}(?:\\s|$)`).test(h.cmd || ""))
+  if ((kind !== "codex" && kind !== "claude") || !new RegExp(`^${kind}(?:\\s|$)`).test(h.cmd || ""))
     return [{id:"harness", label:"Default harness",state:"unknown",required:false,detail:"Custom command: verify installation, authentication and Effort skills in Settings → Agents."}];
   const tool = await toolItem("harness", `Default harness (${name})`, kind, run);
   tool.required = false;
@@ -83,8 +85,7 @@ export async function harnessItems(run: RunProbe, c: HarnessSetup, home = homedi
     if (auth.state === "ready") auth.evidence = "CLI sign-in verified";
     if (auth.state === "ready") auth.detail = "Harness reports an authenticated account; no agent turn was run.";
   }
-  const commands = kind === "claude" ? await claudeCommands({home,cwd:"",pluginDirs:p.plugin ? [p.plugin] : []}) : await codexCommands(home);
-  const available = kind === "claude" ? commands.some(c=>c.name === "re:effort-status") : commands.some(c=>c.name === "rex-effort");
+  const available = await discover(kind);
   return [tool,auth,{id:"skills",label:kind === "claude" ? "Effort plugin" : "Effort skill",required:false,evidence:available ? "Effort commands discovered" : undefined,state:available?"ready":"missing",detail:available?"Effort commands discovered; hook execution was not tested.":kind === "claude"?"Install and enable re@rex-effort in Claude Code (see README).":"Link the rex-effort skill into ~/.agents/skills (see README)."}];
 }
 export async function collectSetup(

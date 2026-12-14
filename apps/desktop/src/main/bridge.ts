@@ -4,7 +4,7 @@ import { access, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import { flushTelemetry, traceOperation } from "../../../../engine/node/src/node/telemetry.ts";
+import type { desktopDiagnostics } from "./desktopDiagnostics.ts";
 import { desktopSetupMethods } from "@effort/gateway";
 import { setAppPath } from "./appPath.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";
@@ -16,12 +16,12 @@ import { registerTerminalBridge } from "./terminalBridge.ts";
 import { sdkRelay } from "./sdkRelay.ts";
 
 /** The desktop's bridge: the shared handlers (bridgeServer.ts) over IPC, and what only a desktop window can do. */
-export function registerBridge() {
+export function registerBridge(diagnostics: ReturnType<typeof desktopDiagnostics>) {
   setAppPath(app.getAppPath());
   setOpenPath((file) => shell.openPath(file));
   setSetupJournal(app.getPath("userData"));
   registerTerminalBridge(handlers.board);
-  const bridge = startBridge({ ...sdkRelay, trace: (op, run) => traceOperation("client", op, run) });
+  const bridge = startBridge({ ...sdkRelay, trace: (op, run) => diagnostics.trace("client", op, run) });
   bridge.subscribe((event) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if ("patch" in event) win.webContents.send("rexEffort:patch", event.patch);
@@ -30,7 +30,7 @@ export function registerBridge() {
   });
   app.once("will-quit", (event) => {
     bridge.stop();
-    const flushed = flushTelemetry();
+    const flushed = diagnostics.stop();
     if (flushed) {
       event.preventDefault();
       void flushed.then(() => app.quit());
@@ -107,7 +107,7 @@ export function registerBridge() {
     ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {
       const trusted = trustedCredentialFrame(e.senderFrame, e.sender.mainFrame, e.senderFrame?.url ?? "", expected);
       if (desktopSetupMethods.has(name) && !trusted) throw Error("Setup actions require the trusted desktop main frame");
-      return trusted ? traceOperation("ipc", name, () => handler(...args)) : handler(...args);
+      return trusted ? diagnostics.trace("ipc", name, () => handler(...args)) : handler(...args);
     });
   // The built renderer (`pnpm build`), for a browser pointed at this port; dev keeps the Vite server and its proxy.
   bridge.listen(bridgePort(), join(__dirname, "../renderer"))

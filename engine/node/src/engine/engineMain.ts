@@ -28,6 +28,14 @@ export async function engineMain([command, ...args]: string[]) {
       process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
       return;
     }
+    case "desktop-transcript":
+      if (args.length) throw Error("Usage: rex-effort-engine desktop-transcript");
+      return (await import("./desktopTranscript.ts")).serveDesktopTranscript();
+    case "desktop-diagnostics": return (await import("./desktopDiagnostics.ts")).desktopDiagnostics(args);
+    case "desktop-config": {
+      console.log(JSON.stringify(await (await import("./desktopConfig.ts")).desktopConfig(args)));
+      return;
+    }
     case "desktop-read": {
       console.log(JSON.stringify(await (await import("./desktopReads.ts")).desktopRead(args)));
       return;
@@ -40,6 +48,16 @@ export async function engineMain([command, ...args]: string[]) {
       if (args.length !== 1) throw Error("Usage: rex-effort-engine doctor EFFORT");
       const { installedDiagnosis } = await import("./repairCommands.ts");
       console.log(JSON.stringify(await installedDiagnosis(args[0]!)));
+      return;
+    }
+    case "desktop-workflow": {
+      console.log(JSON.stringify(await (await import("./desktopWorkflow.ts")).desktopWorkflow(args)));
+      return;
+    }
+    case "desktop-hosts": {
+      if (args.length !== 1) throw Error("The desktop host settings command requires connection data.");
+      const { writeRoutingHosts } = await import("./routingSettings.ts");
+      console.log(JSON.stringify(writeRoutingHosts(JSON.parse(args[0]!))));
       return;
     }
     case "queue-worker": {

@@ -1,9 +1,9 @@
-import { EngineError, canUseLegacyPath, operations, type Client as SdkClient, type EngineOperation as SdkOperation, type EngineParams as SdkParams } from "@effort/client-ts";
-import { ENGINE_PROTOCOL_VERSION, EngineError as ValidationError, validateEngineRequest, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { canUseLegacyPath, EngineError, operations, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
+import type { EngineRead, EngineResult } from "./engineContracts.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "@effort/ui/bridge";
-import { cli, engineRelay, loginPath } from "./cli.ts";
+import { cli, engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
 
@@ -34,7 +34,7 @@ const relayOptions: RelayOptions = {
 };
 
 export interface SdkRelay {
-  connect(options: RelayOptions): SdkClient;
+  connect(options: RelayOptions): Client;
   trace<T>(op: string, run: (carrier: { traceparent?: string }) => Promise<T>): Promise<T>;
 }
 
@@ -44,23 +44,13 @@ function sdkLink(sdk: SdkRelay) {
     start: client.start,
     stop: client.stop,
     up: client.up,
-    ready: (op: EngineOperation) => client.ready(op as SdkOperation),
+    ready: client.ready,
     requestEngine<K extends EngineOperation>(
       op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
     ): Promise<EngineResult<K>> {
-      const operation = operations.includes(op as SdkOperation) ? op : "unknown";
-      return sdk.trace(operation, async ({ traceparent }) => {
-        if (signal?.aborted) throw new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
-        try {
-          validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params });
-        } catch (error) {
-          if (error instanceof ValidationError) throw new EngineError(error.code, error.message, { cause: error });
-          throw error;
-        }
-        // The desktop contracts specialize the same wire values projected by the SDK.
-        return await client.requestEngine(op as SdkOperation, params as SdkParams<SdkOperation>, signal,
-          { ...options, traceparent }) as EngineResult<K>;
-      });
+      const operation = operations.includes(op) ? op : "unknown";
+      return sdk.trace(operation, ({ traceparent }) =>
+        client.requestEngine(op, params, signal, { ...options, traceparent }) as Promise<EngineResult<K>>);
     },
   };
 }
@@ -108,14 +98,15 @@ export async function viaServe<K extends EngineRead>(
 }
 
 export async function launchViaServe(
-  params: EngineParams<"burst.create">, fallback: () => Promise<string>,
-): Promise<EngineResult<"burst.create"> | string> {
+  params: EngineParams<"burst.create">, fallback: () => Promise<EngineResult<"burst.create">>,
+): Promise<EngineResult<"burst.create">> {
   const useLegacy = async () => {
     try { return await fallback(); }
     catch (error) {
+      if (error instanceof EngineError && error.code === "invalid_request") throw error;
       return {
-        phase: "failed" as const, effort: params.effort, requestId: params.requestId,
-        message: error instanceof Error ? error.message : String(error),
+        phase: "uncertain" as const, effort: params.effort, requestId: params.requestId,
+        message: "The installed engine did not confirm the burst. Check the Board and Rex for this request.",
       };
     }
   };
@@ -267,7 +258,7 @@ export async function poll(effort?: string) {
   if (serve.up()) await serve.requestEngine("poll", typeof effort === "string" ? { effort } : {});
 }
 export async function portfolio() {
-  efforts = await viaServe("portfolio", {}, async () => JSON.parse(await cli("rex-effort", "portfolio", "--json")));
+  efforts = await viaServe("portfolio", {}, () => legacyDesktopRead("portfolio", {}), "compatibility");
   return efforts;
 }
 

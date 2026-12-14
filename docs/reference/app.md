@@ -202,8 +202,11 @@ lands. Both are the bridge's `live` (`BlockLive`): what the daemon says now, not
 block's thread (`thread/resume` without turns) only when the daemon already holds it, and the daemon replays a question
 asked before then. A question for any thread the app did not subscribe to is never read or answered. A chat opens on its last 100 messages (the
 bridge's `transcriptSlice`); scrolling up, or Earlier messages, loads the page before, and each change sends only the
-messages appended or changed since. A picker or prompt the harness shows in its terminal (`/model`, a permission question) is not in
-the transcript: the native local conversation's **Terminal** view gives keyboard access to the existing Rex block. Browser and remote views offer screen capture and navigation keys (arrows, Enter, Esc, Tab and 1–5 through `rex send-key`).
+messages appended or changed since. The desktop reads the transcript, tool images and session details through a
+read-only process from the supplied engine. It watches only recorded files and keeps transcript cursors for the
+desktop connection. Quitting the desktop closes that reader and leaves the engine owner running. A picker or prompt
+the harness shows in its terminal (`/model`, a permission question) is outside the transcript. The native local
+conversation's **Terminal** view gives keyboard access to the existing Rex block. Browser and remote views offer screen capture and navigation keys (arrows, Enter, Esc, Tab and 1–5 through `rex send-key`).
 
 The effort's recorded actions ([Action log](engine.md#action-log)) show as cards. In the chat of the block that ran one (`by`), its card
 attaches to the tool call whose run holds the action's time (from the call to its result; a call still running holds

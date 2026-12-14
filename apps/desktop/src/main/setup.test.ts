@@ -1,8 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { githubAuthenticated, githubItems, toolItem, harnessItems, type RunProbe } from "./setup.ts";
 import { setupMissing } from "../../../../engine/node/src/shared/setup.ts";
 import { publicHandlers } from "@effort/gateway";
@@ -37,12 +34,12 @@ test("custom harness is unknown without executing it; missing standard harness p
   let calls=0;const run:RunProbe=async()=>{calls++;return {code:null,out:"",missing:true}};
   const conf={default:"p",profiles:{p:{agent:"wrapper"}},agents:{wrapper:{kind:"codex",cmd:"my-wrapper"}}};
   assert.equal((await harnessItems(run,conf))[0].state,"unknown");assert.equal(calls,0);
-  const home=mkdtempSync(join(tmpdir(),"setup-harness-"));
-  try {
-    conf.agents.wrapper.cmd="codex --flag";
-    const rows=await harnessItems(run,conf,home);
-    assert.equal(rows[0].state,"missing");assert.equal(rows[1].state,"unknown");assert.equal(rows[2].state,"missing");
-  } finally {rmSync(home,{recursive:true,force:true})}
+  conf.agents.wrapper.cmd="codex --flag";
+  const rows=await harnessItems(run,conf,async kind => {
+    assert.equal(kind, "codex");
+    return false;
+  });
+  assert.equal(rows[0].state,"missing");assert.equal(rows[1].state,"unknown");assert.equal(rows[2].state,"missing");
 });
 test("credential writes excluded from public discovery/execution; IPC requires trusted main frame",()=>{
   const write=()=>{throw Error("must not run")};
@@ -63,12 +60,13 @@ test("Rex uses its version subcommand and returns only parsed version evidence",
   assert.equal((await toolItem("rex","Rex","rex",async()=>({code:0,out:"unsupported output"}))).state,"unknown");
 });
 test("Claude and its auth/plugin are optional and complete rows include evidence",async()=>{
-  const home=mkdtempSync(join(tmpdir(),"setup-optional-"));
   const conf={default:"p",profiles:{p:{agent:"claude"}},agents:{claude:{kind:"claude",cmd:"claude --flag"}}};
-  try {
-    const items=await harnessItems(async(_cmd,args)=>({code:0,out:args[0]==="--version"?"2.1.0 (Claude Code)":'{"loggedIn":true}'}),conf,home);
-    assert(items.every(i=>!i.required));
-    assert.equal(items[0].evidence,"v2.1.0");assert.equal(items[1].evidence,"CLI sign-in verified");
-    assert.equal(setupMissing(items),0);
-  } finally {rmSync(home,{recursive:true,force:true})}
+  const items=await harnessItems(async(_cmd,args)=>({code:0,out:args[0]==="--version"?"2.1.0 (Claude Code)":'{"loggedIn":true}'}),conf,async kind => {
+    assert.equal(kind, "claude");
+    return true;
+  });
+  assert(items.every(i=>!i.required));
+  assert.equal(items[0].evidence,"v2.1.0");assert.equal(items[1].evidence,"CLI sign-in verified");
+  assert.equal(items[2].evidence,"Effort commands discovered");
+  assert.equal(setupMissing(items),0);
 });

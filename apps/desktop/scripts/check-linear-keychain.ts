@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { keychainStore, security } from "../../../engine/node/src/node/linearCredential.ts";
+import { keychainStore, security } from "../src/main/linearKeychain.ts";
 assert.equal(process.platform,"darwin","Native Keychain proof requires macOS");
 const dir=mkdtempSync(join(tmpdir(),"effort-keychain-proof-"));
 const path=join(dir,"synthetic.keychain-db"), password=randomBytes(24).toString("hex");
