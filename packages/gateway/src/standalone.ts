@@ -1,4 +1,3 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -7,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createClient, EngineError } from "@effort/client-ts";
 import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
+import { engineInvocation, startEngineRelay } from "@effort/client-ts/node/launcher";
 import { browserSdkHandlers } from "./browserOperations.ts";
 import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
@@ -82,10 +82,11 @@ export async function main(args: string[], version: string) {
   const { values } = parseArgs({ args, options: {
     help: { type: "boolean", short: "h" }, password: { type: "string" },
     port: { type: "string" }, socket: { type: "string" }, "web-root": { type: "string" }, engine: { type: "string" },
+    "engine-executable": { type: "string" },
     install: { type: "boolean" }, uninstall: { type: "boolean" },
   } });
   if (values.help) {
-    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH] [--engine PATH] [--install|--uninstall]\nrex-effort-gateway --password show|reset|off");
+    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH] [--engine-executable PATH|--engine NODE_ENTRY] [--install|--uninstall]\nrex-effort-gateway --password show|reset|off");
     return;
   }
   if (values.password !== undefined) return password(values.password);
@@ -96,15 +97,23 @@ export async function main(args: string[], version: string) {
   const assets = values["web-root"] ?? process.env.REX_EFFORT_WEB_ROOT;
   if (assets !== undefined && !existsSync(join(resolve(assets), "index.html"))) throw Error("The web root must contain index.html.");
   const localSocket = resolve(stateDir(), "serve.sock");
-  const socket = values.socket ?? process.env.REX_EFFORT_ENGINE_SOCKET ?? localSocket;
+  const configuredSocket = values.socket ?? process.env.REX_EFFORT_ENGINE_SOCKET;
+  const socket = configuredSocket ?? localSocket;
   const engine = values.engine;
+  if (engine !== undefined && values["engine-executable"] !== undefined)
+    throw Error("Choose one of --engine-executable and --engine.");
+  const ambientExecutable = engine === undefined && configuredSocket === undefined ? process.env.REX_EFFORT_ENGINE_EXECUTABLE : undefined;
+  const executable = values["engine-executable"] ?? (ambientExecutable || undefined);
   if (engine && (!isAbsolute(engine) || resolve(socket) !== localSocket)) {
-    throw Error("The bundled engine needs an absolute executable path and its configured local socket.");
+    throw Error("--engine needs an absolute Node entry path and its configured local socket.");
   }
+  const launch = executable !== undefined ? { executable } : engine ? { bundledNode: { entry: engine } } : undefined;
+  if (launch) engineInvocation([], launch); // Validate before listening or saving the login job.
   if (values.install) {
     const args = ["--socket", resolve(socket), "--port", String(port)];
     if (assets !== undefined) args.push("--web-root", resolve(assets));
     if (engine) args.push("--engine", engine);
+    if (executable !== undefined) args.push("--engine-executable", executable);
     return console.log(installGatewayLogin({
       entry: fileURLToPath(new URL("../bin/rex-effort-gateway.mjs", import.meta.url)), args,
       effortHome: resolve(effortHome()), state: resolve(stateDir()),
@@ -157,7 +166,7 @@ export async function main(args: string[], version: string) {
     own: { handlers: httpSurface(router, client.up, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });
-  let relay: ChildProcess | undefined;
+  let relay: ReturnType<typeof startEngineRelay> | undefined;
   const interrupted = () => { server.close(); server.closeAllConnections(); };
   process.once("SIGINT", interrupted);
   process.once("SIGTERM", interrupted);
@@ -168,11 +177,13 @@ export async function main(args: string[], version: string) {
       server.listen(port, "127.0.0.1", () => {
         const address = server.address();
         if (address && typeof address !== "string") console.error(`Effort bridge on http://127.0.0.1:${address.port}`);
-        if (engine) {
-          const env = { ...process.env };
+        if (launch) {
+          const env: NodeJS.ProcessEnv = { ...process.env, REX_EFFORT_ENGINE_SOCKET: resolve(socket) };
           delete env.REX_BLOCK;
           delete env.REX_SESSION;
-          relay = spawn(process.execPath, [engine, "serve", "--connect"], { env, stdio: ["pipe", "ignore", "inherit"] });
+          relay = startEngineRelay({ ...launch, env });
+          // The gateway's SDK client negotiates readiness over the socket.
+          relay.stdout.resume();
           relay.on("error", error => console.error("Effort engine relay: " + error.message));
         }
       });
@@ -182,7 +193,7 @@ export async function main(args: string[], version: string) {
     process.off("SIGTERM", interrupted);
     router.stop();
     client.stop();
-    relay?.stdin?.destroy();
+    relay?.stdin.destroy();
     relay?.kill();
   }
 }
