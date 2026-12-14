@@ -64,9 +64,19 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
   const dir = mkdtempSync("/tmp/effort-cli-delivery-");
   const calls: { op: string; params: unknown }[] = [];
   let drop = false;
+  let fromTerminal = true;
   const server = createServer(socket => {
+    const callerNeedsRex = fromTerminal;
+    let rexReady = false;
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
     write({ link: "down", engine: "typescript", version: 1 });
+    if (callerNeedsRex) {
+      const reconnect = setTimeout(() => {
+        rexReady = true;
+        write({ link: "up", engine: "typescript", version: 1 });
+      }, 100);
+      socket.once("close", () => clearTimeout(reconnect));
+    }
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
@@ -74,14 +84,23 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
         return;
       }
       calls.push({ op, params });
-      if (op === "pr.open" && drop) {
+      if (op === "caller.resolve") {
+        assert.equal(rexReady, callerNeedsRex);
+        assert.equal(params.block, callerNeedsRex ? caller.block : undefined);
+        write({ version: 1, id, result: callerNeedsRex ? caller : { effort: caller.effort } });
+        rexReady = false;
+        write({ link: "down", engine: "typescript", version: 1 });
+        return;
+      }
+      assert.equal(rexReady, false, "PR delivery can proceed when only the host is available");
+      if (drop) {
         socket.destroy();
         return;
       }
-      const result = op === "caller.resolve" ? caller : {
+      const result = callerNeedsRex ? {
         status: "created", branch: "worker", pr: { n: 3, url: "https://example.invalid/3" }, uncommitted: 0,
         display: "pushed worker; opened https://example.invalid/3",
-      };
+      } : { status: "refused", message: "Run this command from the burst." };
       write({ version: 1, id, result });
     });
   });
@@ -93,9 +112,9 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
   });
 
   const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
-  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "block:caller", PATH: "/usr/bin:/bin" };
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
   const cli = () => promisify(execFile)(process.execPath,
-    [entry, "-e", "Fixture", "pr", "--title", "Fixture"], { cwd: dir, env, timeout: 12_000 });
+    [entry, "-e", "Fixture", "pr", "--title", "Fixture"], { cwd: dir, env: { ...env, ...(fromTerminal && { REX_BLOCK: caller.block }) }, timeout: 12_000 });
   const opened = await cli();
   assert.equal(opened.stdout, "pushed worker; opened https://example.invalid/3\n");
   assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
@@ -110,4 +129,11 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
     return true;
   });
   assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
+
+  calls.splice(0);
+  drop = false;
+  fromTerminal = false;
+  await assert.rejects(cli(), /Run this command from the burst/);
+  assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
+  assert.deepEqual(calls[0]?.params, { effort: caller.effort });
 });
