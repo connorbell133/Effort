@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 Board patches",
+  "$defs": {
+    "patch": {
+      "description": "Keep a Board per source host and effort. Apply a revisioned delta only at the next sequence of the current epoch, including a streamed home replacement. Ignore duplicate or earlier sequences, retired epochs and other scopes. Request a scoped board reply on a gap, unseen epoch, missing base or reconnect. Keep the cached Board during recovery. A full reply from the current epoch may skip sequences when it is newer. A full reply may establish an unseen epoch and retire the preceding one. A cached revisioned Board requires a refresh for an unrevisioned delta. Apply unrevisioned deltas to legacy Boards, and accept an unrevisioned reply over a revisioned Board only after reconnecting to a legacy owner.",
+      "oneOf": [
+        { "$ref": "#/$defs/block" },
+        { "$ref": "#/$defs/prs" },
+        { "$ref": "#/$defs/fields" },
+        { "$ref": "#/$defs/home" },
+        { "$ref": "#/$defs/summary" }
+      ]
+    },
+    "block": {
+      "description": "Shallow-merge fields into the existing row with the exact Board block ID. A missing target or a conflicting repeated ID requires a scoped board refresh. Use a home replacement for block additions, removals, reordering and removal of optional fields.",
+      "type": "object",
+      "properties": {
+        "effort": { "$ref": "operations-v1.schema.json#/$defs/board/properties/name" },
+        "block": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/id" },
+        "fields": { "$ref": "#/$defs/blockFields" },
+        "revision": { "$ref": "reads-v1.schema.json#/$defs/revision" }
+      },
+      "required": ["effort", "block", "fields"],
+      "additionalProperties": false
+    },
+    "blockFields": {
+      "description": "Each omitted field retains its prior value. Present fields, including nested objects and arrays, replace the prior value. Null is permitted for the same fields as in a full block. An id, if repeated in fields, must match the block target. Optional extension fields are allowed.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/id" },
+        "work_round": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/work_round" },
+        "predecessor": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/predecessor" },
+        "agent": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/agent" },
+        "previous": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/previous" },
+        "conversation": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/conversation" },
+        "name": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/name" },
+        "role": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/role" },
+        "needsLeadCheck": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/needsLeadCheck" },
+        "state": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/state" },
+        "folder": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/folder" },
+        "placed": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/placed" },
+        "host": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/host" },
+        "cwd": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/cwd" },
+        "ports": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/ports" },
+        "holds": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/holds" },
+        "now": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/now" },
+        "task": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/task" },
+        "ticket": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/ticket" },
+        "prs": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/prs" },
+        "parent": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/parent" },
+        "profile": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/profile" },
+        "until": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/until" },
+        "checks": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/checks" },
+        "unfinished": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/unfinished" },
+        "transcript": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/transcript" },
+        "brief": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/brief" },
+        "report": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/report" },
+        "branch": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/branch" },
+        "checkout": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/checkout" },
+        "checkout_role": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/checkout_role" },
+        "verdict": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/verdict" },
+        "owns": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/owns" },
+        "harness": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/harness" },
+        "since": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/since" }
+      },
+      "additionalProperties": true
+    },
+    "prs": {
+      "description": "Replace the entire ordered PR list. An empty list clears it. Each full row uses the Board PR identity (repo and n).",
+      "type": "object",
+      "properties": {
+        "effort": { "$ref": "operations-v1.schema.json#/$defs/board/properties/name" },
+        "prs": { "$ref": "operations-v1.schema.json#/$defs/board/properties/prs" },
+        "revision": { "$ref": "reads-v1.schema.json#/$defs/revision" }
+      },
+      "required": ["effort", "prs"],
+      "additionalProperties": false
+    },
+    "fields": {
+      "description": "Shallow-merge changed Board fields. The target is the source host and effort. The envelope revision determines stream ordering and takes precedence over any revision in fields.",
+      "type": "object",
+      "properties": {
+        "effort": { "$ref": "operations-v1.schema.json#/$defs/board/properties/name" },
+        "fields": { "$ref": "#/$defs/boardFields" },
+        "revision": { "$ref": "reads-v1.schema.json#/$defs/revision" }
+      },
+      "required": ["effort", "fields"],
+      "if": { "properties": { "fields": { "required": ["revision"] } } },
+      "then": { "required": ["revision"] },
+      "additionalProperties": false
+    },
+    "boardFields": {
+      "description": "Each omitted field retains its prior value. Present fields replace the prior value, including whole arrays of rows with the snapshot identities. Keep the host and name of the scoped Board. Publishers normally use the dedicated block and PR variants for those changes. Use a home replacement to remove optional properties. Optional extension fields are allowed.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "operations-v1.schema.json#/$defs/board/properties/name" },
+        "session": { "$ref": "operations-v1.schema.json#/$defs/board/properties/session" },
+        "host": { "$ref": "operations-v1.schema.json#/$defs/board/properties/host" },
+        "orchestrator": { "$ref": "operations-v1.schema.json#/$defs/board/properties/orchestrator" },
+        "blocks": { "$ref": "operations-v1.schema.json#/$defs/board/properties/blocks" },
+        "inbox": { "$ref": "operations-v1.schema.json#/$defs/board/properties/inbox" },
+        "prs": { "$ref": "operations-v1.schema.json#/$defs/board/properties/prs" },
+        "tickets": { "$ref": "operations-v1.schema.json#/$defs/board/properties/tickets" },
+        "at": { "$ref": "operations-v1.schema.json#/$defs/board/properties/at" },
+        "leadProject": { "$ref": "operations-v1.schema.json#/$defs/board/properties/leadProject" },
+        "checkouts": { "$ref": "operations-v1.schema.json#/$defs/board/properties/checkouts" },
+        "queue": { "$ref": "operations-v1.schema.json#/$defs/board/properties/queue" },
+        "actions": { "$ref": "operations-v1.schema.json#/$defs/board/properties/actions" },
+        "workSources": { "$ref": "operations-v1.schema.json#/$defs/board/properties/workSources" },
+        "revision": { "$ref": "operations-v1.schema.json#/$defs/board/properties/revision" },
+        "notices": { "$ref": "operations-v1.schema.json#/$defs/board/properties/notices" },
+        "prs_at": { "$ref": "operations-v1.schema.json#/$defs/board/properties/prs_at" },
+        "engine": { "$ref": "operations-v1.schema.json#/$defs/board/properties/engine" }
+      },
+      "additionalProperties": true
+    },
+    "home": {
+      "description": "Replace the entire Board, including clearing optional fields that are absent. The replacement must match the scoped host and effort. When revisioned, its revision repeats the envelope revision. This variant is still subject to ordinary sequence and epoch checks.",
+      "type": "object",
+      "properties": {
+        "effort": { "$ref": "operations-v1.schema.json#/$defs/board/properties/name" },
+        "home": { "$ref": "operations-v1.schema.json#/$defs/board" },
+        "revision": { "$ref": "reads-v1.schema.json#/$defs/revision" }
+      },
+      "required": ["effort", "home"],
+      "if": { "properties": { "home": { "required": ["revision"] } } },
+      "then": { "required": ["revision"] },
+      "additionalProperties": false
+    },
+    "summary": {
+      "description": "Replace the portfolio summary for its host and name. boardRevision is an optional watermark. When ahead of the cached Board or from an unseen epoch, it triggers a scoped board refresh and cannot advance the cached Board's revision.",
+      "type": "object",
+      "properties": {
+        "summary": { "$ref": "#/$defs/summaryRow" },
+        "boardRevision": { "$ref": "reads-v1.schema.json#/$defs/revision" }
+      },
+      "required": ["summary"],
+      "additionalProperties": false
+    },
+    "summaryRow": {
+      "$ref": "reads-v1.schema.json#/$defs/summary",
+      "properties": {
+        "inbox": {
+          "type": ["array", "null"],
+          "items": { "$ref": "operations-v1.schema.json#/$defs/boardInboxItem" }
+        },
+        "activity": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/summaryActivity" }
+        }
+      }
+    },
+    "summaryActivity": {
+      "description": "The activity projection uses the same Rex block ID as the Board.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/id" },
+        "name": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/name" },
+        "role": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/role" },
+        "profile": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/profile" },
+        "state": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/state" },
+        "since": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/since" }
+      },
+      "required": ["id", "name", "role", "profile", "state", "since"],
+      "additionalProperties": true
+    }
+  }
+}

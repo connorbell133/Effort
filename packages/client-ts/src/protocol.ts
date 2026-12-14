@@ -248,14 +248,46 @@ export interface Board {
   engine?: "serve" | "board" | null;
 }
 export type RexEvent = { event: string; session?: string; block?: string };
-export type Patch =
-  | ({ effort: string; revision?: BoardRevision } & (
-    | { block: string; fields: WireObject }
-    | { fields: Partial<Board> }
-    | { prs: Board["prs"] }
-    | { home: Board }
-  ))
-  | { summary: WireObject; boardRevision?: BoardRevision };
+
+/** A portfolio row keyed by its host and name. */
+export interface BoardSummary extends WireObject {
+  name: string;
+  session: string;
+  effort: boolean;
+  host: string;
+  projectKey?: string;
+  projectName?: string;
+  projectLeadGeneration?: number;
+  isProjectLead?: boolean;
+  live: boolean;
+  problems: string[];
+  needs_you: number;
+  live_bursts: number;
+  merge_ready: number;
+  last_activity: string | null;
+  orchestrator: string | null;
+  archived: string | null;
+  inbox?: BoardInboxItem[] | null;
+  activity?: Array<Pick<BoardBlock, "id" | "name" | "role" | "profile" | "state" | "since"> & WireObject> | null;
+}
+
+/** Changes to one effort's Board, scoped to the publishing host. */
+export type BoardPatch = { effort: Board["name"]; revision?: BoardRevision; boardRevision?: never } & (
+  | { home: Board; prs?: never; block?: never; fields?: never }
+  | { prs: Board["prs"]; block?: never; fields?: never }
+  | { block: BoardBlock["id"]; fields: Partial<BoardBlock> }
+  | { fields: Partial<Board> & WireObject }
+);
+export type Patch = BoardPatch | {
+  summary: BoardSummary;
+  boardRevision?: BoardRevision;
+  effort?: never;
+  revision?: never;
+  home?: never;
+  prs?: never;
+  block?: never;
+  fields?: never;
+};
 
 export type BoardParams = { effort: string };
 export type LookupParams = BoardParams & { requestId: string };

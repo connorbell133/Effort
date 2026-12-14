@@ -275,7 +275,7 @@
           "$ref": "#/$defs/version"
         },
         "patch": {
-          "type": "object"
+          "$ref": "board-patch-v1.schema.json#/$defs/patch"
         }
       },
       "required": [
