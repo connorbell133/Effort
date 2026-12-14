@@ -13,6 +13,9 @@ test("only source commands can use compatibility when the client SDK is unavaila
   mkdirSync(source, { recursive: true });
   for (const part of ["bin", "src", "package.json"]) cpSync(from("../" + part), join(source, part), { recursive: true });
   symlinkSync(from("../../../engine"), join(dir, "engine"), "dir");
+  // Source-only compatibility includes the independently invoked private engine.
+  mkdirSync(join(dir, "bin"));
+  cpSync(from("../../../bin/rex-effort-engine"), join(dir, "bin", "rex-effort-engine"));
 
   const state = join(dir, "state");
   mkdirSync(join(state, "efforts"), { recursive: true });

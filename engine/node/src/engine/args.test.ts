@@ -30,5 +30,8 @@ test("burst --holds: not given is undefined (a replacement inherits), given empt
 
 test("a PR given as #N is a shell comment: without it the command says what is missing", () => {
   assert.throws(() => parse("recorded", []), /missing pr/);
-  assert.deepEqual({ ...parse("recorded", ["12", "https://proof"]) }, { pr: "12", url: "https://proof" });
+  assert.deepEqual({ ...parse("recorded", ["12", "https://proof"]) }, {
+    pr: "12", url: "https://proof", request_id: undefined,
+  });
+  assert.equal(parse("recorded", ["12", "https://proof", "--request-id", "original"]).request_id, "original");
 });

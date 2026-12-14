@@ -30,10 +30,17 @@ test("CLI exit flushes local spans and preserves stdout, stderr and exit status 
   assert.deepEqual(run(dir, args), ok); // an exporter attempting to write to a directory gets EISDIR
 
   const invalid = ["project-lead", "--not-a-real-private-option"];
-  const error = run("", invalid);
-  assert.equal(error.status, 1);
-  assert.deepEqual(run(file, invalid), error);
-  assert.deepEqual(run(dir, invalid), error);
+  const parseError = run("", invalid);
+  assert.equal(parseError.status, 1);
+  assert.match(parseError.stderr, /unknown option/);
+  assert.deepEqual(run(file, invalid), parseError);
+
+  const refused = ["-e", "Fixture", "project-lead", "--repo", join(dir, "private-checkout"), "--provider"];
+  const ownerError = run("", refused);
+  assert.equal(ownerError.status, 1);
+  assert.match(ownerError.stderr, /Choose either --repo or -e/);
+  assert.deepEqual(run(file, refused), ownerError);
+  assert.deepEqual(run(dir, refused), ownerError);
 
   const trace = readFileSync(file, "utf8");
   assert.doesNotMatch(trace, /private/);

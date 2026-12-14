@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { address } from "../src/engine/supervisor.ts";
 import { verifyOfflineInstall } from "./verify-offline.mjs";
@@ -83,6 +83,25 @@ try {
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
   await verifyOfflineInstall({ entry, legacy, temp, home, state, env });
   if (legacy) rmSync(legacy);
+  const queueConfig = join(home, "efforts", "DetachedQueue.json");
+  const queueState = join(state, "detached-queue.json");
+  json(queueConfig, { session: "DetachedQueue", state: queueState });
+  const predecessor = "block:queue-predecessor";
+  json(queueState, {
+    spawned: { [predecessor]: { name: "Previous", dir: join(temp, "removed-checkout") } },
+    verdicts: { [predecessor]: { verdict: "accepted", round: 0 } },
+    queue: [{ name: "Next", after: predecessor, after_name: "Previous", status: "queued", args: {}, at: new Date().toISOString() }],
+  });
+  const modules = join(artifact, "src/engine");
+  const detached = run(["--input-type=module", "-e", `
+    const { loadConfig } = await import(process.argv[1]);
+    const { autoQueue } = await import(process.argv[2]);
+    console.log(JSON.stringify(autoQueue(loadConfig(process.argv[3]))));
+  `, pathToFileURL(join(modules, "core.ts")).href, pathToFileURL(join(modules, "queue.ts")).href, queueConfig]);
+  assert.deepEqual(JSON.parse(detached), ["Next"]);
+  const queued = () => JSON.parse(readFileSync(queueState, "utf8")).queue[0];
+  await until(() => queued().status === "failed", "the detached queue worker to record the missing checkout");
+  assert.match(queued().error, /checkout of Previous .* is gone/);
   for (const name of ["Launch", "Failed"]) {
     const peer = createServer(socket => socket.once("data", data => {
       assert.equal(JSON.parse(data), "status");
@@ -162,7 +181,7 @@ try {
   host.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
   assert.equal(existsSync(socket), false);
-  console.log("Standalone engine negotiated, launched with real Git and scripted Rex, ran a private hook, and cleaned up");
+  console.log("Standalone engine negotiated, ran an independent queue worker and private hook, launched with real Git and scripted Rex, and cleaned up");
 } finally {
   client?.destroy();
   if (host && host.exitCode === null && host.signalCode === null) {
