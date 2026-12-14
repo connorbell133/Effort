@@ -63,13 +63,15 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.ok(existsSync(join(engine, "engine-artifact.json")));
     assert.ok(existsSync(join(web, "index.html")));
 
-    const pack = packageRoot => {
+    const hostRelease = JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version;
+    const pack = (packageRoot, packEnv = env) => {
       const cwd = join(root, packageRoot);
       const info = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
-      isolatedExec("npm", ["pack", "--pack-destination", tarballs], cwd);
+      isolatedExec("npm", ["pack", "--pack-destination", tarballs], cwd, packEnv);
       return join(tarballs, info.name.replace(/^@/, "").replace("/", "-") + "-" + info.version + ".tgz");
     };
-    const sdkTar = pack("packages/client-ts"), gatewayTar = pack("packages/gateway");
+    const sdkTar = pack("packages/client-ts");
+    const gatewayTar = pack("packages/gateway", { ...env, EFFORT_GATEWAY_HOST_RELEASE: hostRelease });
     writeFileSync(join(gateway, "package.json"), '{"name":"isolated-gateway","private":true}\n');
     isolatedExec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", sdkTar, gatewayTar], gateway);
     assert.equal(existsSync(join(gateway, "node_modules/electron")), false);
@@ -141,7 +143,7 @@ test("installed gateway serves a browser Board, rejects private operations, and 
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
     assert.ok(info.methods.includes("operationLookup"));
-    assert.equal(info.version, JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version);
+    assert.equal(info.version, hostRelease);
     assert.equal(info.artifactVersion, JSON.parse(readFileSync(join(root, "packages/gateway/package.json"), "utf8")).version);
     for (const name of ["requestEngine", "linear-credential-changed", "saveLinearKey", "dictate", "file"]) {
       assert.equal(info.methods.includes(name), false);
