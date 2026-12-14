@@ -366,6 +366,8 @@ An engine-only installation starts the owner with `rex-effort-engine serve --dae
 
 For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 
+Use `rex-effort -e LABEL init` to register an existing live Rex session. If the reply is lost, keep the request ID and check for the configuration before trying again. With the engine running, use `-e NAME settings`, `-e NAME profiles --json` and `-e NAME prompt ui.md` for inspection even if Rex is offline. `-e NAME checkouts` needs a live connection.
+
 Outside Rex, `rex-effort -e NAME project-lead --inspect`, `--provider` and `--git-state` read saved
 project details through a running local engine. They do not open a lead or initialize Git.
 
@@ -373,7 +375,7 @@ The installed CLI can preview a user-approved repo or directory outside Rex. A c
 A launch with a brief still needs the compatibility installation. Keep `rex-effort-engine` on PATH for
 the supervisor and the ambient `transcript` and `touched` hooks.
 
-For a configured effort, `queue start NAME` requests a manual start through the engine and overrides the normal acceptance wait. If the reply is lost, check the Board and Rex before retrying. Leave automatic queue claims to the owner.
+For a configured effort, `queue start NAME` requests a manual start through the engine and overrides the normal acceptance wait. If the reply is lost, check the Board and Rex before retrying. Use `queue move NAME POSITION` or `queue cancel NAME` with a live Board. Refresh it after a stale selection or lost reply. Leave automatic queue claims to the owner.
 
 An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
 

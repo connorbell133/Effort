@@ -5,6 +5,9 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 ## Contents
 
 - For the human
+  - [Installed CLI setup](#installed-cli-setup)
+  - [Signals and offline diagnosis](#signals-and-offline-diagnosis)
+  - [Notes and project configuration](#notes-and-project-configuration)
   - [Project inspection](#project-inspection)
   - [Placement checks and agent helpers](#placement-checks-and-agent-helpers)
   - [Terminal reads and keys](#terminal-reads-and-keys)
@@ -73,6 +76,36 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
                                # label (letters, digits, spaces, _ . -), an existing effort or session, or a missing directory
+
+### Installed CLI setup
+
+The independently installed `rex-effort` uses the local engine socket. Start the owner with
+`rex-effort-engine serve --daemon` in another terminal. For HTTP and password commands, set
+`REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry.
+
+To register a live Rex session, run `rex-effort -e LABEL init` or use its exact ID, for example
+`rex-effort -e session:abc init`. The engine writes the starter configuration and the CLI prints
+its path. Existing configurations are never overwritten. If the connection drops, the client can
+look up the original receipt. It never sends a second registration automatically. If the outcome
+remains uncertain, keep the request ID and check the original configuration before trying again.
+
+Registration can start the engine when `rex-effort-engine` is on PATH. The independently installed
+CLI accepts a unique live label or a full Rex session ID. For a bare `init` inside a block, supply
+the session explicitly or use the compatibility CLI so Rex can resolve the block's session.
+
+For inspection, these commands use a running local engine even when the Rex link is down.
+
+| What to inspect | Command |
+| --- | --- |
+| Global settings | `rex-effort settings --global --json` |
+| Problems with settings matching a key | `rex-effort -e NAME settings FILTER --problems` |
+| Resolved profiles | `rex-effort -e NAME profiles --json` |
+| A prompt by file name | `rex-effort -e NAME prompt ui.md` or add `--json` for metadata |
+
+Use the compatibility installation for `new`, `open`, `tui`, `blocks`, `tickets`, `scorecard`, `config`,
+`recorder-add`, `accept`, `reject` and `kickoff`. It also handles prompt edits, path-based prompts,
+text profile listings and explicit config paths. Both installations print the same command help.
+Check the mode-specific notes below before choosing an installation for scripts.
 
 ### Signals and offline diagnosis
 
@@ -143,8 +176,12 @@ normal acceptance wait. If another client has changed the selection, inspect the
 trying again. If the connection drops during launch, check the Board and Rex first. The CLI never resends
 the start automatically.
 
-The independently installed CLI can start its local owner when needed. Explicit config paths, direct mode,
-automatic queue claims and other queue commands still require the compatibility installation.
+A manual start can launch the local engine. To reorder or cancel entries, connect to a running owner with a live
+Board. Use `rex-effort -e NAME queue move BURST POSITION` with positions starting at 1, or
+`rex-effort -e NAME queue cancel BURST`. Both operations bind the observed entry and predecessor.
+If the selection changed or the reply was lost, refresh the Board before acting again.
+Use the compatibility installation for queue listings, deferrals, explicit config paths and direct mode.
+Leave automatic queue claims to the engine.
 
 ### Snapshot commands
 
@@ -154,6 +191,8 @@ start `rex-effort-engine serve --daemon` in another terminal. These commands nev
 - `rex-effort portfolio --json` lists the full portfolio, including plain Rex sessions. It needs no current effort.
 - `rex-effort -e NAME board --json` and `rex-effort -e NAME inbox` read a live, configured effort. The Board JSON
   omits the engine revision. The inbox keeps the Rex hotkey format with `id`, `title`, and `subtitle`.
+- `rex-effort -e NAME checkouts` lists the live checkouts, writer areas, collisions and queued work.
+  Add `--json` for the rows supplied by the owner.
 - `rex-effort -e NAME handoff` prints a live handoff. Use `handoff --json` to retrieve the final handoff
   after the session closes. A live handoff also refreshes `handoff.md`.
 

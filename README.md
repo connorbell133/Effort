@@ -49,7 +49,7 @@ The source CLI uses the local engine for configured checkout and terminal workfl
 
 The installed CLI reads live terminal screens with `capture` through a running owner. It sends `key` to the specific block the owner resolved. If confirmation is lost, inspect the dialog before pressing keys again.
 
-Use `rex-effort -e NAME queue start BURST` to start a queued burst manually through the local engine. The installed CLI checks the live selection before starting it. [Manual queue starts and compatibility](docs/reference/cli.md#manual-queue-starts)
+Use `rex-effort -e NAME queue start BURST` to start a queued burst manually. With a live Board you can also use `queue move BURST POSITION` or `queue cancel BURST`. The engine checks the entry and its predecessor before acting. [Manual queue actions and compatibility](docs/reference/cli.md#manual-queue-starts)
 
 With the independently installed CLI, `rex-effort portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running local engine. These snapshot commands never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)
 
@@ -57,7 +57,9 @@ The independently installed CLI can start the local engine for `send`, `ask`, `d
 
 The installed CLI also supports [approved placement checks and agent helpers](docs/reference/cli.md#placement-checks-and-agent-helpers). A preview does not consume a brief. Starting a burst with a brief still requires the compatibility installation.
 
-With a running local engine, the installed CLI can check a configured project's location, provider or Git state even when Rex is offline. See [Project inspection](docs/reference/cli.md#project-inspection).
+Use `rex-effort -e LABEL init` to register an existing Rex session with the local engine. The [installed CLI guide](docs/reference/cli.md#installed-cli-setup) covers session selection and which commands still need a compatibility installation.
+
+With a running local engine, the installed CLI can read settings, profiles, prompts and [project details](docs/reference/cli.md#project-inspection) even when Rex is offline. Use `rex-effort -e NAME checkouts` for a live checkout inventory.
 
 The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
 
