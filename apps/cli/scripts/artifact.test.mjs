@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { assertSnapshotsThroughOwner } from "../src/fixtures/snapshotOwner.ts";
 import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 
 test("assemble the public CLI from declared inputs without engine or desktop source", async t => {
@@ -106,4 +107,5 @@ test("assemble the public CLI from declared inputs without engine or desktop sou
   assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
 
   await assertServiceThroughOwner(t, entry);
+  await assertSnapshotsThroughOwner(t, entry);
 });

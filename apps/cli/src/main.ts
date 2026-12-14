@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
+import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
 import { withService } from "./shell/service.ts";
 
@@ -25,11 +26,14 @@ async function dispatch(invocation: ShellInvocation) {
     if (options) await (await import("./read.ts")).readMain(options.args as string[]);
     return;
   }
-  if (!usesCheckout(invocation.command) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command);
+  if ((!read && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
+  const snapshot = snapshotOperation(invocation.command, options);
+  if (read && (!snapshot || process.env.REX_EFFORT_DIRECT_ENGINE === "1")) return legacy(invocation);
   let engine: typeof import("./localEngine.ts");
   try {
     engine = await import("./localEngine.ts");
@@ -38,6 +42,21 @@ async function dispatch(invocation: ShellInvocation) {
     if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND" &&
         error instanceof Error && error.message.includes("'@effort/client-ts'")) return legacy(invocation);
     throw error;
+  }
+  if (snapshot) {
+    let handled: boolean;
+    try {
+      handled = await engine.withCliEngine(async client => {
+        if (snapshot === "portfolio") return runSnapshot(invocation, options, client);
+        const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+        return !!selected && runSnapshot(invocation, options, client, selected.effort);
+      }, { startIfNeeded: false, operation: snapshot });
+    } catch (error) {
+      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
+      throw error;
+    }
+    if (!handled) return legacy(invocation);
+    return;
   }
   let enteredWorkflow = false;
   try {
