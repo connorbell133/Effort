@@ -68,16 +68,14 @@ export async function runShell(argv: string[], schema: CommandSchema, adapter: C
       return write({ kind: "text", text: help(schema) });
     if (!Object.hasOwn(schema, command)) throw Error("unknown command: " + command);
 
+    const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
+    if ((command !== "supervise" || raw.length === 1) && before.some(s => s === "--help" || s === "-h")) {
+      return write({ kind: "text", text: help(schema, command) });
+    }
+
     const status = await adapter({
       command, effort, raw, stdin: streams.stdin, write, withInterruption: streams.withInterruption,
-      options() {
-        const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
-        if ((command !== "supervise" || raw.length === 1) && before.some(s => s === "--help" || s === "-h")) {
-          write({ kind: "text", text: help(schema, command) });
-          return;
-        }
-        return parse(schema, command, raw);
-      },
+      options: () => parse(schema, command, raw),
     });
     if (status !== undefined) streams.exit(status);
   } catch (error) {

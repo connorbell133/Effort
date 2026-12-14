@@ -45,6 +45,10 @@ A launchd install validates the replacement engine before unloading the current 
 remains available if that executable is missing. Unit tests cover bootstrap and uninstall with an
 isolated home and a fake launchd runner.
 
+The separately assembled CLI delegates local `serve` controls to `rex-effort-engine` on PATH and keeps the relay on standard input and output. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway executable for HTTP and password commands. The desktop installation provides its built-in bridge and HTTP login service.
+
+The independent CLI artifact currently verifies checkout, service controls and relay streaming. Use the compatibility package for commands still being migrated to the public SDK.
+
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
@@ -326,3 +330,8 @@ The standalone CLI keeps its existing behavior and cannot recover a private requ
 ### CLI checkout and terminal routing
 
 The CLI resolves its effort and Rex block with the local engine. Its caller context includes an explicit checkout directory and actor when required. A waiting hold retries only an explicit busy response. A lost acknowledgement stops the request. The CLI builds its service JSON command field from the input it supplied. The engine projects the service result without shell text.
+
+
+### Build the CLI artifact
+
+Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /absolute/client-sdk --output /absolute/cli-artifact` with the release's command inventory and built SDK package. The artifact contains the CLI scripts, command inventory, public SDK, and a `cli-artifact.json` manifest. Its help is rendered by the CLI shell. The installed service test targets an existing owner over the public SDK. CLI commands still in the dispatcher migration retain their compatibility paths in development and bundled installations.
