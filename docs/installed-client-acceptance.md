@@ -12,6 +12,12 @@ Verify each payload against the `sha256` in the producer's `artifact.json`, then
 
 For Milestone 8, build the historical Linux Electron package at `a994ca5bb717c9481df67f7d15ec6cd0f13cd87c` and select `mode: "milestone-8"`. The entries may share one installed root and archive. Use `rex-effort-mac` for the unpacked desktop, `resources/engine/node/bin/rex-effort` for the engine, `resources/bin/rex-effort` for the CLI and gateway, and `resources/app/out/renderer/index.html` for the web. In the staged package, link `resources/node_modules/undici` to `../app/node_modules/undici` and `resources/node_modules/transcribe-cpp` to `../app/node_modules/transcribe-cpp`. Archive the staged bundle with those links and the original executable and source bytes intact. [Milestone 8 package notes](engine-package-isolation.md) · [EFT-159 resource aliases](https://github.com/connorbell133/Effort/pull/127) · [Historical rehearsal build](https://github.com/connorbell133/Effort/blob/424fdaf4f4a94aa56528175873886cb82dd9aa8b/.github/workflows/eft-199-rehearsal.yml)
 
+## CI run
+
+Run **Installed client acceptance** with the full candidate revision and the producer run IDs for **test**, **Client SDK** and **UI package**. Each producer can also be dispatched on the candidate ref when its regular change filter did not run. Verify the full checked-out SHA of each producer before starting acceptance and supply its run attempt if it differs from the first attempt. The workflow checks each inner archive against its producer metadata and checks the CLI's recorded SDK inputs. It builds the Linux desktop with only the verified package inputs and desktop sources available, then installs the candidate artifacts in separate directories. The pinned M8 build runs in the same job for both version directions and matched timing.
+
+A successful run uploads `recovery.json`, `version-skew.json`, `timing.json`, `process-counts.json` and `provenance.json`. The candidate and baseline archive digests are recorded in the JSON. The fixture uses scripted Rex and temporary Git state. Signed macOS behavior remains a separate rehearsal.
+
 ## Run
 
 Use Linux with Node 24, Git, Chromium or Chrome, and an X display such as Xvfb. Install strace for process counts. The recovery mode uses the scripted Rex link controls from EFT-182. Install the fixture dependencies with the frozen lockfile and set `CHROMIUM_PATH` to the installed browser executable.

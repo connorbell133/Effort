@@ -1,5 +1,6 @@
 name: Client SDK
 on:
+  workflow_dispatch:
   pull_request:
     paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs']
   push:
