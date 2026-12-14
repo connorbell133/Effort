@@ -263,9 +263,11 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     return o;
   };
   async function cli(...args: string[]) {
+    const bundled = join(root, "bin/rex-effort");
+    const local = existsSync(bundled);
     const result = await promisify(execFile)(
-      process.execPath,
-      [join(root, "bin/rex-effort"), "-e", cfg._path || cfg.session, ...args],
+      local ? process.execPath : "rex-effort",
+      [...(local ? [bundled] : []), "-e", cfg._path || cfg.session, ...args],
       { maxBuffer: 8 << 20 },
     );
     return result.stdout.trim();

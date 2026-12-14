@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
 import { clashes, describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
@@ -25,6 +25,7 @@ import {
   configFiles,
   defaults,
   effortHome,
+  engineExecutable,
   findBlock,
   initConfig,
   loadConfig,
@@ -81,14 +82,17 @@ import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
-const cli = join(root, "bin/rex-effort");
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const json = (o: unknown) => console.log(JSON.stringify(o));
 function openBoard(cfg: Bag) {
   const sid = sessionId(cfg.session),
     view = JSON.parse(rex("session", "inspect", sid, "--json"));
   if (view.windows.some((w: Bag) => w.label?.startsWith("Board"))) throw Error("a Board window already exists");
-  const cmd = runtimeCommand(cli, "-e", cfg._path || cfg.session, "tui");
+  const managed = process.env.REX_EFFORT_DIRECT_ENGINE !== "1" && cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
+  const publicCLI = managed && [join(root, "bin/rex-effort"), join(root, "../../cli/bin/rex-effort"),
+    ...(process.env.PATH || "").split(delimiter).filter(Boolean).map(dir => resolve(dir, "rex-effort"))].find(path => executable(path));
+  const cmd = publicCLI ? runtimeCommand(publicCLI, "-e", cfg.name, "tui")
+    : ["/usr/bin/env", "REX_EFFORT_DIRECT_ENGINE=1", ...runtimeCommand(engineExecutable, "tui", "--effort", cfg._path || cfg.session)];
   if (existsSync(join(effortHome, ".env.onepass"))) cmd.unshift("dev-env", "--");
   const made = JSON.parse(
     rex("window", "new", "Board", "-s", sid, "-c", effortHome, "--focus=false", "--json", "--", ...cmd),

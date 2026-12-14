@@ -55,6 +55,11 @@ if (op === "do" && args[0] === "--all") {
   input.on("close", () => watcher.close());
 } else if (op === "do") reply(snapshot());
 else if (op === "session" && args[0] === "list") reply(sessions);
+else if (op === "session" && args[0] === "inspect") reply({ windows: [{ window_id: "window:lead", label: "Orchestrator" }] });
+else if (op === "window" && args[0] === "new" && args[1] === "Board") {
+  fs.writeFileSync(join(dir, "board-command.json"), JSON.stringify(args.slice(args.indexOf("--") + 1)));
+  reply({ window_id: "window:board" });
+}
 else if (op === "window" && args[0] === "new") {
   const name = args[1];
   const id = settings.ids[name];
@@ -70,6 +75,7 @@ else if (op === "window" && args[0] === "new") {
   if (method === "session.set_block_label") {
     change("block_label_changed", id, blocks => { blocks[id].block.label = label; });
   } else if (method === "session.detach_block") change("session_view_changed", id, () => {});
+  else if (method === "session.move_window") { /* The Board window exists in this fixture. */ }
   else throw new Error("Unexpected fixture API method: " + method);
   reply({});
 } else if (op === "block" && args[0] === "close") {
