@@ -1,4 +1,4 @@
-import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./privateEngine.ts";
+import { privateEffortArgs, runPrivateEngine } from "./privateEngine.ts";
 import type { CommandAdapter, ShellInvocation } from "./run.ts";
 
 function localAdministration(invocation: ShellInvocation, command: string) {
@@ -16,11 +16,6 @@ export async function withSetup(invocation: ShellInvocation, next: CommandAdapte
     case "open": return localAdministration(invocation, "open");
     case "recorder-add": return localAdministration(invocation, "recorder-add");
     case "scorecard": return localAdministration(invocation, "scorecard");
-    case "tui": {
-      invocation.options();
-      // The Board owns the foreground PTY, including signal and clipboard handling.
-      return execPrivateEngine(["tui", ...privateEffortArgs(invocation)]);
-    }
     default:
       return next(invocation);
   }

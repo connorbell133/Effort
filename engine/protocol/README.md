@@ -103,6 +103,13 @@ Observation times represent when the host saw the data. A stale GitHub result ca
 
 The [workflow schemas](workflow-v1.schema.json) cover burst preflight and creation, sends, signals, verdicts and queue operations. They describe the wire shape. The selected host separately checks checkout policy, caller authority, dependent placements and current work identity. The `x-effort-maxUtf16CodeUnits` assertion is required alongside ordinary schema validation. For each Unicode code point, count one unit in the Basic Multilingual Plane and two units above U+FFFF. Enforce the limit of 1,024 units on each skill name. Ordinary JSON Schema `maxLength` counts code points.
 
+The caller-aware CLI uses `burst.cli.resolve` to choose an effort or standing session. It supplies
+its working directory, original in-effort block and typed options to `burst.cli.check` or
+`burst.cli.create`. Creation can include brief bytes from a file or stdin. The launch shares the
+`burst.create` receipt journal and carries the same request ID across retries by the caller. A
+`burst.cli.create` request can emit progress messages with its wire request ID before its final
+receipt. A progress message does not confirm a launch. Use `operation.lookup` after a lost reply.
+
 A fresh connection ID only correlates a reply. The caller retains the durable request ID with its qualified host and effort. Scope a write to the original selection and never issue a replacement write after uncertain dispatch. For a lost create reply, use operation.lookup with the original effort and request ID. The host can return a pending or uncertain receipt and compare an explicit repeat against its stored input fingerprint. Reusing a request ID for different inputs fails. A confirmed admission failure can occur before a persistent receipt exists.
 
 Queued and starting receipts have queue identity. Started receipts identify a Rex block and report harness settlement separately. A missing Rex acknowledgement does not justify discarding a checkout or sending another request. For a send whose outcome is unknown, inspect the exact recipient instead of repeating the message. Wait can finish with exit code 124.

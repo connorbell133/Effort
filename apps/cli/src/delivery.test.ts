@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import { EngineError, FINISH_OPERATION_TIMEOUT_MS, type Client, type RequestOptions } from "@effort/client-ts";
@@ -252,4 +253,114 @@ test("installed recorder commands never replay a mutation whose reply was lost",
     });
     assert.deepEqual(calls.splice(0), [{ op: "caller.resolve", params: caller }, { op, params: { ...caller, pr, ...params } }]);
   }
+});
+
+
+test("installed scoped delivery keeps secrets and local files off the daemon socket", async t => {
+  const dir = mkdtempSync("/tmp/effort-cli-scoped-");
+  const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+  const artifact = join(dir, "installed");
+  execFileSync(process.execPath, [path("../scripts/build.mjs"), "--commands", path("../../../engine/node/src/engine/commands.json"),
+    "--sdk", path("../../../packages/client-ts"), "--output", artifact], { cwd: dir, stdio: "pipe" });
+  const tools = join(dir, "bin");
+  mkdirSync(tools);
+  const log = join(dir, "calls.jsonl");
+  const config = join(dir, "custom effort.json");
+  const receipt = join(dir, "receipt.json");
+  const accepted = join(dir, "accepted");
+  const fingerprint = "c".repeat(64);
+  writeFileSync(join(tools, "rex-effort-engine"), `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] !== "caller-delivery") process.exit(2);
+const work = JSON.parse(fs.readFileSync(0, "utf8"));
+const { op, params } = work.request;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ...work, account: process.env.GH_CONFIG_DIR === "caller-account" }) + "\\n");
+const response = {
+  "caller.resolve": { effort: "Fixture", block: "block:caller" },
+  "proof.post": { status: "posted", pr: { n: 3, url: "https://example.invalid/3" }, head: "abc", display: "proof posted" },
+  "upkeep.preview": { lines: ["archive first"], resources: [{ id: "block:first", fingerprint: ${JSON.stringify(fingerprint)} }] },
+  "upkeep.apply": { lines: ["could not archive"], resources: [{ id: "block:first", status: "failed" }] },
+};
+if (op === "recorder.request") {
+  const result = { status: "requested", pr: params.pr, recorder: "Fixture recorder", message: "recording requested" };
+  if (process.env.EFFORT_INTERRUPT_FIXTURE !== "unconfirmed")
+    fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ operation: op, requestId: params.requestId, result }));
+  const keep = setInterval(() => {}, 1000);
+  process.once("SIGTERM", () => {
+    clearInterval(keep);
+    if (process.env.EFFORT_INTERRUPT_FIXTURE === "settled") console.log(JSON.stringify({ result }));
+  });
+  fs.writeFileSync(${JSON.stringify(accepted)}, "queued");
+} else if (op === "recorder.lookup") {
+  const path = ${JSON.stringify(receipt)};
+  console.log(JSON.stringify({ result: fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, "utf8")) : null }));
+} else {
+  console.log(JSON.stringify({ result: response[op] }));
+}
+`, { mode: 0o700 });
+  let connections = 0;
+  const server = createServer(socket => { connections++; socket.destroy(); });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const entry = join(artifact, "bin", "rex-effort");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: tools, GH_CONFIG_DIR: "caller-account" };
+  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [entry, "-e", config, ...args], { cwd: dir, env });
+  assert.equal((await cli("proof", "post", "relative-proof.md")).stdout, "proof posted\n");
+  await assert.rejects(cli("archive", "--yes"), error => {
+    const failure = error as Error & { code: number; stdout: string };
+    assert.equal(failure.code, 1);
+    assert.equal(failure.stdout, "could not archive\n");
+    return true;
+  });
+  const requests = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(requests.map(row => row.request.op), ["caller.resolve", "proof.post", "caller.resolve", "upkeep.preview", "upkeep.apply"]);
+  assert.ok(requests.every(row => row.selection === config && row.account));
+  assert.deepEqual(requests[1]?.request.params, { ...caller, cwd: dir, target: "relative-proof.md", format: "text" });
+  assert.deepEqual(requests[4]?.request.params.expected, [{ id: "block:first", fingerprint }]);
+  for (const mode of ["settled", "receipt", "unconfirmed"] as const) {
+    await t.test("an interrupted scoped recording reports " + mode, async () => {
+      rmSync(accepted, { force: true });
+      rmSync(receipt, { force: true });
+      writeFileSync(log, "");
+      const proc = spawn(process.execPath, [entry, "-e", config, "record", "owner/repo#3", "--request-id", mode], {
+        cwd: dir, env: { ...env, EFFORT_INTERRUPT_FIXTURE: mode },
+      });
+      const done = once(proc, "close");
+      let stdout = "", stderr = "";
+      proc.stdout!.on("data", bytes => { stdout += bytes.toString(); });
+      proc.stderr!.on("data", bytes => { stderr += bytes.toString(); });
+      const deadline = setTimeout(() => proc.kill("SIGKILL"), 7000);
+      try {
+        for (let i = 0; i < 200 && proc.exitCode === null; i++) {
+          try { if (readFileSync(accepted, "utf8") === "queued") break; } catch { /* Wait until the child handles SIGTERM. */ }
+          await delay(25);
+        }
+        assert.equal(readFileSync(accepted, "utf8"), "queued");
+        proc.kill("SIGINT");
+        if (mode === "unconfirmed") {
+          assert.deepEqual(await done, [1, null]);
+          assert.equal(stdout, "");
+          assert.match(stderr, /did not confirm the recording request.* Request unconfirmed\.\n/);
+        } else {
+          assert.deepEqual(await done, [0, null], stderr);
+          assert.equal(stdout, "recording requested\n");
+          assert.equal(stderr, "");
+        }
+        const submitted = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line).request);
+        assert.deepEqual(submitted.map(({ op }: { op: string }) => op),
+          mode === "settled" ? ["caller.resolve", "recorder.request"] : ["caller.resolve", "recorder.request", "recorder.lookup"]);
+        assert.equal(submitted[1].params.requestId, mode);
+        if (mode !== "settled") assert.equal(submitted[2].params.requestId, mode);
+      } finally {
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+        await done;
+        clearTimeout(deadline);
+      }
+    });
+  }
+  assert.equal(connections, 0);
 });

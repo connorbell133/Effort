@@ -1046,6 +1046,278 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "cliBurstOptions": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "dir": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "in": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "replace": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "move_to": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "level": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "holds": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "from_orchestrator": {
+          "type": "boolean"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "from_last_commit": {
+          "type": "boolean"
+        },
+        "ask_writer": {
+          "type": "boolean"
+        },
+        "skill": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "without_skill": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "owns": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$",
+            "x-effort-maxUtf16CodeUnits": 8192
+          }
+        },
+        "fork": {
+          "oneOf": [
+            {
+              "const": true
+            },
+            {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            }
+          ]
+        },
+        "as": {
+          "enum": [
+            "writer",
+            "helper"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "burst-cli-resolve-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^session:[A-Za-z0-9_-]{1,64}$"
+        },
+        "check": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "check"
+      ],
+      "additionalProperties": false
+    },
+    "burst-cli-resolve-result": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "enum": [
+            "effort",
+            "session",
+            "global",
+            "standing"
+          ]
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "effort",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "burst-cli-check-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "enum": [
+            "effort",
+            "session",
+            "global",
+            "standing"
+          ]
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "options": {
+          "$ref": "#/$defs/cliBurstOptions"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "cwd",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "burst-cli-create-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "enum": [
+            "effort",
+            "session",
+            "global",
+            "standing"
+          ]
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "options": {
+          "$ref": "#/$defs/cliBurstOptions"
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "task": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "brief": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "enum": [
+                "file",
+                "stdin"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "cwd",
+        "options",
+        "requestId",
+        "task"
+      ],
+      "additionalProperties": false
     }
   }
 }

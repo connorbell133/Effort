@@ -121,6 +121,25 @@ test("one discovery, reordered answers, invalid IDs, interleaved pushes and snap
   assert.deepEqual(patches, [wire.pushes[2].patch]);
 });
 
+test("launch progress is scoped to its in-flight request and cannot complete a launch", async t => {
+  const { client, sent, ping, receive } = fixture(t);
+  const { request, reply } = json("workflow-burst-cli-create-v1.fixtures.json").accepted[0];
+  const updates = [];
+  const launch = client.requestEngine(request.op, request.params, undefined, { onProgress: update => updates.push(update) });
+  await ping({ ...current, protocol: { ...current.protocol, operations } });
+  const id = sent.at(-1).id;
+  const progress = { kind: "diagnostic", text: "warning from the worker" };
+  receive({ version: 1, id: id + 1, progress });
+  receive({ version: 2, id, progress });
+  receive({ version: 1, id, progress: { kind: "invalid", text: "bad" } });
+  receive({ version: 1, id, progress });
+  assert.deepEqual(updates, [progress]);
+  receive({ ...reply, id });
+  assert.deepEqual(await launch, reply.result);
+  receive({ version: 1, id, progress });
+  assert.deepEqual(updates, [progress]);
+});
+
 test("cancelled discovery leaves the shared probe alive, legacy requests stay flat", async t => {
   const { client, sent, ping, receive } = fixture(t);
   const controller = new AbortController();

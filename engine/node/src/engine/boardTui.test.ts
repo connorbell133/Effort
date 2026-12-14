@@ -1,49 +1,25 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { boardCliInvocation } from "./boardTui.ts";
-import { effortHome } from "./core.ts";
+import { resolveBoardCli } from "./boardCli.ts";
 
-test("engine-only Board actions pass a registered name to the independent CLI", t => {
-  const dir = mkdtempSync("/tmp/effort-board-cli-");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const bundled = join(dir, "rex-effort");
-  const external = join(dir, "external effort.json");
-  const registered = join(effortHome, "efforts", "Fixture.json");
-  const cfg = { name: "Fixture", session: "Fixture session", _path: registered };
-  const args = ["burst", "A task with spaces"];
-  assert.deepEqual(boardCliInvocation(cfg, args, bundled, ""), ["rex-effort", ["-e", "Fixture", ...args]]);
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled, ""), ["rex-effort", ["-e", external, ...args]]);
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: undefined }, args, bundled, ""), ["rex-effort", ["-e", cfg.session, ...args]]);
-
-  writeFileSync(bundled, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-  assert.deepEqual(boardCliInvocation(cfg, args, bundled, ""), [process.execPath, [bundled, "-e", registered, ...args]]);
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled, ""), [process.execPath, [bundled, "-e", external, ...args]]);
-});
-
-test("an engine-only Board uses the desktop's sibling CLI even when it is absent from PATH", t => {
-  const resources = mkdtempSync("/tmp/effort-board-resources-");
+test("opening a managed Board finds the desktop launcher and its independent sibling without PATH", t => {
+  const resources = mkdtempSync("/tmp/effort-board-launch-");
   t.after(() => rmSync(resources, { recursive: true, force: true }));
-  const bundled = join(resources, "engine", "node", "bin", "rex-effort");
+  const engine = join(resources, "engine", "node");
+  const stable = join(resources, "bin", "rex-effort");
   const sibling = join(resources, "cli", "bin", "rex-effort");
-  mkdirSync(join(resources, "engine", "node", "bin"), { recursive: true });
+  mkdirSync(join(resources, "bin"), { recursive: true });
   mkdirSync(join(resources, "cli", "bin"), { recursive: true });
-  writeFileSync(join(resources, "cli", "cli-artifact.json"), "{}");
-  writeFileSync(sibling, "#!" + process.execPath + "\nconsole.log(JSON.stringify(process.argv.slice(2)));\n", { mode: 0o700 });
-  const cfg = { name: "Fixture", session: "Fixture label", _path: join(effortHome, "efforts", "Fixture.json") };
-  const args = ["burst", "A task with spaces"];
-  const [entry, argv] = boardCliInvocation(cfg, args, bundled, "");
-  assert.deepEqual([entry, argv], [process.execPath, [sibling, "-e", "Fixture", ...args]]);
-  assert.deepEqual(JSON.parse(execFileSync(entry, argv, { encoding: "utf8", env: { ...process.env, PATH: "" } })), ["-e", "Fixture", ...args]);
-
-  symlinkSync(sibling, bundled);
-  assert.deepEqual(boardCliInvocation(cfg, args, bundled, ""), [process.execPath, [bundled, "-e", "Fixture", ...args]]);
-  const external = join(resources, "external effort.json");
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled, ""), [process.execPath, [bundled, "-e", external, ...args]]);
+  assert.equal(resolveBoardCli(engine, ""), undefined);
+  writeFileSync(sibling, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  assert.equal(resolveBoardCli(engine, ""), sibling);
+  writeFileSync(stable, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  assert.equal(resolveBoardCli(engine, ""), stable);
 });
 
 function fakeRex(dir: string) {
@@ -52,7 +28,9 @@ const fs = require("node:fs"), args = process.argv.slice(2), dir = process.env.H
 const record = (name, pid) => fs.appendFileSync(dir + "/" + name, pid + "\n");
 const send = value => console.log(JSON.stringify(value));
 const sessions = [{session_id:"session:1",label:"Fixture"}];
-const snap = p => p.name ? {sid:"session:1"} : {view:{windows:[]},blocks:[]};
+const worker = { block: { block_id: "block:worker", creator_name: "com.superlogical.terminal", label: "Workers/Review worker" },
+  status: { records: [{ app: "claude", state: "working", msg: "Compare snapshots" }] } };
+const snap = p => p.name ? {sid:"session:1"} : {view:{windows:[]},blocks:[worker]};
 if (args.includes("--all")) {
   record("links", process.pid);
   record("hosts", process.ppid);
@@ -70,7 +48,7 @@ else send({});
 `, { mode: 0o700 });
 }
 
-for (const mode of ["registered", "external", "direct"]) {
+for (const mode of ["external", "direct"]) {
   test("terminal Board automation in " + mode + " mode", { timeout: 60000 }, async (t) => {
     const dir = mkdtempSync("/tmp/effort-tui-");
     const env = {
@@ -80,10 +58,12 @@ for (const mode of ["registered", "external", "direct"]) {
     mkdirSync(join(dir, "efforts"));
     const external = mode === "external";
     const path = join(dir, external ? "fixture.json" : "efforts/fixture.json");
+    const registered = join(dir, "efforts/fixture.json");
     writeFileSync(path, JSON.stringify({ session: "Fixture", interval: 1, auto_detach: false }));
+    if (external) writeFileSync(registered, JSON.stringify({ session: "Other session", fixture_setting: false }));
     fakeRex(dir);
-    const entry = new URL("./cli.ts", import.meta.url).href;
-    writeFileSync(join(dir, "client.mjs"), `import {main} from ${JSON.stringify(entry)};await main(["-e",${JSON.stringify(external ? path : "fixture")},"tui"]);\n`);
+    const entry = new URL("./engineMain.ts", import.meta.url).href;
+    writeFileSync(join(dir, "client.mjs"), `import {engineMain} from ${JSON.stringify(entry)};await engineMain(["tui","--effort",${JSON.stringify(external ? path : "fixture")}]);\n`);
     const launch = join(dir, "board.sh");
     writeFileSync(
       launch,
@@ -141,35 +121,15 @@ for (const mode of ["registered", "external", "direct"]) {
       p.stdin.write("q");
       assert.equal((await exited)[0], 0, out.slice(-800));
     };
-    if (mode !== "registered") {
-      await until(() => out.includes("engine board"));
-      assert.match(owner(), /^board \d+$/);
-      await quit();
-      assert.equal(existsSync(join(dir, "serve.start.lock")), false);
-      assert.deepEqual(ids("hosts"), []);
-      return;
-    }
-    await until(() => ids("hosts").length === 1 && out.includes("engine serve"));
-    const first = ids("hosts")[0]!;
-    assert.equal(owner(), "serve " + first);
-    await until(() => ids("watchers").length === 1);
-    process.kill(ids("watchers")[0]!);
-    await until(() => ids("watchers").length > 1);
-    assert.deepEqual(ids("hosts"), [first]);
-    const offset = out.length;
-    process.kill(ids("links")[0]!);
-    await until(() => out.slice(offset).includes("engine disconnected"));
-    await until(() => ids("hosts").length > 1 && out.slice(offset).includes("engine serve"));
-    assert.deepEqual(ids("hosts"), [first, first], "only the Rex link restarted");
-    process.kill(first, "SIGTERM");
-    await until(() => ids("hosts").length > 2);
-    const next = ids("hosts")[2]!;
-    assert.notEqual(next, first);
-    await until(() => owner() === "serve " + next);
+    await until(() => out.includes("engine board"));
+    assert.match(owner(), /^board \d+$/);
+    p.stdin.write("c");
+    await until(() => out.includes("Config ›"));
+    p.stdin.write("fixture_setting true\r");
+    await until(() => JSON.parse(readFileSync(path, "utf8")).fixture_setting === true);
+    if (external) assert.equal(JSON.parse(readFileSync(registered, "utf8")).fixture_setting, false);
     await quit();
-    assert.doesNotMatch(out, /engine board/);
-    assert.deepEqual(ids("hosts"), [first, first, next]);
-    assert.equal(owner(), "serve " + next);
-    process.kill(next, 0);
+    assert.equal(existsSync(join(dir, "serve.start.lock")), false);
+    assert.deepEqual(ids("hosts"), []);
   });
 }

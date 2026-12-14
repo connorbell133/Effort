@@ -44,6 +44,11 @@ async function waitFor(handle, check, label) {
 }
 
 try {
+  const help = execFileSync(exe, [entry, "--help"], { cwd: home, env, encoding: "utf8", timeout: 10_000 });
+  assert.match(help, /^usage: rex-effort /mi, "The packaged CLI must load its command inventory");
+  if (process.platform !== "darwin") {
+    assert.throws(() => execFileSync(exe, [entry, "serve", "--http", "--install"], { cwd: home, env, stdio: "pipe" }), /macOS/);
+  }
   const password = execFileSync(exe, [entry, "serve", "--password", "show"], {
     cwd: home, env, encoding: "utf8", timeout: 10_000,
   }).trim();

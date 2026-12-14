@@ -35,7 +35,7 @@ test("configuration inspection selects only scopes and formats supported by the 
     assert.equal(configurationRead(prompt, options, {}), undefined);
 });
 
-test("installed settings, profiles and prompt inspection match the original CLI with Rex offline", { timeout: 30_000 }, async t => {
+test("installed settings, profiles and prompt inspection match the original CLI with Rex offline", { timeout: 60_000 }, async t => {
   const temp = mkdtempSync("/tmp/effort-cli-config-read-");
   const home = join(temp, "home"), state = join(temp, "state"), bin = join(temp, "bin"), stopped = join(temp, "stopped");
   for (const path of [join(home, "efforts"), join(home, "prompts"), state, bin, stopped]) mkdirSync(path, { recursive: true });

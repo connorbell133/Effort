@@ -4,8 +4,9 @@ import { checkDependentPlacement, type EngineParams } from "../shared/engineProt
 import { burstCheck, type BurstCheckSnapshot } from "./burstCheck.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig } from "./core.ts";
+import { loadBurstScope } from "./burstCliScope.ts";
 
-type Params = EngineParams<"burst.check">;
+type Params = EngineParams<"burst.check" | "burst.cli.check">;
 type Work = { params: Params; deadline: number; hosted: boolean };
 type Reply = { result: SkillCheck } | { error: string } | { session: string };
 
@@ -45,19 +46,23 @@ export function checkBurstInWorker(params: Params, timeoutMs = 25_000,
 }
 
 if (!isMainThread) {
-  const { params: { effort, profile, name, repo, dir, base, after, skills, without }, deadline, hosted }: Work = workerData;
+  const { params, deadline, hosted }: Work = workerData;
   try {
-    checkDependentPlacement({ after, repo, dir, base });
+    const cli = "options" in params ? params : undefined;
+    const { effort } = params;
+    const legacy = cli ? undefined : params as EngineParams<"burst.check">;
+    if (legacy) checkDependentPlacement(legacy);
+    const options = cli?.options ?? {
+      ...legacy, skill: legacy?.skills, without_skill: legacy?.without, approved: true, from_orchestrator: !legacy?.after,
+    };
+    const { after, repo, dir } = options;
     const result = await withCommandDeadline(deadline, async () => {
-      const cfg = loadConfig(effort, { allowPath: false });
+      const cfg = cli ? loadBurstScope(cli) : loadConfig(effort, { allowPath: false });
       const snapshot = hosted && (cfg._path || after || !repo && !dir) ? await new Promise<BurstCheckSnapshot | undefined>(resolve => {
         parentPort!.once("message", resolve);
         parentPort!.postMessage({ session: cfg.session } satisfies Reply);
       }) : undefined;
-      return burstCheck(cfg, {
-        profile, name, repo, dir, base, after, skill: skills, without_skill: without,
-        approved: true, from_orchestrator: !after,
-      }, snapshot);
+      return burstCheck(cfg, options, snapshot, cli ? { cwd: cli.cwd, block: cli.block ?? "" } : undefined);
     });
     parentPort!.postMessage({ result } satisfies Reply);
   } catch (error) {

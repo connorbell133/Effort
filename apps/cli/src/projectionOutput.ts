@@ -31,7 +31,13 @@ const marks = { working: "●", "needs-you": "▲", unfinished: "!", idle: "○"
 const statuses = { ...Object.fromEntries(Object.keys(marks).map(state => [state, state])), "needs-you": "needs you" };
 const troubleLabels = { missing: "MISSING", "two-writers": "TWO WRITERS", orphan: "ORPHAN" } as const;
 
-export function checkoutLine(row: CheckoutTreeRow) {
+type CheckoutTree = Extract<CheckoutTreeRow, { kind: "checkout" }>;
+
+export function checkoutAgentText(agent: CheckoutTree["agents"][number]) {
+  return `${marks[agent.state]} ${agent.role === "helper" ? `(${agent.name})` : agent.name} ${statuses[agent.state]}`;
+}
+
+export function checkoutLine(row: CheckoutTreeRow, includeAgents = true) {
   const prefix = row.depth ? row.rails.slice(1).map(on => on ? "│  " : "   ").join("") + (row.last ? "└─ " : "├─ ") : "";
   if (row.kind === "fold") return `${prefix}… ${row.count} finished`;
   const kind = row.checkoutKind === "jj" ? "jj workspace" : row.checkoutKind === "folder" ? "folder" : "worktree";
@@ -39,7 +45,7 @@ export function checkoutLine(row: CheckoutTreeRow) {
   const branch = row.branch ?? (row.checkoutKind === "jj" || row.checkoutKind === "folder" ? kind : "detached");
   const changes = row.missing ? null : row.changes == null ? "changes unknown" : row.changes ? `${row.changes} uncommitted` : "clean";
   const pr = row.pr && `#${row.pr.n} ${row.pr.state}${row.pr.ci ? ` · checks ${row.pr.ci}` : ""}${row.pr.merge_ready ? " · ready" : ""}`;
-  const agents = row.agents.map(a => `${marks[a.state]} ${a.role === "helper" ? `(${a.name})` : a.name} ${statuses[a.state]}`);
+  const agents = includeAgents ? row.agents.map(checkoutAgentText) : [];
   const parts = [
     row.name + (row.host === "local" ? "" : "@" + row.host), origin, [branch, changes, pr].filter(Boolean).join(", "),
     ...row.trouble.map(t => troubleLabels[t]), ...agents,

@@ -10,8 +10,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 test("every CLI command has a classified owner and a verified fixture reference", () => {
-  const schema = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));
+  const catalog = readFileSync(new URL("./commands.json", import.meta.url));
+  const schema = JSON.parse(catalog.toString("utf8"));
   const document = new URL("../../../../docs/engine-command-inventory.md", import.meta.url);
+  assert.deepEqual(readFileSync(new URL("../apps/cli/src/commands.json", document)), catalog,
+    "the checkout CLI catalog must match the engine's command catalog byte for byte");
   const inventory = readFileSync(document, "utf8");
   const rows = [...inventory.matchAll(/^\| \x60([\w-]+)\x60 \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)];
   assert.deepEqual(rows.map(row => row[1]).sort(), Object.keys(schema).sort());

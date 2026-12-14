@@ -1,9 +1,6 @@
-import { existsSync } from "node:fs";
 import type { CommandAdapter, ShellInvocation } from "./run.ts";
 import { withGateway } from "./gateway.ts";
 import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./privateEngine.ts";
-
-const installed = () => existsSync(new URL("../../cli-artifact.json", import.meta.url));
 
 export function withService(request: ShellInvocation, next: CommandAdapter): Promise<number | void> {
   return withGateway(request, async invocation => {
@@ -22,7 +19,6 @@ export function withService(request: ShellInvocation, next: CommandAdapter): Pro
       return execPrivateEngine(["supervise", ...scope, "--", ...argv]);
     }
     if (options.http || options.password !== undefined) {
-      if (!installed()) return next(invocation);
       throw Error("Install rex-effort-gateway and set REX_EFFORT_GATEWAY_ENTRY for HTTP and password commands. The desktop bridge owns its login service.");
     }
     // Preserve the public parser and delegate the lifecycle to the installed owner executable.

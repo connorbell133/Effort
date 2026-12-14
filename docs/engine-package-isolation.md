@@ -53,7 +53,7 @@ pnpm --dir engine/node build
 pnpm --dir engine/node smoke
 pnpm --dir apps/desktop build
 export CHROMIUM_PATH="$(command -v chromium)"
-export EFFORT_BURST_ENGINE_ENTRY="$PWD/engine/node/dist/bin/rex-effort"
+export EFFORT_BURST_ENGINE_ENTRY="$PWD/engine/node/dist/bin/rex-effort-engine"
 node apps/desktop/scripts/burst-launch.test.mjs --samples=10
 node apps/desktop/scripts/burst-launch.test.mjs --trace
 node apps/desktop/scripts/burst-launch.test.mjs --recovery

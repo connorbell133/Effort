@@ -9,18 +9,18 @@ export function privateEngineInvocation(args: string[]): [entry: string, argv: s
   return isAbsolute(entry) ? [process.execPath, [entry, ...args]] : [entry, args];
 }
 
-export function execPrivateEngine(args: string[]) {
+export function execPrivateEngine(args: string[], env = process.env) {
   if (!process.execve) throw Error("The Effort engine requires Node.js 24 on macOS or Linux.");
   const [entry, argv] = privateEngineInvocation(args);
   return isAbsolute(entry)
-    ? process.execve(entry, [entry, ...argv], process.env)
-    : process.execve("/usr/bin/env", ["env", entry, ...argv], process.env);
+    ? process.execve(entry, [entry, ...argv], env)
+    : process.execve("/usr/bin/env", ["env", entry, ...argv], env);
 }
 
-export async function runPrivateEngine(invocation: ShellInvocation, args: string[]): Promise<number> {
+export async function runPrivateEngine(invocation: ShellInvocation, args: string[], env = process.env): Promise<number> {
   return invocation.withInterruption(async signal => {
     const [entry, argv] = privateEngineInvocation(args);
-    const child = spawn(entry, argv, { stdio: "inherit", shell: false });
+    const child = spawn(entry, argv, { stdio: "inherit", shell: false, env });
     const stop = () => child.kill(signal.reason?.exitCode === 130 ? "SIGINT" : "SIGTERM");
     if (signal.aborted) stop();
     else signal.addEventListener("abort", stop, { once: true });

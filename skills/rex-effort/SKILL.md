@@ -371,17 +371,18 @@ Use `rex-effort -e LABEL init` to register an existing live Rex session. If the 
 Outside Rex, `rex-effort -e NAME project-lead --inspect`, `--provider` and `--git-state` read saved
 project details through a running local engine. They do not open a lead or initialize Git.
 
-The installed CLI can preview a user-approved repo or directory outside Rex. A check skips brief input.
-A launch with a brief still needs the compatibility installation. Keep `rex-effort-engine` on PATH for
-the supervisor and the ambient `transcript` and `touched` hooks.
+The installed CLI previews and launches bursts through the owner using the caller's directory, block,
+and skills. A check skips brief input. The CLI reads `--brief FILE` or `--brief -` before submitting the
+launch. Keep `rex-effort-engine` on PATH for launches, the supervisor and the ambient `transcript` and
+`touched` hooks.
 
 For a configured effort, `queue start NAME` requests a manual start through the engine and overrides the normal acceptance wait. If the reply is lost, check the Board and Rex before retrying. Use `queue move NAME POSITION` or `queue cancel NAME` with a live Board. Refresh it after a stale selection or lost reply. Leave automatic queue claims to the owner.
 
-An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
+The owner handles queue listing and deferral, acceptance, rejection and kickoff acknowledgements. If the CLI reports a lost launch reply, keep its request ID and check the Board and Rex before starting the burst again.
 
-With the independently installed CLI, `portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` read from a running engine. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select an effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Use the compatibility CLI for direct mode and explicit config paths.
+The CLI reads `portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` from a running engine when available. These commands also work through local engine helpers with the daemon stopped. Portfolio is global. For the other reads, select an effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. An explicit config path keeps the chosen file and state.
 
-For `ask` and `done`, stay in the Rex block where the work originated. A queued `send` or `wait` timeout exits 124. After a disconnect, look at the target before sending again. The installed CLI runs `doctor` offline using `rex-effort-engine`. Use `-e NAME` for notes and project edits without a live Rex connection. Read back an edit after losing its reply. `note --clear` still uses the compatibility installation.
+For `ask` and `done`, stay in the Rex block where the work originated. A queued `send` or `wait` timeout exits 124. After a disconnect, look at the target before sending again. The installed CLI runs `doctor` offline using `rex-effort-engine`. Use `-e NAME` for notes and project edits without a live Rex connection. Read back an edit after losing its reply. `note --clear N` uses the local engine helper. Use the same CLI for offline config, prompt edits, full profile listings, scorecards and project setup.
 
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |

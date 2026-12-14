@@ -2,6 +2,8 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+const gateway = new URL("../apps/desktop/scripts/headlessEntry.mjs", import.meta.url);
+if (existsSync(gateway)) process.env.REX_EFFORT_GATEWAY_ENTRY ??= fileURLToPath(gateway);
 process.stdout.on("error", error => { if (error.code === "EPIPE") process.exit(0); throw error; });
 const error = failure => {
   console.error(failure.projectLead && process.argv.includes("--json") ? JSON.stringify(failure.projectLead) : failure.message);
@@ -9,16 +11,16 @@ const error = failure => {
 };
 const source = new URL("../apps/cli/src/main.ts", import.meta.url);
 const args = process.argv.slice(2);
-const compatibility = existsSync(source);
-if (!compatibility && process.env.REX_EFFORT_QUEUE_CLAIM && args.length === 5
+const checkout = existsSync(source);
+if (!checkout && process.env.REX_EFFORT_QUEUE_CLAIM && args.length === 5
     && args[0] === "-e" && args[2] === "queue" && args[3] === "start") {
   // Owners from the previous layout still invoke this CLI path with a recorded queue claim.
   process.argv.splice(2, args.length, "queue-worker", args[1], args[4]);
   import("../engine/node/bin/rex-effort-engine").catch(error);
 } else {
-  if (!compatibility) {
+  if (!checkout) {
     process.env.REX_EFFORT_GATEWAY_ENTRY ??= fileURLToPath(new URL("../node_modules/@effort/gateway/bin/rex-effort-gateway.mjs", import.meta.url));
     process.env.REX_EFFORT_WEB_ROOT ??= fileURLToPath(new URL("../app/out/renderer/", import.meta.url));
   }
-  import(compatibility ? source.href : new URL("../cli/src/main.ts", import.meta.url).href).then(({ main }) => main(args)).catch(error);
+  import(checkout ? source.href : new URL("../cli/src/main.ts", import.meta.url).href).then(({ main }) => main(args)).catch(error);
 }

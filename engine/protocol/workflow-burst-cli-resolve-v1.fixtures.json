@@ -1,0 +1,43 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.cli.resolve",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:caller",
+          "check": false
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "block": "block:caller"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.cli.resolve",
+        "params": {
+          "effort": "Fixture",
+          "block": "caller",
+          "check": false
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

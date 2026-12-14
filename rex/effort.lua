@@ -1,9 +1,36 @@
 -- rex-effort actions and hotkeys. Load from ~/.config/rex/init.lua with dofile("<this repo>/rex/effort.lua"). Reload: rex config reload
--- The CLI is the bin/rex-effort beside this file; REX_EFFORT_BIN overrides it.
+-- REX_EFFORT_BIN overrides the public CLI beside this file or on PATH.
 local HOME = os.getenv("HOME")
 local here = debug and debug.getinfo and (debug.getinfo(1, "S").source or ""):match("^@?(.*)/rex/[^/]+$")
-local BIN = os.getenv("REX_EFFORT_BIN") or (here and here .. "/bin/rex-effort") or "rex-effort"
-local ENV = { PATH = HOME .. "/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", HOME = HOME }
+local function present(path)
+  local file = io.open(path, "rb")
+  if not file then return false end
+  local byte = file:read(1)
+  file:close()
+  return byte ~= nil
+end
+
+local function cli()
+  local override = os.getenv("REX_EFFORT_BIN")
+  if override and override ~= "" then return override end
+  if here then
+    local bundled = here .. "/cli/bin/rex-effort"
+    if present(bundled) then return bundled end
+    local sibling = here .. "/../../cli"
+    if present(here .. "/engine-artifact.json") and present(sibling .. "/cli-artifact.json") then
+      local entry = sibling .. "/bin/rex-effort"
+      if present(entry) then return entry end
+    end
+    local source = here .. "/bin/rex-effort"
+    if present(source) then return source end
+  end
+  return "rex-effort"
+end
+
+local BIN = cli()
+local path = os.getenv("PATH")
+local defaults = HOME .. "/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+local ENV = { PATH = path and path ~= "" and path .. ":" .. defaults or defaults, HOME = HOME }
 
 rex.action{
   name  = "effort_inbox",

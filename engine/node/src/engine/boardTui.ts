@@ -1,16 +1,13 @@
+import { jump } from "./boardActions.ts";
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { resolveBoardCli } from "./boardCli.ts";
-import { serveLink } from "../node/engineClient.ts";
-import { ensureEngineSocket } from "../node/engineLifecycle.ts";
 import { DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
-import { api, effortHome, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, sendWork, updateState, type Bag } from "./core.ts";
+import { api, effortHome, engineExecutable, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, sendWork, updateState, type Bag } from "./core.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
@@ -119,24 +116,6 @@ export function checkoutRows(d: Bag, expanded: ReadonlySet<string> = new Set()):
   });
 }
 
-function jump(sid: string, b: Bag) {
-  if (b.placed) {
-    api(sid, "session.focus_block", { block_id: b.id });
-    return;
-  }
-  let win = JSON.parse(rex("session", "inspect", sid, "--json")).windows.find((w: Bag) => w.label === "Block");
-  if (!win) {
-    win = JSON.parse(rex("window", "new", "Block", "-s", sid, "--focus=false", "--json"));
-    api(sid, "session.move_block", { block_id: b.id, anchor_block_id: win.block_ids[0] });
-    rex("block", "close", win.block_ids[0]);
-  } else {
-    const shown: string[] = win.layers.flatMap((l: Bag) => l.blocks.map((v: Bag) => v.block_id));
-    if (!shown.includes(b.id)) api(sid, "session.move_block", { block_id: b.id, anchor_block_id: shown[0] });
-    for (const id of shown.filter((id) => id !== b.id)) api(sid, "session.detach_block", { block_id: id });
-  }
-  api(sid, "session.focus_window", { window_id: win.window_id });
-}
-
 // Primary, foreground and background for the built-in names accepted in effort configs.
 const palettes: Record<string, string[]> = {
   "textual-dark": ["0178d4", "e0e0e0", "121212"],
@@ -187,20 +166,14 @@ const help: Record<Page, string> = {
   Recorders: "Esc back  ↑↓ choose  R record  A toggle automatic  o open  j jump  y copy",
 };
 
-export function boardCliInvocation(cfg: Bag, args: string[], bundled?: string, path?: string): [string, string[]] {
-  const executable = resolveBoardCli(bundled, path);
-  const registered = cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
-  const effort = executable?.independent !== false && registered ? cfg.name : cfg._path || cfg.session;
-  const parameters = ["-e", effort, ...args];
-  return executable && !executable.onPath
-    ? [process.execPath, [executable.path, ...parameters]]
-    : [executable?.path ?? "rex-effort", parameters];
-}
-
 export async function tuiCommand(initial: Bag): Promise<void> {
   const input = process.stdin,
     output = process.stdout;
   if (!input.isTTY || !output.isTTY) throw new Error("tui needs an interactive terminal");
+  if (initial._path && dirname(resolve(initial._path)) === resolve(effortHome, "efforts") &&
+      process.env[DIRECT_ENGINE_ENV] !== "1") {
+    throw Error("Run rex-effort tui to open the Board of a registered effort.");
+  }
   let cfg = initial,
     d: Bag | null = null,
     page: Page = "Inbox",
@@ -273,9 +246,12 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     if (!o) throw Error("No orchestrator block in this effort");
     return o;
   };
-  async function cli(...args: string[]) {
-    const [executable, argv] = boardCliInvocation(cfg, args);
-    const result = await promisify(execFile)(executable, argv, { maxBuffer: 8 << 20 });
+  async function cli(command: string, ...args: string[]) {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [engineExecutable, command, "--effort", cfg._path || cfg.session, ...args],
+      { maxBuffer: 8 << 20 },
+    );
     return result.stdout.trim();
   }
   const screen = (b: Bag) => (b.id === screenId ? screenText : b.screen || "");
@@ -401,7 +377,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     const head = [
       cfg.name,
       page,
-      service && !service.up() ? "engine disconnected" : d?.engine && "engine " + d.engine,
+      d?.engine && "engine " + d.engine,
       d &&
         d.asks.length +
           " asks  " +
@@ -438,35 +414,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     if (next === "Settings") settingRows = settings(cfg);
     select(0);
   }
-  // serve discovers efforts/*.json by filename, even when the configured name differs.
-  // Direct mode, plain sessions and files outside that registry retain the legacy lease handoff.
-  const registered = !!initial._path && initial._path.endsWith(".json") &&
-    dirname(resolve(initial._path)) === resolve(effortHome, "efforts");
-  const startup = new AbortController();
-  const managed = registered && process.env[DIRECT_ENGINE_ENV] !== "1";
-  const service = managed ? serveLink({
-    engine: "typescript",
-    async start() {
-      try {
-        const path = await ensureEngineSocket({ mode: "start-if-needed", target: "local", signal: startup.signal });
-        startup.signal.throwIfAborted();
-        if (!path) throw Error("Local engine unavailable");
-        return createConnection(path);
-      } catch (error) {
-        if (!closed) message(error instanceof Error ? error.message : error);
-        throw error;
-      }
-    },
-    onEvent() {},
-    onState(up) {
-      if (closed) return;
-      if (up) void refresh();
-      else draw();
-    },
-    retryMs: 1000,
-  }) : undefined;
   async function owner() {
-    if (managed) return false;
     lease = await holdEngine(cfg, "board", lease);
     return !!lease;
   }
@@ -577,7 +525,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
       let result: string;
       try {
         const args = checkoutActionArgs(action.id, path, d?.checkouts ?? [], checkoutCommands, action.needsName ? value : undefined);
-        result = await cli(...args);
+        result = await cli(args[0]!, ...args.slice(1));
       } catch (error) {
         const failure = error as Error & { stderr?: string };
         result = failure.stderr?.trim() || failure.message;
@@ -848,15 +796,12 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     draw();
     screenTimer = setInterval(() => void previewTick(), 2000);
     portfolioTimer = setInterval(() => void portfolioTick(), 120000);
-    service?.start();
     void portfolioTick();
     void refresh();
     refreshTimer = setInterval(() => void refresh(), Math.max(1, cfg.interval) * 1000);
     await done;
   } finally {
     closed = true;
-    startup.abort();
-    service?.stop();
     clearInterval(screenTimer);
     clearInterval(portfolioTimer);
     clearTimeout(partial);

@@ -6,7 +6,7 @@ import type { DeferSelection, ReviewOperation, ReviewParams, ReviewSelection } f
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
-import type { ArchivedInventory, BoardDetails, PortfolioPrograms } from "./projectionProtocol.ts";
+import type { ArchivedInventory, BoardDetails, BoardPrDetails, PortfolioPrograms } from "./projectionProtocol.ts";
 import type { ProvisioningOperations } from "./provisioning.ts";
 export { scopedSettingEditable, scopedSettingSetEditable } from "./settingsPolicy.ts";
 
@@ -26,6 +26,18 @@ export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
 type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
+export type BurstCliSelection = { effort: string; mode: "effort" | "session" | "global" | "standing"; block?: string };
+export type BurstCliOptions = {
+  profile?: string; name?: string; repo?: string; dir?: string; in?: string; branch?: string; base?: string;
+  replace?: string; move_to?: string; after?: string; from_orchestrator?: boolean; approved?: boolean;
+  as?: "writer" | "helper"; agent?: string; model?: string; level?: string; until?: string; shared?: boolean;
+  skill?: string[]; without_skill?: string[]; fork?: true | string; parent?: string; holds?: string;
+  owns?: string[]; from_last_commit?: boolean; ask_writer?: boolean;
+};
+type BurstCliCheckParams = BurstCliSelection & { cwd: string; options: BurstCliOptions };
+type BurstCliCreateParams = BurstCliCheckParams & {
+  requestId: string; task: string; brief?: { source: "file" | "stdin"; text: string }; by?: string;
+};
 type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
 type HarnessBlock = { block: string; harness?: string | null };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
@@ -41,7 +53,12 @@ export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: strin
 type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
-  "board.details": [Effort, BoardDetails];
+  "board.details": [Effort & { expanded?: string[] }, BoardDetails];
+  "board.focus": [Effort & { block: string }, { ok: true }];
+  "board.itemAction": [Effort & { block: string; kind: "ask" | "done"; expected: string; reply?: string }, { ok: true }];
+  "board.kickoff": [Effort & { block: string; ticket: string }, { ok: true }];
+  "board.prDetails": [Effort & { repo: string; n: number }, BoardPrDetails];
+  "board.recordingHistory": [Effort, string[][]];
   "portfolio.programs": [Empty, PortfolioPrograms[]];
   "archived.inventory": [Effort, ArchivedInventory];
   archived: [Effort, ArchivedBlock[]];
@@ -60,6 +77,9 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
+  "burst.cli.resolve": [{ effort?: string; block?: string; session?: string; check: boolean }, BurstCliSelection];
+  "burst.cli.check": [BurstCliCheckParams, SkillCheck];
+  "burst.cli.create": [BurstCliCreateParams, BurstCreateReceipt];
   "checkout.action": [Effort & { action: CheckoutActionName; path: string; name?: string; expected?: CheckoutIdentity }, CheckoutResult];
   "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
   "switch.check": [SwitchOperation, SkillCheck];
@@ -94,11 +114,11 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
+  | "burst.cli.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
-  | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
+  | "board.focus" | "board.itemAction" | "board.kickoff" | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -234,6 +254,24 @@ const burstFields = {
   effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
   parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
 };
+const cliBurstSelection = {
+  effort: validEffort, mode: (value: unknown) => value === "effort" || value === "session" || value === "global" || value === "standing",
+  block: optional(validBlock),
+};
+const cliBurstOptions = {
+  profile: optionalText, name: optionalText, repo: optionalText, dir: optionalText, in: optionalText, branch: optionalText,
+  base: optionalText, replace: optionalText, move_to: optionalText, after: optionalText, parent: optionalText, agent: optionalText,
+  model: optionalText, level: optionalText, until: optionalText, holds: optionalText,
+  owns: optional(checkoutTexts(checkoutText)), skill: validSkillList, without_skill: validSkillList,
+  from_orchestrator: optionalBoolean, approved: optionalBoolean, shared: optionalBoolean,
+  from_last_commit: optionalBoolean, ask_writer: optionalBoolean,
+  as: (value: unknown) => value === undefined || value === "writer" || value === "helper",
+  fork: (value: unknown) => value === true || optionalText(value),
+} satisfies { [K in keyof BurstCliOptions]-?: Field };
+const cliBurstFields = {
+  ...cliBurstSelection, cwd: exactPath,
+  options: (value: unknown) => engineRecord(value) && matchesFields(value, cliBurstOptions),
+};
 const holdFields = {
   effort: validEffort, items: checkoutTexts(checkoutText), forBlock: optional(checkoutText), caller: optional(checkoutText),
 };
@@ -259,7 +297,13 @@ const validators: Validators = {
   ...terminalValidators,
   portfolio: {},
   board: { effort: validEffort },
-  "board.details": { effort: validEffort },
+  "board.details": { effort: validEffort, expanded: optional(checkoutTexts(checkoutText)) },
+  "board.focus": { effort: validEffort, block: validBlock },
+  "board.itemAction": { effort: validEffort, block: validBlock, kind: value => value === "ask" || value === "done",
+    expected: finishText, reply: optional(nonempty) },
+  "board.kickoff": { effort: validEffort, block: validBlock, ticket: nonempty },
+  "board.prDetails": { effort: validEffort, repo: value => typeof value === "string" && /^[\w.-]+\/[\w.-]+$/.test(value), n: validBytes },
+  "board.recordingHistory": { effort: validEffort },
   "portfolio.programs": {},
   "archived.inventory": { effort: validEffort },
   archived: { effort: validEffort },
@@ -289,6 +333,17 @@ const validators: Validators = {
   "provisioning.lookup": { requestId: validOperationId },
   "provisioning.resume": { requestId: validOperationId },
   "burst.check": burstFields,
+  "burst.cli.resolve": {
+    effort: optional(validEffort), block: optional(validBlock), session: value => value === undefined ||
+      (typeof value === "string" && /^session:[\w-]{1,64}$/.test(value)), check: boolean,
+  },
+  "burst.cli.check": cliBurstFields,
+  "burst.cli.create": {
+    ...cliBurstFields, requestId: validOperationId, task: finishText, by: optionalText,
+    brief: value => value === undefined || (engineRecord(value) && matchesFields(value, {
+      source: source => source === "file" || source === "stdin", text: text => typeof text === "string",
+    })),
+  },
   "upkeep.preview": upkeepFields,
   "upkeep.apply": {
     ...upkeepFields, expected: value => value === undefined || validUpkeepSelection(value),
@@ -329,7 +384,7 @@ const validators: Validators = {
     ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
     pr: value => value === undefined || validBytes(value),
   },
-  "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText, requestId: optional(validOperationId) },
+  "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText, requestId: optional(validOperationId), viaOrchestrator: optionalBoolean },
   "recorder.answer": { ...finishCaller, kind: value => value === "recorded" || value === "record_blocked", pr: finishText, text: finishText, requestId: optional(validOperationId) },
   "recorder.lookup": {
     ...finishCaller, operation: value => value === "recorder.request" || value === "recorder.answer", requestId: validOperationId,

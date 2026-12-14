@@ -5,7 +5,7 @@ import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type FinishOperations 
 import { executeCallerOperation, type CallerExecutionContext } from "./callerExecution.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { loadConfig, type Bag } from "./core.ts";
-import { checkBurstPr, finishFailure, formatPrChecks, formatPrOpen, formatProofPost, observeBurstPr, openBurstPr, postBurstProof } from "./finish.ts";
+import { checkBurstPr, finishFailure, formatPrChecks, formatPrOpen, formatProofPost, observeBurstPr, openOwnedPr, postBurstProof } from "./finish.ts";
 import { topLevel } from "./gitinfo.ts";
 import { callerBlock, callerBurst, finishTexts } from "./localCommands.ts";
 import { collect } from "./model.ts";
@@ -18,9 +18,9 @@ type Result<K extends Operation> = FinishOperations[K][1];
 type Options = { signal?: AbortSignal; onWait?: (text: string) => void; hosted?: boolean };
 
 const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Options) => Result<K> | Promise<Result<K>> } = {
-  "pr.open": (cfg, params) => {
+  "pr.open": async (cfg, params, options) => {
     const conf = loadBurst(cfg);
-    const result = openBurstPr(cfg, params, conf);
+    const result = await openOwnedPr(cfg, params, conf, options.signal);
     return params.format && "branch" in result ? { ...result, display: formatPrOpen(result, conf.texts.finish_commands) } : result;
   },
   "pr.checks": async (cfg, params, options) => {
@@ -41,7 +41,7 @@ const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Opt
   "recorder.request": (cfg, params) => runRecorderMutation(cfg, "recorder.request", params, async () => {
     const board = await collect(cfg, { forcePoll: true });
     return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), {
-      recorder: params.recorder, direct: true, by: params.block ?? null, requestId: params.requestId,
+      recorder: params.recorder, direct: !params.viaOrchestrator, by: params.block ?? null, requestId: params.requestId,
     });
   }),
   "recorder.answer": (cfg, params) => runRecorderMutation(cfg, "recorder.answer", params, () => {

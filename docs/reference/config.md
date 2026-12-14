@@ -156,7 +156,7 @@ This repo is the source of truth; everything else links to it.
 | in the repo | linked from |
 | --- | --- |
 | `bin/rex-effort` | your shell’s PATH |
-| `rex/effort.lua` (actions, hotkeys) | `~/.config/rex/init.lua` (`dofile`); it runs the `bin/rex-effort` beside it, or `REX_EFFORT_BIN` |
+| `rex/effort.lua` (actions, hotkeys) | `~/.config/rex/init.lua` (`dofile`). It uses `REX_EFFORT_BIN` when set, then looks for a bundled or neighboring public CLI, the source checkout CLI, and `rex-effort` on `PATH`. |
 | `starter/burst.json` | the built-in defaults (harnesses, profiles, finish modes, checks, nudges, wording): read every run underneath your `~/.rex-effort/burst.json`, never copied into it |
 | `starter/prompts/*.md` | used as they are; put a file of the same name in `~/.rex-effort/prompts` to replace one |
 | `skills/rex-effort` | the skills directory for your harness |

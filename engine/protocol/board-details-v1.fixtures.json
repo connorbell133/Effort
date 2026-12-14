@@ -45,19 +45,25 @@
                 4000
               ],
               "shared": [],
-              "question": "",
+              "question": "Continue?",
               "done": "",
               "unfinished": "",
               "now": "Reading",
               "verdict": null,
               "decision": "",
-              "placed": true
+              "placed": true,
+              "app": "codex",
+              "cwd": "/fixture",
+              "signalAt": null,
+              "questionKey": "6666666666666666666666666666666666666666666666666666666666666666"
             }
           ],
           "agents": [
             "block:helper"
           ],
-          "asks": [],
+          "asks": [
+            "block:helper"
+          ],
           "done": [],
           "merge": [],
           "progress": [
@@ -68,7 +74,8 @@
                 {
                   "id": "EFT-193",
                   "stage": "started",
-                  "title": "Read Board"
+                  "title": "Read Board",
+                  "pr": null
                 }
               ]
             }
@@ -87,7 +94,11 @@
           ],
           "checkouts": [],
           "prsStale": null,
-          "checkoutTree": []
+          "checkoutTree": [],
+          "prs": [],
+          "theme": "tokyo-night",
+          "recorder": null,
+          "checkoutActions": {}
         }
       }
     }
@@ -141,7 +152,10 @@
           "now": "Reading",
           "verdict": null,
           "decision": "",
-          "placed": true
+          "placed": true,
+          "app": "codex",
+          "cwd": "/fixture",
+          "signalAt": null
         }
       ],
       "agents": [
@@ -158,7 +172,8 @@
             {
               "id": "EFT-193",
               "stage": "started",
-              "title": "Read Board"
+              "title": "Read Board",
+              "pr": null
             }
           ]
         }
@@ -177,7 +192,11 @@
       ],
       "checkouts": [],
       "prsStale": null,
-      "checkoutTree": []
+      "checkoutTree": [],
+      "prs": [],
+      "theme": "tokyo-night",
+      "recorder": null,
+      "checkoutActions": {}
     }
   ]
 }

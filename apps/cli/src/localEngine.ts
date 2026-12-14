@@ -3,7 +3,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { engineExecutable } from "./shell/engineExecutable.ts";
+import { privateEngineInvocation } from "./shell/privateEngine.ts";
 import { createClient, EngineError, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
 
@@ -24,8 +24,8 @@ function ownedSocket(path: string) {
 
 /** The private executable arbitrates startup on the same state lease across clients. */
 function bootstrap(): ChildProcess {
-  return spawn(engineExecutable(),
-    ["serve", "--connect"], { stdio: ["pipe", "ignore", "ignore"], shell: false });
+  const [entry, args] = privateEngineInvocation(["serve", "--connect"]);
+  return spawn(entry, args, { stdio: ["pipe", "ignore", "ignore"], shell: false });
 }
 
 export function terminalCaller(effort: string): EngineParams<"caller.resolve"> {
@@ -37,17 +37,22 @@ export function terminalCaller(effort: string): EngineParams<"caller.resolve"> {
 /** Connect directly while an owner is already running. The launcher is used only when startup is needed. */
 export async function withCliEngine<T>(
   work: (client: Client, waitFor: (operation: EngineOperation) => Promise<void>) => Promise<T>,
-  { startIfNeeded = true, operation = "caller.resolve", signal }: { startIfNeeded?: boolean; operation?: EngineOperation; signal?: AbortSignal } = {},
+  { startIfNeeded = true, operation = "caller.resolve", signal, keepOwner = false }: {
+    startIfNeeded?: boolean; operation?: EngineOperation; signal?: AbortSignal; keepOwner?: boolean;
+  } = {},
 ): Promise<T> {
   const path = socketPath();
   const client = createClient({ connect: socketTransport(path) });
   const deadline = performance.now() + CONNECT_MS;
   let launcher: ChildProcess | undefined;
   let launchError: Error | undefined;
+  let keepAlive: ReturnType<typeof setInterval> | undefined;
   const waiting = performance.now();
   function startOwner() {
-    launcher = bootstrap();
-    launcher.once("error", error => { launchError = error; });
+    launchError = undefined;
+    const child = launcher = bootstrap();
+    child.once("error", error => { launchError = error; });
+    child.once("close", () => { if (launcher === child) launcher = undefined; });
   }
   async function waitFor(operation: EngineOperation) {
     signal?.throwIfAborted();
@@ -68,8 +73,14 @@ export async function withCliEngine<T>(
     else if (startIfNeeded) startOwner();
     else throw new EngineError("unavailable_before_dispatch", "Start the Effort engine before running this command.");
     await waitFor(operation);
+    if (keepOwner) {
+      keepAlive = setInterval(() => {
+        if (client.connectionState() === "disconnected" && !launcher) startOwner();
+      }, 1000);
+    }
     return await work(client, waitFor);
   } finally {
+    clearInterval(keepAlive);
     client.stop();
     launcher?.stdin?.destroy();
     launcher?.kill();

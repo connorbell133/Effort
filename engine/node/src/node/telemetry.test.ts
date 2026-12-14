@@ -55,15 +55,15 @@ test("exporter exceptions and a stalled batch do not change command results or h
   const dir = mkdtempSync(join(tmpdir(), "effort-cli-flush-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const telemetry = new URL("./telemetry.ts", import.meta.url).href;
-  const cli = new URL("../engine/cli.ts", import.meta.url).href;
+  const cli = new URL("../engine/engineMain.ts", import.meta.url).href;
   for (const exporterBody of ['throw Error("export failed")', '/* callback never arrives */']) {
     const source = `
       import { initializeTelemetry } from ${JSON.stringify(telemetry)};
-      import { main } from ${JSON.stringify(cli)};
+      import { engineMain } from ${JSON.stringify(cli)};
       let exported = false;
       initializeTelemetry({ export() { exported = true; ${exporterBody} }, async shutdown() {} });
       const start = performance.now();
-      await main(["settings", "--global", "--json"]);
+      await engineMain(["settings", "--global", "--json"]);
       if (!exported || performance.now() - start > 1000) throw Error("CLI trace flush did not finish in time");
     `;
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], {
@@ -81,10 +81,10 @@ test("remote exporter failures preserve command stdout, stderr and status withou
   const dir = mkdtempSync(join(tmpdir(), "effort-cli-remote-export-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const exportModule = new URL("./telemetryExport.ts", import.meta.url).href;
-  const cli = new URL("../engine/cli.ts", import.meta.url).href;
+  const cli = new URL("../engine/engineMain.ts", import.meta.url).href;
   const source = `
     import { telemetryDeliveryStats } from ${JSON.stringify(exportModule)};
-    import { main } from ${JSON.stringify(cli)};
+    import { engineMain } from ${JSON.stringify(cli)};
     let attempts = 0;
     let event;
     globalThis.fetch = async (_url, request) => {
@@ -92,7 +92,7 @@ test("remote exporter failures preserve command stdout, stderr and status withou
       event = JSON.parse(request.body);
       throw Error('seeded export credential/path/argv');
     };
-    await main(['settings', '--global', '--json']);
+    await engineMain(['settings', '--global', '--json']);
     const expected = Number(process.env.EFFORT_FIXTURE_EXPECTED_EXPORTS);
     if (attempts !== expected || telemetryDeliveryStats().usage.dropped.transport !== expected) throw Error('Unexpected export count');
     if (expected && (event.properties.command !== 'settings' || event.properties.outcome !== 'success')) throw Error('Unexpected command outcome');

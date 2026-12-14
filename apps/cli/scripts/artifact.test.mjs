@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertSnapshotsThroughOwner } from "../src/fixtures/snapshotOwner.ts";
 import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 
@@ -118,6 +118,37 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   const { executable, readExecutable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
+
+  await t.test("the bundled CLI starts its adjacent engine with the current runtime", async () => {
+    const resources = join(dir, "Resources");
+    const engineBin = join(resources, "engine", "node", "bin");
+    const state = join(dir, "bundled-state");
+    mkdirSync(engineBin, { recursive: true });
+    mkdirSync(state);
+    cpSync(output, join(resources, "cli"), { recursive: true });
+    writeFileSync(join(engineBin, "rex-effort-engine"), `
+const { createServer } = require("node:net");
+const { createInterface } = require("node:readline");
+const { join } = require("node:path");
+if (JSON.stringify(process.argv.slice(2)) !== '["serve","--connect"]') process.exit(2);
+createServer(socket => {
+  socket.write(JSON.stringify({ link: "up", engine: "typescript" }) + "\\n");
+  createInterface({ input: socket }).on("line", line => {
+    const { id } = JSON.parse(line);
+    socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio"] } } }) + "\\n");
+  });
+}).listen(join(process.env.REX_EFFORT_STATE, "serve.sock"));
+`, { mode: 0o755 });
+    const probe = `
+      const { withCliEngine } = await import(process.argv[1]);
+      await withCliEngine(async () => console.log("bundled owner ready"), { operation: "portfolio" });
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", probe,
+      pathToFileURL(join(resources, "cli/src/localEngine.ts")).href], {
+      cwd: workspace, env: { ...process.env, PATH: "/usr/bin:/bin", REX_EFFORT_STATE: state }, timeout: 4000,
+    });
+    assert.equal(stdout.trim(), "bundled owner ready");
+  });
 
   const privateBin = join(dir, "private");
   mkdirSync(privateBin);
@@ -241,31 +272,54 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   assert.equal(missingOwner.stdout, "");
   assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
 
-  await t.test("a future protocol cannot fall through to a private mutation", async () => {
+  await t.test("a recognized owner must advertise the version and caller capability before a managed workflow", async () => {
     const state = join(dir, "future-state");
     mkdirSync(state);
     const attempted = [];
+    let protocol = { version: 999, operations: [] };
     const owner = createServer(socket => {
       socket.write('{"link":"up","engine":"typescript"}\n');
       createInterface({ input: socket }).on("line", line => {
         const { id, op } = JSON.parse(line);
         attempted.push(op);
-        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 999, operations: [] } } }) + "\n");
+        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol } }) + "\n");
       });
     });
     owner.listen(join(state, "serve.sock"));
     await once(owner, "listening");
     try {
       // The installed helper fixture would print its arguments and exit 0 if invoked.
-      await assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", "hold", "port:3000"], {
-        cwd: workspace, env: { ...env, REX_EFFORT_STATE: state }, timeout: 5_000,
-      }), { code: 1, stdout: "", stderr: "Unsupported engine capabilities\n" });
-      assert.deepEqual(attempted, ["ping"]);
+      const managed = {
+        HOME: workspace, REX_EFFORT_HOME: workspace, REX_EFFORT_STATE: state, PATH: env.PATH,
+        GITHUB_ACTIONS: "true", SSH_AUTH_SOCK: join(dir, "ssh-agent.sock"), GIT_PAGER: "cat",
+      };
+      const refuse = (args, message) => assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", ...args], {
+        cwd: workspace, env: managed, timeout: 8_000,
+      }), { code: 1, stdout: "", stderr: message + "\n" });
+      await refuse(["hold", "port:3000"], "Unsupported engine capabilities");
+      protocol = { version: 1, operations: ["board", "burst.check", "burst.create"] };
+      await refuse(["board", "--json"], "Unsupported engine operation");
+      await refuse(["burst", "--check", "--approved", "--dir", workspace], "Unsupported engine operation");
+      await refuse(["burst", "--approved", "Fixture task"], "Unsupported engine operation");
+      assert.deepEqual(attempted, ["ping", "ping", "ping", "ping"]);
     } finally {
       await new Promise(resolve => owner.close(resolve));
     }
   });
 
   await assertServiceThroughOwner(t, entry);
-  await assertSnapshotsThroughOwner(t, entry);
+  let desktopEntry;
+  const stableLauncher = new URL("../../../bin/rex-effort", import.meta.url);
+  if (existsSync(stableLauncher)) {
+    const resources = join(workspace, "Resources");
+    const embeddedCli = join(resources, "apps", "cli");
+    mkdirSync(embeddedCli, { recursive: true });
+    mkdirSync(join(resources, "bin"));
+    for (const path of ["src", "package.json"]) cpSync(join(output, path), join(embeddedCli, path), { recursive: true });
+    cpSync(join(output, "node_modules"), join(resources, "node_modules"), { recursive: true });
+    desktopEntry = join(resources, "bin", "rex-effort");
+    cpSync(stableLauncher, desktopEntry);
+    assert.equal(existsSync(join(embeddedCli, "bin", "rex-effort")), false);
+  }
+  await assertSnapshotsThroughOwner(t, entry, desktopEntry);
 });

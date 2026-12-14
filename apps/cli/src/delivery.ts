@@ -58,7 +58,7 @@ async function waitForChecks(
 
 export async function runDelivery(
   shell: ShellInvocation, options: Options, client: DeliveryClient, caller: Caller, cwd: string,
-  standalone: () => Promise<void>, waitFor: (op: "recorder.request" | "recorder.lookup") => Promise<void>,
+  scoped: (() => Promise<number | void>) | undefined, waitFor: (op: "recorder.request" | "recorder.lookup") => Promise<void>,
   poll: (signal: AbortSignal) => Promise<unknown> = signal => delay(15_000, undefined, { signal }),
 ): Promise<number | void> {
   const { command, write } = shell;
@@ -72,10 +72,12 @@ export async function runDelivery(
   }
   if (command === "proof") {
     const params = { ...caller, cwd, target: str(options.target) ?? "", pr: typeof options.pr === "number" ? options.pr || undefined : undefined };
-    if (!/^https?:\/\//.test(params.target)) return standalone();
-    const scope = await client.requestEngine("proof.scope", params);
-    if (!("mode" in scope)) throw Error(scope.message);
-    if (scope.mode === "caller") return standalone();
+    if (scoped) {
+      if (!/^https?:\/\//.test(params.target)) return scoped();
+      const scope = await client.requestEngine("proof.scope", { ...params, target: "https://example.invalid/" });
+      if (!("mode" in scope)) throw Error(scope.message);
+      if (scope.mode === "caller") return scoped();
+    }
     const result = await durableWrite(shell, client, "proof.post", { ...params, format: "text" });
     if (!("head" in result)) throw Error(result.message);
     return text(display(result));

@@ -18,7 +18,7 @@ function fake(stdin = "") {
   return { result, abort, run: (argv: string[], adapter: CommandAdapter) => runShell(argv, commandMetadata, adapter, streams) };
 }
 
-test("canonical shell help and parser remain byte-compatible with the temporary source wrapper", () => {
+test("public shell and private helpers share command help and argument semantics", () => {
   assert.equal(help(commandMetadata), previousHelp());
   for (const cmd of Object.keys(commandMetadata)) assert.equal(help(commandMetadata, cmd), previousHelp(cmd));
   const cases: [string, string[]][] = [

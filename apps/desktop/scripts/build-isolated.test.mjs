@@ -35,7 +35,7 @@ test("stage the desktop shell from extracted public packages and use the stable 
 
   const stage = join(dir, "staged shell");
   assert.equal(stageDesktopInputs(source, stage, { ui, sdk, gateway }), join(stage, "apps/desktop"));
-  for (const path of ["engine", "apps/web", "apps/cli", "packages/client-ts/src", "packages/gateway/node_modules"]) {
+  for (const path of ["engine", "apps/web", "apps/cli", "packages/client-ts/src", "packages/gateway/node_modules", "apps/desktop/scripts/headlessEntry.mjs"]) {
     assert.equal(existsSync(join(stage, path)), false, path);
   }
   assert.equal(readFileSync(join(stage, "packages/ui/src/bootstrap.ts"), "utf8"), "export {};\n");

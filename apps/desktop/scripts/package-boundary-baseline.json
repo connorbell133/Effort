@@ -1,7 +1,5 @@
 {
-  "apps/cli/src/commandMetadata.ts | outside package | ../../../engine/node/src/engine/commands.json": 1,
-  "apps/cli/src/main.ts | outside package | ../../../engine/node/src/engine/cli.ts": 1,
-  "apps/cli/src/main.ts | outside package | ../../web/server/headless.ts": 2,
+  "apps/cli/src/burst.test.ts | outside package | ../../../engine/node/src/engine/supervisor.ts": 1,
   "apps/cli/src/shell/run.test.ts | outside package | ../../../../engine/node/src/engine/args.ts": 1,
   "apps/desktop/scripts/benchmark-storage.mjs | computed import | <computed>": 1,
   "apps/desktop/scripts/benchmark-storage.mjs | outside package | ../../../engine/node/src/engine/core.ts": 1,
@@ -20,6 +18,7 @@
   "apps/desktop/scripts/check-runtime.mjs | state path | state.json": 2,
   "apps/desktop/scripts/checkout-map.test.mjs | outside package | ../../../engine/node/src/shared/fixtureBridge.ts": 1,
   "apps/desktop/scripts/fixtures/release-gh.cjs | tool call | git": 1,
+  "apps/desktop/scripts/headlessEntry.mjs | outside package | ../../web/server/headless.ts": 1,
   "apps/desktop/scripts/incidents.test.mjs | outside package | ../../../engine/node/src/shared/fixtureBridge.ts": 1,
   "apps/desktop/scripts/project-lead-recovery.test.mjs | outside package | ../../../engine/node/src/shared/fixtureBridge.ts": 1,
   "apps/desktop/scripts/project-onboarding.test.mjs | outside package | ../../../engine/node/src/shared/fixtureBridge.ts": 1,

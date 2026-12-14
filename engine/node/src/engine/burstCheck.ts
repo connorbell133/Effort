@@ -123,7 +123,9 @@ export function replacementTarget(
 /** Check a burst with live reads only. The caller owns argument parsing and presentation. */
 export type BurstCheckSnapshot = { sid: string; raw: Bag };
 
-export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheckSnapshot): Promise<SkillCheck> {
+export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheckSnapshot,
+  caller = { block: process.env.REX_BLOCK || "", cwd: process.cwd() },
+): Promise<SkillCheck> {
   return withProjectResolution(async () => {
     let raw: Bag[] | undefined, live: Bag[] | undefined, state: Bag | undefined, session = snapshot?.sid;
     const stateNow = () => state ??= loadState(cfg);
@@ -137,7 +139,7 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
     if (a.replace) {
       if (!cfg._path) throw Error("--replace needs an effort");
       const st = stateNow();
-      replacing = replacementTarget(blocksNow(), st, a.replace, a.move_to);
+      replacing = replacementTarget(blocksNow(), st, a.replace, a.move_to, caller);
     }
     const { p, modelOverride } = resolveBurstRun(c, a, replacing);
     const fallback = cfg.agent_cmd || "claude";
@@ -155,11 +157,11 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
     const existing = after ?? replacing?.target;
     const { source: where, useDir } = existing
       ? { source: existing, useDir: true }
-      : burstLocation(p, { ...a, check: true }, blocksNow);
+      : burstLocation(p, { ...a, check: true }, blocksNow, caller.cwd);
     const list = selectSkills(c, p, where, fallback);
     let layout: BurstLayout | null = null;
     // As the burst itself would: with no place named, the directory it is run from.
-    const at = where ?? (a.from_orchestrator ? null : process.cwd());
+    const at = where ?? (a.from_orchestrator ? null : caller.cwd);
     if (at && cfg._path)
       try {
         const st = stateNow(), blocks = blocksNow();

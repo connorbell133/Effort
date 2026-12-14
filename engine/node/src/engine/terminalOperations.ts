@@ -95,8 +95,11 @@ export async function approveTerminal(
 }
 
 export async function runWorkflowOperation(operation: WorkerOperation, params: Params<WorkerOperation>, signal?: AbortSignal) {
+  return runTerminalOperation(loadConfig(params.effort, { allowPath: false }), operation, params, signal);
+}
+
+export async function runTerminalOperation(cfg: Bag, operation: WorkerOperation, params: Params<WorkerOperation>, signal?: AbortSignal) {
   const input = { operation, params } as Extract<Input, { operation: WorkerOperation }>;
-  const cfg = loadConfig(params.effort, { allowPath: false });
   if (!cfg._path) throw new EngineError("operation_failed", "Select a configured effort.");
   signal?.throwIfAborted();
   if (input.operation === "terminal.resolve") {

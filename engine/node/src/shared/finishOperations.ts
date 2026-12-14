@@ -9,7 +9,7 @@ export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
 export type PrOpenParams = BurstCaller & FinishFormat & { draft?: boolean; force?: boolean; title?: string; body?: string };
 export type PrChecksParams = BurstCaller & FinishFormat & { wait?: boolean };
 export type ProofPostParams = BurstCaller & FinishFormat & { cwd: string; target: string; pr?: number };
-export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string };
+export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string; viaOrchestrator?: boolean };
 export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string; requestId?: string };
 export type RecordingLookupParams = BurstCaller & { operation: "recorder.request" | "recorder.answer"; requestId: string };
 
