@@ -17,7 +17,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron, chromium } from "playwright-core";
 import { address } from "../../../engine/node/src/engine/supervisor.ts";
-import { serveLink } from "../src/main/serve.ts";
+import { serveLink } from "../../../engine/node/src/node/engineClient.ts";
 import { burstResultLine } from "../../../engine/node/src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../../../engine/node/src/adapters/args.ts";
 import { burstRequestKey } from "@effort/ui/burst-recovery";
