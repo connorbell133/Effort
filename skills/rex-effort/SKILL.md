@@ -363,6 +363,8 @@ An engine-only installation starts the owner with `rex-effort-engine serve --dae
 
 For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 
+With the independently installed CLI, `portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running engine. They never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select a configured effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Text Board and portfolio commands, direct mode, and explicit config paths need the compatibility CLI.
+
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|
