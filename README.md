@@ -162,6 +162,8 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the React renderer in `packages/ui/`. [Engine development](engine/node/README.md)
 
+Opening `rex-effort tui` for a registered effort starts or reconnects to the local engine. Quitting the Board leaves the engine running, including nudges and other automation. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. [Terminal Board lifecycle](docs/reference/engine.md#terminal-board-lifecycle)
+
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
 For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. The standard build also packages the compatibility shell for older desktop and CLI installations.
