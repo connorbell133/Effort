@@ -344,6 +344,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "checkout.holds": [Effort, CheckoutHold[]];
   board: [BoardParams, Board];
   "operation.lookup": [LookupParams, OperationReceipt | null];
+  "burst.check": [Omit<BurstParams, "task" | "requestId">, WireObject];
   "burst.create": [BurstParams, BurstCreateReceipt];
   portfolio: [Record<string, never>, WireObject[]];
   "archived.screen": [{ block: string }, string | null];

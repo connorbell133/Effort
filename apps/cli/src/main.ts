@@ -5,6 +5,7 @@ import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
 import { runCleanup, usesCleanup } from "./cleanup.ts";
 import { withService } from "./shell/service.ts";
+import { runBurst, supportsBurst } from "./burst.ts";
 
 const finishCommands = new Set(["pr", "checks", "proof", "record", "recorded", "record-blocked"]);
 const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
@@ -68,24 +69,31 @@ async function dispatch(invocation: ShellInvocation) {
   }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
-  if (!usesCheckout(invocation.command) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  const burst = invocation.command === "burst";
+  if ((!burst && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
+  if (burst && !supportsBurst(options)) return legacy(invocation);
   const engine = await loadCliEngine();
   if (!engine) return legacy(invocation);
   let enteredWorkflow = false;
   try {
     return await engine.withCliEngine(async (client, waitFor) => {
+      const operation = burst ? (options.check ? "burst.check" : "burst.create") : "checkout.run";
       // An ambient Rex block makes caller resolution consult the live session and its blocks.
-      await waitFor("checkout.run");
+      await waitFor(operation);
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
-      if (selected) await waitFor("checkout.run");
+      if (selected) await waitFor(operation);
       enteredWorkflow = true;
       if (!selected) {
         if (installed) throw Error("Select a configured effort with -e.");
         return legacy(invocation);
+      }
+      if (burst) {
+        if (!await runBurst(invocation, options, client, selected.effort)) return legacy(invocation);
+        return;
       }
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,
