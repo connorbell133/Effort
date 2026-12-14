@@ -65,3 +65,27 @@ test("installed doctor talks to the private executable without a daemon", t => {
   assert.deepEqual(readdirSync(root).sort(), ["installed", "private-bin"],
     "offline diagnosis never creates a state directory or other owner artifacts");
 });
+
+test("source diagnosis reuses the running Node executable with a restricted PATH", t => {
+  const root = mkdtempSync(join(tmpdir(), "effort-source-doctor-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cli = join(root, "apps", "cli");
+  const shell = join(cli, "src", "shell");
+  mkdirSync(shell, { recursive: true });
+  mkdirSync(join(root, "bin"));
+  for (const file of ["engineExecutable.ts", "offlineDoctor.ts"])
+    cpSync(new URL(file, import.meta.url), join(shell, file));
+  writeFileSync(join(cli, "package.json"), '{"type":"module"}');
+  writeFileSync(join(root, "bin", "rex-effort-engine"), [
+    "#!/usr/bin/env node",
+    'if (process.argv[2] !== "doctor") process.exit(2);',
+    'console.log(JSON.stringify({ session: process.argv[3], problems: [] }));',
+  ].join("\n"), { mode: 0o700 });
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", [
+    'import { withOfflineDoctor } from "./src/shell/offlineDoctor.ts";',
+    'await withOfflineDoctor({ command: "doctor", effort: "Fixture", options: () => ({}),',
+    '  withInterruption: run => run(new AbortController().signal), write: value => console.log(value.text) });',
+  ].join("\n")], { encoding: "utf8", cwd: cli, env: { HOME: root, PATH: join(root, "bin") }, timeout: 5000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "Fixture: nothing broken\n");
+});

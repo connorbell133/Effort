@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { engineExecutable } from "./engineExecutable.ts";
 import type { CommandAdapter, ShellInvocation } from "./run.ts";
@@ -13,7 +14,13 @@ const incompatible = () => Object.assign(
 async function diagnose(effort: string, signal: AbortSignal): Promise<Diagnosis> {
   let stdout: string;
   try {
-    ({ stdout } = await execute(engineExecutable(), ["doctor", effort], {
+    const entry = engineExecutable();
+    // The checkout wrapper is JavaScript, even when the caller's PATH has no node.
+    // The independently installed executable must still be resolved and run as supplied.
+    const source = isAbsolute(entry);
+    const args = ["doctor", effort];
+    if (source) args.unshift(entry);
+    ({ stdout } = await execute(source ? process.execPath : entry, args, {
       encoding: "utf8", maxBuffer: 4 << 20, signal,
     }));
   } catch (error) {
