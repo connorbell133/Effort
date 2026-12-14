@@ -1,5 +1,5 @@
 import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
-import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentEvent } from "../../../../engine/node/src/shared/incidents.ts";
+import { INCIDENT_PREVIEW_CHANNEL, INCIDENT_RECORD_CHANNEL, parseRendererIncident, type IncidentEvent } from "@effort/ui/incidents";
 import { recordDesktopIncidentWithExport } from "../../../../engine/node/src/node/telemetryExport.ts";
 import { STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { desktopIncidentStore } from "../../../../engine/node/src/adapters/incidentStore.ts";

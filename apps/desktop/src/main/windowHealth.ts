@@ -1,4 +1,4 @@
-import type { DesktopIncident, RendererIncident } from "../../../../engine/node/src/shared/incidents.ts";
+import type { DesktopIncident, RendererIncident } from "@effort/ui/incidents";
 
 function exitCode(reason: string): DesktopIncident["code"] | undefined {
   switch (reason) {

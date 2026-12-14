@@ -6,7 +6,7 @@ import { test } from "node:test";
 import {
   addIncident, emptyIncidentPreview, INCIDENT_DAY_LIMIT, INCIDENT_GROUP_LIMIT, parseIncidentPreview, parseRendererIncident,
   type IncidentEvent, type RendererIncident,
-} from "../../../../engine/node/src/shared/incidents.ts";
+} from "@effort/ui/incidents";
 import { desktopIncidentStore, readDesktopIncidents } from "../../../../engine/node/src/adapters/incidentStore.ts";
 import { windowHealth } from "./windowHealth.ts";
 

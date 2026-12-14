@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { TerminalDecoder } from "./terminalDecoder.ts";
-import type { TerminalPacket } from "../../../../engine/node/src/shared/terminal.ts";
+import type { TerminalPacket } from "@effort/ui/terminal";
 
 const gespenst = await import("@gespenst/core/headless").catch(error => {
   if (error.code === "ERR_MODULE_NOT_FOUND" && error.message.includes("@gespenst/core")) return null;

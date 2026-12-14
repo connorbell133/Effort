@@ -1,5 +1,5 @@
 import { Agent } from "undici";
-import type { Bridge, BridgeEvent } from "../../../../engine/node/src/shared/effort.ts";
+import type { Bridge, BridgeEvent } from "@effort/ui/bridge";
 import { advancedWorkflowTimeout } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
 import {
   checkHostUrl, parseHosts, routeHosts as createRouter,

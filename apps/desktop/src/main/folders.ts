@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { FolderList } from "../../../../engine/node/src/shared/effort.ts";
+import type { FolderList } from "@effort/ui/bridge";
 
 /** The folders in `path` (absolute; none: the home folder), hidden ones left out. `repo` marks a checkout. */
 export async function listFolders(path?: string | null, home = homedir()): Promise<FolderList> {
