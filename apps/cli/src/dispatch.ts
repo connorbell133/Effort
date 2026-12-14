@@ -67,23 +67,19 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
     if (options) await (await import("./read.ts")).readMain(options.args as string[]);
     return;
   }
-  if (invocation.command === "project-lead") {
+  // The source adapter owns command reporting including parse failures. Keep that path intact.
+  if (installed && invocation.command === "project-lead") {
     const options = invocation.options();
     if (!options) return;
     const request = provisioningRead(invocation, options);
     if (!request) return legacy(invocation);
     const engine = await loadCliEngine();
     if (!engine) return legacy(invocation);
-    try {
-      // Inspection is host-only. Never start a daemon or require a live Rex session for a read.
-      return await invocation.withInterruption(signal => engine.withCliEngine(
-        client => runProvisioningRead(request, invocation, client, signal),
-        { startIfNeeded: false, operation: request.op, signal },
-      ));
-    } catch (error) {
-      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
-      throw error;
-    }
+    // Inspection is host-only. Never start a daemon or require a live Rex session for a read.
+    return invocation.withInterruption(signal => engine.withCliEngine(
+      client => runProvisioningRead(request, invocation, client, signal),
+      { startIfNeeded: false, operation: request.op, signal },
+    ));
   }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup, legacy);

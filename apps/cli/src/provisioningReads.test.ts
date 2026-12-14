@@ -9,9 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createClient } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
-import { commandMetadata } from "./commandMetadata.ts";
-import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
-import { runShell, type ShellStreams } from "./shell/run.ts";
+import { provisioningRead } from "./provisioningReads.ts";
 
 test("provisioning reads keep file, ambient Rex, and unsupported project selectors on the original route", () => {
   const options = { host: "local", git_state: true };
@@ -52,7 +50,18 @@ test("hosted project context reads match original CLI streams with Rex unavailab
   assert.equal(client.ready("project.inspect"), true);
   assert.equal(client.ready("board"), false);
 
-  const original = promisify(execFile);
+  const execute = promisify(execFile);
+  const from = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+  const installed = join(temp, "installed");
+  await execute(process.execPath, [from("../scripts/build.mjs"),
+    "--commands", from("../../../engine/node/src/engine/commands.json"),
+    "--sdk", from("../../../packages/client-ts"), "--output", installed], { env, cwd: temp });
+  const invoke = (entry: string, argv: string[]) =>
+    execute(process.execPath, [entry, ...argv], { env, cwd: temp, timeout: 6_000 })
+      .then(({ stdout, stderr }) => ({ stdout, stderr, code: 0 }), error => {
+        assert.equal(error.code, 1);
+        return { stdout: error.stdout as string, stderr: error.stderr as string, code: 1 };
+      });
   for (const argv of [
     ["-e", "Named", "project-lead", "--inspect", "--json"],
     ["-e", "Named", "project-lead", "--provider"],
@@ -62,24 +71,9 @@ test("hosted project context reads match original CLI streams with Rex unavailab
     ["project-lead", "--repo", join(temp, "missing"), "--inspect"],
     ["-e", "Unknown", "project-lead", "--inspect", "--json"],
   ]) {
-    const expected = await original(process.execPath, [cli, ...argv], { env: { ...env, REX_EFFORT_DIRECT_ENGINE: "1" }, cwd: temp, timeout: 6_000 })
-      .then(({ stdout, stderr }) => ({ stdout, stderr, code: 0 }), error => {
-        assert.equal(error.code, 1);
-        return { stdout: error.stdout as string, stderr: error.stderr as string, code: 1 };
-      });
-    const actual = { stdout: "", stderr: "", code: 0 };
-    const streams: ShellStreams = {
-      stdin: () => assert.fail("a provisioning read does not use stdin"),
-      stdout: text => { actual.stdout += text; },
-      stderr: text => { actual.stderr += text; },
-      exit: code => { actual.code = code; },
-      withInterruption: work => work(new AbortController().signal),
-    };
-    await runShell(argv, commandMetadata, async invocation => {
-      const request = provisioningRead(invocation, invocation.options()!, {});
-      assert.ok(request);
-      await runProvisioningRead(request, invocation, client);
-    }, streams);
-    assert.deepEqual(actual, expected);
+    const expected = await invoke(cli, argv);
+    const actual = await invoke(join(installed, "bin", "rex-effort"), argv);
+    assert.equal(expected.code, argv.includes("Unknown") || argv.includes(join(temp, "missing")) ? 1 : 0);
+    assert.deepEqual(actual, expected, argv.join(" "));
   }
 });
