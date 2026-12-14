@@ -8,7 +8,7 @@ export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
-  "portfolio", "board", "board.details", "portfolio.programs", "archived", "archived.inventory", "handoff", "profiles",
+  "portfolio", "board", "board.details", "portfolio.programs", "archived.inventory", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
