@@ -13,6 +13,7 @@ export const operations = [
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
+  "harness.commands", "harness.models", "harness.profileModels",
   "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.select", "queue.defer.select", "queue.list",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
@@ -26,7 +27,7 @@ export const legacyOperations = [
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
-  "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "harness.profileModels", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
@@ -99,6 +100,24 @@ export interface OperationReceipt {
   result: BurstCreateReceipt;
 }
 
+type HarnessBlock = { block: string; harness?: string | null };
+export type HarnessKind = "claude" | "codex" | "opencode";
+export interface SlashCommand {
+  name: string;
+  description: string;
+  source: "built-in" | "personal" | "project" | "plugin";
+  sigil?: "$";
+}
+export interface HarnessModel { id: string; label: string; description: string }
+export interface BlockModels {
+  harness: HarnessKind;
+  models: HarnessModel[];
+  efforts: string[];
+  effortLine?: string;
+  fast: boolean;
+  current: { model: string | null; effort: string | null; fast: boolean | null };
+  channel?: { send: "server" | "typed"; steer: boolean; approvals: boolean; live: boolean };
+}
 
 export interface TranscriptQuery {
   log?: string;
@@ -371,6 +390,9 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "queue.cancel": [QueueSelection, string];
   "queue.move": [QueueSelection & { position: number; json?: boolean }, string];
   portfolio: [Record<string, never>, WireObject[]];
+  "harness.commands": [HarnessBlock, SlashCommand[]];
+  "harness.models": [HarnessBlock, BlockModels | null];
+  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];

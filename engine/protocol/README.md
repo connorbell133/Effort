@@ -187,3 +187,13 @@ state write as the note. Receipts survive note removal and remain with
 the effort state. They do not survive deletion of that state.
 
 `settings.patch` preserves literal text for string fields. Boolean, numeric, and list fields use their JSON form inside the wire field string. The engine validates the whole patch before applying it.
+
+## Harness discovery
+
+Hosts explicitly advertise `harness.commands`, `harness.models` and `harness.profileModels`.
+The first two resolve the qualified block through Rex on the host. An optional Board
+harness hint takes precedence over process detection. A shell returns an empty command
+list and a null model picker. A recognized harness without a catalog retains its empty picker.
+Profile catalogs use the host's home directory and need no live Rex connection.
+Clients supply no process ID, command line, working directory, transcript path or session ID.
+See the [parameter and result schemas](harness-v1.schema.json).

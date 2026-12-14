@@ -111,7 +111,6 @@
   "apps/desktop/src/main/files.ts | outside package | ../../../../engine/node/src/shared/effort.ts": 1,
   "apps/desktop/src/main/folders.ts | outside package | ../../../../engine/node/src/shared/effort.ts": 1,
   "apps/desktop/src/main/handlers.ts | outside package | ../../../../engine/node/src/adapters/args.ts": 1,
-  "apps/desktop/src/main/handlers.ts | outside package | ../../../../engine/node/src/adapters/commands.ts": 1,
   "apps/desktop/src/main/handlers.ts | outside package | ../../../../engine/node/src/adapters/effortPaths.ts": 2,
   "apps/desktop/src/main/handlers.ts | outside package | ../../../../engine/node/src/adapters/harness/index.ts": 1,
   "apps/desktop/src/main/handlers.ts | outside package | ../../../../engine/node/src/adapters/leadBinding.ts": 1,

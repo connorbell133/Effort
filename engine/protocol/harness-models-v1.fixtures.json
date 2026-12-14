@@ -1,0 +1,48 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "harness.models",
+        "params": {"block":"block:example","harness":"claude"}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "harness": "claude",
+          "models": [{"id":"opus","label":"Opus","description":"Claude"}],
+          "efforts": [],
+          "fast": true,
+          "current": {"model":"Opus","effort":null,"fast":null}
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "harness.models",
+        "params": {"block":"block:example","harness":"claude","cwd":"/tmp"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {"version":1,"id":1,"op":"harness.models","params":{"block":"--help"}},
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "harness.models",
+        "params": {"block":"block:b","harness":"/bin/bash"}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{},[{}]]
+}

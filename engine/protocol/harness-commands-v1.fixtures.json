@@ -1,0 +1,42 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "harness.commands",
+        "params": {"block":"block:example","harness":"claude"}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [{"name":"compact","description":"Compact history","source":"built-in"}]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "harness.commands",
+        "params": {"block":"block:example","harness":"claude","cwd":"/tmp"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {"version":1,"id":1,"op":"harness.commands","params":{"block":"--help"}},
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "harness.commands",
+        "params": {"block":"block:b","harness":"/bin/bash"}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{},[{}]]
+}

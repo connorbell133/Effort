@@ -1,5 +1,5 @@
 import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
-import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
+import type { ArchivedBlock, BlockModels, HarnessKind, HarnessModel, SlashCommand, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 import type { DeferSelection, ReviewOperation, ReviewParams, ReviewSelection } from "./reviewActions.ts";
@@ -15,7 +15,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
+    "harness.profileModels", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
     "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
@@ -26,6 +26,7 @@ type Empty = Record<string, never>;
 type Effort = { effort: string };
 type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
 type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
+type HarnessBlock = { block: string; harness?: string | null };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
 type CheckoutHoldParams = Effort & { items: string[]; forBlock?: string; caller?: string };
 export type CheckoutHold = { block: string; items: string[] };
@@ -71,6 +72,9 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "checkout.changed": [Effort & { block: string }, CheckoutChanges];
   "checkout.list": [Effort, Checkout[]];
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
+  "harness.commands": [HarnessBlock, SlashCommand[]];
+  "harness.models": [HarnessBlock, BlockModels | null];
+  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
@@ -146,6 +150,10 @@ export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
 
 export const validOperationId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value);
 const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
+const harnessBlock = {
+  block: validBlock,
+  harness: (value: unknown) => value === undefined || value === null || (typeof value === "string" && /^[\w-]{1,40}$/.test(value)),
+};
 const validBytes = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const checkoutText = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 8192 && !value.includes("\0");
@@ -316,6 +324,9 @@ const validators: Validators = {
   "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
   "switch.check": switchFields,
   "switch.harness": switchFields,
+  "harness.commands": harnessBlock,
+  "harness.models": harnessBlock,
+  "harness.profileModels": { kind: value => value === "claude" || value === "codex" || value === "opencode" },
   "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },

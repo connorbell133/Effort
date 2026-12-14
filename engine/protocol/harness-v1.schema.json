@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 harness discovery",
+  "$defs": {
+    "block": {
+      "type": "object",
+      "properties": {
+        "block": {"$ref":"reads-v1.schema.json#/$defs/qualifiedBlock"},
+        "harness": {"type":["string","null"],"pattern":"^[A-Za-z0-9_-]{1,40}$"}
+      },
+      "required": ["block"],
+      "additionalProperties": false
+    },
+    "kind": {"enum":["claude","codex","opencode"]},
+    "profile": {
+      "type": "object",
+      "properties": {"kind":{"$ref":"#/$defs/kind"}},
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {"type":"string"},
+          "description": {"type":"string"},
+          "source": {"enum":["built-in","personal","project","plugin"]},
+          "sigil": {"const":"$"}
+        },
+        "required": ["name","description","source"],
+        "additionalProperties": false
+      }
+    },
+    "profileModels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string"},
+          "label": {"type":"string"},
+          "description": {"type":"string"}
+        },
+        "required": ["id","label","description"],
+        "additionalProperties": false
+      }
+    },
+    "models": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "harness": {"$ref":"#/$defs/kind"},
+            "models": {"$ref":"#/$defs/profileModels"},
+            "efforts": {"type":"array","items":{"type":"string"}},
+            "effortLine": {"type":"string"},
+            "fast": {"type":"boolean"},
+            "current": {
+              "type": "object",
+              "properties": {
+                "model": {"type":["string","null"]},
+                "effort": {"type":["string","null"]},
+                "fast": {"type":["boolean","null"]}
+              },
+              "required": ["model","effort","fast"],
+              "additionalProperties": false
+            },
+            "channel": {
+              "type": "object",
+              "properties": {
+                "send": {"enum":["server","typed"]},
+                "steer": {"type":"boolean"},
+                "approvals": {"type":"boolean"},
+                "live": {"type":"boolean"}
+              },
+              "required": ["send","steer","approvals","live"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["harness","models","efforts","fast","current"],
+          "additionalProperties": false
+        },
+        {"type":"null"}
+      ]
+    }
+  }
+}

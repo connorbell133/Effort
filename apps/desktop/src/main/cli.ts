@@ -10,12 +10,22 @@ import { appPath, effortRoot } from "./appPath.ts";
 const effortEntry = (appPath: string) => join(effortRoot(appPath), "bin/rex-effort");
 const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 
+const engineEntry = () => join(effortRoot(appPath()), "engine", "node", "bin", "rex-effort-engine");
+
 export function engineRelay() {
-  const executable = join(effortRoot(appPath()), "engine", "node", "bin", "rex-effort-engine");
-  return spawn(process.execPath, [executable, "serve", "--connect"], { env: nodeEnv(), stdio: ["pipe", "pipe", "inherit"] });
+  return spawn(process.execPath, [engineEntry(), "serve", "--connect"], { env: nodeEnv(), stdio: ["pipe", "pipe", "inherit"] });
 }
 
 const run = promisify(execFile);
+
+/** Only for owners without the discovery operation. The supplied engine performs the same validated read. */
+export async function legacyHarnessRead<T>(op: "harness.commands" | "harness.models" | "harness.profileModels", params: object): Promise<T> {
+  await loginPath();
+  const { stdout } = await run(process.execPath, [engineEntry(), "harness-read", op, JSON.stringify(params)], {
+    env: nodeEnv(), timeout: 30_000, maxBuffer: 64 << 20,
+  });
+  return JSON.parse(stdout);
+}
 
 let pathReady: Promise<void> | undefined;
 // A GUI app starts with launchd's bare PATH; add the user's login shell PATH so `rex-effort` and `rex` resolve.

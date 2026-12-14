@@ -1008,6 +1008,11 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
                 timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
               });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "harness.commands":
+            case "harness.models":
+            case "harness.profileModels":
+              return import("./harnessReads.ts").then(({ discoverHarness }) =>
+                discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "settings.set":
             case "settings.patch":
