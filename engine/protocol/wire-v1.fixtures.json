@@ -13,7 +13,13 @@
           "operations": [
             "board",
             "burst.create",
-            "operation.lookup"
+            "operation.lookup",
+            "effort.create",
+            "effort.init",
+            "project.inspect",
+            "project.lead.open",
+            "provisioning.lookup",
+            "provisioning.resume"
           ],
           "traceContext": "w3c"
         }

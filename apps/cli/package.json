@@ -7,5 +7,15 @@
   "bin": {
     "rex-effort": "bin/rex-effort",
     "rex-effort-read": "bin/rex-effort-read"
+  },
+  "exports": {
+    "./commands": "./src/commandMetadata.ts"
+  },
+  "scripts": {
+    "test": "node --test 'src/**/*.test.ts' scripts/artifact.test.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@effort/client-ts": "link:../../packages/client-ts"
   }
 }

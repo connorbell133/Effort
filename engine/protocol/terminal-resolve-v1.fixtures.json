@@ -1,0 +1,41 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.resolve",
+        "params": {
+          "effort": "Fixture",
+          "target": "Worker"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "block": "block:worker",
+          "name": "Worker"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.resolve",
+        "params": {
+          "effort": "Fixture",
+          "target": "Worker",
+          "fromAnotherHost": "invalid"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

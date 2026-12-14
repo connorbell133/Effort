@@ -8,6 +8,10 @@ const required = ["engine", "cli", "desktop", "gateway", "web"];
 const fullRevision = /^[0-9a-f]{40}$/;
 const sha256 = /^[0-9a-f]{64}$/;
 
+// Version 1 describes externally extracted engine, CLI, desktop, gateway, and web packages.
+// Each component records its installation root, relative entry, original archive, revision, and archive SHA-256.
+// Only the historical bundled layout may share roots. Stage each root from verified archive bytes before running the fixture.
+
 function owns(parent, path) {
   const part = relative(parent, path);
   return !isAbsolute(part) && part !== ".." && !part.startsWith(".." + sep);

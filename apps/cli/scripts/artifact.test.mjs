@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { assertSnapshotsThroughOwner } from "../src/fixtures/snapshotOwner.ts";
+import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
+
+const suppliedArtifact = process.env.EFFORT_CLI_ARTIFACT_ROOT;
+const suppliedCommands = process.env.EFFORT_CLI_COMMANDS_INPUT;
+assert.equal(Boolean(suppliedArtifact), Boolean(suppliedCommands), "Supply the extracted CLI and its exact command JSON together");
+
+test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble the public CLI from declared inputs without engine or desktop source", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-cli-artifact-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const workspace = join(dir, "isolated");
+  mkdirSync(workspace);
+  const output = suppliedArtifact ? realpathSync(suppliedArtifact) : join(workspace, "installed");
+  const commands = suppliedCommands ? realpathSync(suppliedCommands) : join(workspace, "commands.json");
+  if (!suppliedArtifact) {
+    const cli = fileURLToPath(new URL("../", import.meta.url));
+    const commandsSource = fileURLToPath(new URL("../../../engine/node/src/engine/commands.json", import.meta.url));
+    const sdk = fileURLToPath(new URL("../../../packages/client-ts", import.meta.url));
+    const staged = join(workspace, "cli");
+    mkdirSync(staged);
+    for (const part of ["bin", "src", "scripts", "package.json"]) {
+      cpSync(join(cli, part), join(staged, part), { recursive: true, filter: name => !name.endsWith("node_modules") });
+    }
+    cpSync(commandsSource, commands);
+    execFileSync(process.execPath, [join(staged, "scripts", "build.mjs"), "--commands", commands,
+      "--sdk", sdk, "--output", output], { cwd: workspace, stdio: "pipe" });
+  }
+  const entry = join(output, "bin", "rex-effort");
+  const run = (...args) => execFileSync(process.execPath, [entry, ...args], { cwd: workspace, encoding: "utf8" });
+  assert.equal(existsSync(join(workspace, "engine")), false);
+  assert.equal(existsSync(join(workspace, "apps", "desktop")), false);
+  assert.match(run("--help"), /usage: rex-effort/i);
+  assert.match(run("service", "--help"), /the service block's name/);
+  assert.deepEqual(readFileSync(join(output, "src", "commands.json")), readFileSync(commands));
+  assert.equal(existsSync(join(output, "engine")), false);
+  assert.equal(existsSync(join(output, "apps")), false);
+  assert.equal(existsSync(join(output, "src", "fixtures")), false);
+  const { executable, readExecutable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
+  assert.equal(executable, "bin/rex-effort");
+  assert.ok(resources.every(path => existsSync(join(output, path))));
+
+  const privateBin = join(dir, "private");
+  mkdirSync(privateBin);
+  const privateEngine = join(privateBin, "rex-effort-engine");
+  const gateway = join(privateBin, "gateway.mjs");
+  writeFileSync(privateEngine, [
+    "#!/usr/bin/env node",
+    'const fs = require("node:fs");',
+    'const args = process.argv.slice(2);',
+    'console.log(JSON.stringify({ args, input: args.includes("--connect") ? fs.readFileSync(0, "utf8") : null }));',
+    'if (args.includes("--uninstall")) process.exitCode = 37;',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(gateway, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+  const env = { ...process.env, PATH: privateBin + delimiter + process.env.PATH };
+  delete env.REX_EFFORT_GATEWAY_ENTRY;
+  const call = (args, options = {}) => spawnSync(process.execPath, [entry, ...args], {
+    cwd: workspace, env, encoding: "utf8", ...options,
+  });
+  const relay = call(["serve", "--connect"], { input: '{"op":"ping"}\n' });
+  assert.equal(relay.status, 0, relay.stderr);
+  assert.deepEqual(JSON.parse(relay.stdout), { args: ["serve", "--connect"], input: '{"op":"ping"}\n' });
+  const uninstall = call(["serve", "--uninstall"]);
+  assert.equal(uninstall.status, 37, uninstall.stderr);
+  assert.deepEqual(JSON.parse(uninstall.stdout), { args: ["serve", "--uninstall"], input: null });
+  const password = call(["serve", "--password", "show"], { env: { ...env, REX_EFFORT_GATEWAY_ENTRY: gateway } });
+  assert.equal(password.status, 0, password.stderr);
+  assert.deepEqual(JSON.parse(password.stdout), ["--password", "show"]);
+  const help = call(["serve", "--password", "reset", "--help"], { env: { ...env, REX_EFFORT_GATEWAY_ENTRY: gateway } });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /usage: rex-effort serve/);
+  const invalid = call(["serve", "--unrecognized"]);
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, "");
+  assert.match(invalid.stderr, /unknown option: --unrecognized/);
+
+  const readEntry = join(output, readExecutable);
+  assert.match(execFileSync(process.execPath, [readEntry, "--help"], { cwd: workspace, encoding: "utf8" }), /rex-effort-read serve/);
+  const observerSocket = join(dir, "observer.sock");
+  const observer = createServer(socket => {
+    socket.write('{"link":"up","engine":"typescript-read"}\n');
+    createInterface({ input: socket }).once("line", line => {
+      const request = JSON.parse(line);
+      socket.end(JSON.stringify({ id: request.id, result: { op: request.op } }) + "\n");
+    });
+  });
+  observer.listen(observerSocket);
+  await once(observer, "listening");
+  try {
+    for (const args of [[readEntry, "ping"], [entry, "live", "ping"]]) {
+      const { stdout } = await promisify(execFile)(process.execPath, args, {
+        cwd: workspace, env: { ...env, REX_EFFORT_READ_SOCKET: observerSocket }, timeout: 10_000,
+      });
+      assert.deepEqual(JSON.parse(stdout), { op: "ping" });
+    }
+  } finally {
+    await new Promise(resolve => observer.close(resolve));
+  }
+
+  const missingOwner = call(["-e", "Fixture", "hold", "port:3000"], {
+    env: { HOME: workspace, REX_EFFORT_HOME: workspace, REX_EFFORT_STATE: workspace, PATH: workspace },
+    timeout: 12_000,
+  });
+  assert.equal(missingOwner.status, 1, missingOwner.stderr);
+  assert.equal(missingOwner.stdout, "");
+  assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
+
+  await assertServiceThroughOwner(t, entry);
+  await assertSnapshotsThroughOwner(t, entry);
+});

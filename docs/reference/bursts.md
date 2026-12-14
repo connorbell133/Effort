@@ -158,7 +158,22 @@ The messages for incomplete GitHub replies are configurable under `texts.finish_
 `pr_base_unavailable`, and `pr_create_unconfirmed`.
 Hosted delivery inherits the home directory, executable search path, standard user, locale and temporary-directory variables,
 the default configuration directory override, and Effort's home and state paths. Git and GitHub normally use their on-disk
-configuration. A CLI invocation with explicit Git, GitHub or SSH environment overrides uses its own process environment.
+configuration. An explicit Git, GitHub or SSH environment override, an effort config file path, or
+`REX_EFFORT_DIRECT_ENGINE=1` keeps these finishing commands in the invoking process. They still use the same engine
+workflows, finish receipts and proof lock. The invocation's environment stays in that process.
+With a compatible host, `checks --wait` reads PR status and prints progress in the CLI. The host runs the final report and
+its configured checks after the PR settles.
+
+A proof URL can go through the host when the working directory is in the calling block's recorded Git checkout.
+A proof file is read by the invoking process relative to its working directory. The PR head and marker checks apply in
+either mode. A missing explicit config file or mismatched effort is refused before delivery. If a dispatched host write
+loses its reply, the CLI returns that error and does not repeat the operation locally.
+
+- `rex-effort -e /path/to/effort.json pr` uses that existing config and the caller's Git credential setup.
+- `GH_CONFIG_DIR=/path/to/account rex-effort -e Effort pr` uses that local GitHub account configuration.
+- `rex-effort -e /path/to/missing.json proof post proof.md` is refused.
+- `rex-effort settings --global --json` and `rex-effort profiles --json` can still run with no daemon. The separate
+  `REX_EFFORT_DIRECT_BURST=1` flag continues to apply to burst launches.
 
 - `rex-effort pr [--draft] [--force] [--title T] [--body B]` pushes the branch the burst was started on (`git push -u origin`)
   and opens its PR on the base the burst was made from when GitHub has that branch (`HEAD`, a commit, a tag or a
@@ -239,6 +254,8 @@ A working predecessor keeps the successor queued. Typing directly in Rex does no
 under those conditions the engine can only check whether the block is currently working.
 The host resumes an interrupted automatic start when it can verify Rex dispatch had yet to begin. When Rex may
 have received the request, use **Check request** in the dashboard and inspect the Board and Rex before retrying.
+
+The CLI uses the engine client for approved `--from-orchestrator` and `--after` preflight and launch modes. An interrupted launch reports its request ID on stderr. Keep the original request identity while checking the Board and Rex.
 An interrupted manual start records a failure in the queue. Retry a confirmed failure with `queue start NAME`.
 
 Bursts waiting for the same block start in order. Each subsequent burst waits for acceptance of the one that started

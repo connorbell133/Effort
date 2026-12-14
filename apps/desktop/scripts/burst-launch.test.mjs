@@ -1,4 +1,9 @@
 // Exercise the CLI, browser and packaged desktop against disposable Git, Rex and supervisor fixtures.
+// Installed runs take staged archive manifests. Use Linux with Node 24, Git, Chromium, and an X display.
+// CHROMIUM_PATH=/path/to/chromium xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
+//   --installed-artifacts=/path/to/current.json --installed-baseline=/path/to/m8.json --installed-skew-only
+// Use --installed-recovery without a baseline for the recovery checks, or --samples=10 for matched timing.
+// Collect --trace in a separate run. The Linux runtime proof uses scripted Rex and does not attest to a release assembly or signing.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -15,11 +20,11 @@ import { address } from "../../../engine/node/src/engine/supervisor.ts";
 import { serveLink } from "../src/main/serve.ts";
 import { burstResultLine } from "../../../engine/node/src/shared/burstResult.ts";
 import { burstArgs, burstCheckArgs } from "../../../engine/node/src/adapters/args.ts";
-import { burstRequestKey } from "../../web/src/lib/burstRecovery.ts";
+import { burstRequestKey } from "@effort/ui/burst-recovery";
 import { INCIDENT_STORAGE_KEY } from "../../../engine/node/src/shared/incidents.ts";
-import { BURST_CONFIRMATION_PREFIX } from "../../web/src/lib/burstConfirmationMetrics.ts";
+import { BURST_CONFIRMATION_PREFIX } from "@effort/ui/burst-metrics";
 import { readInstalledArtifacts } from "./installed-artifact-manifest.mjs";
-import { installedClientProof } from "./installed-client-proof.mjs";
+import { installedClientProof, installedVersionRefusal } from "./installed-client-proof.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const entry = process.env.EFFORT_BURST_ENGINE_ENTRY
@@ -53,7 +58,8 @@ const valueFlag = flag => process.argv.find(arg => arg.startsWith(flag + "="))?.
 const installedArtifacts = valueFlag("--installed-artifacts");
 const installedBaseline = valueFlag("--installed-baseline");
 const installedRecovery = process.argv.includes("--installed-recovery");
-const installedSkew = process.argv.includes("--installed-skew");
+const installedSkewOnly = process.argv.includes("--installed-skew-only");
+const installedSkew = installedSkewOnly || process.argv.includes("--installed-skew");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
 assert.ok(Number.isSafeInteger(samples) && samples > 0, "--samples must be a positive integer");
@@ -62,6 +68,7 @@ if (installedArtifacts !== undefined) {
   assert.ok(platform() === "linux" && process.env.CHROMIUM_PATH && process.env.DISPLAY,
     "The installed proof needs Linux, Chromium, and an X display for packaged Electron");
   assert.ok(!installedSkew || installedBaseline, "Version skew requires the Milestone 8 artifact manifest");
+  assert.ok(!installedSkewOnly || !installedRecovery, "Recovery is a same-version run");
 } else {
   assert.ok(!installedBaseline && !installedRecovery && !installedSkew, "Use installed options with --installed-artifacts");
 }
@@ -151,6 +158,7 @@ async function withFixture(run) {
       supervisors.push(server);
     }
     return await run({ dir, repo, env, ids, trees, start, state: () => readJson(stateFile),
+      stateBytes: () => readFileSync(stateFile), worktrees: () => git(env, repo, "worktree", "list", "--porcelain"),
       blocks: () => readJson(join(dir, "blocks.json")),
       actions: () => {
         const path = join(state, "actions.jsonl");
@@ -1208,19 +1216,21 @@ if (installedArtifacts) {
   if (previous) assert.equal(previous.mode, "milestone-8");
   const kit = { withFixture, effort, task, eventual, request, burstArgs, post, observeSubmit,
     traceCommand, tracedCli, tracedExecutables, stop, waitForFixtureBoard, burstRequestKey };
-  const baseline = previous ? await installedClientProof(previous, kit, { samples, trace, recovery: false }) : null;
-  const candidate = await installedClientProof(current, kit, { samples, trace, recovery: installedRecovery });
+  const baseline = previous && !installedSkewOnly ? await installedClientProof(previous, kit, { samples, trace, recovery: false }) : null;
+  const candidate = installedSkewOnly ? null : await installedClientProof(current, kit, { samples, trace, recovery: installedRecovery });
   let skew = null;
   if (installedSkew) {
     const cross = (clients, engine) => ({ ...clients, artifacts: { ...clients.artifacts, engine: engine.artifacts.engine } });
     const once = { samples: 1, trace, recovery: false };
     skew = {
-      currentClientsPreviousOwner: await installedClientProof(cross(current, previous), kit, once),
+      currentClientsPreviousOwner: await installedClientProof(cross(current, previous), kit, { ...once, legacyEngine: true }),
       previousClientsCurrentOwner: await installedClientProof(cross(previous, current), kit, once),
+      unsupportedVersion: await installedVersionRefusal(current, kit),
     };
   }
   console.log(JSON.stringify({
     host: { os: platform(), kernel: release(), arch: arch(), node: process.version, cpu: cpus()[0]?.model },
+    scope: { harness: "scripted Rex", desktop: "packaged Linux runtime", verifiesDesktopAssembly: false, verifiesSigning: false },
     candidate, baseline, skew,
   }, null, 2));
 } else if (livePackageUpgrade) {

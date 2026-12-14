@@ -1,0 +1,46 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.unset",
+        "params": {"scope":{"kind":"effort","effort":"Fixture"},"key":"theme"}
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": [
+          {
+            "area": "Effort",
+            "key": "theme",
+            "source": "built-in",
+            "problem": "",
+            "value": "tokyo-night"
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.unset",
+        "params": {"scope":{"kind":"effort","effort":"Fixture"},"key":"bad..key"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.unset",
+        "params": {"scope":{"kind":"effort","effort":"Fixture"},"key":"theme","remote":true}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{}]
+}

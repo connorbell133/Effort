@@ -5,6 +5,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 ## Contents
 
 - For the human
+  - [Snapshot commands](#snapshot-commands)
 - For agents and bursts
 
 ## For the human
@@ -55,7 +56,7 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
                                      # (null when not collected), which the app's notifications read,
                                      # then every live Rex session without one (effort: false; -e LABEL init makes it an effort)
     rex-effort -e NAME board --json  # EffortHome: blocks, inbox (ask / done / merge), PRs, tickets; never acts (no nudges, no notices);
-                                     # NAME may be a plain session's label: its blocks, roles inferred
+                                     # the compatibility CLI also accepts a plain session's label and infers block roles
     rex-effort doctor --json         # {"problems": [...]}, exit 0
     rex-effort -e NAME settings --json   # SettingRow[]: what `settings` prints, one row per key; outside Rex with no -e,
                                          # the global settings alone (as `config set --global` then works there too)
@@ -68,6 +69,45 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
                                # label (letters, digits, spaces, _ . -), an existing effort or session, or a missing directory
+
+### Signals and offline diagnosis
+
+For a configured effort, `send`, `ask`, `done` and `wait` use the local owner. The independent installation can
+start it through `rex-effort-engine` on PATH. The source CLI retains compatibility for explicit config paths,
+direct execution and an unavailable owner before dispatch. Only the original Rex caller can supply the
+block identity for `ask` or `done`. The owner resolves successor blocks using the current state.
+
+- A timed-out `wait` or queued `send` exits 124. Ctrl-C exits 130, including while waiting for the Rex link.
+- If the connection drops during a send, inspect the recipient before repeating it. The client sends no automatic retry.
+- `doctor` uses the installed private executable even with the engine stopped. Use `-e NAME` or an explicit
+  config path. Plain text exits 1 when diagnosis finds problems. `doctor --json` prints the problems array in a JSON object.
+
+### Notes and project configuration
+
+Select a configured effort with `-e NAME`. The independently installed CLI uses the local engine for
+`note`, `note TEXT`, `project-config` and `project-config --update JSON`. It starts the engine when needed.
+Named project reads and edits work while the Rex event stream is down. Without an explicit name, the
+owner needs a live session to resolve the caller. If an edit loses its reply, read the current notes or
+project configuration before repeating it. The CLI does not retry the edit.
+
+Clearing notes, selecting an explicit config file for project edits, and direct mode still use the
+compatibility installation. The source CLI retains its existing offline edits when no owner is available.
+
+### Snapshot commands
+
+The independently installed CLI connects to an existing local engine for these reads. If none is running,
+start `rex-effort-engine serve --daemon` in another terminal. These commands never start a daemon themselves.
+
+- `rex-effort portfolio --json` lists the full portfolio, including plain Rex sessions. It needs no current effort.
+- `rex-effort -e NAME board --json` and `rex-effort -e NAME inbox` read a live, configured effort. The Board JSON
+  omits the engine revision. The inbox keeps the Rex hotkey format with `id`, `title`, and `subtitle`.
+- `rex-effort -e NAME handoff` prints a live handoff. Use `handoff --json` to retrieve the final handoff
+  after the session closes. A live handoff also refreshes `handoff.md`.
+
+Inside a configured Rex session you can omit `-e NAME`. Use the compatibility CLI for plain-text `board`
+and `portfolio`, `board --dry-run`, explicit config paths, unregistered session selections, or direct mode
+(`REX_EFFORT_DIRECT_ENGINE=1`). The source CLI can also use its standalone commands when the engine is
+absent or lacks the required operation. The independent CLI reports an error in those cases.
 
 ## For agents and bursts
 

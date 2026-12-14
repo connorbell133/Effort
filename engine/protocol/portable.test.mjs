@@ -1,3 +1,4 @@
+import "./operation-coverage.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -39,6 +40,7 @@ function matches(schema, value, root = wire) {
       case "x-effort-uniqueBy": return !Array.isArray(value)
         || new Set(value.map(item => item?.[rule])).size === value.length;
       case "items": return !Array.isArray(value) || value.every(item => check(rule, item));
+      case "minProperties": return !object || Object.keys(value).length >= rule;
       case "required": return !object || rule.every(key => Object.hasOwn(value, key));
       case "properties": return !object || Object.entries(rule).every(([key, child]) =>
         !Object.hasOwn(value, key) || check(child, value[key]));

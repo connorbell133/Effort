@@ -4,7 +4,9 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,7 +14,8 @@ import { advanceWork, defaults, updateState } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
 import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment } from "./finish.ts";
-import { runFinishOperation } from "./finishOperations.ts";
+import { callerExecutionContext } from "./callerExecution.ts";
+import { runCallerFinishOperation, runFinishOperation } from "./finishOperations.ts";
 import { finishTexts, signal } from "./localCommands.ts";
 import { triage, unmet } from "./model.ts";
 import { dueNudges } from "./acting.ts";
@@ -128,6 +131,8 @@ function fixture(t: test.TestContext) {
 }
 
 const typedCaller = { effort: "e", block: "block:me" };
+const engineCommand = ["--input-type=module", "-e",
+  "import { main } from " + JSON.stringify(new URL("./cli.ts", import.meta.url).href) + "; await main(process.argv.slice(1));", "--"];
 const currentPr = { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" };
 
 test("pr then done keeps a confirmed receipt only for the completed work", async t => {
@@ -198,6 +203,9 @@ test("typed finish calls distinguish missing, pending, created, merged and local
   assert.equal(pending.status === "checked" && pending.pr?.ci, "PENDING");
   assert.equal(pending.status === "checked" && pending.checks[0]?.bucket, "pending");
   assert.equal(pending.status === "checked" && pending.finish.find(check => check.name === "green")?.ok, false);
+  const formatted = await runFinishOperation(f.cfg, "pr.checks", { ...args, format: "json" });
+  assert.equal(formatted.status, "checked");
+  if (formatted.status === "checked") assert.equal(JSON.parse(formatted.display!).pr.ci, "PENDING");
   assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "updated");
 
   f.setWorld({ pr: { ...currentPr, state: "MERGED" } });
@@ -326,7 +334,6 @@ test("daemon and credential-scoped CLI delivery share exact PR identity and seri
   mkdirSync(join(f.root, "efforts"));
   writeFileSync(join(f.root, "efforts", "e.json"), JSON.stringify({ session: "S", state: f.cfg.state }));
   writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-  const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
   const env = { HOME: f.root, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root, PATH: process.env.PATH };
   const hooks = join(f.root, "hooks");
   const pushEnvironment = join(hooks, "push-environment");
@@ -348,7 +355,7 @@ fi
   f.git(f.dir, "config", "core.hooksPath", hooks);
   f.git(f.dir, "config", "core.fsmonitorHookVersion", "2");
   f.git(f.dir, "config", "core.fsmonitor", fsmonitor);
-  const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], {
+  const daemon = spawn(process.execPath, [fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url)), "serve", "--daemon"], {
     env: { ...env, EFFORT_FIXTURE_ENV_ONLY_CANARY: "daemon-test-value" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
   });
   const exited = once(daemon, "exit");
@@ -361,7 +368,7 @@ fi
   const socket = join(f.root, "serve.sock");
   for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
   assert.ok(existsSync(socket), stderr);
-  const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [cli, "-e", "e", ...args], {
+  const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [...engineCommand, "-e", "e", ...args], {
     env: {
       ...env, REX_BLOCK: "block:me",
       ...(local ? { GH_CONFIG_DIR: join(f.root, "gh"), EFFORT_FIXTURE_ENV_ONLY_CANARY: "cli-test-value" } : {}),
@@ -407,6 +414,100 @@ fi
   for (const answer of await Promise.all([first, second])) assert.match(answer.stdout, /proof of .* posted on #7/);
   assert.equal(comments(), 1);
   assert.deepEqual(f.world().comments, [proofComment(head, target)]);
+});
+
+test("finish keeps explicit execution context local and does not repeat a lost hosted write", { timeout: 30_000 }, async (t) => {
+  let stop = async () => {};
+  t.after(() => stop());
+  const f = fixture(t);
+  const bin = join(f.root, "bin");
+  const path = join(f.root, "efforts", "e.json");
+  mkdirSync(join(f.root, "efforts"));
+  writeFileSync(path, JSON.stringify({ session: "S", state: f.cfg.state }));
+  const traces = join(f.root, "trace.jsonl");
+  const frames: unknown[] = [];
+  const server = createServer(socket => {
+    socket.write('{"version":1,"link":"down","engine":"typescript"}\n');
+    createInterface({ input: socket }).on("line", line => {
+      const frame = JSON.parse(line);
+      if (frame.op === "ping") {
+        socket.write(JSON.stringify({ id: frame.id, result: { runtime: "typescript",
+          protocol: { version: 1, operations: ["pr.open", "proof.post"], traceContext: "w3c" },
+        } }) + "\n");
+      } else {
+        frames.push({ op: frame.op, params: frame.params });
+        socket.destroy();
+      }
+    });
+  });
+  server.listen(join(f.root, "serve.sock"));
+  await once(server, "listening");
+  stop = () => new Promise<void>(resolve => server.close(() => resolve()));
+
+  const run = (args: string[], options: { effort?: string; cwd?: string; environment?: NodeJS.ProcessEnv } = {}) =>
+    promisify(execFile)(process.execPath, [...engineCommand, "-e", options.effort ?? "e", ...args], {
+      env: { HOME: f.root, PATH: process.env.PATH, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root,
+        REX_BLOCK: "block:me", REX_EFFORT_TRACE_FILE: traces, ...options.environment },
+      cwd: options.cwd ?? f.dir, timeout: 8000,
+    });
+  const expectedFrames = [{ op: "pr.open", params: { ...typedCaller, draft: false, force: false, title: "Lost reply" } }];
+  await assert.rejects(run(["pr", "--title", "Lost reply"]), /disconnected|exited/i);
+  assert.deepEqual(frames, expectedFrames);
+  assert.equal(existsSync(join(bin, "calls")), false, "losing a dispatched response must not run a local GitHub command");
+  assert.equal(f.git(f.bare, "branch", "--list", "dev-42"), "");
+
+  const hooks = join(f.root, "caller-hooks");
+  const hookObserved = join(f.root, "caller-hook-ran");
+  const accountObserved = join(bin, "caller-account-used");
+  const gitConfig = join(f.root, "caller-git-config");
+  const ghConfig = join(f.root, "caller-account-canary");
+  mkdirSync(hooks);
+  writeFileSync(gitConfig, "[core]\n\thooksPath = " + JSON.stringify(hooks) + "\n");
+  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\n: > " + JSON.stringify(hookObserved) + "\n", { mode: 0o700 });
+  writeFileSync(join(bin, "gh"), FAKE_GH.replace("const save =", () =>
+    'if (process.env.GH_CONFIG_DIR === ' + JSON.stringify(ghConfig) + ') fs.writeFileSync(' +
+    JSON.stringify(accountObserved) + ', "");\nconst save ='));
+  const created = await run(["pr"], { environment: { GIT_CONFIG_GLOBAL: gitConfig, GH_CONFIG_DIR: ghConfig } });
+  assert.match(created.stdout, /opened https:\/\/github\.com\/owner\/r\/pull\/7/);
+  assert.ok(existsSync(hookObserved), "the local Git subprocess used the caller's global configuration");
+  assert.ok(existsSync(accountObserved), "the local GitHub subprocess used the caller's account configuration");
+  assert.deepEqual(frames, expectedFrames, "a caller environment cannot dispatch to the daemon");
+
+  const explicit = await run(["pr", "--title", "Explicit file"], { effort: path });
+  assert.match(explicit.stdout, /#7 updated/);
+  const direct = await run(["pr", "--title", "Direct"], { environment: { REX_EFFORT_DIRECT_ENGINE: "1" } });
+  assert.match(direct.stdout, /#7 updated/);
+
+  const nested = join(f.dir, "nested");
+  mkdirSync(nested);
+  const attachment = "https://github.com/user-attachments/assets/proof-only-canary";
+  writeFileSync(join(nested, "proof.md"), attachment);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  f.setWorld({ head });
+  const localFile = await run(["proof", "post", "proof.md", "--pr", "7"], { cwd: nested });
+  assert.match(localFile.stdout, /posted on #7/);
+
+  const other = join(f.root, "other-checkout");
+  f.git(f.dir, "worktree", "add", "--detach", other, head);
+  const otherProof = "https://github.com/user-attachments/assets/other-checkout";
+  const localCheckout = await run(["proof", "post", otherProof, "--pr", "7"], { cwd: other });
+  assert.match(localCheckout.stdout, /posted on #7/);
+  assert.deepEqual(f.world().comments, [proofComment(head, attachment), proofComment(head, otherProof)]);
+
+  const beforeBadContext = f.calls();
+  await assert.rejects(run(["proof", "post", attachment, "--pr", "7"], { effort: join(f.root, "missing.json") }),
+    /explicit effort config path/i);
+  await assert.rejects(runCallerFinishOperation(f.cfg, callerExecutionContext(f.cfg), "pr.open", { ...typedCaller, effort: "different" }),
+    { code: "invalid_request", afterDispatch: false });
+  assert.deepEqual(f.calls(), beforeBadContext, "an impossible caller context must fail before GitHub reads or writes");
+  assert.deepEqual(frames, expectedFrames, "explicit file, checkout, proof source and direct choices are never forwarded");
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
+  assert.equal(f.calls().filter(([, action]) => action === "edit").length, 2);
+  const trace = readFileSync(traces, "utf8");
+  assert.match(trace, /effort\.cli\.pr/);
+  for (const value of [ghConfig, gitConfig, path, attachment, otherProof]) {
+    assert.ok(!trace.includes(value), "execution context and proof payload must not enter the trace");
+  }
 });
 
 test("pr pushes the burst's own branch and opens its PR on the recorded base, and refuses helpers and the wrong branch", (t) => {
@@ -539,6 +640,30 @@ test("proof post refuses a closed PR and a missing target with the starter's tex
   await assert.rejects(postProof(f.cfg, { target: join(f.root, "nope.md") }, f.conf), /nope\.md is not a file or a URL/);
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "CLOSED" } });
   await assert.rejects(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
+});
+
+test("status polling and proof scope use the caller's recorded Git checkout without running finish effects", async t => {
+  const f = fixture(t);
+  f.setWorld({ pr: currentPr, head: f.git(f.dir, "rev-parse", "HEAD"), ci: "PENDING" });
+  const before = readFileSync(f.cfg.state, "utf8");
+  const observed = await runFinishOperation(f.cfg, "pr.status", typedCaller);
+  assert.equal(observed.status, "observed");
+  if (observed.status === "observed") {
+    assert.deepEqual(observed.pr, { n: 7, state: "OPEN", ci: "PENDING" });
+    assert.match(observed.message ?? "", /pending/i);
+  }
+  assert.equal(readFileSync(f.cfg.state, "utf8"), before);
+  assert.ok(f.calls().some(args => args[1] === "graphql"));
+  assert.ok(!f.calls().some(args => args[0] === "pr" && args[1] === "checks"));
+
+  const url = { ...typedCaller, cwd: f.dir, target: "https://example.invalid/proof" };
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", url), { mode: "hosted" });
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, cwd: f.root }), { mode: "caller" });
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, target: "proof.md" }), { mode: "caller" });
+  const calls = f.calls().length;
+  const refused = await runFinishOperation(f.cfg, "proof.post", { ...url, cwd: f.root }, { hosted: true });
+  assert.equal(refused.status, "refused");
+  assert.equal(f.calls().length, calls);
 });
 
 test("checks --wait right after a push waits for CI to start, but not forever in a repository with none", async (t) => {

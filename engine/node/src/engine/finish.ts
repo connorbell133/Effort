@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { effortState } from "../adapters/effortPaths.ts";
-import type { CheckRow, FinishFailure, PrChecksParams, PrChecksReport, PrChecksResult, PrOpenParams, PrOpenResult, ProofPostParams, ProofPostResult, PullRequestIdentity } from "../shared/finishOperations.ts";
+import type { CheckRow, FinishFailure, PrChecksParams, PrChecksResult, PrStatusResult, PrOpenParams, PrOpenResult, ProofPostParams, ProofPostResult, PullRequestIdentity } from "../shared/finishOperations.ts";
 import { acquireLock, type Bag } from "./core.ts";
 import { branch, changedSince, jjOnly, proofOf, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { fill, loadBurst } from "./burst.ts";
@@ -311,6 +311,18 @@ export function prChecks(pr: Bag, tail = 25): CheckRow[] {
     }
   }
   return rows;
+}
+
+export function observeBurstPr(cfg: Bag, params: PrChecksParams, conf: Bag): PrStatusResult {
+  try {
+    const texts = conf.texts.finish_commands;
+    const { rec } = requireBurst(cfg, texts, params.block ?? "");
+    const pr = burstPr(cfg, rec, texts);
+    return { status: "observed", pr: pr && { n: pr.n, state: pr.state, ci: pr.ci },
+      ...(pr && { message: fill(texts.checks_waiting, { n: pr.n, ci: pr.ci.toLowerCase() || "not started" }) }) };
+  } catch (error) {
+    return finishFailure(error);
+  }
 }
 
 /** The burst's checks and what the engine judges left. */

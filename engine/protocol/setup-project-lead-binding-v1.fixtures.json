@@ -1,0 +1,50 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.lead.binding",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:fixture",
+          "project": "[\"local\",\"/tmp/project\"]"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "project.lead.binding",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "invalid",
+          "project": "Fixture"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "detached": {
+        "project": "Fixture",
+        "effort": "Fixture",
+        "block": "Fixture",
+        "session": "Fixture",
+        "kind": "claude",
+        "terminal": true
+      }
+    }
+  ]
+}

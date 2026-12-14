@@ -329,11 +329,24 @@ test("cancelling a worker bootstrap kills setup and removes its worktree and bra
     setup: "echo $$ > " + JSON.stringify(pid) + "; sleep 300",
   }, stop.signal));
   const failed = assert.rejects(result, /checkout bootstrap failed.*interrupted/);
-  for (let i = 0; !existsSync(pid) && i < 50; i++) await wait(10);
-  const setup = Number(readFileSync(pid, "utf8"));
-  await wait(750);
-  stop.abort();
-  await failed;
+  let setup = 0;
+  try {
+    for (let i = 0; i < 200; i++) {
+      const record = existsSync(pid) ? readFileSync(pid, "utf8") : "";
+      // Redirection can create the file before the shell writes the PID.
+      if (/^[1-9][0-9]*\n$/.test(record)) {
+        setup = Number(record);
+        break;
+      }
+      await wait(10);
+    }
+    assert.ok(Number.isSafeInteger(setup) && setup > 0, "the setup published its process ID");
+    await wait(750); // Let the worker's command deadline expire before testing cancellation.
+    process.kill(setup, 0);
+  } finally {
+    stop.abort();
+    await failed;
+  }
   assert.throws(() => process.kill(setup, 0), { code: "ESRCH" });
   assert.equal(existsSync(path), false);
   assert.equal(runGit("branch", "--list", "worker"), "");

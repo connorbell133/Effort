@@ -3,6 +3,8 @@ import {
   type EngineOperation, type EngineParams, type EngineResult, type Patch, type RexEvent, type WireObject,
 } from "./protocol.js";
 export * from "./protocol.js";
+export * from "./board.js";
+import { PROVISIONING_TIMEOUT_MS } from "./provisioning.js";
 
 export interface Transport {
   write(line: string): void;
@@ -20,6 +22,13 @@ export interface ClientOptions {
   retryMs?: number;
   timeoutMs?: number;
 }
+export type ConnectionState = "disconnected" | "rex-down" | "ready";
+export interface Subscription {
+  onEvent?(event: RexEvent): void;
+  onPatch?(patch: Patch): void;
+  onConnectionState?(state: ConnectionState): void;
+}
+
 export interface RequestOptions {
   timeoutMs?: number;
   traceparent?: string;
@@ -28,7 +37,15 @@ export interface Client {
   start(): void;
   stop(): void;
   up(): boolean;
+  connectionState(): ConnectionState;
+  subscribe(listener: Subscription): () => void;
   ready(op: EngineOperation): boolean;
+  createEffort(params: EngineParams<"effort.create">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.create">>;
+  registerEffort(params: EngineParams<"effort.init">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.init">>;
+  inspectProject(params: EngineParams<"project.inspect">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"project.inspect">>;
+  openProjectLead(params: EngineParams<"project.lead.open">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"project.lead.open">>;
+  lookupProvisioning(params: EngineParams<"provisioning.lookup">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"provisioning.lookup">>;
+  resumeProvisioning(params: EngineParams<"provisioning.resume">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"provisioning.resume">>;
   requestEngine<K extends EngineOperation>(
     op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
   ): Promise<EngineResult<K>>;
@@ -95,10 +112,17 @@ export function createClient(opts: ClientOptions): Client {
     timer: ReturnType<typeof setTimeout>;
   }>();
   const ready = (op: EngineOperation) => engineOperationNeedsRex(op) ? up : identified;
+  const subscribers = new Set<Subscription>();
+  let state: ConnectionState = "disconnected";
   const setUp = (v: boolean) => {
-    if (v === up) return;
+    const changed = v !== up;
     up = v;
-    opts.onState?.(v);
+    const nextState = !identified ? "disconnected" : up ? "ready" : "rex-down";
+    if (nextState !== state) {
+      state = nextState;
+      for (const listener of subscribers) listener.onConnectionState?.(state);
+    }
+    if (changed) opts.onState?.(v);
   };
   const failPending = (why: string, onlyRex = false) => {
     negotiation.rex = undefined;
@@ -123,9 +147,13 @@ export function createClient(opts: ClientOptions): Client {
     } else if (up && engineRecord(m.event) && typeof m.event.event === "string"
       && (m.event.session === undefined || typeof m.event.session === "string")
       && (m.event.block === undefined || typeof m.event.block === "string")) {
-      opts.onEvent?.(m.event as RexEvent);
+      const event = m.event as RexEvent;
+      opts.onEvent?.(event);
+      for (const listener of subscribers) listener.onEvent?.(event);
     } else if (up && engineRecord(m.patch)) {
-      opts.onPatch?.(m.patch as Patch);
+      const patch = m.patch as Patch;
+      opts.onPatch?.(patch);
+      for (const listener of subscribers) listener.onPatch?.(patch);
     } else if (typeof m.id === "number" && Number.isSafeInteger(m.id) && m.id > 0) {
       const p = pending.get(m.id);
       if (!p) return;
@@ -171,7 +199,9 @@ export function createClient(opts: ClientOptions): Client {
     const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
     const line = JSON.stringify(message) + "\n";
     // The launch worker reports its outcome just after its execution deadline.
-    const timeout = timeoutMs ?? (versioned && op === "burst.create" ? 125_000 : opts.timeoutMs ?? 30_000);
+    const provisioning = op === "effort.create" || op === "effort.init" || op === "project.lead.open";
+    const timeout = timeoutMs ?? (provisioning ? PROVISIONING_TIMEOUT_MS + 5000
+      : versioned && op === "burst.create" ? 125_000 : opts.timeoutMs ?? 30_000);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -187,10 +217,22 @@ export function createClient(opts: ClientOptions): Client {
   }
 
 
-  return {
+  const client: Client = {
     start: launch,
     up: () => up,
+    connectionState: () => state,
+    subscribe(listener: Subscription) {
+      const entry = { ...listener };
+      if (!stopped) subscribers.add(entry);
+      return () => { subscribers.delete(entry); };
+    },
     ready,
+    createEffort: (params, signal, options) => client.requestEngine("effort.create", params, signal, options),
+    registerEffort: (params, signal, options) => client.requestEngine("effort.init", params, signal, options),
+    inspectProject: (params, signal, options) => client.requestEngine("project.inspect", params, signal, options),
+    openProjectLead: (params, signal, options) => client.requestEngine("project.lead.open", params, signal, options),
+    lookupProvisioning: (params, signal, options) => client.requestEngine("provisioning.lookup", params, signal, options),
+    resumeProvisioning: (params, signal, options) => client.requestEngine("provisioning.resume", params, signal, options),
     async requestEngine<K extends EngineOperation>(
       op: K, params: EngineParams<K>, signal?: AbortSignal, options?: RequestOptions,
     ): Promise<EngineResult<K>> {
@@ -228,7 +270,29 @@ export function createClient(opts: ClientOptions): Client {
       identified = false;
       failPending("Client stopped");
       setUp(false);
+      subscribers.clear();
       previous?.close();
     },
+  };
+  return client;
+}
+
+/** Local private-socket edits. No implicit fallback or automatic mutation retry. */
+export function configuration(client: Client) {
+  return {
+    set: (params: EngineParams<"settings.set">, signal?: AbortSignal) =>
+      client.requestEngine("settings.set", params, signal),
+    patch: (params: EngineParams<"settings.patch">, signal?: AbortSignal) =>
+      client.requestEngine("settings.patch", params, signal),
+    unset: (params: EngineParams<"settings.unset">, signal?: AbortSignal) =>
+      client.requestEngine("settings.unset", params, signal),
+    updateProject: (params: EngineParams<"project.config.update">, signal?: AbortSignal) =>
+      client.requestEngine("project.config.update", params, signal),
+    readPrompt: (params: EngineParams<"prompt.read">, signal?: AbortSignal) =>
+      client.requestEngine("prompt.read", params, signal),
+    writePrompt: (params: EngineParams<"prompt.write">, signal?: AbortSignal) =>
+      client.requestEngine("prompt.write", params, signal),
+    appendNote: (params: EngineParams<"notes.append">, signal?: AbortSignal) =>
+      client.requestEngine("notes.append", params, signal),
   };
 }

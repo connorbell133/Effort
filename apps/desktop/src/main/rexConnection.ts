@@ -15,7 +15,10 @@ const relayOptions: RelayOptions = {
     child.once("exit", code => { if (code === 78) { legacyOwner = true; started(); changed({}); } });
     return child;
   },
-  onEvent: (e) => rexEvent(e.session, e.block),
+  onEvent: (e) => {
+    if (e.event === "effort.terminal_live_changed" && e.block) liveChanged(e.block);
+    else rexEvent(e.session, e.block);
+  },
   onPatch: patched,
   onState: (up) => {
     if (up) {

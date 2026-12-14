@@ -1,0 +1,42 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 45,
+        "op": "provisioning.resume",
+        "params": {
+          "requestId": "lead-1"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 45,
+        "result": {
+          "requestId": "lead-1",
+          "operation": "project.lead.open",
+          "phase": "uncertain",
+          "message": "Inspect the saved Rex session."
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 45,
+        "op": "provisioning.resume",
+        "params": {
+          "requestId": "../unsafe"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    }
+  ]
+}

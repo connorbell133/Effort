@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { _electron, chromium } from "playwright-core";
 import { serveLink } from "../src/main/serve.ts";
 import { artifactEvidence } from "./installed-artifact-manifest.mjs";
+import { assertInstalledBurstAvailable, installedTranscriptEntry, openProofProbe } from "./installed-proof-support.mjs";
 
 async function openPort() {
   const server = createServer().listen(0, "127.0.0.1");
@@ -61,7 +62,9 @@ export async function installedClientProof(layout, kit, options) {
   const results = [];
   for (let i = 0; i < options.samples; i++)
     results.push(await kit.withFixture(fixture => runCycle(layout, fixture, kit, options)));
-  return { mode: layout.mode, artifacts: artifactEvidence(layout), durations: durations(results.map(row => row.timing)), samples: results };
+  const incompatible = options.recovery && layout.mode === "isolated" ? await installedVersionRefusal(layout, kit) : null;
+  return { mode: layout.mode, artifacts: artifactEvidence(layout), durations: durations(results.map(row => row.timing)),
+    samples: results, unsupportedVersion: incompatible };
 }
 
 async function runCycle(layout, fixture, kit, options) {
@@ -73,17 +76,14 @@ async function runCycle(layout, fixture, kit, options) {
   const [browserPort, desktopPort] = await Promise.all([openPort(), openPort()]);
   const url = "http://127.0.0.1:" + browserPort;
   const fixtureIds = fixture.ids;
-  const probe = serveLink({
-    start: () => createConnection(socket), engine: "typescript", onState() {}, onEvent() {}, retryMs: 40, timeoutMs: 2000,
-  });
   const ping = () => probe.request("ping");
   const lookup = requestId => probe.requestEngine("operation.lookup", { effort, requestId });
   const ownerStart = () => fixture.start([artifacts.engine.entry, "serve", "--daemon"], false, "installed-engine");
-  let owner, app, browser, gateway;
+  let owner, app, browser, gateway, probe, protocol;
 
-  const startGateway = async (engineSocket = socket) => {
+  const startGateway = async () => {
     const args = layout.mode === "isolated"
-      ? [artifacts.gateway.entry, "--socket", engineSocket, "--port", String(browserPort), "--web-root", dirname(artifacts.web.entry)]
+      ? [artifacts.gateway.entry, "--socket", socket, "--port", String(browserPort), "--web-root", dirname(artifacts.web.entry)]
       : [artifacts.gateway.entry, "serve", "--http"];
     gateway = fixture.start(args, false, "installed-gateway", { ...paths, REX_EFFORT_HTTP_PORT: String(browserPort) });
     await eventual(async () => {
@@ -91,8 +91,7 @@ async function runCycle(layout, fixture, kit, options) {
         const error = gateway.stderr().trim().replaceAll(fixture.dir, "<fixture>");
         throw Error("The installed gateway exited before becoming ready. " + error);
       }
-      if (engineSocket === socket) return (await post(url, "board", effort).catch(() => null))?.status === 200;
-      return (await fetch(url + "/bridge/info").catch(() => null))?.ok;
+      return (await post(url, "board", effort).catch(() => null))?.status === 200;
     }, "the installed gateway becomes ready");
   };
   const startDesktop = async () => {
@@ -131,9 +130,14 @@ async function runCycle(layout, fixture, kit, options) {
     await page.goto(url + "/local/" + encodeURIComponent(effort) + "/");
     return page;
   };
-  const cli = (args, more) => invoke(artifacts.cli.entry, args, fixture, {
-    ...more, env: { ...paths, ...more.env }, trace: options.trace, traceCommand,
+  const publicCli = (args, prefix) => invoke(artifacts.cli.entry, args, fixture, {
+    env: paths, trace: options.trace, traceCommand, prefix,
   });
+  const publicBurst = async (req, prefix) => {
+    const result = await publicCli(burstArgs(effort, req), prefix);
+    assertInstalledBurstAvailable(result, artifacts.cli, artifacts.engine, protocol);
+    return result;
+  };
   const visible = (page, name) => page.getByRole("main").getByRole("link", { name, exact: true }).waitFor();
   const dialog = page => page.getByRole("dialog", { name: "Start a burst" });
   const fill = async (page, name) => {
@@ -155,14 +159,36 @@ async function runCycle(layout, fixture, kit, options) {
     if (browser) { await browser.close(); browser = undefined; }
     if (gateway) { await stop(gateway); gateway = undefined; }
   };
+  const hook = async () => {
+    const entry = installedTranscriptEntry(artifacts.engine, layout.mode === "milestone-8" || options.legacyEngine);
+    const result = await invoke(entry, ["transcript"], fixture, {
+      prefix: "installed-hook", trace: options.trace, traceCommand,
+      env: { ...paths, ELECTRON_RUN_AS_NODE: "1", REX_BLOCK: fixtureIds.Predecessor,
+        REX_EFFORT_HOOK_TARGET: JSON.stringify({ effort, block: fixtureIds.Predecessor }) },
+      input: JSON.stringify({ session_id: "installed-fixture-transcript" }),
+    });
+    assert.deepEqual([result.code, result.stdout, result.stderr], [0, "", ""]);
+    assert.equal(fixture.state().transcripts?.[fixtureIds.Predecessor]?.session_id, "installed-fixture-transcript");
+    return result.code;
+  };
+  const boardMatches = async (desktop, queueName) => {
+    const [native, browser] = await Promise.all([desktopRequest(desktop, "board", effort), post(url, "board", effort)]);
+    if (browser.status !== 200 || !native?.blocks || !browser.body.blocks) return false;
+    const local = boardIdentity(native), remote = boardIdentity(browser.body);
+    const expected = [fixtureIds.Cold, fixtureIds.Warm];
+    return expected.every(id => local.blocks.includes(id) && remote.blocks.includes(id))
+      && (queueName === undefined || local.queue.includes(queueName)) && JSON.stringify(local) === JSON.stringify(remote);
+  };
 
   try {
     if (options.recovery) writeFileSync(join(fixture.dir, "rex-link-control"), "");
     owner = ownerStart();
-    probe.start();
+    probe = openProofProbe(socket, serveLink);
     await waitForFixtureBoard(socket, fixtureIds.Predecessor);
     await eventual(probe.up, "the shared owner");
-    const originalPid = (await ping()).pid;
+    const hello = await ping();
+    const originalPid = hello.pid;
+    protocol = hello.protocol;
     assert.equal(originalPid, owner.child.pid);
 
     await startGateway();
@@ -171,8 +197,44 @@ async function runCycle(layout, fixture, kit, options) {
     const cold = await launch(desktop, "Cold");
     const warm = await launch(web, "Warm");
 
+    const queueRequest = request("Queued", { after: fixtureIds.Predecessor });
+    if (options.legacyEngine && protocol?.version === 1 && protocol.operations.includes("burst.create")
+      && !protocol.operations.includes("caller.resolve") && existsSync(join(artifacts.cli.root, "cli-artifact.json"))) {
+      const before = fixture.state();
+      const audit = fixture.actions();
+      const events = readFileSync(join(fixture.dir, "events.jsonl"), "utf8");
+      const refusal = await publicCli(burstArgs(effort, queueRequest), "unsupported-cli-burst");
+      assert.deepEqual([refusal.code, refusal.stdout, refusal.stderr], [1, "", "Unsupported engine operation\n"]);
+      const board = await publicCli(["-e", effort, "board", "--json"], "unsupported-cli-board");
+      assert.deepEqual([board.code, board.stdout, board.stderr], [1, "", refusal.stderr]);
+      const portfolio = await publicCli(["portfolio", "--json"], "installed-cli-portfolio");
+      assert.deepEqual([portfolio.code, portfolio.stderr], [0, ""]);
+      assert.ok(JSON.parse(portfolio.stdout).some(row => row.name === effort));
+      const after = fixture.state();
+      assert.deepEqual(after.queue, before.queue);
+      assert.deepEqual(after.spawned, before.spawned);
+      assert.deepEqual(fixture.actions(), audit);
+      assert.equal(readFileSync(join(fixture.dir, "events.jsonl"), "utf8"), events);
+      for (const id of [fixtureIds.Cold, fixtureIds.Warm]) {
+        const receipt = (await lookup(after.spawned[id].request_id)).result;
+        assert.equal(receipt.phase, "started");
+        assert.equal(receipt.block, id);
+      }
+      await eventual(() => boardMatches(desktop), "matching native and browser Boards on the previous owner");
+      assert.equal((await ping()).pid, originalPid);
+      const hookExit = await hook();
+      return {
+        timing: { coldVisibleMs: cold.rowMs, coldConfirmationMs: cold.toastMs,
+          warmVisibleMs: warm.rowMs, warmConfirmationMs: warm.toastMs },
+        receipts: { started: 2 },
+        cli: { burst: "unsupported_operation", board: "unsupported_operation", portfolio: "supported",
+          missingOperation: "caller.resolve", queueUnchanged: true },
+        exitCodes: { burst: refusal.code, board: board.code, portfolio: portfolio.code, hook: hookExit },
+      };
+    }
+
     const queueAt = performance.now();
-    const queued = await cli(burstArgs(effort, request("Queued", { after: fixtureIds.Predecessor })), { prefix: "installed-queue" });
+    const queued = await publicBurst(queueRequest, "installed-queue");
     const queuedCommandMs = performance.now() - queueAt;
     assert.deepEqual([queued.code, queued.stderr, queued.stdout.trim()],
       [0, "", "queued Queued after Predecessor: it starts in its checkout once rex-effort accept Predecessor"]);
@@ -185,14 +247,7 @@ async function runCycle(layout, fixture, kit, options) {
     assert.equal(new Set(ids).size, 3);
     assert.ok(ids.every(id => typeof id === "string" && id.length > 0));
     assert.deepEqual(await Promise.all(ids.map(async id => (await lookup(id))?.result.phase)), ["started", "started", "queued"]);
-    await eventual(async () => {
-      const [native, browser] = await Promise.all([desktopRequest(desktop, "board", effort), post(url, "board", effort)]);
-      if (browser.status !== 200 || !native?.blocks || !browser.body.blocks) return false;
-      const local = boardIdentity(native), remote = boardIdentity(browser.body);
-      const expected = [fixtureIds.Cold, fixtureIds.Warm];
-      return expected.every(id => local.blocks.includes(id) && remote.blocks.includes(id))
-        && local.queue.includes("Queued") && JSON.stringify(local) === JSON.stringify(remote);
-    }, "matching native and browser Boards including the CLI queue entry");
+    await eventual(() => boardMatches(desktop, "Queued"), "matching native and browser Boards including the CLI queue entry");
 
     let connectedProcesses = null;
     if (options.trace) {
@@ -215,18 +270,13 @@ async function runCycle(layout, fixture, kit, options) {
       };
     }
 
-    const hook = await cli(["-e", effort, "transcript"], {
-      prefix: "installed-hook", env: { REX_BLOCK: fixtureIds.Predecessor },
-      input: JSON.stringify({ session_id: "installed-fixture-transcript" }),
-    });
-    assert.deepEqual([hook.code, hook.stdout, hook.stderr], [0, "", ""]);
-    assert.equal(fixture.state().transcripts?.[fixtureIds.Predecessor]?.session_id, "installed-fixture-transcript");
+    const hookExit = await hook();
 
     const report = {
       timing: { coldVisibleMs: cold.rowMs, coldConfirmationMs: cold.toastMs, warmVisibleMs: warm.rowMs,
         warmConfirmationMs: warm.toastMs, queuedVisibleMs, queuedCommandMs },
       receipts: { started: 2, queued: 1 },
-      exitCodes: { queued: queued.code, hook: hook.code },
+      exitCodes: { queued: queued.code, hook: hookExit },
       connectedProcesses,
     };
     if (!options.recovery) return report;
@@ -241,17 +291,26 @@ async function runCycle(layout, fixture, kit, options) {
 
     const dirty = join(fixture.trees, "predecessor", "draft.fixture");
     writeFileSync(dirty, "uncommitted fixture work\n");
-    await closeClients();
-    assert.equal((await ping()).pid, originalPid, "the owner survives all client exits");
     const baseline = await probe.requestEngine("board", { effort });
+    await probe.disconnect();
+    probe = undefined;
+    await closeClients();
+    assert.equal(owner.child.exitCode, null, "the owner survives all client exits");
     const blocks = fixture.blocks();
     blocks[fixtureIds.Predecessor].status.records[0].state = "idle";
     const blocksFile = join(fixture.dir, "blocks.json");
     writeFileSync(blocksFile + ".new", JSON.stringify(blocks));
     renameSync(blocksFile + ".new", blocksFile);
     const { sid } = JSON.parse(readFileSync(join(fixture.dir, "rex.json"), "utf8"));
+    const snapshotObserved = join(fixture.dir, "clientless-snapshot-observed");
+    writeFileSync(join(fixture.dir, "clientless-snapshot-target"), fixtureIds.Predecessor);
     appendFileSync(join(fixture.dir, "events.jsonl"),
       JSON.stringify({ event: "session_view_changed", session: sid, block: fixtureIds.Predecessor }) + "\n");
+    await eventual(() => existsSync(snapshotObserved), "the engine samples the new Rex state with all clients and probes closed");
+    assert.equal(owner.child.signalCode, null, "the original owner remains alive while clientless");
+    probe = openProofProbe(socket, serveLink);
+    await eventual(probe.up, "the fresh probe reconnects after the clientless window");
+    assert.equal((await ping()).pid, originalPid, "a fresh client reconnects to the same owner");
     await eventual(async () => {
       const next = await probe.requestEngine("board", { effort });
       return next.revision.sequence > baseline.revision.sequence
@@ -282,10 +341,10 @@ async function runCycle(layout, fixture, kit, options) {
     assert.match(rejected.body.message, /protected/);
     assert.equal((await lookup(denied.requestId)).result.phase, "failed");
 
-    const deniedCli = await cli(burstArgs(effort, denied), { prefix: "installed-denied" });
+    const deniedCli = await publicBurst(denied, "installed-denied");
     assert.deepEqual([deniedCli.code, deniedCli.stdout], [1, ""]);
     assert.match(deniedCli.stderr, /protected/);
-    const failed = await cli(burstArgs(effort, request("Failed")), { prefix: "installed-failed" });
+    const failed = await publicBurst(request("Failed"), "installed-failed");
     assert.deepEqual([failed.code, failed.stdout], [1, ""]);
     assert.match(failed.stderr, /exited right after starting/);
 
@@ -335,58 +394,77 @@ async function runCycle(layout, fixture, kit, options) {
     for (const id of [fixtureIds.Cold, fixtureIds.Warm, fixtureIds.Lost])
       assert.equal(events.filter(event => event.event === "block_created" && event.block === id).length, 1);
 
-    let incompatibleRefused = null;
-    if (layout.mode === "isolated") {
-      await closeClients();
-      incompatibleRefused = await incompatibleOwnerProof(fixture.dir, url, startGateway, () => stop(gateway), post, effort, request, eventual);
-      gateway = undefined;
-    }
     return {
-      ...report, incompatibleRefused, continuedObservingAfterClientsQuit: true, receipts: { ...report.receipts, denied: 1, uncertain: 1 },
+      ...report, continuedObservingAfterClientsQuit: true, receipts: { ...report.receipts, denied: 1, uncertain: 1 },
       exitCodes: { ...report.exitCodes, denied: deniedCli.code, failed: failed.code }, ownerSurvivedClients: true, ownerRestarted: true,
       staleBoardIgnored: true, originalRequestAfterReload: true, lookupWithRexDown: true, duplicateCreations: 0,
     };
   } finally {
-    probe.stop();
+    await probe?.disconnect();
     await closeClients();
     if (owner) await stop(owner);
   }
 }
 
-async function incompatibleOwnerProof(dir, url, startGateway, stopGateway, post, effort, request, eventual) {
-  const socket = join(dir, "incompatible.sock");
-  let probes = 0;
-  let dispatched = 0;
-  const clients = new Set();
-  const server = createServer(peer => {
-    clients.add(peer);
-    peer.once("close", () => clients.delete(peer));
-    peer.write(JSON.stringify({ engine: "typescript", link: "up" }) + "\n");
-    createInterface({ input: peer }).on("line", line => {
-      const { id, op } = JSON.parse(line);
-      if (op === "ping") {
-        probes++;
-        peer.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 2, operations: ["burst.create"] } } }) + "\n");
-      }
-      if (op === "burst.create") dispatched++;
+export async function installedVersionRefusal(layout, kit) {
+  const { withFixture, effort, request, burstArgs, post, eventual, stop } = kit;
+  const { artifacts } = layout;
+  return withFixture(async fixture => {
+    const socket = join(fixture.env.REX_EFFORT_STATE, "serve.sock");
+    const port = await openPort();
+    const url = "http://127.0.0.1:" + port;
+    const commands = [];
+    const clients = new Set();
+    const version = 999;
+    const server = createServer(peer => {
+      clients.add(peer);
+      peer.once("close", () => clients.delete(peer));
+      peer.write(JSON.stringify({ engine: "typescript", link: "up" }) + "\n");
+      createInterface({ input: peer }).on("line", line => {
+        const { id, op } = JSON.parse(line);
+        commands.push(op);
+        const result = { runtime: "typescript", protocol: { version, operations: ["caller.resolve", "burst.create"] } };
+        const reply = op === "ping" ? { id, result } : { id, error: "Fixture refused the operation", code: "unsupported_version" };
+        peer.write(JSON.stringify(reply) + "\n");
+      });
     });
+    const snapshot = () => ({ state: fixture.stateBytes(), audit: fixture.actions(), worktrees: fixture.worktrees(),
+      rex: readFileSync(join(fixture.dir, "events.jsonl"), "utf8") });
+    const before = snapshot();
+    let gateway;
+    server.listen(socket);
+    await once(server, "listening");
+    try {
+      const burst = request("Queued", { after: fixture.ids.Predecessor, requestId: "installed-incompatible" });
+      const cli = await invoke(artifacts.cli.entry, burstArgs(effort, burst), fixture, { prefix: "unsupported-version-cli" });
+      assert.deepEqual([cli.code, cli.stdout], [1, ""]);
+      assert.match(cli.stderr, /Unsupported engine capabilities/i);
+      const cliProbes = commands.length;
+      assert.ok(cliProbes && commands.every(op => op === "ping"), "the installed CLI sends only discovery");
+      assert.deepEqual(snapshot(), before);
+
+      gateway = fixture.start([artifacts.gateway.entry, "--socket", socket, "--port", String(port), "--web-root", dirname(artifacts.web.entry)],
+        false, "unsupported-version-gateway");
+      await eventual(async () => {
+        if (gateway.child.exitCode !== null) throw Error(gateway.stderr());
+        return (await fetch(url + "/bridge/info").catch(() => null))?.ok;
+      }, "the installed gateway starts against the incompatible peer");
+      await eventual(async () => {
+        await post(url, "board", effort);
+        return commands.length > cliProbes;
+      }, "the gateway discovers the incompatible version");
+      const reply = await post(url, "burst", effort, burst);
+      assert.equal(reply.status, 200);
+      assert.equal(reply.body.phase, "failed");
+      assert.match(reply.body.message, /Unsupported engine capabilities/i);
+      assert.ok(commands.every(op => op === "ping"), "the installed gateway sends only discovery");
+      assert.deepEqual(snapshot(), before);
+      return { protocolVersion: version, cliExit: cli.code, gatewayHttp: reply.status, gatewayReceipt: reply.body.phase,
+        probes: commands.length, mutationFrames: 0, stateAndWorktreesUnchanged: true };
+    } finally {
+      if (gateway) await stop(gateway);
+      for (const peer of clients) peer.destroy();
+      await new Promise(resolve => server.close(resolve));
+    }
   });
-  server.listen(socket);
-  await once(server, "listening");
-  try {
-    await startGateway(socket);
-    await eventual(async () => {
-      await post(url, "board", effort);
-      return probes > 0;
-    }, "the gateway negotiates against the incompatible peer");
-    const refused = await post(url, "burst", effort, request("Unsupported", { requestId: "installed-incompatible" }));
-    assert.equal(refused.body.phase, "failed");
-    assert.ok(probes > 0, "the client negotiated the incompatible version");
-    assert.equal(dispatched, 0, "the incompatible peer received no launch");
-    return true;
-  } finally {
-    await stopGateway();
-    for (const peer of clients) peer.destroy();
-    await new Promise(resolve => server.close(resolve));
-  }
 }

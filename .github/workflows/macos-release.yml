@@ -87,7 +87,15 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then bash scripts/macos-release.sh check-tag; fi
       - run: pnpm --dir engine/node install --frozen-lockfile
         working-directory: .
+      - run: pnpm --dir packages/ui install --frozen-lockfile
+        working-directory: .
       - run: pnpm --dir apps/web install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir packages/client-ts build
+        working-directory: .
+      - run: pnpm --dir apps/cli install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck

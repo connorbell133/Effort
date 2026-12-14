@@ -28,13 +28,17 @@ Testers install the prerelease DMG manually. After a partial upload, retry the o
 
 Use `rex-effort live sessions`, then `rex-effort live blocks SESSION_ID` and `rex-effort live capture BLOCK_ID`.
 The native conversation’s Terminal view scales the full Rex grid while observing. A focused terminal can resize an unowned grid. Choose full IDs from the lists. `rex-effort live watch` streams events without acting on efforts.
-The CLI and terminal Board use Node 24. The Mac app starts or reconnects to the standalone Effort Core service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
+The CLI and terminal Board use Node 24. For a registered effort, `rex-effort tui` starts or reconnects to the local engine. Quitting the Board leaves the daemon running, including nudges and automatic actions. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. A standalone Board can act while no service holds its automation lease.
+The Mac app starts or reconnects to the standalone Effort Core service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
 selecting a project opens its dedicated team lead conversation, and unowned sessions stay under Other sessions.
 Home never auto-selects the last project or starts a lead. New effort + and the sidebar + open the creation form at `/new`
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
+When using the private SDK, choose global or effort scope explicitly and use the project operation for project overrides.
+If a note append loses its reply, recover on the same host with the same effort, request ID and exact text.
+Without that identity, inspect the notes first. A fresh CLI append can duplicate the note.
 The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
@@ -158,6 +162,22 @@ inherited `LINEAR_API_KEY` for CLI and engine. Never put a key into config, prom
 **Remove saved key** does not revoke it and may reveal an environment fallback. Browser/mobile shows status only;
 other platforms use the environment. Saving while disconnected works; engine refresh stays pending until reconnect.
 
+## Browser gateway
+
+On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. A separate
+gateway uses the installed `rex-effort-gateway` executable and a running `rex-effort-engine serve --daemon`.
+To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-effort-gateway.mjs`, set
+`REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
+the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
+desktop. Stopping the gateway leaves the engine running.
+
+On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
+`rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
+
+The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
+saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
+for chat history, review actions, file and attachment access, dictation and native setup.
+
 ## Switching harnesses
 
 Use the model picker beside Send or `rex-effort switch BLOCK --agent codex --model MODEL`.
@@ -203,6 +223,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   After an engine restart, its automatic starts resume when Rex dispatch had yet to begin.
 - If the dashboard cannot confirm a burst launch, use **Check request** before retrying. The Effort engine can read the
   saved launch result while Rex is disconnected. Live block evidence may be unavailable until Rex reconnects.
+- When desktop delivery, review, or cleanup asks for a compatible engine, start or update the selected engine. Check the original block after an uncertain delivery before sending again.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
   an isolated checkout, or report the blocker and decision needed. Do not silently take over the worker's task.
 - New efforts, harness switches and regenerated handoffs carry this role from `burst.texts.orchestrator`; it is guidance,
@@ -233,7 +254,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
-  the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
+  the engine nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
   A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). When the
   human takes a burst's local commit as the handoff ("no PR"), accept it. Effort records the effective checks and PR intent
   at launch and tracks verified outcomes per work round.
@@ -319,7 +340,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   your name or ticket in the title and uses your recorded base; after an amend or rebase of pushed commits, `rex-effort pr --force`), `rex-effort checks --wait` to see failing jobs and
   what is left, `rex-effort proof post FILE|URL` for proof, then `rex-effort done` with no argument: it records your
   report only once nothing is left, and otherwise prints what is.
-  If `rex-effort pr` times out during the push, check the current branch and PR before retrying. The remote may have accepted the push.
+  Proof files are read relative to the directory where you run `rex-effort proof post`. If the push times out or the
+  engine loses its reply, check the current branch and PR before retrying. The remote may already have accepted the write.
   In a checkout with no GitHub origin there is no PR: its `pr`, `green` and `proof` checks are dropped, so commit, write
   your report and run `rex-effort done`. Do not add a remote or ask for one.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
@@ -338,6 +360,18 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   report and PRs, readable in the Mac app.
 
 ## Commands
+
+An engine-only installation starts the owner with `rex-effort-engine serve --daemon`. Install the public `rex-effort` CLI separately if you use its workflow commands.
+
+For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
+
+An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
+
+With the independently installed CLI, `portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running engine. They never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select a configured effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Text Board and portfolio commands, direct mode, and explicit config paths need the compatibility CLI.
+
+For `ask` and `done`, stay in the Rex block where the work originated. A queued `send` or `wait` timeout exits 124. After a disconnect, look at the target before sending again. The installed CLI runs `doctor` offline using `rex-effort-engine`. Use `-e NAME` for notes and project edits without a live Rex connection. Read back an edit after losing its reply. `note --clear` still uses the compatibility installation.
+
+Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|
 | `rex-effort new NAME --repo PATH [--base REF \| --in-place] [--agent HARNESS] [--model M] [--effort-level L] [--kickoff FILE\|TEXT [--from BLOCK]]` | new session + config + Orchestrator (with `--kickoff`, its kickoff and source in its state before it starts), a Board only with `board_window` (serve is the engine; also Rex action "Effort: New Effort…", and the Mac app's + in the sidebar) |
@@ -383,6 +417,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
 
+If cleanup loses its reply, run the command without `--yes` to preview the remaining resources. Check the original block in Rex before retrying an explicit `retire BLOCK` or `reopen`.
+
 After a partial sweep, inspect the kept resources, then run a new preview before retrying. Sweep checks again for
 checkout identity, active work, and changes to tracked, untracked, and ignored files before it removes anything.
 
@@ -393,3 +429,9 @@ In chat, **From** opens the recorded sender and **To** opens the recipient. Each
 Nothing is printed for it, so filter, redirect or wrap their output as you like. Fields per action: the README's Action log.
 
 Hotkeys: ⌥⌘A what needs me, ⌥⌘S Board (reopens it if closed; or `rex-effort open`). The Board window's label carries live counts: ⟳ working, ✋ blocked, ✉ needs you.
+
+
+For a configured effort, the SDK-backed CLI uses the local engine for holds, checkout actions, service startup, port leases, harness switches, and terminal placement. After an unconfirmed hold or service request, check the Board or run `rex-effort holds` before retrying.
+
+
+The CLI artifact build uses an explicit command inventory and built SDK. When testing an installed CLI, verify the help and the typed workflow against that artifact's `bin/rex-effort` and a separate engine socket.
