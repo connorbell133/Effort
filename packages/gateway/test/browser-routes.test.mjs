@@ -66,18 +66,25 @@ test("peer history qualifies only its binding and leaves author text untouched",
 });
 
 test("scoped block reads keep the effort and block on the same host", () => {
-  const scoped = { block: "block:agent@studio", effort: "Board@studio" };
-  assert.deepEqual(browserCall("transcriptSlice", [scoped, { limit: 20 }], hosts), {
-    host: "studio", args: [{ block: "block:agent", effort: "Board" }, { limit: 20 }],
-  });
+  const local = { block: "block:agent", effort: "Board" };
+  const remote = { block: "block:agent@studio", effort: "Board@studio" };
+  for (const [method, extra] of [["capture", []], ["transcriptSlice", [{ limit: 20 }]]]) {
+    assert.deepEqual(browserCall(method, [local, ...extra], hosts), { host: "local", args: [local, ...extra] });
+    assert.deepEqual(browserCall(method, [remote, ...extra], hosts), { host: "studio", args: [local, ...extra] });
+    for (const target of [
+      { block: remote.block, effort: local.effort },
+      { block: local.block, effort: remote.effort },
+      { block: remote.block, effort: "Board@laptop" },
+    ]) {
+      assert.throws(() => browserCall(method, [target, ...extra], hosts), /more than one host/);
+    }
+  }
   assert.deepEqual(browserCall("capture", ["block:agent@studio"], hosts), {
     host: "studio", args: ["block:agent"],
   });
-  assert.throws(() => browserCall("capture", [{ ...scoped, effort: "Board@laptop" }], hosts), /more than one host/);
-  assert.throws(() => browserCall("capture", [{ ...scoped, block: "block:agent" }], hosts), /more than one host/);
-  assert.throws(() => browserCall("capture", [{ ...scoped, path: "/tmp/file" }], hosts), /Invalid parameters/);
-  assert.throws(() => browserCall("capture", [{ ...scoped, effort: "/tmp/settings.json" }], hosts), /Invalid parameters/);
-  assert.throws(() => browserCall("transcriptSlice", [scoped, { path: "/tmp/log" }], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("capture", [{ ...remote, path: "/tmp/file" }], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("capture", [{ ...remote, effort: "/tmp/settings.json" }], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("transcriptSlice", [remote, { path: "/tmp/log" }], hosts), /Invalid parameters/);
 });
 
 test("send preserves lead and terminal bindings and checks both target identities", () => {

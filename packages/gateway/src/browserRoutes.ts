@@ -126,7 +126,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     host = next;
   }
 
-  function identity(value: unknown, kind: HostArgument): string {
+  function identity(value: unknown, kind: HostArgument, unqualifiedHost?: "local"): string {
     const matches = kind === "block" ? blockId : effortId;
     text(value, method);
     const at = value.lastIndexOf("@");
@@ -139,6 +139,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
       throw Error("No connection named " + suffix + ".");
     }
     if (!matches.test(value)) throw invalid(method);
+    if (!candidate && unqualifiedHost) select(unqualifiedHost);
     return value;
   }
 
@@ -156,9 +157,9 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     || method === "configUnset" && args[2] === true;
   if ((method === "capture" || method === "transcriptSlice") && typeof args[0] !== "string") {
     const target = record(args[0], method, ["block", "effort"]);
-    const block = identity(target.block, "block");
+    const block = identity(target.block, "block", "local");
     scopeEstablished = true;
-    args[0] = { block, effort: identity(target.effort, "effort") };
+    args[0] = { block, effort: identity(target.effort, "effort", "local") };
   } else if (route.first && args[0] !== undefined && !(legacyGlobal && args[0] === ""))
     args[0] = identity(args[0], route.first);
   scopeEstablished = true;
