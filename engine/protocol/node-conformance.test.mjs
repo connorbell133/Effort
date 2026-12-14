@@ -1,4 +1,5 @@
 import "./portable.test.mjs";
+import "./negotiation-compatibility.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

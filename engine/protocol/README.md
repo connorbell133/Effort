@@ -5,11 +5,71 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
 - [Version 1 envelopes and operation names](wire-v1.schema.json) use JSON Schema 2020-12. Each operation owns its parameter and result semantics.
 - [Fixtures](wire-v1.fixtures.json) show discovery, legacy capabilities, requests, replies and pushes. Clients and engines can read them in any language.
 
-## Discovery and compatibility
+## Wire compatibility
 
-Wait for the link message, then send unversioned `{"id":1,"op":"ping"}`. The reply's `result.runtime` is the compatibility tag `typescript`. The runtime and link tags are part of the deployed protocol. `result.protocol` advertises a version, operation names and optional `traceContext: "w3c"`. Send a versioned request only for an advertised operation. For an identified older peer without a `protocol` object, the negotiated client limits itself to the fixture's `legacyOperations` list. Legacy requests carry parameters alongside `id` and `op`.
+### Negotiation
+
+1. The peer greets the client with the v1 link frame, for example
+   `{"version":1,"link":"down","engine":"typescript"}`. The client waits
+   for the greeting, then sends the unversioned `{"id":1,"op":"ping"}`.
+   The peer replies in the unversioned discovery envelope with the same ID
+   and `result.runtime: "typescript"`. Each frame ends with a newline.
+   The literal `typescript` in both `engine` and `result.runtime` identifies
+   the deployed dialect for all implementations. An unidentified peer is
+   unavailable. A binary name does not establish wire compatibility.
+2. If `result.protocol` is absent, use only the fixture's `legacyOperations`
+   list. Legacy requests carry parameters alongside `id` and `op`.
+   If `result.protocol` is present, require `version: 1` and an array of string
+   operation names. Malformed capabilities or an unknown version yield
+   `unsupported_version` with no downgrade on that connection. Ignore unknown
+   advertised names.
+3. Require the [v1 manifest's](operations-v1.json) `advertise` name in that
+   list before sending a versioned request. A missing name yields
+   `unsupported_operation`. Honor `needsRex` separately from discovery.
+   Send a trace parent only when the peer advertises `traceContext: "w3c"`.
+   Discover again on reconnect.
+4. For a versioned request check version first, then envelope shape
+   (`invalid_request`), operation membership (`unsupported_operation`),
+   then parameters (`invalid_request`). Execution failures use
+   `operation_failed`. Treat diagnostic text as opaque.
 
 Version 1 uses positive safe-integer request IDs. Use a unique ID for each in-flight request on the connection. The response carries the same ID and either a result or a rejection code and message. A rejected request with an invalid ID can have a null response ID. The optional W3C trace parent travels in the request envelope. The engine rejects unknown envelope keys and unexpected operation parameters.
+
+Before dispatch, a client can choose a supported legacy or standalone path if
+discovery reports an unsupported version or operation, or the engine is
+unavailable. Cancellation before dispatch stops the request without fallback.
+Once the client writes the operation, follow its recovery class. The
+pre-dispatch requirement for fallback also applies after a late rejection.
+
+## Executable and packaging requirements
+
+An engine that can be started or attached to by desktop or the gateway
+implements the published [engine launcher interface](../../docs/reference/engine.md#engine-launcher).
+The executable accepts `serve --connect` to attach to or start the local
+owner and `serve --connect-only` to attach to an existing owner. The relay
+uses stdin and stdout for JSON lines and stderr for diagnostics. Concurrent
+starts share a single owner, and closing a relay detaches its client while
+the owner keeps running. For gateway startup, the executable and gateway
+must agree on the Unix socket selected by `REX_EFFORT_ENGINE_SOCKET`.
+
+Desktop can run a separately installed executable selected by
+`REX_EFFORT_ENGINE_EXECUTABLE` or on PATH. Desktop bundles provide
+`bin/rex-effort-engine` at the resource root. The [bundled engine artifact
+layout](../../docs/reference/engine.md#supply-engine-and-cli-packages-to-the-desktop)
+and the [Node artifact's runtime resources](../node/README.md#running-the-artifact)
+are packaging requirements for those distributions. Existing Node entry
+overrides and private offline helper commands are described with the launcher.
+Support for the relay and the advertised operations only establishes the
+launch and wire behavior those interfaces cover.
+
+### Runtime identity metadata
+
+Publish any new implementation name or build version as optional installation
+metadata, for example in the engine's artifact manifest. Package and
+diagnostic tooling can read it independently of the running connection.
+Launch and negotiation accept packages without this metadata. Keep the v1
+greeting and ping reply unchanged, including both `typescript` tags. Select
+compatible wire operations from the advertised protocol version and names.
 
 ## Events and recovery
 
@@ -72,33 +132,6 @@ Each fixture file contains independent `accepted` request/reply pairs,
 the offending result payload. Keep the envelope valid when isolating a parameter
 failure. Include an unknown field test. The portable runner implements the
 schema keywords used here and fails on unsupported keywords it encounters.
-
-### Negotiation
-
-1. Emit the existing v1 link greeting and answer the unversioned ping with
-   the same ID. Any implementation speaking this dialect uses the literal
-   `typescript` for both compatibility tags. These bytes identify the
-   deployed dialect and say nothing about the language used to build the peer.
-   An unidentified peer is unavailable. Never infer compatibility from its binary name.
-2. If `protocol` is absent, use only entries marked `legacy` in this manifest
-   or other operations in the wire fixture's legacy list. Otherwise require the
-   supported version and an array of string operation names. Malformed capabilities
-   or an unknown version yield `unsupported_version`. Do not downgrade that
-   connection to unversioned requests. Ignore unknown advertised names.
-3. Require the manifest's `advertise` name in that list for a versioned
-   request. A missing name yields `unsupported_operation`. Honor `needsRex`
-   separately from discovery. Use a trace parent only when the peer advertises
-   W3C support. Discover again on reconnect.
-4. For a versioned request check version first, then envelope shape
-   (`invalid_request`), operation membership (`unsupported_operation`),
-   then parameters (`invalid_request`). Execution failures use
-   `operation_failed`. Treat diagnostic text as opaque.
-
-Before dispatch, a client can choose a supported legacy or standalone path if
-discovery reports an unsupported version or operation, or the engine is
-unavailable. Cancellation before dispatch stops the request without fallback.
-Once the client writes the operation, follow its recovery class. The
-pre-dispatch requirement for fallback also applies after a late rejection.
 
 ### Worked examples
 
