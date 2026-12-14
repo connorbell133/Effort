@@ -27,6 +27,11 @@ export async function engineMain([command, ...args]: string[]) {
       console.log(JSON.stringify(await installedDiagnosis(args[0]!)));
       return;
     }
+    case "queue-worker": {
+      if (args.length !== 2 || !args[0] || !args[1]) throw Error("The private queue worker requires a config path and queued name.");
+      await (await import("./queue.ts")).runQueueWorker(args[0], args[1]);
+      return;
+    }
     case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);
     case "transcript":
       parse(command, args);

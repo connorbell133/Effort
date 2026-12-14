@@ -9,13 +9,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireLock,
   configFiles,
+  engineExecutable,
   engineOf,
   findBlock,
   loadConfig,
   loadState,
   rawBlocks,
   record,
-  root,
   run,
   serveLockPath,
   serveSocketPath,
@@ -288,7 +288,6 @@ export function queueBurst(
   });
 }
 
-const cli = join(root, "bin/rex-effort");
 /** Claim an eligible batch without waiting on standalone state writers. The worker waits for the harness. */
 export function autoQueue(cfg: Bag, start = startDetached, working: string[] = [], owner?: QueueOwner, limit?: number): string[] {
   return tryStartQueue(cfg, start, working, owner, limit) ?? [];
@@ -351,7 +350,7 @@ export async function startStandaloneQueueWhenReady(cfg: Bag, working?: string[]
 
 const claimEnv = "REX_EFFORT_QUEUE_CLAIM";
 function startDetached(cfg: Bag, name: string, token: string) {
-  const [cmd, ...args] = runtimeCommand(cli, "-e", cfg._path, "queue", "start", name);
+  const [cmd, ...args] = runtimeCommand(engineExecutable, "queue-worker", cfg._path, name);
   const env: NodeJS.ProcessEnv = { ...process.env, REX_EFFORT_BY: "engine", [claimEnv]: token };
   delete env.REX_BLOCK;
   const child = spawn(cmd!, args, { detached: true, stdio: "ignore", env });
@@ -360,6 +359,20 @@ function startDetached(cfg: Bag, name: string, token: string) {
   });
   child.unref();
 }
+function takeQueueClaim() {
+  const token = process.env[claimEnv];
+  delete process.env[claimEnv];
+  return token;
+}
+
+export async function runQueueWorker(configPath: string, name: string) {
+  const token = takeQueueClaim();
+  if (!token) throw Error("The private queue worker requires an existing claim.");
+  const cfg = loadConfig(configPath);
+  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  return startQueued(cfg, name, token);
+}
+
 const findQueued = (st: Bag, name: string) => queueOf(st).find((e) => e.name.toLowerCase() === name.toLowerCase());
 const queueIdentity = (entry: QueueEntry) => entry.request_id ?? entry.at;
 export function queuedExpectation(cfg: Bag, name: string): QueueExpectation {
@@ -765,9 +778,7 @@ export async function queueCommand(cfg: Bag, a: Bag, options?: QueueCommandOptio
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   if (a.op === "start") {
     if (options) return startQueued(cfg, need(a.name), undefined, options.signal, options);
-    const token = process.env[claimEnv];
-    delete process.env[claimEnv];
-    return startQueued(cfg, need(a.name), token);
+    return startQueued(cfg, need(a.name), takeQueueClaim());
   }
   if (a.op === "defer") return deferBurst(cfg, need(a.name), a.after, a.preserve_work, options, options?.signal);
   const by = options?.callerBlock || options?.by || (!options ? process.env.REX_BLOCK || process.env.REX_EFFORT_BY : null) || null;
