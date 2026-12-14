@@ -7,6 +7,34 @@ on:
 permissions:
   contents: read
 jobs:
+  installed-recovery-paths:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.paths.outputs.required }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - run: node --test .github/scripts/installed-recovery-paths.test.mjs .github/scripts/installed-recovery-inputs.test.mjs
+      - id: paths
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: node .github/scripts/installed-recovery-paths.mjs >> "$GITHUB_OUTPUT"
+  installed-recovery:
+    needs: [installed-recovery-paths, standalone-client, standalone-ui, standalone-engine, standalone-gateway, standalone-desktop]
+    if: needs.installed-recovery-paths.outputs.required == 'true'
+    uses: ./.github/workflows/installed-client-acceptance.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      revision: ${{ github.sha }}
+      recovery_artifact_ids: ${{ format('{0},{1},{2},{3},{4},{5},{6}', needs.standalone-engine.outputs.engine-artifact-id, needs.standalone-client.outputs.cli-artifact-id, needs.standalone-gateway.outputs.gateway-artifact-id, needs.standalone-client.outputs.sdk-artifact-id, needs.standalone-ui.outputs.ui-artifact-id, needs.standalone-gateway.outputs.web-artifact-id, needs.standalone-desktop.outputs.desktop-artifact-id) }}
   standalone-client:
     uses: ./.github/workflows/client-ts.yml
   standalone-ui:
@@ -128,6 +156,7 @@ jobs:
     needs: [standalone-client, standalone-engine]
     outputs:
       gateway-artifact-id: ${{ steps.gateway-artifact.outputs.artifact-id }}
+      web-artifact-id: ${{ steps.web-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -219,12 +248,15 @@ jobs:
           path: ${{ runner.temp }}/effort-browser-gateway-artifacts/gateway/
           if-no-files-found: error
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: web-artifact
         with:
           name: effort-web-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-browser-gateway-artifacts/web/
           if-no-files-found: error
   standalone-desktop:
     needs: [standalone-client, standalone-ui, standalone-engine, standalone-gateway]
+    outputs:
+      desktop-artifact-id: ${{ steps.desktop-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -287,6 +319,7 @@ jobs:
           timeout 60s node apps/desktop/scripts/verify-packaged-headless.mjs "$installed/rex-effort-mac" "$installed/resources"
           timeout 90s xvfb-run -a node apps/desktop/scripts/verify-isolated-launch.mjs             "$installed" "$inputs/engine/bin/rex-effort-engine" "$stage/apps/desktop/package.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: desktop-artifact
         with:
           name: effort-desktop-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-desktop-artifact/
