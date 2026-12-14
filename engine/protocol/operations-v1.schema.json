@@ -35,6 +35,286 @@
       "required": ["effort", "requestId"],
       "additionalProperties": false
     },
+    "boardIdentity": { "type": "string", "minLength": 1 },
+    "boardPr": {
+      "type": "object",
+      "properties": {
+        "repo": { "$ref": "#/$defs/boardIdentity" },
+        "n": { "type": "integer", "minimum": 1 },
+        "url": { "$ref": "#/$defs/boardIdentity" },
+        "title": { "type": "string" },
+        "state": { "enum": ["open", "merged", "closed"] },
+        "draft": { "type": ["boolean", "null"] },
+        "ci": { "enum": ["pass", "fail", "pending", null] },
+        "review": { "type": ["string", "null"] },
+        "merge_ready": { "type": "boolean" },
+        "tickets": { "type": "array", "items": { "type": "string" } },
+        "block": { "type": ["string", "null"] },
+        "via": { "enum": ["burst", "orchestrator", "ticket", null] }
+      },
+      "required": ["repo", "n", "url", "title", "state", "ci", "review", "merge_ready", "tickets", "block", "via"]
+    },
+    "boardVerdict": {
+      "type": "object",
+      "properties": {
+        "verdict": { "enum": ["accepted", "rejected"] },
+        "text": { "type": "string" },
+        "at": { "type": "string" },
+        "done": { "type": ["string", "null"] },
+        "by": { "type": ["string", "null"] },
+        "round": { "type": "integer", "minimum": 0 },
+        "delivery": { "enum": ["sending", "not_sent", "unknown", "sent"] },
+        "stale_at": { "type": ["string", "null"] }
+      },
+      "required": ["verdict", "text", "at", "done", "by"]
+    },
+    "boardBlock": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/boardIdentity" },
+        "work_round": { "type": "integer", "minimum": 0 },
+        "predecessor": { "$ref": "#/$defs/boardIdentity" },
+        "agent": { "$ref": "#/$defs/boardIdentity" },
+        "previous": { "type": "array", "items": { "$ref": "#/$defs/boardIdentity" } },
+        "conversation": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "enum": ["orchestrator", "agent", "service", "shell", "recorder", "cockpit"] },
+        "needsLeadCheck": { "type": "boolean" },
+        "state": { "type": "string" },
+        "folder": { "type": ["string", "null"] },
+        "placed": { "type": "boolean" },
+        "host": { "type": "string" },
+        "cwd": { "type": "string" },
+        "ports": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "holds": { "type": "array", "items": { "type": "string" } },
+        "now": { "type": "string" },
+        "task": { "type": "string" },
+        "ticket": { "type": ["string", "null"] },
+        "prs": { "type": "array", "items": { "$ref": "#/$defs/boardPr" } },
+        "parent": { "type": ["string", "null"] },
+        "profile": { "type": ["string", "null"] },
+        "until": { "type": ["string", "null"] },
+        "checks": { "type": "array", "items": { "type": "string" } },
+        "unfinished": { "type": ["string", "null"] },
+        "transcript": { "type": ["string", "null"] },
+        "brief": { "type": ["string", "null"] },
+        "report": { "type": ["string", "null"] },
+        "branch": { "type": ["string", "null"] },
+        "checkout": { "type": ["string", "null"] },
+        "checkout_role": { "enum": ["writer", "helper", null] },
+        "verdict": { "oneOf": [{ "$ref": "#/$defs/boardVerdict" }, { "type": "null" }] },
+        "owns": { "type": "array", "items": { "type": "string" } },
+        "harness": { "type": ["string", "null"] },
+        "since": { "type": ["string", "null"] }
+      },
+      "required": ["id", "name", "role", "state", "folder", "placed", "host", "cwd", "ports", "holds", "now", "task", "ticket", "prs", "parent", "profile", "until", "checks", "unfinished", "transcript", "brief", "report", "branch", "harness", "since"]
+    },
+    "boardTerminalChoice": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "keys": { "type": "array", "items": { "enum": ["up", "down", "left", "right", "enter", "esc", "tab", "space", "1", "2", "3", "4", "5", "6", "7", "8", "9"] } },
+        "trust": { "type": "boolean" }
+      },
+      "required": ["label", "keys"]
+    },
+    "boardTerminalPrompt": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "codex-hooks" },
+        "text": { "type": "string" },
+        "choices": { "type": "array", "items": { "$ref": "#/$defs/boardTerminalChoice" } }
+      },
+      "required": ["kind", "text", "choices"]
+    },
+    "boardInboxItem": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/boardIdentity" },
+        "kind": { "enum": ["ask", "done", "merge"] },
+        "at": { "type": "string" },
+        "generation": { "type": "string" },
+        "block": { "type": ["string", "null"] },
+        "title": { "type": "string" },
+        "text": { "type": "string" },
+        "head": { "type": "string" },
+        "confirmed_at": { "type": ["string", "null"] },
+        "verdict": { "$ref": "#/$defs/boardVerdict" },
+        "prompt": { "$ref": "#/$defs/boardTerminalPrompt" }
+      },
+      "required": ["id", "kind", "block", "title", "text"]
+    },
+    "boardTicket": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/boardIdentity" },
+        "title": { "type": "string" },
+        "state": { "type": "string" },
+        "parent": { "type": ["string", "null"] },
+        "prs": { "type": "array", "items": { "type": "string" } },
+        "project": { "type": "string" },
+        "team": { "type": "string" },
+        "context_folders": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "title", "state", "parent", "prs"]
+    },
+    "boardCheckoutPr": {
+      "type": "object",
+      "properties": {
+        "repo": { "$ref": "#/$defs/boardIdentity" },
+        "n": { "type": "integer", "minimum": 1 },
+        "url": { "$ref": "#/$defs/boardIdentity" },
+        "state": { "type": "string" }
+      },
+      "required": ["repo", "n", "url", "state"]
+    },
+    "boardMergedFork": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "branch": { "type": "string" },
+        "into": { "type": "string" },
+        "commit": { "type": "string" },
+        "at": { "type": "string" },
+        "files": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["name", "branch", "into", "commit", "at", "files"]
+    },
+    "boardCheckoutCollision": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/boardIdentity" },
+        "blocks": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["path", "blocks"]
+    },
+    "boardCheckoutOutside": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/boardIdentity" },
+        "block": { "type": "string" },
+        "owns": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["path", "block", "owns"]
+    },
+    "boardCheckout": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/boardIdentity" },
+        "main": { "type": "string" },
+        "kind": { "enum": ["main", "worktree", "jj", "folder"] },
+        "branch": { "type": ["string", "null"] },
+        "head": { "type": ["string", "null"] },
+        "base": { "type": ["string", "null"] },
+        "base_commit": { "type": ["string", "null"] },
+        "parent": { "type": ["string", "null"] },
+        "made_by": { "type": ["string", "null"] },
+        "by_effort": { "type": "boolean" },
+        "fork": { "type": ["string", "null"] },
+        "own": { "type": "boolean" },
+        "merged_forks": { "type": "array", "items": { "$ref": "#/$defs/boardMergedFork" } },
+        "writer": { "type": ["string", "null"] },
+        "helpers": { "type": "array", "items": { "type": "string" } },
+        "writers": { "type": "integer", "minimum": 0 },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/boardIdentity" } },
+        "changes": { "type": ["integer", "null"], "minimum": 0 },
+        "pr": { "oneOf": [{ "$ref": "#/$defs/boardCheckoutPr" }, { "type": "null" }] },
+        "orphan": { "type": "boolean" },
+        "missing": { "type": "boolean" },
+        "queued": { "type": "array", "items": { "type": "string" } },
+        "areas": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+        "overlap": { "type": "boolean" },
+        "collisions": { "type": "array", "items": { "$ref": "#/$defs/boardCheckoutCollision" } },
+        "outside": { "type": "array", "items": { "$ref": "#/$defs/boardCheckoutOutside" } }
+      },
+      "required": ["path", "main", "kind", "branch", "head", "base", "base_commit", "parent", "made_by", "writer", "helpers", "writers", "blocks", "changes", "pr", "orphan", "missing"]
+    },
+    "boardQueueEntry": {
+      "type": "object",
+      "properties": {
+        "identity": { "$ref": "#/$defs/boardIdentity" },
+        "position": { "type": "integer", "minimum": 1 },
+        "name": { "$ref": "#/$defs/boardIdentity" },
+        "after": { "$ref": "#/$defs/boardIdentity" },
+        "after_name": { "type": "string" },
+        "status": { "enum": ["queued", "starting", "failed"] },
+        "error": { "type": ["string", "null"] },
+        "task": { "type": "string" },
+        "profile": { "type": ["string", "null"] },
+        "checkout": { "type": ["string", "null"] },
+        "at": { "type": "string" }
+      },
+      "required": ["position", "name", "after", "after_name", "status", "error", "task", "profile", "checkout", "at"]
+    },
+    "boardActionBlock": {
+      "type": "object",
+      "properties": {
+        "block": { "$ref": "#/$defs/boardIdentity" },
+        "name": { "type": "string" }
+      },
+      "required": ["block", "name"]
+    },
+    "boardActionSource": {
+      "type": "object",
+      "properties": {
+        "host": { "type": "string" },
+        "effort": { "type": "string" },
+        "block": { "$ref": "#/$defs/boardIdentity" }
+      },
+      "required": ["host", "effort", "block"]
+    },
+    "boardActionRemovedCheckout": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/boardIdentity" },
+        "branch": { "type": "string" },
+        "pr": { "type": "integer" }
+      },
+      "required": ["path"]
+    },
+    "boardActionKeptCheckout": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/boardIdentity" },
+        "reason": { "type": "string" }
+      },
+      "required": ["path"]
+    },
+    "boardAction": {
+      "type": "object",
+      "properties": {
+        "action": { "$ref": "#/$defs/boardIdentity" },
+        "at": { "$ref": "#/$defs/boardIdentity" },
+        "effort": { "type": "string" },
+        "by": { "type": ["string", "null"] },
+        "cut": { "type": "boolean" },
+        "block": { "$ref": "#/$defs/boardIdentity" },
+        "name": { "type": "string" },
+        "text": { "type": "string" },
+        "profile": { "type": ["string", "null"] },
+        "harness": { "type": ["string", "null"] },
+        "branch": { "type": ["string", "null"] },
+        "dir": { "type": ["string", "null"] },
+        "brief": { "type": ["string", "null"] },
+        "report": { "type": ["string", "null"] },
+        "task": { "type": ["string", "null"] },
+        "source": { "$ref": "#/$defs/boardActionSource" },
+        "screen": { "type": ["string", "null"] },
+        "replaced": { "type": "boolean" },
+        "keys": { "type": "array", "items": { "type": "string" } },
+        "retired": { "type": "array", "items": { "$ref": "#/$defs/boardActionBlock" } },
+        "removed": { "oneOf": [{ "type": "array", "items": { "$ref": "#/$defs/boardActionRemovedCheckout" } }, { "type": "boolean" }] },
+        "kept": { "oneOf": [{ "type": "array", "items": { "$ref": "#/$defs/boardActionKeptCheckout" } }, { "type": ["string", "null"] }] },
+        "forgotten": { "type": "array", "items": { "$ref": "#/$defs/boardActionBlock" } },
+        "session": { "type": "string" },
+        "closed": { "type": "array", "items": { "$ref": "#/$defs/boardActionBlock" } },
+        "cleared": { "type": "integer" },
+        "path": { "type": "string" },
+        "repo": { "type": "string" },
+        "via": { "type": ["string", "null"] }
+      },
+      "required": ["action", "at"]
+    },
     "board": {
       "type": "object",
       "properties": {
@@ -44,36 +324,15 @@
         "orchestrator": {
           "type": ["string", "null"]
         },
-        "blocks": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
-        "inbox": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
-        "prs": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
-        "tickets": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/boardBlock" } },
+        "inbox": { "type": "array", "items": { "$ref": "#/$defs/boardInboxItem" } },
+        "prs": { "type": "array", "items": { "$ref": "#/$defs/boardPr" } },
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/boardTicket" } },
         "at": { "type": "string" },
         "leadProject": { "type": "string" },
-        "checkouts": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
-        "queue": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
-        "actions": {
-          "type": "array",
-          "items": { "type": "object" }
-        },
+        "checkouts": { "type": "array", "items": { "$ref": "#/$defs/boardCheckout" } },
+        "queue": { "type": "array", "items": { "$ref": "#/$defs/boardQueueEntry" } },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/boardAction" } },
         "workSources": {
           "type": "object",
           "properties": {
