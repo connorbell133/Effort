@@ -37,7 +37,7 @@ import { freePinned } from "./checkoutPolicy.ts";
 import { roles } from "./model.ts";
 import { runtimeCommand } from "./supervisor.ts";
 import { claimCheckout } from "./checkoutRuntime.ts";
-import type { QueueExpectation, ReviewCaller, WorkExpectation } from "../shared/reviewActions.ts";
+import type { DeferExpectation, DeferSelection, QueueExpectation, ReviewCaller } from "../shared/reviewActions.ts";
 import { validateWorkExpectation, workCheckout } from "./workExpectation.ts";
 
 export type QueueStatus = "queued" | "starting" | "failed";
@@ -241,7 +241,7 @@ export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, str
 /** `burst --after BLOCK`: add a queued burst. Its name is fixed now, so later bursts can queue after it. */
 export function queueBurst(
   cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string, deferredFrom?: QueueEntry["deferredFrom"],
-  context?: { requestId?: string; cwd?: string; callerBlock?: string; expectedRound?: number },
+  context?: { requestId?: string; cwd?: string; callerBlock?: string; expectedRound?: number; predecessor?: DeferExpectation },
 ): QueueEntry {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["in", "--in"], ["fork", "--fork"], ["replace", "--replace"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
@@ -264,6 +264,7 @@ export function queueBurst(
     }
     // The Rex snapshot can overlap completion of the predecessor’s handoff.
     const [after, afterName] = resolveAfter(s, blocks, a.after);
+    if (context?.predecessor) checkDeferPredecessor(s, after, context.predecessor);
     const name = a.name || ticket || nextName(s, taken);
     if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
     if (taken.has(name)) throw Error("a block or queued burst named " + name + " already exists");
@@ -623,9 +624,30 @@ export function deferExpectation(cfg: Bag, spec: string) {
   return { block: b.id as string, expectedRound: workRound(st, b.id).number, expectedCheckout: checkout };
 }
 
+function predecessorQueueId(st: Bag, after: string) {
+  const entry = findQueued(st, after);
+  return entry ? queueIdentity(entry) : null;
+}
+
+export function selectDefer(cfg: Bag, spec: string, after: string): DeferSelection {
+  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  const { st, blocks, b, checkout } = observeDefer(cfg, spec);
+  const [predecessor] = resolveAfter(st, blocks, after);
+  return {
+    block: b.id, expectedRound: workRound(st, b.id).number, expectedCheckout: checkout,
+    expectedPredecessor: predecessor, expectedPredecessorQueueId: predecessorQueueId(st, predecessor),
+  };
+}
+
+function checkDeferPredecessor(st: Bag, after: string, expected: DeferExpectation) {
+  if ((expected.expectedPredecessor !== undefined && expected.expectedPredecessor !== after)
+    || (expected.expectedPredecessorQueueId !== undefined && expected.expectedPredecessorQueueId !== predecessorQueueId(st, after)))
+    throw Error("The predecessor changed. Check the queue and try again.");
+}
+
 export async function deferBurst(
   cfg: Bag, spec: string, after: string, preserve = false,
-  options: WorkExpectation & ReviewCaller = { callerBlock: process.env.REX_BLOCK, by: process.env.REX_EFFORT_BY },
+  options: DeferExpectation & ReviewCaller = { callerBlock: process.env.REX_BLOCK, by: process.env.REX_EFFORT_BY },
   signal?: AbortSignal,
 ): Promise<string> {
   if (!after) throw Error("rex-effort queue defer BLOCK --after OTHER");
@@ -653,10 +675,11 @@ export async function deferBurst(
   }
 }
 
-async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, after: string, preserve: boolean, caller: ReviewCaller) {
+async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, after: string, preserve: boolean, caller: ReviewCaller & DeferExpectation) {
   const { st, b, sp, blocks } = current;
   // Resolve what it will wait for before closing anything, so a wrong OTHER loses no burst.
   const [waitFor, waitName] = resolveAfter(st, blocks, after);
+  checkDeferPredecessor(st, waitFor, caller);
   // Follow the queued bursts it would wait for: one that waits for this block would wait forever.
   for (let w = waitFor, seen = new Set<string>(); ; ) {
     if (w === b.id || w.toLowerCase() === b.name.toLowerCase() || afterId(st, w) === b.id)
@@ -708,7 +731,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   };
   // Save the handoff first. The queue waits for the archive record before it can start the successor.
   const reserved = queueBurst(cfg, args, null, b, preservedBrief, { block: b.id, checkout: dir }, {
-    requestId: randomUUID(), callerBlock: caller.callerBlock, expectedRound: workRound(st, b.id).number,
+    requestId: randomUUID(), callerBlock: caller.callerBlock, predecessor: caller, expectedRound: workRound(st, b.id).number,
   });
   const sid = sessionId(cfg.session);
   try {
@@ -759,7 +782,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
     : kept ? "; kept its worktree " + dir + " and branch " + sp.branch + ": " + kept : "");
 }
 
-type QueueCommandOptions = WorkExpectation & QueueExpectation & ReviewCaller & { signal?: AbortSignal };
+type QueueCommandOptions = DeferExpectation & QueueExpectation & ReviewCaller & { signal?: AbortSignal };
 
 export async function queueCommand(cfg: Bag, a: Bag, options?: QueueCommandOptions): Promise<string> {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");

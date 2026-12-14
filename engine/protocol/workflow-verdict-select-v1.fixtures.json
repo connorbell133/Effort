@@ -1,0 +1,47 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "verdict.select",
+        "params": {
+          "effort": "Fixture",
+          "kind": "accept",
+          "target": "fixture",
+          "text": ""
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "block": "block:fixture",
+          "expectedRound": 2,
+          "expectedCheckout": "/tmp/project",
+          "expectedAvailability": "recorded",
+          "expectedDone": null
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "verdict.select",
+        "params": {
+          "effort": "Fixture",
+          "kind": "skip",
+          "target": "fixture",
+          "text": ""
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}
