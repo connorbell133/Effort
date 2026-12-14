@@ -86,6 +86,8 @@ jobs:
         with: { node-version: 24 }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with: { version: '10.26.2' }
+      - name: Verify gateway packs from isolated source
+        run: node --test packages/gateway/test/source-build.test.mjs
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir engine/node build
       - run: pnpm --dir packages/client-ts install --frozen-lockfile

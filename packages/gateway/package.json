@@ -1,6 +1,7 @@
 {
   "name": "@effort/gateway",
   "version": "0.1.0",
+  "effortHostRelease": "0.1.3",
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=24" },

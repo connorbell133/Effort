@@ -22,7 +22,7 @@ Set `REX_EFFORT_GATEWAY_ENTRY` to the installed `bin/rex-effort-gateway.mjs` to 
 
 On macOS, use `rex-effort serve --http --install` with the gateway selected, or `rex-effort-gateway --install` with the same socket, port and web arguments. The existing `com.rex-effort.bridge` job retains those paths, Effort home and state directory. It uses `dev-env` when the Effort home contains `.env.onepass`. Configure persistent authentication through the existing password file or credential runner. `--uninstall` removes the bridge job and keeps the engine running.
 
-Peer discovery reports the Effort host release baked into the build. The gateway package has its own npm version, also shown in discovery as `artifactVersion`.
+Peer discovery reports the Effort host release baked into the build. A standalone pack uses `effortHostRelease` from the gateway package manifest. When packaging for a specific Effort release, set `EFFORT_GATEWAY_HOST_RELEASE` to that release version when running `npm pack`. The gateway reports its own npm version as `artifactVersion`.
 
 The independent gateway advertises named browser operations for Board and effort views, typed bursts and receipt lookup, message sending, scoped history, settings, notes, and local project provisioning. Availability also depends on the connected engine and the target host. Gateway peers refuse an operation missing from the peer's published methods. For a burst without an acknowledgement, use the returned original request ID to inspect its receipt on the same host before deciding whether to try again.
 
