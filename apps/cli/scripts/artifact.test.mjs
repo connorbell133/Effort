@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
@@ -32,6 +32,8 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
     for (const part of ["bin", "src", "scripts", "package.json"]) {
       cpSync(join(cli, part), join(staged, part), { recursive: true, filter: name => !name.endsWith("node_modules") });
     }
+    // The assembler needs neither the checkout entry nor its command metadata import.
+    for (const name of ["main.ts", "commandMetadata.ts"]) rmSync(join(staged, "src", name));
     cpSync(commandsSource, commands);
     execFileSync(process.execPath, [join(staged, "scripts", "build.mjs"), "--commands", commands,
       "--sdk", sdk, "--output", output], { cwd: workspace, stdio: "pipe" });
@@ -46,6 +48,12 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   assert.equal(existsSync(join(output, "engine")), false);
   assert.equal(existsSync(join(output, "apps")), false);
   assert.equal(existsSync(join(output, "src", "fixtures")), false);
+  // The legacy modules must be absent even as dormant dynamic imports.
+  const sources = join(output, "src");
+  for (const file of readdirSync(sources, { recursive: true }).filter(path => path.endsWith(".ts"))) {
+    const source = readFileSync(join(sources, file), "utf8");
+    assert.doesNotMatch(source, /(?:engine\/node\/src|web\/server\/headless|desktop\/src)\b/, file);
+  }
   const { executable, readExecutable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
