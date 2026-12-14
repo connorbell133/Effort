@@ -160,6 +160,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     }, () => {});
     const newBlock = "block:from-patch";
     await assert.rejects(published.handlers.transcriptSlice(newBlock), /open the block in its effort/i);
+    published.observePatch({ effort, fields: { engine: "serve" } });
     published.observePatch({ effort, block: newBlock, fields: { name: "Observed block" } });
     await published.handlers.transcriptSlice(newBlock, { limit: 20 });
     assert.equal(await published.handlers.capture(newBlock), "scoped output");
@@ -167,6 +168,30 @@ test("installed gateways preserve browser permissions and remote recovery across
       { operation: "terminal.history", params: { effort, block: newBlock, query: { limit: 20 } } },
       { operation: "terminal.capture", params: { effort, block: newBlock, lines: 400 } },
     ]);
+
+    // A directly opened plain Board can precede any sidebar portfolio read.
+    const previewBlock = "block:plain", previewName = "Plain Rex";
+    const previewCalls = [];
+    const tty = "\x1b[32m$ echo keep-me\x1b[0m\nkeep-me";
+    let configured = false;
+    const preview = browserSdkHandlers({
+      ready: () => true,
+      requestEngine: async (operation, params) => {
+        previewCalls.push(operation);
+        if (operation === "board") return { name: previewName, engine: null, blocks: [{ id: previewBlock }] };
+        if (operation === "portfolio") return [{ name: previewName, live: true, effort: configured }];
+        assert.equal(params.block, previewBlock);
+        if (operation === "screen") return tty;
+        if (operation === "terminal.capture") throw Error("configured capture refused");
+        throw Error("unexpected preview operation " + operation);
+      },
+    }, () => {});
+    await preview.handlers.board(previewName);
+    assert.equal(await preview.handlers.capture(previewBlock), tty);
+    assert.deepEqual(previewCalls.splice(0), ["board", "portfolio", "screen"]);
+    configured = true;
+    await assert.rejects(preview.handlers.capture(previewBlock), /configured capture refused/);
+    assert.deepEqual(previewCalls, ["portfolio", "terminal.capture"]);
 
     const plain = { session_id: "session:plain", label: "Plain Rex" };
     let sessions = [plain];

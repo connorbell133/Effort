@@ -38,6 +38,11 @@ function isUnknown(error: unknown) {
 export function browserSdkHandlers(client: Client, changed: () => void) {
   const active = new Map<string, Set<string>>();
   const history = new Map<string, Set<string>>();
+  const served = new Set<string>();
+  function observeOwner(effort: string, engine: unknown) {
+    if (engine === "serve") served.add(effort);
+    else served.delete(effort);
+  }
   const remember = (effort: string, rows: unknown, index: Map<string, Set<string>>) => {
     if (!Array.isArray(rows)) return;
     const ids = rows.flatMap(row => typeof row?.id === "string" ? [row.id] : []);
@@ -46,12 +51,17 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
   function observePatch(patch: Patch) {
     if (!("effort" in patch)) return;
     const { effort } = patch;
-    if ("home" in patch) remember(effort, patch.home.blocks, active);
-    else if ("block" in patch) {
+    if ("home" in patch) {
+      observeOwner(effort, patch.home.engine);
+      remember(effort, patch.home.blocks, active);
+    } else if ("block" in patch) {
       const known = active.get(effort) ?? new Set<string>();
       known.add(patch.block);
       active.set(effort, known);
-    } else if ("fields" in patch) remember(effort, patch.fields.blocks, active);
+    } else if ("fields" in patch) {
+      if ("engine" in patch.fields) observeOwner(effort, patch.fields.engine);
+      remember(effort, patch.fields.blocks, active);
+    }
   }
 
   const ownerOf = (block: string) => {
@@ -72,10 +82,15 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
       throw error;
     }
   };
+  const liveScreen = async (block: string) => {
+    const live = await client.requestEngine("screen", { block });
+    return live.split("\n").slice(-400).join("\n");
+  };
   const handlers = {
     portfolio: () => client.requestEngine("portfolio", {}),
     board: async (effort: string) => {
       const board = await client.requestEngine("board", { effort });
+      observeOwner(effort, board?.engine);
       remember(effort, board?.blocks, active);
       return board;
     },
@@ -109,6 +124,13 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     capture: async (block: string) => {
       const effort = ownerOf(block);
       if (effort && client.ready("terminal.capture")) {
+        // Only configured efforts have a serve lease. A missing lease alone does not
+        // establish that the session is plain, so check the owner's registration bit.
+        if (active.get(effort)?.has(block) && !served.has(effort) && client.ready("portfolio")) {
+          const matches = (await client.requestEngine("portfolio", {})).filter(row => row.name === effort);
+          if (matches.length === 1 && matches[0]?.effort === false && matches[0].live === true)
+            return liveScreen(block);
+        }
         try {
           const screen = await client.requestEngine("terminal.capture", { effort, block, lines: 400 });
           return screen.text;
@@ -124,8 +146,7 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
           if (!canUseLegacyPath(error)) throw error;
         }
       }
-      const live = await client.requestEngine("screen", { block });
-      return live.split("\n").slice(-400).join("\n");
+      return liveScreen(block);
     },
     transcriptSlice: (block: string, query?: TranscriptQuery) => {
       const effort = ownerOf(block);
