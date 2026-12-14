@@ -2,6 +2,7 @@ import "./operation-coverage.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createFixtureBoardPeer } from "./board-patch-peer.mjs";
 
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const wire = json("wire-v1.schema.json");
@@ -16,12 +17,21 @@ function matches(schema, value, root = wire) {
   const object = value !== null && typeof value === "object" && !Array.isArray(value);
   return Object.entries(schema).every(([keyword, rule]) => {
     switch (keyword) {
+      case "$schema":
+      case "$defs":
+      case "title":
+      case "description":
+        return true;
       case "$ref": {
-        const [file, pointer] = rule.split("#/$defs/");
+        const [file, pointer] = rule.split("#/");
         const document = file ? json(file) : root;
-        return matches(document.$defs[pointer], value, document);
+        const target = pointer.split("/").reduce((node, key) => node[key.replaceAll("~1", "/").replaceAll("~0", "~")], document);
+        assert.ok(target, "Missing schema reference " + rule);
+        return matches(target, value, document);
       }
       case "oneOf": return rule.filter(child => check(child, value)).length === 1;
+      case "if": return true;
+      case "then": return !schema.if || !check(schema.if, value) || check(rule, value);
       case "const": return value === rule;
       case "enum": return rule.includes(value);
       case "type": return [rule].flat().some(type => {
@@ -106,51 +116,88 @@ for (const [op, contract] of Object.entries(manifest)) {
   });
 }
 
-test("Board stream examples preserve other hosts during gaps and restart", () => {
-  const stream = json("board-stream-v1.fixtures.json");
-  const boardSchema = { $ref: manifest.board.result };
-  const patchSchema = { $ref: "reads-v1.schema.json#/$defs/patch" };
-  const latest = new Map();
+const stream = json("board-stream-v1.fixtures.json");
+const boardSchema = { $ref: manifest.board.result };
+const legacyPatchSchema = { $ref: "reads-v1.schema.json#/$defs/patch" };
+
+test("the wire envelope and existing patch anchor recognize all five Board patch variants", () => {
+  const frames = [...fixtures.pushes, ...stream.events.map(step => step.message).filter(Boolean)];
+  const kinds = new Set();
+  for (const frame of frames) {
+    assert.ok(matches(wire, frame), JSON.stringify(frame));
+    if (!frame.patch) continue;
+    assert.ok(matches(legacyPatchSchema, frame.patch), JSON.stringify(frame));
+    const patch = frame.patch;
+    kinds.add(["summary", "block", "prs", "home", "fields"].find(key => Object.hasOwn(patch, key)));
+    if (patch.home) assert.deepEqual(patch.home.revision, patch.revision);
+  }
+  assert.deepEqual([...kinds].sort(), ["block", "fields", "home", "prs", "summary"]);
+  for (const { label, message } of stream.invalidPatches) {
+    assert.ok(!matches(wire, message), label);
+    assert.ok(!matches(legacyPatchSchema, message.patch), label);
+  }
+  for (const frame of stream.linkAndRex) assert.ok(matches(wire, frame));
+});
+
+test("Board and block deltas reuse every snapshot field without making it required", () => {
+  const snapshot = json("operations-v1.schema.json").$defs;
+  const deltas = json("board-patch-v1.schema.json").$defs;
+  for (const [shape, delta] of [["board", "boardFields"], ["boardBlock", "blockFields"]]) {
+    const fields = Object.keys(snapshot[shape].properties);
+    assert.deepEqual(deltas[delta].properties, Object.fromEntries(fields.map(name => [
+      name, { $ref: `operations-v1.schema.json#/$defs/${shape}/properties/${name}` },
+    ])));
+    const schema = { $ref: "board-patch-v1.schema.json#/$defs/" + delta };
+    assert.ok(matches(schema, {}));
+    assert.ok(matches(schema, { futureField: { info: 12 } }));
+  }
+});
+
+test("a public-contract client renders and reconciles Boards through gaps, stale patches and restart", () => {
+  const peer = createFixtureBoardPeer();
   for (const snapshot of stream.snapshots) {
     assert.ok(matches(boardSchema, snapshot));
-    if (snapshot.revision) latest.set(snapshot.host, snapshot.revision);
+    assert.equal(peer.snapshot(snapshot.host, snapshot.name, snapshot), "apply");
   }
-  const retired = new Map();
-  for (const { host, message, snapshot, outcome } of stream.events) {
-    const previous = latest.get(host);
-    const epochs = retired.get(host) ?? new Set();
-    if (snapshot) {
-      assert.ok(matches(boardSchema, snapshot));
-      assert.equal(snapshot.host, host);
-      const revision = snapshot.revision;
-      assert.ok(revision && !epochs.has(revision.epoch));
-      assert.ok(!previous || previous.epoch !== revision.epoch || revision.sequence > previous.sequence);
-      if (previous && previous.epoch !== revision.epoch) epochs.add(previous.epoch);
-      retired.set(host, epochs);
-      latest.set(host, revision);
-      assert.equal(outcome, "apply");
+  for (const [index, step] of stream.events.entries()) {
+    const { host, message, snapshot, reply, request, render, outcome, label = "step " + index } = step;
+    const effort = step.effort ?? "Shared";
+    if (reply) {
+      assert.equal(rejection(request), null, label);
+      assert.equal(request.op, "board", label);
+      assert.equal(request.params.effort, effort, label);
+      assert.ok(matches(result, reply), label);
+      assert.equal(reply.id, request.id, label);
+      assert.ok(matches(boardSchema, reply.result), label);
+      assert.deepEqual(peer.read(host, effort), reply.result, label);
+      assert.deepEqual(peer.render(host, effort), render, label);
       continue;
     }
-    assert.ok(matches(wire.$defs.patch, message));
-    assert.ok(matches(patchSchema, message.patch));
-    const { revision, home } = message.patch;
-    if (revision) assert.equal(revision.host, host);
-    if (home) assert.deepEqual(home.revision, revision);
-    const decision = !revision ? previous ? "refresh" : "legacy"
-      : revision.host !== host || epochs.has(revision.epoch) ? "ignore"
-      : previous?.epoch !== revision.epoch ? "refresh"
-      : revision.sequence <= previous.sequence ? "ignore"
-      : revision.sequence === previous.sequence + 1 ? "apply" : "refresh";
-    assert.equal(decision, outcome);
-    if (decision === "apply") latest.set(host, revision);
+
+    const unaffected = stream.snapshots
+      .filter(scope => scope.host !== host || scope.name !== effort)
+      .map(scope => [scope, peer.read(scope.host, scope.name)]);
+    const previous = peer.read(host, effort);
+    let decision;
+    if (snapshot) {
+      assert.ok(matches(boardSchema, snapshot), label);
+      decision = peer.snapshot(host, effort, snapshot, step.fromLegacyReconnect);
+      if (decision === "apply") assert.deepEqual(peer.read(host, effort), snapshot, label);
+    } else {
+      decision = peer.receive(host, effort, message);
+    }
+    assert.equal(decision, outcome, label);
+    if (decision === "ignore" || decision === "refresh") assert.strictEqual(peer.read(host, effort), previous, label);
+    for (const [scope, saved] of unaffected) assert.strictEqual(peer.read(scope.host, scope.name), saved, label);
+    const updated = peer.read(host, effort);
+    if (updated) assert.ok(matches(boardSchema, updated), label);
+    else assert.equal(decision, "refresh", label);
+    if (render) assert.deepEqual(peer.render(host, effort), render, label);
   }
-  assert.deepEqual([...latest.values()].map(({ host, epoch, sequence }) => [host, epoch, sequence]), [
-    ["local", "d", 2],
-    ["remote", "b", 9],
-  ]);
-  for (const frame of stream.linkAndRex) {
-    assert.ok(matches(frame.event ? wire.$defs.event : link, frame));
-  }
+  assert.equal(peer.readSummary("local", "Shared").live, false);
+  assert.equal(peer.read("local", "Shared").session, "Legacy owner");
+  assert.equal(peer.read("remote", "Shared").revision.sequence, 11);
+  assert.equal(peer.read("legacy", "Shared").prs_at, null);
 });
 
 test("checkout identity, limited callers and uncertain dispatch", () => {
