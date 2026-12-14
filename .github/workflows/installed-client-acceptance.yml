@@ -82,6 +82,14 @@ jobs:
           mkdir "$proof"
           node .github/scripts/installed-recovery-inputs.mjs "$REVISION" \
             "$RUNNER_TEMP/installed-recovery-downloads" "$RUNNER_TEMP/installed-recovery-candidate" > "$proof/provenance.json"
+      - name: Verify cold startup and client-only attachment
+        run: |
+          if ! test -x /usr/bin/strace; then
+            sudo apt-get update
+            sudo apt-get install -y strace
+          fi
+          node apps/desktop/scripts/installed-startup.mjs "$RUNNER_TEMP/installed-recovery-candidate/artifacts.json" \
+            > "$RUNNER_TEMP/installed-recovery-proof/startup.json"
       - name: Verify installed recovery and incompatible version refusal
         run: |
           if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then

@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
-import { engineEntry } from "./cli.ts";
+import { installedEngineInvocation, loginPath } from "./cli.ts";
 
 type Operation = "incident.read" | "incident.record" | "burst.confirmation" | "trace.begin" | "trace.end";
 type Carrier = { traceparent?: string };
@@ -25,11 +26,8 @@ export function desktopDiagnostics(version: string) {
     else call.resolve(result);
   }
 
-  function start() {
-    const child = spawn(process.execPath, [engineEntry(), "desktop-diagnostics", version], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    });
-    worker = child;
+  function start({ file, args, env }: ReturnType<typeof installedEngineInvocation>) {
+    const child = spawn(file, args, { env });
     child.stderr.resume();
     child.stdin.on("error", () => {});
     const output = createInterface({ input: child.stdout });
@@ -54,10 +52,27 @@ export function desktopDiagnostics(version: string) {
   async function request(op: Operation, value?: unknown, timeout = 5000): Promise<unknown> {
     if (stopped || Date.now() < retryAfter || pending.size >= 64)
       throw Error("The desktop diagnostics helper is unavailable.");
-    const child = worker ?? start();
+    const deadline = Date.now() + timeout;
+    if (!worker) {
+      const launch = installedEngineInvocation(["desktop-diagnostics", version]);
+      if (!isAbsolute(launch.file)) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([loginPath(), new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(Error("The desktop diagnostic request timed out.")), timeout).unref();
+          })]);
+        } finally {
+          clearTimeout(timer);
+        }
+        if (stopped || Date.now() < retryAfter || pending.size >= 64)
+          throw Error("The desktop diagnostics helper is unavailable.");
+      }
+      worker ??= start(launch);
+    }
+    const child = worker;
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => complete(id, undefined, Error("The desktop diagnostic request timed out.")), timeout);
+      const timer = setTimeout(() => complete(id, undefined, Error("The desktop diagnostic request timed out.")), deadline - Date.now());
       timer.unref();
       pending.set(id, { resolve, reject, timer });
       child.stdin.write(JSON.stringify({ id, op, value }) + "\n");

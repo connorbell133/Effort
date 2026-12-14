@@ -296,12 +296,14 @@ export function createClient(opts: ClientOptions): Client {
       if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
     }
 
+    const remaining = recovery && recovery.deadline - performance.now();
+    if (remaining !== undefined && remaining <= 0) throw cancelled();
     if (!recovery) rememberReceiptInput(op, payload);
     let progress: LaunchProgress | undefined;
     try {
       return await dispatch<EngineResult<K>>(op, payload, {
         versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex,
-        timeoutMs: recovery ? Math.max(1, recovery.deadline - performance.now()) : timeoutMs,
+        timeoutMs: remaining ?? timeoutMs,
         onProgress(update) {
           progress = { ...update };
           onProgress?.(update);

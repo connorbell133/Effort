@@ -5,9 +5,11 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 ## Contents
 
 - Runtime
+- Engine launcher
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
+  - SDK request recovery
 - Local work timing
 - Link requests
 - Closed blocks and archive
@@ -24,7 +26,7 @@ and mouse-navigable list. POSIX job control and advisory locking use the system 
 Python and uv are needed only to run the release-script tests.
 After building the Mac app, `node apps/desktop/scripts/check-runtime.mjs` checks the app and CLI against a private Rex server.
 
-The app connects with `rex-effort serve --connect`. The first connection starts a detached service and
+The app connects through the [engine launcher](#engine-launcher). The first connection starts a detached service and
 later connections reuse it, including after the app quits. Existing effort configs, state, action logs,
 transcripts and locks keep their paths and formats. If the previous service owns the socket, restart it
 using the new CLI. For a launchd installation run `rex-effort serve --install` from the new checkout.
@@ -54,6 +56,48 @@ For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live bl
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
 observer you started with `rex-effort live serve`.
+
+## Engine launcher
+
+Desktop and the gateway use `@effort/client-ts/node/launcher` to start or attach to an engine.
+An engine executable accepts `serve --connect` and relays UTF-8 JSON lines between standard input,
+standard output and its local owner. It attaches to a running owner or starts one. The engine
+arbitrates startup using its ownership lease so concurrent clients share one owner. Its
+`serve --connect-only` form requires a running owner. Either form reports diagnostics on standard error.
+
+The SDK's `startEngineRelay` returns a child with piped input and output. Desktop exchanges
+operations through that relay. When configured to start an engine, the gateway keeps a startup
+relay and negotiates with the owner over the specified Unix socket. Clients can also use the SDK's
+disposable `ensureEngineReady` probe to wait for the greeting with `engine: "typescript"` and
+`link: "up"` or `"down"`. The engine tag identifies the wire dialect. Closing a relay or socket
+detaches its client and leaves the owner running. Stop the owner through its service manager, or send
+`SIGTERM` to an on-demand Node owner.
+
+Desktop selects an engine in this order.
+
+1. `REX_EFFORT_ENGINE_EXECUTABLE` names an absolute executable or a command on PATH. Desktop runs it directly.
+2. `REX_EFFORT_ENGINE_ENTRY` names an absolute Node script for existing installations.
+3. The checkout or desktop bundle supplies `bin/rex-effort-engine` at its resource root.
+4. With no configured or bundled entry, the launcher finds `rex-effort-engine` on PATH.
+
+For a Node entry, the SDK invokes the host runtime. When the runtime is Electron, it sets
+`ELECTRON_RUN_AS_NODE=1` for that child. The direct executable inherits the caller's environment.
+Desktop's existing offline helpers continue to use their corresponding private commands through the same
+invocation. These helpers have capabilities beyond the startup relay.
+
+A standalone gateway attaches via `--socket PATH` or `REX_EFFORT_ENGINE_SOCKET`, defaulting to
+`serve.sock` in the Effort state directory. To start an engine as well, pass
+`--engine-executable /absolute/engine`. With the default socket selection, setting
+`REX_EFFORT_ENGINE_EXECUTABLE` also enables startup. If the socket is explicitly configured, the
+gateway attaches unless a launch option is passed. The gateway passes the selected socket path to
+a launched engine through `REX_EFFORT_ENGINE_SOCKET`. Match that path to the owner's socket.
+The supplied Node engine uses `serve.sock` in the directory configured by
+`REX_EFFORT_STATE`. The legacy `--engine /absolute/node-entry` still runs a Node script and
+requires that local socket. Bridge login jobs retain the startup option they were installed with.
+In a checkout or desktop bundle, `rex-effort serve --http` supplies the bundled Node entry by
+default when no socket or executable override is set.
+
+[SDK launcher API](../../packages/client-ts/README.md#starting-and-attaching-to-an-engine-from-node)
 
 ## `rex-effort serve`: the engine, and one long-lived link to Rex
 
@@ -128,8 +172,8 @@ their existing fields.
 
 Cancellation during capability discovery reports `cancelled_before_dispatch`. A timeout or disconnect after
 the client writes the request reports `timeout_after_dispatch` or `disconnected_after_dispatch`, respectively.
-The operation may already have run. The client negotiates compatibility before sending the operation and never
-replays it on a timeout, a rejection or a new connection. Callers can still use the existing read fallback.
+The operation may already have run. Reconnecting negotiates compatibility again and leaves recovery to the caller.
+Use the original error for [SDK request recovery](#sdk-request-recovery).
 
 Desktop and browser preflight use the `burst.check` query when the selected host advertises it. The host runs
 the read-only check in a worker, leaving the service free to answer other requests. Hosts without support use
@@ -139,6 +183,45 @@ The versioned `burst.create` command records intent in this host's state directo
 The request ID identifies one submission and its input fingerprint. A repeat can return the recorded result or
 an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
 receipt keeps its identity across an engine restart.
+
+### SDK request recovery
+
+The public TypeScript SDK reports a lost reply as an `EngineRecoveryError`, an `EngineError` with the original
+code and `afterDispatch` set. Catch it and call `error.recover(options)` for one recovery attempt.
+`client.start()` keeps the transport reconnecting. Configure `createClient({ connect })` so every connection for
+that client goes to the same owning host, including after an owner restart. Use a separate client for each host.
+
+`recover()` uses the original operation and a snapshot of its inputs. Keep any durable `params.requestId` unique
+to that submission and preserve its exact inputs across client restarts. The transport generates its own reply
+correlation IDs. V1 lookup responses omit the input fingerprint, so the caller must keep the durable ID tied to
+its original inputs. Use `error.requestId` and `error.originalParams` to identify the request when inspecting it.
+
+| Manifest recovery class | What `recover()` does |
+| --- | --- |
+| `read` | Reads on the same host with the original selectors and cursor. A recovered result is a fresh observation. |
+| `idempotent-write` | Sends identical inputs only if `confirmRepeat` returns `true` after checking the original target, scope and intervening work. |
+| `receipted-write` | Checks the original ID with `operation.lookup`, `provisioning.lookup` or `recorder.lookup` where supported. Terminal and service mutations, port leases and note appends use a same-ID repeat when `confirmRepeat` returns `true`. A repeat can perform the write if the original intent never reached the journal. |
+| `external-effect-uncertain` | Returns `inspect-target`. Inspect the original recipient, checkout or other resource and the available evidence before any new action. |
+| `long-running` | Returns `inspect-status` and the latest progress if available. Pass `onProgress` with the original request and inspect its status or resources after a disconnect. Work can continue after the connection closes. |
+
+For `board` and `board.details`, pass `{ board: { host, effort, revision, retiredEpochs } }` with the
+original selection and current observation. Supply the last observed revision and retired daemon epochs when
+available. Recovery returns `refresh-board` for a different scope, older revision or retired epoch.
+A snapshot from a new daemon epoch can establish a new observation. Apply it through the usual Board
+reconciliation because the view can advance while recovery is in flight.
+
+For an eligible repeat, `recover({ confirmRepeat: ({ operation, params }) => verifyScope(operation, params) })`
+calls the application's scope check before dispatch. Return `true` only if the original target and inputs still apply
+and the repeat preserves intervening changes. A missing or declined confirmation returns `confirm-scope`.
+
+`recovered` supplies a result and, when available, its receipt. Check the result for the operation's own outcome,
+such as a recorded failure. `pending` and `missing` call for another receipt check or inspection. An
+`uncertain` outcome gives an action and any available evidence. Retain the original identity while investigating.
+The recovery `timeoutMs` defaults to 10 seconds and includes waiting for the host, negotiating capabilities,
+confirming a repeat and waiting for the reply. If the budget expires before dispatch, the SDK sends no operation
+request. If a dispatched repeat loses its reply, its outcome remains uncertain and work may continue.
+Use `signal` to stop waiting before dispatch.
+See the scope and status checks for individual operations in the [v1 recovery contract](../../engine/protocol/README.md).
 
 ### Terminal and service operations
 
@@ -334,7 +417,8 @@ Send project-owned changes through `project.config.update`. A null change remove
 A null write restores a built-in prompt. These operations add no HTTP methods or credential access.
 
 For `notes.append`, keep the host, effort, request ID and exact text before dispatch.
-If the reply is lost, use those same inputs on the original host to recover the current list.
+If the reply is lost, inspect the original notes and confirm a same-ID repeat through
+[`recover({ confirmRepeat })`](#sdk-request-recovery) to read the current list.
 The effort state stores request and text hashes atomically with the note. Clearing a note keeps
 its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
 original state or ID is unavailable, inspect the notes before deciding whether to append again.
@@ -360,7 +444,7 @@ Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of a built engine dire
 
 Set `EFFORT_DESKTOP_CLI_ARTIFACT` to a built CLI directory to include its public dispatcher at `Contents/Resources/cli/bin/rex-effort` and `rex-effort-read` in the same directory. The bundled CLI can start the adjacent engine. A separate CLI installation finds `rex-effort-engine` on `PATH` and can connect to the running owner. The desktop retains `Contents/Resources/bin/rex-effort` for workflows that still use the compatibility dispatcher and keeps the previous-layout engine worker aliases. [macOS release](../macos-release.md)
 
-To use a supported engine installation with the desktop, set `REX_EFFORT_ENGINE_ENTRY` to the absolute path of its `bin/rex-effort-engine`. The relay connects through the usual state location and leaves the owner running when the desktop closes.
+To use a separate engine installation with desktop, set `REX_EFFORT_ENGINE_EXECUTABLE` to its executable path. See [Engine launcher](#engine-launcher) for Node entry compatibility and socket requirements.
 
 For an isolated assembly, prepare extracted `@effort/ui`, `@effort/client-ts`, and `@effort/gateway` packages and built engine and CLI directories. The assembler builds the shell in an empty directory and packages it with the supplied engine and CLI:
 

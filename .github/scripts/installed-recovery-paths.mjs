@@ -37,15 +37,18 @@ function pathspecs(pattern) {
     : [":(top" + (pattern.includes("*") ? ",glob" : ",literal") + ")" + pattern];
 }
 
-export function needsInstalledRecovery(base, revision, cwd = process.cwd()) {
-  assert.match(base, /^[a-f0-9]{40}$/, "Expected the PR base revision");
+export function needsInstalledRecovery(prHead, revision, cwd = process.cwd()) {
+  assert.match(prHead, /^[a-f0-9]{40}$/, "Expected the PR head revision");
   assert.match(revision, /^[a-f0-9]{40}$/, "Expected the tested merge revision");
-  const git = args => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  assert.equal(git(["rev-parse", "HEAD"]), revision, "Expected the checked-out PR merge revision");
-  assert.equal(git(["rev-parse", "HEAD^1"]), base, "Expected the PR base as first parent of the merge revision");
-  assert.match(git(["rev-parse", "HEAD^2"]), /^[a-f0-9]{40}$/, "Expected a PR merge commit");
+  const [checkedOut, ...parents] = execFileSync("git", ["rev-list", "--parents", "-n", "1", "HEAD"],
+    { cwd, encoding: "utf8" }).trim().split(" ");
+  assert.equal(checkedOut, revision, "Expected the checked-out PR merge revision");
+  assert.equal(parents.length, 2, "Expected a PR merge commit with both parents available");
+  const [base, head] = parents;
+  assert.equal(head, prHead, "Expected the PR head as second parent of the merge revision");
 
-  // Compare the tested tree. Disabling rename detection includes both ends of a move.
+  // GitHub can refresh the test merge onto a newer base than the event recorded.
+  // Compare its actual trees and include both ends of a move.
   const diff = spawnSync("git", ["diff", "--quiet", "--no-ext-diff", "--no-renames", "--ignore-submodules=none",
     base, revision, "--", ...inputs.flatMap(pathspecs), ":(top,glob,exclude)**/*.md"], { cwd, encoding: "utf8" });
   if (diff.error) throw diff.error;
@@ -53,4 +56,4 @@ export function needsInstalledRecovery(base, revision, cwd = process.cwd()) {
   return diff.status === 1;
 }
 
-if (import.meta.main) console.log("required=" + needsInstalledRecovery(process.env.BASE_SHA, process.env.MERGE_SHA));
+if (import.meta.main) console.log("required=" + needsInstalledRecovery(process.env.PR_HEAD_SHA, process.env.MERGE_SHA));

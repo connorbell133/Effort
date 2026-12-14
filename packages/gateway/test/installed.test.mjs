@@ -117,6 +117,8 @@ test("installed gateways preserve browser permissions and remote recovery across
   const effort = "Baseline", lead = "block:lead", predecessor = "block:predecessor", sid = "session:fixture";
   const archived = "block:retired", archivedText = "Saved terminal line.";
   const archivedFile = join(state, effort, "retired.scrollback");
+  const localTranscript = join(state, effort, "retired.jsonl");
+  const transcriptLine = text => JSON.stringify({ uuid: "fixture-message", type: "user", message: { content: text } }) + "\n";
   const env = {
     ...process.env,
     PATH: bin + delimiter + process.env.PATH, HOME: home, TMPDIR: temp, SHELL: "/bin/sh",
@@ -164,24 +166,96 @@ test("installed gateways preserve browser permissions and remote recovery across
 
     const operationsUrl = pathToFileURL(join(gateway, "node_modules/@effort/gateway/dist/browserOperations.js")).href;
     const { browserSdkHandlers } = await import(operationsUrl);
+    const sdkUrl = pathToFileURL(join(gateway, "node_modules/@effort/client-ts/dist/index.js")).href;
+    const { EngineError } = await import(sdkUrl);
     const calls = [];
+    const newBlock = "block:from-owner";
     const published = browserSdkHandlers({
       ready: () => true,
       requestEngine: async (operation, params) => {
         calls.push({ operation, params });
+        if (operation === "caller.resolve") return { effort, block: newBlock };
         return { text: "scoped output" };
       },
     }, () => {});
-    const newBlock = "block:from-patch";
-    await assert.rejects(published.handlers.transcriptSlice(newBlock), /open the block in its effort/i);
-    published.observePatch({ effort, fields: { engine: "serve" } });
-    published.observePatch({ effort, block: newBlock, fields: { name: "Observed block" } });
     await published.handlers.transcriptSlice(newBlock, { limit: 20 });
     assert.equal(await published.handlers.capture(newBlock), "scoped output");
     assert.deepEqual(calls, [
+      { operation: "caller.resolve", params: { block: newBlock } },
       { operation: "terminal.history", params: { effort, block: newBlock, query: { limit: 20 } } },
+      { operation: "caller.resolve", params: { block: newBlock } },
       { operation: "terminal.capture", params: { effort, block: newBlock, lines: 400 } },
     ]);
+
+    const archiveCalls = [];
+    const duplicate = browserSdkHandlers({
+      ready: () => true,
+      requestEngine: async (operation, params) => {
+        archiveCalls.push(operation);
+        if (operation === "caller.resolve") throw new EngineError("operation_failed", "no Rex session named " + params.block);
+        if (operation === "portfolio") return ["Archive A", "Archive B"].map(name => ({ name, effort: true }));
+        assert.equal(operation, "archived");
+        return [{ id: archived }];
+      },
+    }, () => {}).handlers;
+    await assert.rejects(duplicate.transcriptSlice(archived), /belongs to more than one effort/);
+    await assert.rejects(duplicate.capture(archived), /belongs to more than one effort/);
+    assert.deepEqual(archiveCalls, ["caller.resolve", "portfolio", "archived", "archived",
+      "caller.resolve", "portfolio", "archived", "archived"]);
+
+    const forbidden = browserSdkHandlers({
+      ready: () => true,
+      requestEngine: async operation => {
+        if (operation === "portfolio") return [];
+        assert.equal(operation, "caller.resolve");
+        throw new EngineError("operation_failed", "Permission denied");
+      },
+    }, () => {}).handlers;
+    await assert.rejects(forbidden.transcriptSlice(newBlock), /Permission denied/);
+    await assert.rejects(forbidden.capture(newBlock), /Permission denied/);
+
+    const legacy = browserSdkHandlers({
+      ready: () => true,
+      requestEngine: async (operation, params) => {
+        if (operation === "caller.resolve" || operation === "terminal.capture")
+          throw new EngineError("unsupported_operation", "Unsupported engine operation");
+        if (operation === "portfolio") return [{ name: effort, live: true, effort: true }];
+        if (operation === "archived") return [{ id: archived }];
+        if (operation === "board") return { blocks: [{ id: "block:replacement", predecessor: newBlock, previous: ["block:oldest"] }] };
+        if (operation === "archived.screen") {
+          assert.deepEqual(params, { block: archived });
+          return archivedText;
+        }
+        assert.equal(operation, "terminal.history");
+        assert.equal(params.effort, effort);
+        return { messages: [{ text: "legacy live history" }] };
+      },
+    }, () => {}).handlers;
+    for (const block of [newBlock, "block:oldest"])
+      assert.deepEqual((await legacy.transcriptSlice(block)).messages, [{ text: "legacy live history" }]);
+    assert.equal(await legacy.capture(archived), archivedText);
+
+    const offline = browserSdkHandlers({
+      ready: operation => operation !== "portfolio",
+      requestEngine: async (operation, params) => {
+        if (operation === "caller.resolve") return null;
+        assert.equal(operation, "terminal.capture");
+        assert.deepEqual(params, { effort, block: archived, lines: 400 });
+        return { text: archivedText };
+      },
+    }, () => {}).handlers;
+    await assert.rejects(offline.capture(archived), /inventory is unavailable/);
+    assert.equal(await offline.capture({ block: archived, effort }), archivedText);
+
+    const explicit = browserSdkHandlers({
+      ready: () => false,
+      requestEngine: async (operation, params) => {
+        assert.equal(operation, "terminal.history");
+        assert.deepEqual(params, { effort, block: archived, query: { limit: 20 } });
+        return { messages: [] };
+      },
+    }, () => {}).handlers;
+    await explicit.transcriptSlice({ effort, block: archived }, { limit: 20 });
 
     // A directly opened plain Board can precede any sidebar portfolio read.
     const previewBlock = "block:plain", previewName = "Plain Rex";
@@ -195,6 +269,7 @@ test("installed gateways preserve browser permissions and remote recovery across
         if (operation === "board") return { name: previewName, engine: null, blocks: [{ id: previewBlock }] };
         if (operation === "portfolio") return [{ name: previewName, live: true, effort: configured }];
         assert.equal(params.block, previewBlock);
+        if (operation === "caller.resolve") return configured ? { effort: previewName, block: previewBlock } : null;
         if (operation === "screen") return tty;
         if (operation === "terminal.capture") throw Error("configured capture refused");
         throw Error("unexpected preview operation " + operation);
@@ -202,10 +277,10 @@ test("installed gateways preserve browser permissions and remote recovery across
     }, () => {});
     await preview.handlers.board(previewName);
     assert.equal(await preview.handlers.capture(previewBlock), tty);
-    assert.deepEqual(previewCalls.splice(0), ["board", "portfolio", "screen"]);
+    assert.deepEqual(previewCalls.splice(0), ["board", "caller.resolve", "portfolio", "screen"]);
     configured = true;
     await assert.rejects(preview.handlers.capture(previewBlock), /configured capture refused/);
-    assert.deepEqual(previewCalls, ["portfolio", "terminal.capture"]);
+    assert.deepEqual(previewCalls, ["caller.resolve", "terminal.capture"]);
 
     const plain = { session_id: "session:plain", label: "Plain Rex" };
     let sessions = [plain];
@@ -253,9 +328,12 @@ test("installed gateways preserve browser permissions and remote recovery across
     }));
     mkdirSync(join(state, effort));
     writeFileSync(archivedFile, "Older line.\n".repeat(401) + archivedText);
+    writeFileSync(localTranscript, transcriptLine("Local archived transcript"));
     writeFileSync(join(state, effort, "state.json"), JSON.stringify({ spawned: {
       [predecessor]: { name: "Predecessor", dir: join(worktrees, "predecessor"), kind: "opencode" },
-    }, archived: { [archived]: { screen: archivedFile } } }));
+    }, archived: { [archived]: { name: "Retired", role: "agent", screen: archivedFile, transcript: localTranscript, kind: "claude" } },
+      transcripts: { [lead]: { transcript_path: localTranscript, kind: "claude" } },
+    }));
     writeFileSync(join(temp, "rex.json"), JSON.stringify({ sid, ids: { Lead: lead, Predecessor: predecessor } }));
     writeFileSync(join(temp, "blocks.json"), JSON.stringify(Object.fromEntries([
       [lead, "Lead", repo], [predecessor, "Predecessor", join(worktrees, "predecessor")],
@@ -266,7 +344,9 @@ test("installed gateways preserve browser permissions and remote recovery across
     }]))));
     writeFileSync(join(temp, "events.jsonl"), "");
     const rexFixture = readFileSync(join(root, "apps/desktop/scripts/fixtures/burst-rex.cjs"), "utf8");
-    writeFileSync(join(bin, "rex"), "#!" + node + "\n" + rexFixture, { mode: 0o700 });
+    // Engine workers keep HOME but drop the harness's test-only environment variable.
+    writeFileSync(join(bin, "rex"), "#!" + node + "\n" +
+      "process.env.EFFORT_BURST_FIXTURE ??= require('node:path').dirname(process.env.HOME);\n" + rexFixture, { mode: 0o700 });
 
     const compatibilityCli = join(engine, "bin/rex-effort");
     const publicCli = [standaloneCli, cli];
@@ -323,8 +403,12 @@ test("installed gateways preserve browser permissions and remote recovery across
     const peerStateFile = join(peerState, effort, "state.json");
     writeFileSync(peerConfig, JSON.stringify({ ...JSON.parse(readFileSync(peerConfig, "utf8")), state: peerStateFile }));
     const peerArchived = join(peerState, effort, "retired.scrollback");
+    const peerTranscript = join(peerState, effort, "retired.jsonl");
+    writeFileSync(peerTranscript, transcriptLine("Studio archived transcript"));
     const peerRecord = JSON.parse(readFileSync(peerStateFile, "utf8"));
     peerRecord.archived[archived].screen = peerArchived;
+    peerRecord.archived[archived].transcript = peerTranscript;
+    peerRecord.transcripts[lead].transcript_path = peerTranscript;
     writeFileSync(peerStateFile, JSON.stringify(peerRecord));
     for (const file of ["rex.json", "blocks.json", "events.jsonl"]) cpSync(join(temp, file), join(peerRoot, file));
     const peerPassword = "independent-fixture-peer";
@@ -338,9 +422,36 @@ test("installed gateways preserve browser permissions and remote recovery across
     controlled = await faultProxy(peerUrl);
     writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: controlled.url } }));
     writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: peerPassword }), { mode: 0o600 });
-    server = child(callerDirectory, selected, entry, "serve", "--http");
+    const freshGateway = () => child(callerDirectory, selected, entry, "serve", "--http");
+    async function directHistory(base, block, expected) {
+      await until(async () => {
+        const response = await fetch(base + "/bridge/transcriptSlice", data([block, { limit: 20 }]));
+        const result = await response.json();
+        if (response.status === 500 && /unavailable|connection|starting|not reachable/i.test(String(result?.error))) return false;
+        assert.equal(response.status, 200, JSON.stringify(result));
+        assert.deepEqual(result.messages.map(message => message.text), [expected]);
+        return true;
+      }, "direct history for " + block);
+    }
+    server = freshGateway();
+    const firstUrl = "http://127.0.0.1:" + await portOf(server);
+    await directHistory(firstUrl, lead, "Local archived transcript");
+    await directHistory(firstUrl, archived, "Local archived transcript");
+    await directHistory(firstUrl, archived + "@studio", "Studio archived transcript");
+    await directHistory(firstUrl, { block: archived + "@studio", effort: effort + "@studio" }, "Studio archived transcript");
+    assert.deepEqual(await stop(server), [0, null]);
+    server = freshGateway();
     const port = await portOf(server);
     const url = "http://127.0.0.1:" + port;
+    await directHistory(url, archived, "Local archived transcript");
+    await directHistory(url, archived + "@studio", "Studio archived transcript");
+    const archiveWithoutBoard = await fetch(url + "/bridge/capture", data([archived]));
+    assert.equal(archiveWithoutBoard.status, 200, await archiveWithoutBoard.clone().text());
+    assert.equal((await archiveWithoutBoard.json()).split("\n").at(-1), archivedText);
+    assert.equal((await fetch(url + "/bridge/transcriptSlice", {
+      ...data([archived]), headers: { "content-type": "application/json" },
+    })).status, 401);
+    assert.equal((await fetch(url + "/bridge/transcriptSlice", data([archived, { path: localTranscript }]))).status, 500);
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
     assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture", "closeBlock", "closeEffort",
@@ -385,10 +496,13 @@ test("installed gateways preserve browser permissions and remote recovery across
     });
     const context = await browser.newContext();
     const page = await context.newPage();
-    await page.goto(url + "/local/" + effort + "/");
+    const effortUrl = url + "/local/" + effort + "/";
+    await page.goto(effortUrl + encodeURIComponent(lead));
     await page.getByRole("heading", { name: "Sign in to Effort" }).waitFor();
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByText("Local archived transcript", { exact: true }).waitFor();
+    await page.goto(effortUrl);
     await page.getByRole("main").getByRole("link", { name: "Predecessor", exact: true }).waitFor();
     await page.evaluate(() => {
       window.gatewayProof = { ready: false, patches: [] };

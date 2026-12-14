@@ -11,6 +11,79 @@
           "workSources": { "github": "ready", "linear": "unconfigured" }
         }
       }
+    },
+    {
+      "request": { "version": 1, "id": 3, "op": "board", "params": { "effort": "Fixture" } },
+      "reply": {
+        "version": 1, "id": 3,
+        "result": {
+          "name": "Fixture", "session": "Fixture", "host": "local", "orchestrator": "block:worker",
+          "at": "2026-12-13T00:00:00Z",
+          "blocks": [
+            {
+              "id": "block:worker", "agent": "block:old", "previous": ["block:old"], "name": "Worker",
+              "role": "orchestrator", "state": "blocked", "folder": null, "placed": true, "host": "local",
+              "cwd": "/fixture", "ports": [], "holds": [], "now": "Hooks need review", "task": "",
+              "ticket": "EFT-208", "prs": [], "parent": null, "profile": null, "until": null, "checks": [],
+              "unfinished": null, "transcript": null, "brief": null, "report": null, "branch": "main",
+              "checkout": "/fixture", "checkout_role": "writer", "harness": "codex", "since": null,
+              "verdict": { "verdict": "accepted", "text": "", "at": "2026-12-12T00:00:00Z", "done": null, "by": null },
+              "futureBlockField": { "observed": true }
+            }
+          ],
+          "inbox": [
+            {
+              "id": "ask:block:worker", "kind": "ask", "block": "block:worker",
+              "title": "ASK Worker", "text": "Hooks need review",
+              "prompt": { "kind": "codex-hooks", "text": "Hooks need review", "choices": [
+                { "label": "Skip", "keys": ["1"], "futureChoiceField": true }
+              ] },
+              "futureInboxField": false
+            },
+            {
+              "id": "pr:https://example.test/owner/repo/pull/1", "kind": "merge", "block": null,
+              "title": "MERGE repo#1", "text": "Fixture change", "confirmed_at": null
+            }
+          ],
+          "prs": [
+            {
+              "repo": "owner/repo", "n": 1, "url": "https://example.test/owner/repo/pull/1", "title": "Fixture change",
+              "state": "open", "ci": null, "review": null, "merge_ready": false, "tickets": ["EFT-208"],
+              "block": null, "via": "ticket", "futurePrField": null
+            }
+          ],
+          "tickets": [
+            { "id": "EFT-208", "title": "Fixture ticket", "state": "Ready", "parent": null,
+              "prs": ["https://example.test/owner/repo/pull/1"], "futureTicketField": [] }
+          ],
+          "checkouts": [
+            {
+              "path": "/fixture", "main": "/fixture", "kind": "main", "branch": "main", "head": null, "base": null,
+              "base_commit": null, "parent": null, "made_by": null, "writer": "Worker", "helpers": [], "writers": 1,
+              "blocks": ["block:worker"], "changes": null, "pr": null, "orphan": false, "missing": false,
+              "areas": { "Worker": ["engine/"] }, "futureCheckoutField": "test"
+            }
+          ],
+          "queue": [
+            {
+              "position": 1, "name": "Next", "after": "block:worker", "after_name": "Worker", "status": "queued",
+              "error": null, "task": "Run after Worker", "profile": null, "checkout": "/fixture",
+              "at": "2026-12-13T00:00:00Z", "futureQueueField": 1
+            },
+            {
+              "identity": "queue-next", "position": 2, "name": "Last", "after": "Next", "after_name": "Next",
+              "status": "queued", "error": null, "task": "Run after Next", "profile": "Backend", "checkout": null,
+              "at": "2026-12-13T00:00:00Z"
+            }
+          ],
+          "actions": [
+            { "action": "ask", "at": "2026-12-13T00:00:00Z", "effort": "Fixture", "by": null,
+              "block": "block:worker", "name": "Worker", "text": "Hooks need review" },
+            { "action": "merge-back", "at": "2026-12-13T00:00:00Z", "effort": "Fixture", "removed": true },
+            { "action": "future.action", "at": "2026-12-13T00:00:00Z", "futureActionField": { "detail": "value" } }
+          ]
+        }
+      }
     }
   ],
   "rejected": [
@@ -22,6 +95,29 @@
   ],
   "invalidResults": [
     null,
-    { "name": "Fixture", "session": "s", "host": "local", "orchestrator": null, "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T00:00:00Z", "extra": true }
+    { "name": "Fixture", "session": "s", "host": "local", "orchestrator": null, "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T00:00:00Z", "extra": true },
+    {
+      "name": "Fixture", "session": "Fixture", "host": "local", "orchestrator": null,
+      "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T00:00:00Z",
+      "blocks": [
+        {
+          "name": "Worker", "role": "agent", "state": "idle", "folder": null, "placed": true, "host": "local",
+          "cwd": "/fixture", "ports": [], "holds": [], "now": "", "task": "", "ticket": null, "prs": [],
+          "parent": null, "profile": null, "until": null, "checks": [], "unfinished": null, "transcript": null,
+          "brief": null, "report": null, "branch": "main", "harness": null, "since": null
+        }
+      ]
+    },
+    {
+      "name": "Fixture", "session": "Fixture", "host": "local", "orchestrator": null,
+      "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T00:00:00Z",
+      "queue": [
+        {
+          "identity": null, "position": 1, "name": "Next", "after": "block:worker", "after_name": "Worker",
+          "status": "queued", "error": null, "task": "Run after Worker", "profile": null, "checkout": null,
+          "at": "2026-12-13T00:00:00Z"
+        }
+      ]
+    }
   ]
 }

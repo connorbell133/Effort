@@ -44,19 +44,202 @@ export interface BoardRevision {
   observedAt: string;
 }
 export type WorkSource = "ready" | "unconfigured" | "disconnected" | "loading" | "unavailable" | "stale";
+
+/** `repo` and `n` identify the pull request together. */
+export interface BoardPr extends WireObject {
+  repo: string;
+  n: number;
+  url: string;
+  title: string;
+  state: "open" | "merged" | "closed";
+  draft?: boolean | null;
+  ci: "pass" | "fail" | "pending" | null;
+  review: string | null;
+  merge_ready: boolean;
+  tickets: string[];
+  block: string | null;
+  via: "burst" | "orchestrator" | "ticket" | null;
+}
+
+export interface BoardVerdict extends WireObject {
+  verdict: "accepted" | "rejected";
+  text: string;
+  at: string;
+  done: string | null;
+  by: string | null;
+  round?: number;
+  delivery?: "sending" | "not_sent" | "unknown" | "sent";
+  stale_at?: string | null;
+}
+
+export interface BoardBlock extends WireObject {
+  /** The current Rex block ID. `agent`, when present, is the ID of its first block. */
+  id: string;
+  work_round?: number;
+  predecessor?: string;
+  agent?: string;
+  previous?: string[];
+  conversation?: string;
+  name: string;
+  role: "orchestrator" | "agent" | "service" | "shell" | "recorder" | "cockpit";
+  needsLeadCheck?: boolean;
+  state: string;
+  folder: string | null;
+  placed: boolean;
+  host: string;
+  cwd: string;
+  ports: number[];
+  holds: string[];
+  now: string;
+  task: string;
+  ticket: string | null;
+  prs: BoardPr[];
+  parent: string | null;
+  profile: string | null;
+  until: string | null;
+  checks: string[];
+  unfinished: string | null;
+  transcript: string | null;
+  brief: string | null;
+  report: string | null;
+  branch: string | null;
+  checkout?: string | null;
+  checkout_role?: "writer" | "helper" | null;
+  verdict?: BoardVerdict | null;
+  owns?: string[];
+  harness: string | null;
+  since: string | null;
+}
+
+export type BoardPromptKey = "up" | "down" | "left" | "right" | "enter" | "esc" | "tab" | "space"
+  | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+export interface BoardTerminalPrompt extends WireObject {
+  kind: "codex-hooks";
+  text: string;
+  choices: Array<WireObject & { label: string; keys: BoardPromptKey[]; trust?: boolean }>;
+}
+
+export interface BoardInboxItem extends WireObject {
+  /** The stable item ID. `generation` can identify a new occurrence of the same item. */
+  id: string;
+  kind: "ask" | "done" | "merge";
+  at?: string;
+  generation?: string;
+  block: string | null;
+  title: string;
+  text: string;
+  head?: string;
+  confirmed_at?: string | null;
+  verdict?: BoardVerdict;
+  prompt?: BoardTerminalPrompt;
+}
+
+export interface BoardTicket extends WireObject {
+  /** The ticket identifier, for example EFT-208. */
+  id: string;
+  title: string;
+  state: string;
+  parent: string | null;
+  prs: string[];
+  project?: string;
+  team?: string;
+  context_folders?: string[];
+}
+
+export interface BoardCheckout extends WireObject {
+  /** The checkout identity on the Board's host. */
+  path: string;
+  main: string;
+  kind: "main" | "worktree" | "jj" | "folder";
+  branch: string | null;
+  head: string | null;
+  base: string | null;
+  base_commit: string | null;
+  parent: string | null;
+  made_by: string | null;
+  by_effort?: boolean;
+  fork?: string | null;
+  own?: boolean;
+  merged_forks?: Array<WireObject & { name: string; branch: string; into: string; commit: string; at: string; files: number }>;
+  writer: string | null;
+  helpers: string[];
+  writers: number;
+  blocks: string[];
+  changes: number | null;
+  pr: (WireObject & { repo: string; n: number; state: string; url: string }) | null;
+  orphan: boolean;
+  missing: boolean;
+  queued?: string[];
+  areas?: Record<string, string[]>;
+  overlap?: boolean;
+  collisions?: Array<WireObject & { path: string; blocks: string[] }>;
+  outside?: Array<WireObject & { path: string; block: string; owns: string[] }>;
+}
+
+export interface BoardQueueEntry extends WireObject {
+  /** The exact queued entry. Older boards can show the entry by name without this mutation identity. */
+  identity?: string;
+  position: number;
+  name: string;
+  after: string;
+  after_name: string;
+  status: "queued" | "starting" | "failed";
+  error: string | null;
+  task: string;
+  profile: string | null;
+  checkout: string | null;
+  at: string;
+}
+
+type BoardActionBlock = WireObject & { block: string; name: string };
+/** A recorded action. Its kind, time, and optional block identify a chat card within a Board's effort.
+ * This log has no separate unique row ID. The host also returns kinds that the Board does not render.
+ */
+export interface BoardAction extends WireObject {
+  action: string;
+  at: string;
+  effort?: string;
+  by?: string | null;
+  cut?: boolean;
+  block?: string;
+  name?: string;
+  text?: string;
+  profile?: string | null;
+  harness?: string | null;
+  branch?: string | null;
+  dir?: string | null;
+  brief?: string | null;
+  report?: string | null;
+  task?: string | null;
+  source?: WireObject & { host: string; effort: string; block: string };
+  screen?: string | null;
+  replaced?: boolean;
+  keys?: string[];
+  retired?: BoardActionBlock[];
+  removed?: Array<WireObject & { path: string; branch?: string; pr?: number }> | boolean;
+  kept?: Array<WireObject & { path: string; reason?: string }> | string | null;
+  forgotten?: BoardActionBlock[];
+  session?: string;
+  closed?: BoardActionBlock[];
+  cleared?: number;
+  path?: string;
+  repo?: string;
+  via?: string | null;
+}
+
 export interface Board {
   name: string;
   session: string;
   host: string;
   orchestrator: string | null;
   leadProject?: string;
-  blocks: WireObject[];
-  inbox: WireObject[];
-  prs: WireObject[];
-  checkouts?: WireObject[];
-  queue?: WireObject[];
-  tickets: WireObject[];
-  actions?: WireObject[];
+  blocks: BoardBlock[];
+  inbox: BoardInboxItem[];
+  prs: BoardPr[];
+  checkouts?: BoardCheckout[];
+  queue?: BoardQueueEntry[];
+  tickets: BoardTicket[];
+  actions?: BoardAction[];
   workSources?: { github: WorkSource; linear: WorkSource };
   at: string;
   revision?: BoardRevision;
@@ -69,7 +252,7 @@ export type Patch =
   | ({ effort: string; revision?: BoardRevision } & (
     | { block: string; fields: WireObject }
     | { fields: Partial<Board> }
-    | { prs: WireObject[] }
+    | { prs: Board["prs"] }
     | { home: Board }
   ))
   | { summary: WireObject; boardRevision?: BoardRevision };

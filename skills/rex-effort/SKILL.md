@@ -29,7 +29,7 @@ Testers install the prerelease DMG manually. After a partial upload, retry the o
 Use `rex-effort live sessions`, then `rex-effort live blocks SESSION_ID` and `rex-effort live capture BLOCK_ID`.
 The native conversation’s Terminal view scales the full Rex grid while observing. A focused terminal can resize an unowned grid. Choose full IDs from the lists. `rex-effort live watch` streams events without acting on efforts.
 The CLI and terminal Board use Node 24. For a registered effort, `rex-effort tui` starts or reconnects to the local engine. Quitting the Board leaves the daemon running, including nudges and automatic actions. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. A standalone Board can act while no service holds its automation lease.
-The Mac app starts or reconnects to the standalone Effort Core service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
+The Mac app starts or reconnects to Effort Core automatically. Set `REX_EFFORT_ENGINE_EXECUTABLE` to select a separate engine executable. `REX_EFFORT_ENGINE_ENTRY` still accepts an absolute Node script. Its default page (`/`) is a compact project picker from the real portfolio;
 selecting a project opens its dedicated team lead conversation, and unowned sessions stay under Other sessions.
 Home never auto-selects the last project or starts a lead. New effort + and the sidebar + open the creation form at `/new`
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
@@ -37,8 +37,13 @@ Burst, signals, transcript hooks and other effort commands use the same CLI as b
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
 When using the private SDK, choose global or effort scope explicitly and use the project operation for project overrides.
-If a note append loses its reply, recover on the same host with the same effort, request ID and exact text.
-Without that identity, inspect the notes first. A fresh CLI append can duplicate the note.
+If an SDK request loses its reply, call `recover()` on the `EngineRecoveryError`. Keep the client on the original
+host and retain the durable request ID and exact inputs. For Board reads, pass
+`{ board: { host, effort, revision, retiredEpochs } }` with the current observation.
+Return `true` from `confirmRepeat` only after inspecting the original scope and intervening work. A same-ID
+repeat of a terminal, service, lease or note request can perform the write if the host has no recorded intent.
+Check pending or missing receipts before starting a new mutation. For uncertain external effects or long-running
+work, inspect the original target or status. Work can continue after a disconnect.
 The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
@@ -164,19 +169,24 @@ other platforms use the environment. Saving while disconnected works; engine ref
 
 ## Browser gateway
 
-On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. A separate
-gateway uses the installed `rex-effort-gateway` executable and a running `rex-effort-engine serve --daemon`.
+On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. The separate
+`rex-effort-gateway` executable can attach to an owner started with `rex-effort-engine serve --daemon`.
 To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-effort-gateway.mjs`, set
 `REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
 the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
-desktop. Stopping the gateway leaves the engine running.
+desktop. For the default socket, set `REX_EFFORT_ENGINE_EXECUTABLE` to let the gateway start an owner.
+Pass `--engine-executable /absolute/engine` directly to `rex-effort-gateway` with any socket selection. The
+`--engine` option takes a Node script at an absolute path. Stopping the gateway leaves the engine running.
 
 On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
 `rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
 
-The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
-saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
-for chat history, review actions, file and attachment access, dictation and native setup.
+The standalone gateway serves the Board, burst receipt lookup, message sending, recorded chats and saved scrollback.
+A block link opens directly on its named host after a gateway restart. When Rex's archive inventory is unavailable,
+pass both the effort and block as the first argument to the standalone gateway's `transcriptSlice` or `capture` route.
+Use the same host suffix on both IDs, for example `{"effort":"main@studio","block":"block:agent@studio"}`.
+Ask `GET /bridge/info` which named routes are available after sign-in. The desktop bridge provides review actions,
+file and attachment access, dictation and native setup.
 
 ## Switching harnesses
 

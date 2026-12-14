@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { BlockSession, TranscriptQuery, TranscriptSlice } from "@effort/ui/bridge";
-import { engineEntry, loginPath } from "./cli.ts";
+import { installedEngineInvocation, loginPath } from "./cli.ts";
 
 type Readers = {
   slice: [block: { block: string; query: TranscriptQuery | null }, result: TranscriptSlice];
@@ -16,9 +16,8 @@ export function desktopTranscript(changed: (block: string) => void) {
   let stopped = false;
 
   function start() {
-    const child = spawn(process.execPath, [engineEntry(), "desktop-transcript"], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["pipe", "pipe", "inherit"],
-    });
+    const { file, args, env } = installedEngineInvocation(["desktop-transcript"]);
+    const child = spawn(file, args, { env, stdio: ["pipe", "pipe", "inherit"] });
     const output = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const pending = new Map<number, Pending>();
     const observed = new Set<string>();

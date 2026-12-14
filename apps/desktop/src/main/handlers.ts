@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  advancedWorkflowTimeout, checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, UPKEEP_TIMEOUT_MS,
-  validOperationId, validUpkeepAction, validUpkeepSelection, validUpkeepSkip,
+  advancedWorkflowTimeout, scopedSettingEditable, scopedSettingSetEditable, UPKEEP_TIMEOUT_MS,
+  validUpkeepAction, validUpkeepSelection, validUpkeepSkip,
 } from "./requestPolicy.ts";
 import { reviewAction } from "./reviewAction.ts";
 import { engineRequired } from "./engineRequired.ts";
@@ -19,22 +19,21 @@ import { join } from "node:path";
 import { effortRoot } from "./appPath.ts";
 import { CHECKOUT_ACTIONS } from "@effort/ui/checkout-actions";
 import { listFolders } from "./folders.ts";
-import { assertSkillList, effortArg, newEffortRequest, noteText } from "./desktopArguments.ts";
+import { effortArg, newEffortRequest, noteText } from "./desktopArguments.ts";
 import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "@effort/ui/project-open";
 import { EngineError, PROVISIONING_TIMEOUT_MS, type LocalProjectSelection, type SettingsScope } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
 import {
   TERMINAL_KEYS,
-  type BlockDiff,
   type BlockLive,
   type Bridge,
   type BridgeEvent,
-  type BurstRequest,
   type SkillCheck,
   type NewEffort,
   type Note,
   type TranscriptQuery,
   type Profile,
+  type ProjectConfig,
   type PromptFile,
   type ReopenResult,
   type SettingRow,
@@ -42,7 +41,9 @@ import {
 } from "@effort/ui/bridge";
 import * as rex from "./rexConnection.ts";
 import { cli, legacyDesktopConfig, legacyDesktopRead, legacyWorkflow, which } from "./cli.ts";
-import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
+import { createDiffAction } from "./diffActions.ts";
+import { createRunAction } from "./runActions.ts";
+import { createBurstActions } from "./burstActions.ts";
 import { harnessReads, profileCatalog } from "./harnessReads.ts";
 import { harnessTargets, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "@effort/ui/favorites";
@@ -176,41 +177,6 @@ async function effortBlock(effort: string, id: string) {
   throw new Error(`no block ${id} in ${effort}`);
 }
 
-// A closed block's PR diff, by url: a merged or closed PR never changes; an open one is asked again after a minute.
-const prDiffs = new Map<string, { at: number; diff: BlockDiff }>();
-
-/**
- * What a block changed: read-only git in its own folder, as the effort's board (or archive) has it; the caller names
- * only the effort and the block. A closed block whose worktree is gone: its PR's diff.
- */
-async function blockDiff(effort: string, blockId: string, recorded = false): Promise<BlockDiff> {
-  if (typeof effort !== "string" || typeof blockId !== "string" || !effort || !blockId) throw new Error("diff: effort and block id");
-  const { block, host, archived } = await effortBlock(effort, blockId);
-  if (host !== "local") return nothing("This block runs on another host.");
-  const own = block.cwd ? await checkoutDiff(block.cwd, recorded === true, async () => {
-    try {
-      const [project, workspace] = await Promise.all([
-        handlers.projectConfig(effort),
-        inspectSetupProject(folderSelection(block.cwd)),
-      ]);
-      return project.host === "local" && project.key === workspace.key
-        ? { projectKey: project.key, enabled: project.jj_enabled === true }
-        : null;
-    } catch {
-      return null;
-    }
-  }) : null;
-  if (own || !archived) return own ?? nothing("Outside a Git or Jujutsu workspace.");
-  const pr = block.prs[0];
-  if (!pr) return nothing("Its worktree is gone and it has no PR.");
-  const hit = prDiffs.get(pr.url);
-  if (hit && (pr.state !== "open" || Date.now() - hit.at < 60_000)) return hit.diff;
-  const { files, note } = capFiles(parsePatch(await cli("gh", "pr", "diff", String(pr.n), "--repo", pr.repo, "--color=never")));
-  const diff: BlockDiff = { source: "pr", base: pr.url, branch: block.branch ?? null, files, note };
-  prDiffs.set(pr.url, { at: Date.now(), diff });
-  return diff;
-}
-
 /**
  * A block's screen and scrollback, the tail the terminal view shows: over serve, the last 64 KiB (the view asks every
  * 250 ms). Without serve, a whole `rex capture`, at most one per block every 2 s.
@@ -274,6 +240,20 @@ function terminalResult<T>(receipt: { status: "done"; value: T } | { status: "in
   return receipt.value;
 }
 
+const blockDiff = createDiffAction({
+  effortBlock,
+  projectConfig: (effort): Promise<ProjectConfig> => handlers.projectConfig(effort),
+  inspectCheckout: (cwd) => inspectSetupProject(folderSelection(cwd)),
+  cli,
+});
+const { burstCheck, operationLookup, burst } = createBurstActions({
+  viaServe: rex.viaServe,
+  launchViaServe: rex.launchViaServe,
+  changed: rex.changed,
+  burstChanged: rex.burstChanged,
+  legacyWorkflow,
+});
+
 // IPC and HTTP serve the same request handlers.
 export const handlers = {
   setupStatus,
@@ -324,14 +304,7 @@ export const handlers = {
     if (!result.applied) throw new Error("answerPrompt: that prompt is no longer on the block's screen");
     rex.changed({ effort, block: blockId });
   },
-  run: async (effort: string, fromBlockId: string, cwd: string, command: string) => {
-    const label = `run ${command.split("\n")[0]!.replace(/[/\s]+/g, " ").trim().slice(0, 40)}`;
-    const out = JSON.parse(
-      await cli("rex", "window", "new", "-s", fromBlockId, label, ...(cwd ? ["-c", cwd] : []), "--focus=false", "--json", "--", "zsh", "-ilc", `${command}\nexec zsh -il`),
-    ) as { block_ids: string[] };
-    rex.changed({ effort });
-    return out.block_ids[0]!;
-  },
+  run: createRunAction(cli, rex.changed),
   upload: (effort: string, blockId: string, name: string, base64: string) => saveUpload(effort, blockId, name, base64),
   file: (path: string) => readUpload(path),
   findFiles: async (effort: string, blockId: string, paths: string[]) => {
@@ -447,40 +420,10 @@ export const handlers = {
   },
   which,
   folders: (path?: string | null) => listFolders(path),
-  burstCheck: async (effort: string, req: Omit<BurstRequest, "task">): Promise<SkillCheck> => {
-    const name = effortArg(effort);
-    const options = req ?? {};
-    checkDependentPlacement(options);
-    const { profile, repo, dir, base, name: burstName, parent, after, skills, without } = options;
-    assertSkillList(skills);
-    assertSkillList(without);
-    const params = { effort: name, profile, repo, dir, base, name: burstName, parent, after, skills, without };
-    return rex.viaServe("burst.check", params, () => legacyWorkflow("burst.check", params), "compatibility");
-  },
-  operationLookup: async (effort: string, requestId: string) => {
-    const target = effortArg(effort);
-    if (!validOperationId(requestId)) throw Error("Invalid operation request ID.");
-    const params = { effort: target, requestId };
-    return rex.viaServe("operation.lookup", params, () => legacyWorkflow("operation.lookup", params), "compatibility");
-  },
+  burstCheck,
+  operationLookup,
   reviewAction,
-  burst: async (effort: string, req: BurstRequest) => {
-    const target = effortArg(effort);
-    checkDependentPlacement(req);
-    const { profile, repo, dir, base, name, parent, after, skills, without, task, requestId = randomUUID() } = req;
-    assertSkillList(skills);
-    assertSkillList(without);
-    if (!validOperationId(requestId)) throw Error("Invalid burst request ID.");
-    const params = { effort: target, profile, repo, dir, base, name, parent, after, skills, without, task, requestId };
-    let usedInstalledEngine = false;
-    const result = await rex.launchViaServe(params, () => {
-      usedInstalledEngine = true;
-      return legacyWorkflow("burst.create", params, 125_000);
-    });
-    if (usedInstalledEngine) rex.changed({ effort: target });
-    else rex.burstChanged(target, result);
-    return result;
-  },
+  burst,
   upkeepPreview: (effort: string, action: UpkeepAction, skip?: string[]) => readUpkeep(upkeepRequest(effort, action, skip)),
   upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]) => {
     if (!validUpkeepSelection(expected) || !expected.length) throw Error("Confirm a current cleanup preview before applying it.");

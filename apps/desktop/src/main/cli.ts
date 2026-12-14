@@ -1,32 +1,36 @@
 import { EngineError, type EngineParams } from "@effort/client-ts";
+import { engineInvocation, startEngineRelay, type EngineLauncherOptions } from "@effort/client-ts/node/launcher";
 import type { EngineResult } from "./engineContracts.ts";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { appPath, effortRoot } from "./appPath.ts";
+import { bundledEngineEntry } from "./appPath.ts";
 
-const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
-
-export function engineEntry() {
+function engineOptions(): EngineLauncherOptions {
+  const executable = process.env.REX_EFFORT_ENGINE_EXECUTABLE;
+  if (executable) return { executable };
   const configured = process.env.REX_EFFORT_ENGINE_ENTRY;
-  if (!configured) return join(effortRoot(appPath()), "engine", "node", "bin", "rex-effort-engine");
-  if (!isAbsolute(configured)) throw Error("REX_EFFORT_ENGINE_ENTRY requires an absolute engine executable path.");
-  return configured;
+  if (configured && !isAbsolute(configured)) throw Error("REX_EFFORT_ENGINE_ENTRY requires an absolute Node entry path.");
+  const entry = configured || bundledEngineEntry();
+  return entry ? { bundledNode: { entry } } : {};
+}
+
+export function installedEngineInvocation(args: string[]) {
+  return engineInvocation(args, engineOptions());
 }
 
 export function engineRelay() {
-  return spawn(process.execPath, [engineEntry(), "serve", "--connect"], { env: nodeEnv(), stdio: ["pipe", "pipe", "inherit"] });
+  return startEngineRelay(engineOptions());
 }
 
 const run = promisify(execFile);
 
 async function runInstalledEngine<T>(entry: "harness-read" | "desktop-read" | "desktop-hosts" | "desktop-workflow" | "desktop-config", args: string[], timeout = 30_000): Promise<T> {
   await loginPath();
-  const { stdout } = await run(process.execPath, [engineEntry(), entry, ...args], {
-    env: nodeEnv(), timeout, maxBuffer: 64 << 20,
-  });
+  const launch = installedEngineInvocation([entry, ...args]);
+  const { stdout } = await run(launch.file, launch.args, { env: launch.env, timeout, maxBuffer: 64 << 20 });
   return JSON.parse(stdout);
 }
 

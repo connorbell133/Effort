@@ -196,6 +196,21 @@ test("a repeat cannot use a confirmation from a lost connection", async t => {
   assert.equal(original(f, "checkout.hold").length, 1);
 });
 
+test("a write-shaped repeat cannot dispatch after its recovery deadline", async t => {
+  const f = fixture(t);
+  const params = { ...identity, block: "block:target", keys: ["enter"] };
+  const error = await lose(f, "terminal.key", params);
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const timeoutMs = 10_000;
+  const outcome = await error.recover({ timeoutMs, confirmRepeat: () => {
+    now = timeoutMs;
+    return true;
+  } });
+  assert.deepEqual(outcome, { status: "uncertain", action: "inspect-target" });
+  assert.equal(original(f, "terminal.key").length, 1);
+});
+
 test("burst recovery reconciles by original effort and durable ID without dispatching another launch", async t => {
   const f = fixture(t);
   const error = await lose(f, "burst.create", { ...identity, task: "Launch exactly one" }, "down");

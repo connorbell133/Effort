@@ -22,7 +22,7 @@ jobs:
       - run: node --test .github/scripts/installed-recovery-paths.test.mjs .github/scripts/installed-recovery-inputs.test.mjs
       - id: paths
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
         run: node .github/scripts/installed-recovery-paths.mjs >> "$GITHUB_OUTPUT"
   installed-recovery:

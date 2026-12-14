@@ -44,15 +44,21 @@ test("stage the desktop shell from extracted public packages and use the stable 
   assert.throws(() => stageDesktopInputs(source, join(dir, "invalid"), { ui: sdk, sdk, gateway }), /Expected an extracted @effort\/ui/);
 
   write(stage, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs", "export {};\n");
-  write(stage, "cli/src/main.ts", 'export function main() { console.log(process.env.REX_EFFORT_GATEWAY_ENTRY); }\n');
+  write(stage, "cli/src/main.ts", 'export function main() { console.log(JSON.stringify([process.env.REX_EFFORT_GATEWAY_ENTRY, process.env.REX_EFFORT_GATEWAY_ENGINE_ENTRY])); }\n');
   write(stage, "cli/src/read.ts", 'export function readMain() { console.log("independent read"); }\n');
   const env = { ...process.env };
   delete env.REX_EFFORT_GATEWAY_ENTRY;
   delete env.REX_EFFORT_WEB_ROOT;
+  delete env.REX_EFFORT_ENGINE_ENTRY;
+  delete env.REX_EFFORT_ENGINE_EXECUTABLE;
+  delete env.REX_EFFORT_ENGINE_SOCKET;
   const invoke = entry => execFileSync(process.execPath, [join(stage, "bin", entry)], { cwd: dir, env, encoding: "utf8" }).trim();
-  assert.equal(invoke("rex-effort"), join(stage, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs"));
+  assert.deepEqual(JSON.parse(invoke("rex-effort")), [
+    join(stage, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs"), join(stage, "bin/rex-effort-engine"),
+  ]);
   assert.equal(invoke("rex-effort-read"), "independent read");
   write(stage, "engine/node/bin/rex-effort-engine", 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+  assert.deepEqual(JSON.parse(invoke("rex-effort-engine")), []);
   const oldWorker = execFileSync(process.execPath, [join(stage, "bin/rex-effort"), "-e", "/config", "queue", "start", "Next"], {
     cwd: dir, env: { ...env, REX_EFFORT_QUEUE_CLAIM: "recorded-token" }, encoding: "utf8",
   });

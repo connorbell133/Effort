@@ -179,11 +179,15 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the React renderer in `packages/ui/`. [Engine development](engine/node/README.md)
 
+Desktop and the HTTP gateway share an engine launcher. Desktop uses its bundled engine unless you select a separately installed executable with `REX_EFFORT_ENGINE_EXECUTABLE`. Older desktop installations can still supply an absolute Node script through `REX_EFFORT_ENGINE_ENTRY`. [Engine launcher](docs/reference/engine.md#engine-launcher)
+
 Opening `rex-effort tui` for a registered effort starts or reconnects to the local engine. Quitting the Board leaves the engine running, including nudges and other automation. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. [Terminal Board lifecycle](docs/reference/engine.md#terminal-board-lifecycle)
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
 For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. Build the public CLI separately from the command catalog and the compiled TypeScript SDK.
+
+After an SDK request loses its reply, call `recover()` on the `EngineRecoveryError` to retry a read, check the original receipt or identify what to inspect. Keep the client on the original host and retain the same durable request ID and inputs. For Board reads, supply the current host, effort and revision. Confirm the original scope before a write-shaped repeat. [SDK request recovery](docs/reference/engine.md#sdk-request-recovery)
 
 Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
 
@@ -297,11 +301,11 @@ rex-effort serve --password show
 rex-effort serve --http
 ```
 
-Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway serves the HTTP API and event stream. Stop the gateway independently of the engine.
+Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway attaches to the running engine. To also start a local owner, use `rex-effort-gateway --engine-executable /absolute/engine` or set `REX_EFFORT_ENGINE_EXECUTABLE` before running `rex-effort serve --http` with the default socket selection. Stop the gateway independently of the engine. [Engine launcher](docs/reference/engine.md#engine-launcher)
 
 On macOS, keep the configured gateway running at login with `rex-effort serve --http --install`. Run `rex-effort serve --http --uninstall` before removing the gateway. The engine's login service is controlled separately by `rex-effort serve --install`.
 
-This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
+The standalone gateway supports the Board, burst submission and recovery, sending messages, recorded chats, and saved scrollback. Open a block link directly after a gateway restart. The gateway resolves the block on the host named in its ID. If Rex is unavailable and the gateway needs the archive inventory to resolve a block, the read needs an explicit effort. The desktop-hosted bridge also provides review actions, attachments, dictation and desktop setup. [Browser and API reads](docs/reference/app.md#http-bridge-phone-and-attachments)
 
 ## Remote hosts
 
