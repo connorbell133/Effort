@@ -1,23 +1,24 @@
-import type { Bridge, BridgeEvent, EffortSummary, NewEffort } from "../../../engine/node/src/shared/effort.ts";
-import type { HostStatus } from "../../../engine/node/src/shared/hostIds.ts";
+import type { CreatedEffort, HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import { checkHostUrl, parseHosts, type HostConfig } from "./hostAddress.ts";
 import { callHost, hostOf, validHostName } from "./hostIds.ts";
 import { PENDING, type Handlers } from "./bridgePolicy.ts";
 
-function patchSummaries(rows: EffortSummary[], summary: EffortSummary): EffortSummary[] {
+function patchSummaries(rows: RoutedSummary[], summary: RoutedSummary): RoutedSummary[] {
   return rows.some(row => row.name === summary.name)
     ? rows.map(row => row.name === summary.name ? summary : row)
     : [...rows, summary];
 }
 
 /** Reads the effort's glossary before using the local speech model. */
-export type GlossarySource = Required<Pick<Bridge, "board" | "settings" | "diff">>;
+export type { RoutedEvent } from "./wireTypes.ts";
+
+export type GlossarySource = Pick<Handlers, "board" | "settings" | "diff">;
 
 export interface HostPeer {
   readonly url: string;
   readonly password: string | undefined;
   readonly status: HostStatus;
-  readonly summaries: readonly EffortSummary[];
+  readonly summaries: readonly RoutedSummary[];
   start(): void | Promise<void>;
   stop(): void;
   /** The peer uses the app-facing ids and translates to the peer transport’s own ids. */
@@ -25,13 +26,13 @@ export interface HostPeer {
 }
 
 export interface PeerOptions {
-  emit(event: BridgeEvent): void;
+  emit(event: RoutedEvent): void;
   password?: string;
 }
 
 export interface RouterOptions {
   /** This host's own events. */
-  subscribe: (cb: (event: BridgeEvent) => void) => () => void;
+  subscribe: (cb: (event: RoutedEvent) => void) => () => void;
   /** burst.json `hosts`, read again whenever settings change. */
   hosts: () => unknown;
   /** Writes burst.json `hosts`. */
@@ -39,11 +40,12 @@ export interface RouterOptions {
   /** The hosts' bridge passwords, by connection name; none: no connection has one. */
   passwords?: { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
   /** A project lead for a checkout on this host. */
-  addProject: (path: string, agent?: string) => Promise<NewEffort>;
+  addProject: (path: string, agent?: string) => Promise<CreatedEffort>;
   /** Speech to text on this machine, its glossary read from the effort's own host. */
   dictate: (from: GlossarySource, effort: string, blockId: string | null, pcm: string) => Promise<unknown>;
   connect(config: HostConfig, options: PeerOptions): HostPeer;
   checkPassword(name: string, url: string, password?: string): Promise<void>;
+  selectHost?(method: string, args: readonly unknown[], hosts: readonly string[]): string;
 }
 
 /**
@@ -53,13 +55,13 @@ export interface RouterOptions {
  */
 export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   const connections = new Map<string, HostPeer>();
-  const subscribers = new Set<(event: BridgeEvent) => void>();
-  const emit = (event: BridgeEvent) => subscribers.forEach((cb) => cb(event));
+  const subscribers = new Set<(event: RoutedEvent) => void>();
+  const emit = (event: RoutedEvent) => subscribers.forEach((cb) => cb(event));
   const names = () => [...connections.keys()];
   let problems: string[] = [];
-  let localRows: EffortSummary[] | null = null;
+  let localRows: RoutedSummary[] | null = null;
   let haveLocalSnapshot = false;
-  const localPatches = new Map<string, EffortSummary>();
+  const localPatches = new Map<string, RoutedSummary>();
   let localRead: Promise<unknown> | null = null;
   const remoteRows = () => [...connections.values()].flatMap((c) => c.summaries);
   const offlinePortfolio = () => {
@@ -110,8 +112,9 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     if (!c) throw new Error(`no connection named ${host}`);
     return c;
   };
+  const target = (method: string, args: readonly unknown[]) => (opts.selectHost ?? callHost)(method, args, names());
   const route = (method: string) => async (...args: unknown[]) => {
-    const host = callHost(method, args, names());
+    const host = target(method, args);
     if (host === "local") return local[method]!(...args);
     const connection = on(host);
     const value = await connection.call(method, args);
@@ -120,12 +123,12 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   };
   const routed = Object.fromEntries(Object.keys(local).map((method) => [method, route(method)])) as Handlers;
 
-  const addProject = async (host: unknown, path: unknown, agent?: unknown): Promise<NewEffort> => {
+  const addProject = async (host: unknown, path: unknown, agent?: unknown): Promise<CreatedEffort> => {
     if (typeof path !== "string" || !path.startsWith("/")) throw new Error("addProject: the checkout's absolute path on that host");
     if (agent != null && agent !== "claude" && agent !== "codex") throw new Error("addProject: agent is claude or codex");
     if (host === "local" || host == null) return opts.addProject(path, agent ?? undefined);
     if (typeof host !== "string") throw new Error("addProject: a host");
-    return on(host).call("addProject", [host, path, ...(agent ? [agent] : [])]) as Promise<NewEffort>;
+    return on(host).call("addProject", [host, path, ...(agent ? [agent] : [])]) as Promise<CreatedEffort>;
   };
 
   const own = {
@@ -145,7 +148,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
           return retained === PENDING ? mine : retained;
         }
         // Patches can arrive before the first full snapshot or while this read is in flight.
-        localRows = Array.from(localPatches.values()).reduce(patchSummaries, mine as EffortSummary[]);
+        localRows = Array.from(localPatches.values()).reduce(patchSummaries, mine as RoutedSummary[]);
         haveLocalSnapshot = true;
         return [...localRows, ...remoteRows()];
       } catch (error) {
@@ -219,14 +222,15 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
 
   sync();
   return {
+    hostNames: names,
     handlers: handlers as T & typeof handlers,
     own: own as T & typeof own,
     /** The browser can keep using reachable hosts while this bridge's own engine is starting. */
     offlineReads: {
       portfolio: offlinePortfolio,
-      board: (effort: string) => hostOf(effort, names()) ? route("board")(effort) : PENDING,
+      board: (effort: string) => target("board", [effort]) !== "local" ? route("board")(effort) : PENDING,
     },
-    subscribe: (cb: (event: BridgeEvent) => void) => {
+    subscribe: (cb: (event: RoutedEvent) => void) => {
       subscribers.add(cb);
       return () => subscribers.delete(cb);
     },
