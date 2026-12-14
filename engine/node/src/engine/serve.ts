@@ -1117,6 +1117,17 @@ export async function serveCommand(args: string[]) {
                 timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
               });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "window.run":
+              return runWorkflowInWorker(new URL("./runWindow.ts", import.meta.url), request.op, request.params, {
+                signal: disconnected.signal,
+              }).then(result => {
+                if (result.status === "done") {
+                  const event = { event: "window_created", session: result.value.session, block: result.value.block };
+                  model.event(event);
+                  broadcast({ event });
+                }
+                return result;
+              });
             case "harness.commands":
             case "harness.models":
             case "harness.profileModels":

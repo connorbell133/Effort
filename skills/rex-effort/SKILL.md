@@ -49,6 +49,8 @@ In the Mac app, a live orchestrator or agent without recorded chat history shows
 
 Use `burst --dir` for an existing Jujutsu workspace. Each workspace has its own one-writer check.
 Secondary workspaces share their primary project. Changes uses live Git in colocated workspaces.
+**Run** on a shell command in desktop chat opens a new Rex window on the block's host without taking focus.
+If the result is uncertain, check that host's Board before starting another run.
 The desktop Changes tab reads checkout or archived PR diffs from the owning host’s engine. For a connected host,
 qualify both the effort and block with that connection. Update the owner if its engine does not support `block.diff`.
 To read a workspace’s recorded `@` patch, enable **Recorded Jujutsu changes** in its project dashboard, then select **Recorded @** in Changes. Saved edits appear there after jj snapshots them.

@@ -11,6 +11,7 @@ import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
 import { checkHostUrl, hostPasswords, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
 import { httpHandlers } from "@effort/gateway";
 import { handlers } from "./handlers.ts";
+import { createRunAction } from "./runActions.ts";
 import { type Handlers, PENDING, serveBridge } from "./http.ts";
 
 const until = async (ok: () => unknown, what: string, ms = 5000) => {
@@ -38,7 +39,9 @@ async function host(t: TestContext, handlers: Handlers, opts: { version?: string
 }
 
 /** This machine's router over `local`, with `hosts` as burst.json has them. */
-function router(t: TestContext, local: Handlers, hosts: Record<string, string>, extra: { stateDir?: string; passwords?: Record<string, string> } = {}) {
+function router(t: TestContext, local: Handlers, hosts: Record<string, string>, extra: {
+  stateDir?: string; passwords?: Record<string, string>; fetch?: typeof fetch;
+} = {}) {
   const events: BridgeEvent[] = [];
   const localSubs = new Set<(e: BridgeEvent) => void>();
   const saved: Record<string, string>[] = [];
@@ -55,6 +58,7 @@ function router(t: TestContext, local: Handlers, hosts: Record<string, string>, 
     dictate: async (from, effort, block) => ({ text: `${effort} ${block} ${(await from.board(effort))?.name}` }),
     version: "1.0.0",
     retryMs: [20],
+    ...(extra.fetch ? { fetch: extra.fetch } : {}),
     ...(extra.stateDir ? { stateDir: extra.stateDir } : {}),
     ...(extra.passwords ? { passwords: { read: () => ({ ...extra.passwords }), save: async (all) => { for (const k of Object.keys(extra.passwords!)) delete extra.passwords![k]; Object.assign(extra.passwords!, all); } } } : {}),
   });
@@ -64,6 +68,61 @@ function router(t: TestContext, local: Handlers, hosts: Record<string, string>, 
   const up = (name: string) => until(async () => (await status(name))?.state === "up" && (await status(name))!.efforts > 0, `${name} up`);
   return { ...r, events, saved, status, up, emitLocal: (e: BridgeEvent) => localSubs.forEach((cb) => cb(e)) };
 }
+
+test("a routed Run retries a lost peer reply on the original host with the same request ID", async t => {
+  const journal = new Set<string>();
+  const posted: unknown[][] = [];
+  let oldCalls = 0;
+  const remote = await host(t, { portfolio: async () => [row("Release @ QA")] }, { own: {
+    portfolio: async () => [row("Release @ QA")],
+    runReceipt: async (...args: unknown[]) => {
+      posted.push(args);
+      journal.add(args[4] as string);
+      return { status: "done", value: { session: "session:remote", block: "block:result" } };
+    },
+  } });
+  const legacy = await host(t, { portfolio: async () => [row("Old")], run: async () => { oldCalls++; return "block:legacy"; } });
+  let responses = 0;
+  const r = router(t, {}, { studio: remote.url, old: legacy.url }, {
+    fetch: async (...args) => {
+      const response = await fetch(...args);
+      if (!String(args[0]).endsWith("/bridge/runReceipt")) return response;
+      assert.equal(args[1]?.redirect, "error");
+      responses++;
+      if (responses === 1) {
+        await response.body?.cancel();
+        throw Error("Fixture dropped the completed Run reply");
+      }
+      if (responses === 2) {
+        await response.body?.cancel();
+        return Response.json({ status: "done", value: { session: "session:remote", block: "block:result@other" } });
+      }
+      if (responses === 3) {
+        await response.body?.cancel();
+        return Response.json({}, { status: 502 });
+      }
+      if (responses === 4) {
+        await response.body?.cancel();
+        return Response.json(null, { status: 202 });
+      }
+      return response;
+    },
+  });
+  await Promise.all([r.up("studio"), r.up("old")]);
+  const run = createRunAction(({ effort, block, command, requestId, requireCwd }) =>
+    r.bindRun([effort, block, requireCwd, command, requestId], async () => assert.fail("Run went to the local host")));
+  const command = "block:literal@studio";
+  await assert.rejects(run("Release @ QA@studio", "block:source@studio", "/checkout", command), /Check the Board/);
+  await assert.rejects(run("Release @ QA@studio", "block:source@studio", "", command), /Check the Board/);
+  await assert.rejects(run("Release @ QA@studio", "block:source@studio", "", command), /Check the Board/);
+  await assert.rejects(run("Release @ QA@studio", "block:source@studio", "", command), /Check the Board/);
+  assert.equal(await run("Release @ QA@studio", "block:source@studio", "", command), "block:result@studio");
+  assert.deepEqual(posted, Array.from({ length: 5 }, () => ["Release @ QA", "block:source", true, command, posted[0]![4]]));
+  assert.equal(journal.size, 1);
+  await assert.rejects(run("Release @ QA@studio", "block:source", "/checkout", command), /same host/);
+  await assert.rejects(run("Old@old", "block:source@old", "/checkout", command), /does not advertise Run receipts/);
+  assert.equal(oldCalls, 0);
+});
 
 test("a connection's address is https, or http on the tailnet or this machine, with nothing after it", () => {
   assert.equal(checkHostUrl("https://studio.example-tailnet.ts.net:8445/"), "https://studio.example-tailnet.ts.net:8445");

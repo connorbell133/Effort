@@ -1,4 +1,5 @@
 import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
+import { runWindowValidators, type RunWindowParams, type RunWindowResult } from "./runWindowProtocol.ts";
 import type { ArchivedBlock, BlockModels, HarnessKind, HarnessModel, SlashCommand, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
@@ -52,6 +53,7 @@ type SettingTarget = { scope: SettingsScope; key: string };
 type PromptTarget = { effort: string; name: string };
 export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
 type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
+  "window.run": [RunWindowParams, RunWindowResult];
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   "board.details": [Effort & { expanded?: string[] }, BoardDetails];
@@ -120,7 +122,7 @@ export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-ch
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
-  | "board.focus" | "board.itemAction" | "board.kickoff" | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
+  | "board.focus" | "board.itemAction" | "board.kickoff" | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start" | "window.run">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -297,6 +299,7 @@ const editFields = (v: unknown, unset: boolean) => engineRecord(v) && Object.key
 const validators: Validators = {
   ...signalValidators,
   ...terminalValidators,
+  "window.run": runWindowValidators,
   portfolio: {},
   board: { effort: validEffort },
   "board.details": { effort: validEffort, expanded: optional(checkoutTexts(checkoutText)) },

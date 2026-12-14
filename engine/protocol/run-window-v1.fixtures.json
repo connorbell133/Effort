@@ -1,0 +1,250 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "done",
+          "value": {
+            "session": "session:example",
+            "block": "block:created",
+            "window": "window:created"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "status": "uncertain",
+          "message": "The host could not confirm whether the Rex window opened. Check the Board before trying again."
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 3,
+        "result": {
+          "status": "in_progress",
+          "message": "The host is already opening the Rex window for this request."
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 12,
+        "op": "window.run",
+        "params": {
+          "effort": "Release @ QA",
+          "block": "block:source",
+          "command": "pwd",
+          "requestId": "long-session",
+          "requireCwd": true
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 12,
+        "result": {
+          "status": "done",
+          "value": {
+            "session": "session:ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+            "block": "block:created"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board@studio",
+          "block": "block:source@studio",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "Source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 6,
+        "op": "window.run",
+        "params": {
+          "effort": "/tmp/effort.json",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check",
+          "cwd": "/tmp/private"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 8,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "run-check",
+          "session": "session:other"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 9,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "printf first\nprintf second",
+          "requestId": "../other"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 10,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": " \n\t",
+          "requestId": "run-check"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 11,
+        "op": "window.run",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:source",
+          "command": "text\u0000tail",
+          "requestId": "run-check"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 13,
+        "op": "window.run",
+        "params": {
+          "effort": "Release @ QA",
+          "block": "block:source",
+          "command": "pwd",
+          "requestId": "long-session",
+          "requireCwd": "/tmp/forbidden"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "done",
+      "value": {
+        "session": "session:example",
+        "block": "Created"
+      }
+    },
+    {
+      "status": "done",
+      "value": {
+        "block": "block:created"
+      }
+    },
+    {
+      "status": "uncertain",
+      "value": {
+        "session": "session:example",
+        "block": "block:created",
+        "window": "window:created"
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { EngineError } from "@effort/client-ts";
 import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
@@ -283,6 +284,9 @@ export class HostConnection {
   }
 
   private async request(method: string, args: unknown[]): Promise<unknown> {
+    const receiptRun = method === "runReceipt";
+    if (receiptRun && !this.methods?.has(method))
+      throw new EngineError("unavailable_before_dispatch", this.name + " does not advertise Run receipts. Update Effort there or wait for the connection.");
     if (this.methods && !this.methods.has(method))
       throw new Error(`${this.name} runs Effort ${this.version ?? "from before 0.2"}, which has no ${method}. Update Effort there.`);
     let res: Response;
@@ -294,30 +298,44 @@ export class HostConnection {
         headers: { "content-type": "application/json", ...this.headers },
         body: JSON.stringify(args),
         signal: AbortSignal.timeout(timeoutOptions?.timeoutMs ?? (QUICK.has(method) ? QUICK_MS : SLOW_MS)),
+        ...(receiptRun ? { redirect: "error" as const } : {}),
         ...(timeoutOptions ? { dispatcher: timeoutOptions.dispatcher } : {}),
       });
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause;
       const message = `${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`;
+      if (receiptRun) throw new PeerReplyUncertain(message + ". Check the Board before trying again.", { cause: e });
       throw this.opts.preserveUncertainty ? new PeerReplyUncertain(message, { cause: e }) : Error(message);
     }
     if (res.status === 401) {
       // Its password changed under an open connection: say so now, and let the connection find out the rest.
       this.stream?.abort(new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`));
-      throw new Error(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
+      const message = `${this.name} did not accept the saved password. Enter the current one under Edit connection.`;
+      if (receiptRun) throw new EngineError("unavailable_before_dispatch", message);
+      throw new Error(message);
     }
     if (res.status === 202) return null;
     const out = (await res.json().catch(error => {
+      if (res.ok && receiptRun) throw new PeerReplyUncertain(this.name + " did not return a Run receipt. Check the Board before trying again.", { cause: error });
       if (res.ok && this.opts.preserveUncertainty) throw new PeerReplyUncertain(`${this.name} did not return a complete ${method} reply.`, { cause: error });
       return null;
     })) as { error?: string } | null;
-    if (!res.ok) throw new Error(out?.error ?? `${this.name}: ${method} answered HTTP ${res.status}`);
+    if (!res.ok) {
+      const message = out?.error ?? `${this.name}: ${method} answered HTTP ${res.status}`;
+      if (receiptRun && res.status >= 500)
+        throw new PeerReplyUncertain(message + " Check the Board before trying again.");
+      throw new Error(message);
+    }
     return out;
   }
 
   /** One bridge call on the host: `args` and the answer are named for this app. */
   async call(method: string, args: readonly unknown[]): Promise<unknown> {
-    if (this.state === "down" || this.state === "locked") throw new Error(this.error ?? `${this.name} is not reachable`);
+    if (this.state === "down" || this.state === "locked") {
+      const message = this.error ?? `${this.name} is not reachable`;
+      if (method === "runReceipt") throw new EngineError("unavailable_before_dispatch", message);
+      throw new Error(message);
+    }
     const forwarded = (this.opts.forwardArgs ?? argsToHost)(method, args, this.name);
     const result = await this.request(method, forwarded);
     return (this.opts.forwardResult ?? resultFromHost)(method, result, this.name);

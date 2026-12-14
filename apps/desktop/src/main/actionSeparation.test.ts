@@ -64,10 +64,7 @@ switch (cmd) {
   case "git":
   case "jj":
   case "gh": process.exit(1); break;
-  case "rex":
-    if (args[4] === "run fail") { console.error("fixture Rex failed"); process.exit(1); }
-    reply({ block_ids: ["block:run", "block:other"] });
-    break;
+  case "rex": process.exit(1); break;
   case "stub.cjs":
     if (args[0] !== "desktop-workflow") process.exit(1);
     if (args[1] === "operation.lookup") reply({ ok: true, result: null });
@@ -103,7 +100,7 @@ switch (cmd) {
               const { id, op, params } = JSON.parse(line);
               const result = (value: unknown) => send({ id, version: 1, result: value });
               if (op === "ping") {
-                return result({ runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "burst.check", "burst.create"] } });
+                return result({ runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "window.run", "burst.check", "burst.create"] } });
               }
               requests.push([op, params]);
               if (op === "block.diff") {
@@ -126,6 +123,12 @@ switch (cmd) {
                   ? { status: "unavailable", reason: "jj_ambiguous", diff: recordedFailure }
                   : { status: "ready", diff: { ...diffResult, jj: jjProject } });
                 return result({ status: "ready", diff: params.recorded ? { ...diffResult, source: "jj" } : diffResult });
+              }
+              if (op === "window.run") {
+                if (params.command === "fail")
+                  return result({ status: "uncertain", message: "Check the Board for the Run window." });
+                send({ event: { event: "window_created", session: "session:fixture", block: "block:run" } });
+                return result({ status: "done", value: { session: "session:fixture", block: "block:run" } });
               }
               if (op === "burst.check") return result({ skills: [] });
               if (op === "burst.create") {
@@ -219,24 +222,36 @@ switch (cmd) {
       assert.equal(reply.status, 200);
       assert.deepEqual(await reply.json(), diffResult);
     }
+    const run = (method: string, args: unknown[], headers: Record<string, string> = {}) =>
+      fetch(url.replace(/diff$/, method), {
+        method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(args),
+      });
+    const receiptArgs = [effort, "block:local", true, "printf fixture", "peer-request"];
+    assert.equal((await run("run", [effort, "block:local", cwd, "printf fixture"])).status, 401);
+    assert.equal((await run("runReceipt", receiptArgs, { "x-effort-via": "studio" })).status, 401);
+    assert.equal((await run("runReceipt", receiptArgs, browser)).status, 404);
+    const reply = await run("runReceipt", receiptArgs, peer);
+    assert.equal(reply.status, 200);
+    assert.deepEqual(await reply.json(), { status: "done", value: { session: "session:fixture", block: "block:run" } });
+    changes.length = 0;
   });
 
-  await t.test("Run keeps the Rex argv, first block result, error, and Board notification", async () => {
+  await t.test("Run forwards the command to the owner, without a desktop Rex call", async () => {
     const command = "/bin/tool   first\nprintf second";
+    requests.length = 0;
     assert.equal(await api.run(effort, "block:local", cwd, command), "block:run");
-    assert.deepEqual(changes, []);
-    assert.deepEqual(callLog().at(-1), [
-      "rex", "window", "new", "-s", "block:local", "run bin tool first", "-c", cwd,
-      "--focus=false", "--json", "--", "zsh", "-ilc", command + "\nexec zsh -il",
-    ]);
-    await delay(350);
-    assert.deepEqual(changes.splice(0), [{ effort }]);
-    await assert.rejects(() => api.run(effort, "block:local", "", "fail"), /fixture Rex failed/);
-    assert.deepEqual(callLog().at(-1), [
-      "rex", "window", "new", "-s", "block:local", "run fail", "--focus=false", "--json", "--", "zsh", "-ilc", "fail\nexec zsh -il",
-    ]);
-    await delay(350);
-    assert.deepEqual(changes, []);
+    await assert.rejects(() => api.run(effort, "block:local", "", "fail"), /Check the Board/);
+    const [[op, first], [failedOp, second]] = requests as [string, { requestId: string }][];
+    assert.match(first.requestId, /^[0-9a-f-]{36}$/);
+    assert.match(second.requestId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual([op, first], ["window.run", {
+      effort, block: "block:local", command, requestId: first.requestId, requireCwd: true,
+    }]);
+    assert.deepEqual([failedOp, second], ["window.run", {
+      effort, block: "block:local", command: "fail", requestId: second.requestId, requireCwd: false,
+    }]);
+    assert.deepEqual(callLog(), []);
+    changes.length = 0;
   });
 
   await t.test("burst preserves engine params, receipt IDs, legacy calls, and patch versus invalidation", async () => {

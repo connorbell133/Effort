@@ -9,7 +9,7 @@ export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
-  "terminal.detach", "terminal.reopen", "port.lease", "service.start",
+  "terminal.detach", "terminal.reopen", "port.lease", "service.start", "window.run",
   "portfolio", "board", "board.details", "board.focus", "board.itemAction", "board.kickoff", "board.prDetails", "board.recordingHistory", "portfolio.programs", "archived.inventory", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
@@ -396,6 +396,8 @@ export interface TerminalOperations {
   "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
     Receipt<{ block: string; name: string; port: number; label: string; cwd: string }>];
+  "window.run": [Block & Mutation & { command: string; requireCwd?: boolean },
+    Receipt<{ session: string; block: string; window?: string }>];
 }
 
 type SettingTarget = { scope: SettingsScope; key: string };

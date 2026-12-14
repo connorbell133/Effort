@@ -20,6 +20,7 @@ const workflowModules = new Map<string, () => Promise<unknown>>([
   [new URL("./kickoffOperations.ts", import.meta.url).href, () => import("./kickoffOperations.ts")],
   [new URL("./provisioningOperations.ts", import.meta.url).href, () => import("./provisioningOperations.ts")],
   [new URL("./reviewCommands.ts", import.meta.url).href, () => import("./reviewCommands.ts")],
+  [new URL("./runWindow.ts", import.meta.url).href, () => import("./runWindow.ts")],
   [new URL("./signalWorkflow.ts", import.meta.url).href, () => import("./signalWorkflow.ts")],
   [new URL("./terminalOperations.ts", import.meta.url).href, () => import("./terminalOperations.ts")],
   [new URL("./upkeepOperation.ts", import.meta.url).href, () => import("./upkeepOperation.ts")],

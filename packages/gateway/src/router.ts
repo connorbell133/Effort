@@ -223,6 +223,16 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   sync();
   return {
     hostNames: names,
+    /** Keep a Run attempt on its original connection until it has a receipt. */
+    bindRun(args: readonly unknown[], runLocal: () => Promise<unknown>) {
+      const host = target("run", args);
+      if (host === "local") return runLocal;
+      const connection = on(host);
+      return async () => {
+        if (connections.get(host) !== connection) throw Error("The Run connection changed. Check the original host's Board.");
+        return connection.call("runReceipt", args);
+      };
+    },
     handlers: handlers as T & typeof handlers,
     own: own as T & typeof own,
     /** The browser can keep using reachable hosts while this bridge's own engine is starting. */

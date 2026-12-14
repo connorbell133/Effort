@@ -620,6 +620,16 @@
     "recovery": "receipted-write",
     "fixtures": "port-lease-v1.fixtures.json"
   },
+  "window.run": {
+    "version": 1,
+    "advertise": "window.run",
+    "legacy": false,
+    "needsRex": true,
+    "params": "run-window-v1.schema.json#/$defs/params",
+    "result": "run-window-v1.schema.json#/$defs/result",
+    "recovery": "receipted-write",
+    "fixtures": "run-window-v1.fixtures.json"
+  },
   "service.start": {
     "version": 1,
     "advertise": "service.start",
