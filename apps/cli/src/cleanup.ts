@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Client, UpkeepRequest } from "@effort/client-ts";
+import type { Client, EngineOperation, UpkeepRequest } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 export const usesCleanup = (command: string) => ["archive", "archived", "close", "reopen", "retire", "sweep"].includes(command);
@@ -13,12 +13,14 @@ function mutationUnclear(error: unknown) {
 }
 
 export async function runCleanup(
-  shell: ShellInvocation, options: Options, client: ClientOperations, effort: string, actor?: string,
+  shell: ShellInvocation, options: Options, client: ClientOperations, effort: string,
+  waitFor: (operation: EngineOperation) => Promise<void>, actor?: string,
 ): Promise<number | void> {
   const { command, write } = shell;
   const text = (text: string) => write({ kind: "text", text });
   const json = (value: unknown) => write({ kind: "json", value });
   if (command === "archived") {
+    await waitFor("archived");
     const rows = await client.requestEngine("archived", { effort });
     if (options.json) return json(rows);
     if (!rows.length) return text("nothing archived");
@@ -31,8 +33,10 @@ export async function runCleanup(
     const requestId = randomUUID();
     const selected = /^block:[\w-]{1,64}$/.test(target) ? { block: target } : { target };
     try {
-      const result = await shell.withInterruption(signal =>
-        client.requestEngine("terminal.reopen", { effort, ...selected, requestId }, signal, { timeoutMs: 125_000 }));
+      const result = await shell.withInterruption(async signal => {
+        await waitFor("terminal.reopen");
+        return client.requestEngine("terminal.reopen", { effort, ...selected, requestId }, signal, { timeoutMs: 125_000 });
+      });
       if (result.status !== "done") throw Error(result.message + " Request " + requestId + ".");
       return options.json ? json(result.value)
         : text(result.value.reopened ? `reopened ${target} in ${result.value.block}` : `${target} is still open in ${result.value.block}`);
@@ -50,6 +54,7 @@ export async function runCleanup(
   const previewOnly = !options.yes && !(action === "retire" && block);
   const params: UpkeepRequest = { effort, action, block, skip };
   return shell.withInterruption(async signal => {
+    await waitFor("upkeep.preview");
     const preview = await client.requestEngine("upkeep.preview", params, signal, { timeoutMs: CLEANUP_TIMEOUT_MS });
     if (previewOnly) {
       if (options.json) return json(preview.lines);
@@ -60,6 +65,7 @@ export async function runCleanup(
 
     const expected = preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint }));
     try {
+      await waitFor("upkeep.apply");
       const result = await client.requestEngine("upkeep.apply", { ...params, expected, actor }, signal, { timeoutMs: CLEANUP_TIMEOUT_MS });
       if (options.json) json(result.lines);
       else text(result.lines.join("\n") || "nothing to " + action);

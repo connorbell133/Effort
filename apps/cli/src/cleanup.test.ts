@@ -17,19 +17,27 @@ const candidate = { id: "a".repeat(64), fingerprint: "b".repeat(64), label: "Wor
 const preview = { lines: ["would retire Worker"], resources: [candidate] };
 
 function make(command: string, respond: (op: string) => unknown) {
-  const calls: Calls = [], output: Output[] = [];
+  const calls: Calls = [], output: Output[] = [], readiness: string[] = [];
   const shell: ShellInvocation = {
     command, effort: "Fixture", raw: [], options: () => ({}), stdin: () => "", write: value => output.push(value),
     withInterruption: run => run(new AbortController().signal),
   };
   const client: Pick<Client, "requestEngine"> = {
     requestEngine: (async (op: string, params: Record<string, unknown>) => {
+      assert.equal(readiness.at(-1), op);
       calls.push({ op, params });
       return respond(op);
     }) as Client["requestEngine"],
   };
-  return { calls, output, run: (args: Record<string, unknown> = {}) => runCleanup(shell, args, client, "Fixture", "block:caller") };
+  return { calls, output, run: (args: Record<string, unknown> = {}) => runCleanup(shell, args, client, "Fixture", async op => { readiness.push(op); }, "block:caller") };
 }
+
+test("archived waits for its operation to become ready", async () => {
+  const command = make("archived", () => []);
+  await command.run();
+  assert.deepEqual(command.calls.map(call => call.op), ["archived"]);
+  assert.deepEqual(command.output, [{ kind: "text", text: "nothing archived" }]);
+});
 
 test("archive preview preserves the original text and does not apply", async () => {
   const command = make("archive", () => preview);
@@ -77,7 +85,8 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
   let drop = false;
   const server = createServer(socket => {
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
-    write({ link: "up", engine: "typescript", version: 1 });
+    let ready = false;
+    write({ link: "down", engine: "typescript", version: 1 });
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
@@ -86,6 +95,7 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
         return;
       }
       requests.push({ op, params });
+      if (op !== "caller.resolve") assert.ok(ready, "cleanup must wait for Rex after host-only caller resolution");
       if (op === "upkeep.apply" && drop) {
         socket.destroy();
         return;
@@ -94,6 +104,13 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
         : op === "upkeep.preview" ? preview
         : { lines: ["retired Worker"], resources: [{ id: candidate.id, label: "Worker", status: "applied" }] };
       write({ version: 1, id, result });
+      if (op === "caller.resolve") {
+        const reconnect = setTimeout(() => {
+          ready = true;
+          write({ link: "up", engine: "typescript", version: 1 });
+        }, 100);
+        socket.once("close", () => clearTimeout(reconnect));
+      }
     });
   });
   server.listen(join(dir, "serve.sock"));
@@ -103,7 +120,7 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
     rmSync(dir, { recursive: true, force: true });
   });
   const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
-  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: "block:caller", PATH: "/usr/bin:/bin" };
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
   const cli = (...args: string[]) => promisify(execFile)(process.execPath,
     [entry, "-e", "Fixture", ...args], { cwd: dir, env, timeout: 12_000 });
   const applied = await cli("retire", "Worker", "--json");
