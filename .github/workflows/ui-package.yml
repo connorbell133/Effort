@@ -1,0 +1,41 @@
+name: UI package
+on:
+  pull_request:
+    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs']
+  push:
+    branches: [main]
+    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs']
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - name: Pack and check the shared UI in isolation
+        run: |
+          stage="$(mktemp -d "$RUNNER_TEMP/effort-ui.XXXXXX")"
+          ui="$stage/source/packages/ui"
+          consumer="$stage/consumer"
+          artifact="$RUNNER_TEMP/effort-ui-artifact"
+          mkdir -p "$stage/source" "$consumer" "$artifact"
+          git archive HEAD packages/ui | tar -xf - -C "$stage/source"
+          pnpm --dir "$ui" install --frozen-lockfile
+          pnpm --dir "$ui" typecheck
+          pnpm --dir "$ui" test
+          npm pack "$ui" --ignore-scripts --pack-destination "$artifact" --loglevel=error
+          archives=("$artifact"/*.tgz)
+          test "${#archives[@]}" -eq 1
+          cp .github/scripts/verify-installed-ui.mjs "$consumer/verify-installed-ui.mjs"
+          node "$consumer/verify-installed-ui.mjs" "$ui" "${archives[0]}" "$(command -v google-chrome)"
+          node .github/scripts/package-artifact-metadata.mjs ui "$(git rev-parse HEAD)" "${archives[0]}" src/bootstrap.ts > "$artifact/artifact.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-ui-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-ui-artifact/
+          if-no-files-found: error
