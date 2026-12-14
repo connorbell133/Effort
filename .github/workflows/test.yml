@@ -22,12 +22,12 @@ jobs:
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/desktop install --frozen-lockfile
       - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs
-      - run: node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
       - run: node apps/desktop/scripts/check-package-boundaries.mjs
       - run: pnpm --dir packages/ui typecheck
       - run: pnpm --dir packages/ui test
       - run: pnpm --dir apps/web build
       - run: pnpm --dir apps/desktop typecheck
+      - run: node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
       - run: pnpm --dir apps/desktop build
       - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs

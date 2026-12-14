@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { _electron, chromium } from "playwright-core";
-import { serveLink } from "../../../engine/node/src/node/engineClient.ts";
+import { proofEngineClient as serveLink } from "./proof-engine-client.mjs";
 import { artifactEvidence } from "./installed-artifact-manifest.mjs";
 import { assertInstalledBurstAvailable, installedTranscriptEntry, openProofProbe } from "./installed-proof-support.mjs";
 
