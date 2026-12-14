@@ -5,6 +5,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 ## Contents
 
 - For the human
+  - [Project inspection](#project-inspection)
   - [Placement checks and agent helpers](#placement-checks-and-agent-helpers)
   - [Terminal reads and keys](#terminal-reads-and-keys)
   - [Manual queue starts](#manual-queue-starts)
@@ -95,6 +96,18 @@ project configuration before repeating it. The CLI does not retry the edit.
 
 Clearing notes, selecting an explicit config file for project edits, and direct mode still use the
 compatibility installation. The source CLI retains its existing offline edits when no owner is available.
+
+### Project inspection
+
+From a shell outside Rex, use `rex-effort -e NAME project-lead` with `--inspect`, `--provider` or
+`--git-state` to query a running local engine. These commands print compact JSON and can read the
+saved project without a live Rex session. They never start the engine or initialize Git.
+
+For an absolute `--repo` path, the installed CLI supports `--inspect` and `--provider` without the
+explicit `--json` flag. The flag also requests structured folder errors that require the compatibility
+installation. Opening a lead, Git initialization, explicit config files, caller-specific Git or SSH
+environments and commands from a Rex session still use that installation. The source CLI retains
+offline inspection when no compatible owner is running.
 
 ### Placement checks and agent helpers
 

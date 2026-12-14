@@ -366,6 +366,9 @@ An engine-only installation starts the owner with `rex-effort-engine serve --dae
 
 For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 
+Outside Rex, `rex-effort -e NAME project-lead --inspect`, `--provider` and `--git-state` read saved
+project details through a running local engine. They do not open a lead or initialize Git.
+
 The installed CLI can preview a user-approved repo or directory outside Rex. A check skips brief input.
 A launch with a brief still needs the compatibility installation. Keep `rex-effort-engine` on PATH for
 the supervisor and the ambient `transcript` and `touched` hooks.
