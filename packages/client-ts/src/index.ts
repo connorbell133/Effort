@@ -4,7 +4,9 @@ import {
 } from "./protocol.js";
 export * from "./protocol.js";
 export * from "./board.js";
+export { EngineRecoveryError, recoveryClassFor, type RecoveryClass, type RecoveryOptions, type RecoveryOutcome } from "./recovery.js";
 import { PROVISIONING_TIMEOUT_MS } from "./provisioning.js";
+import { recoverableError, trackReceiptInputs } from "./recovery.js";
 
 export interface Transport {
   write(line: string): void;
@@ -15,6 +17,7 @@ export interface Receiver {
   closed(): void;
 }
 export interface ClientOptions {
+  /** Reconnects must select the same owning host for the lifetime of this client. */
   connect(receiver: Receiver): Transport;
   onEvent?(event: RexEvent): void;
   onPatch?(patch: Patch): void;
@@ -126,6 +129,9 @@ function untilDispatch<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 const unavailable = (cause?: unknown) => new EngineError("unavailable_before_dispatch", "Engine unavailable", { cause });
 
 export function createClient(opts: ClientOptions): Client {
+  const connect = opts.connect.bind(opts);
+  const lifetime = new AbortController();
+  const rememberReceiptInput = trackReceiptInputs();
   let peer: Transport | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
@@ -219,7 +225,7 @@ export function createClient(opts: ClientOptions): Client {
       setUp(false);
     }
     try {
-      const transport = opts.connect({
+      const transport = connect({
         line: line => { if (generation === connected) receive(line); },
         closed,
       });
@@ -254,6 +260,66 @@ export function createClient(opts: ClientOptions): Client {
     });
   }
 
+  async function waitForReady(op: EngineOperation, signal: AbortSignal) {
+    if (signal.aborted) throw cancelled();
+    if (ready(op) && peer) return;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      await untilDispatch(new Promise<void>(resolve => {
+        unsubscribe = client.subscribe({ onConnectionState: () => { if (ready(op)) resolve(); } });
+      }), signal);
+    } finally { unsubscribe?.(); }
+  }
+
+  async function send<K extends EngineOperation>(
+    op: K, payload: WireObject, signal?: AbortSignal, options: RequestOptions = {},
+    recovery?: { versioned: boolean; deadline: number; confirm?: () => boolean | Promise<boolean> },
+  ): Promise<EngineResult<K>> {
+    const { traceparent, timeoutMs, onProgress } = options;
+    if (!ready(op) || !peer) throw unavailable();
+    const needsRex = engineOperationNeedsRex(op);
+    const scope = needsRex ? "rex" : "host";
+    const probe = negotiation[scope] ??= dispatch<unknown>("ping", {}, { needsRex }).then(negotiate).catch(error => {
+      if (negotiation[scope] === probe) negotiation[scope] = undefined;
+      throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
+    });
+    const capability = await untilDispatch(probe, signal);
+    if (signal?.aborted) throw cancelled();
+    if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
+    const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
+    if (recovery && recovery.versioned !== versioned) throw new EngineError("unsupported_version", "The original recovery dialect is unavailable.");
+    if (!(versioned ? capability.operations.includes(op) : legacyOperations.some(name => name === op)))
+      throw new EngineError("unsupported_operation", "Unsupported engine operation");
+    if (recovery?.confirm) {
+      await untilDispatch(Promise.resolve().then(recovery.confirm), signal);
+      if (signal?.aborted) throw cancelled();
+      if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
+    }
+
+    if (!recovery) rememberReceiptInput(op, payload);
+    let progress: LaunchProgress | undefined;
+    try {
+      return await dispatch<EngineResult<K>>(op, payload, {
+        versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex,
+        timeoutMs: recovery ? Math.max(1, recovery.deadline - performance.now()) : timeoutMs,
+        onProgress(update) {
+          progress = { ...update };
+          onProgress?.(update);
+        },
+      });
+    } catch (error) {
+      if (recovery) throw error;
+      throw recoverableError(error, op, payload, async (nextOp, nextParams, next, confirm) => {
+        const budget = next.timeoutMs ?? 10_000;
+        const deadline = performance.now() + budget;
+        const limits = [lifetime.signal, AbortSignal.timeout(budget)];
+        if (next.signal) limits.push(next.signal);
+        const signal = AbortSignal.any(limits);
+        await waitForReady(nextOp, signal);
+        return send(nextOp, nextParams, signal, { traceparent }, { versioned, deadline, confirm });
+      }, progress);
+    }
+  }
 
   const client: Client = {
     start: launch,
@@ -276,31 +342,15 @@ export function createClient(opts: ClientOptions): Client {
     ): Promise<EngineResult<K>> {
       if (signal?.aborted) throw cancelled();
       // Snapshot before discovery. Validate the exact payload a peer will see.
-      let payload: object;
+      let payload: WireObject;
       try { payload = JSON.parse(JSON.stringify(params)); }
       catch (cause) { throw new EngineError("invalid_request", "Expected JSON parameters", { cause }); }
       validate(op, payload);
-      const { traceparent, timeoutMs, onProgress } = options ?? {};
-      if (!ready(op) || !peer) throw unavailable();
-      const needsRex = engineOperationNeedsRex(op);
-      const scope = needsRex ? "rex" : "host";
-      const probe = negotiation[scope] ??= dispatch<unknown>("ping", {}, { needsRex }).then(negotiate).catch(error => {
-        if (negotiation[scope] === probe) negotiation[scope] = undefined;
-        throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
-      });
-      const capability = await untilDispatch(probe, signal);
-      if (signal?.aborted) throw cancelled();
-      if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
-      const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
-      if (!(versioned ? capability.operations.includes(op) : legacyOperations.some(name => name === op)))
-        throw new EngineError("unsupported_operation", "Unsupported engine operation");
-      // The caller can cancel before this write. Once dispatched, preserve the response or report uncertainty.
-      return dispatch<EngineResult<K>>(op, payload, {
-        versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex, timeoutMs, onProgress,
-      });
+      return send(op, payload, signal, options);
     },
     stop() {
       stopped = true;
+      lifetime.abort();
       generation++;
       clearTimeout(retry);
       const previous = peer;
