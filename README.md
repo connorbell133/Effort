@@ -43,6 +43,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - See every checkout on the effort dashboard's checkout map: one line per checkout (a fork under the checkout it came from), its branch, uncommitted changes, PR and checks, the agents working there, and what is wrong (missing, two writers, orphan). Each block shows its checkout, branch, and whether it is the writer or a helper there.
 - Follow a running effort from an authorized browser on your private network.
 - When a burst launch is unconfirmed, **Check request** reads its saved result while the Effort engine is reachable, even during a Rex outage.
+- The desktop sends messages, terminal controls, reviews, and cleanup confirmations to the local engine. If an engine lacks a required operation, Effort asks you to start or update it before making the change.
 
 The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
 

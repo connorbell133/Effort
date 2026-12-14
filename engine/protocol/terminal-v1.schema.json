@@ -773,6 +773,268 @@
         "name"
       ],
       "additionalProperties": false
+    },
+    "terminal-answerParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "kind": {
+          "const": "codex-hooks"
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 256
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "requestId",
+        "kind",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-answerResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "applied": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "applied"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "terminal-approveParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "approvalId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[^\\u0000]*\\S[^\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 256
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "decision": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 128
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "requestId",
+        "approvalId",
+        "decision"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-approveResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "applied": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "applied"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "terminal-liveParams": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-liveResult": {
+      "type": "object",
+      "properties": {
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "command",
+                  "file"
+                ]
+              },
+              "command": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cwd": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "command",
+              "cwd",
+              "reason",
+              "files",
+              "at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "approvals",
+        "text"
+      ],
+      "additionalProperties": false
     }
   }
 }

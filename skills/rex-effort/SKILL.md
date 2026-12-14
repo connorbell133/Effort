@@ -223,6 +223,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   After an engine restart, its automatic starts resume when Rex dispatch had yet to begin.
 - If the dashboard cannot confirm a burst launch, use **Check request** before retrying. The Effort engine can read the
   saved launch result while Rex is disconnected. Live block evidence may be unavailable until Rex reconnects.
+- When desktop delivery, review, or cleanup asks for a compatible engine, start or update the selected engine. Check the original block after an uncertain delivery before sending again.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
   an isolated checkout, or report the blocker and decision needed. Do not silently take over the worker's task.
 - New efforts, harness switches and regenerated handoffs carry this role from `burst.texts.orchestrator`; it is guidance,
