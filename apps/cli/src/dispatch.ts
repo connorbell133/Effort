@@ -38,6 +38,10 @@ async function loadCliEngine() {
   }
 }
 
+function canRunOffline(engine: NonNullable<Awaited<ReturnType<typeof loadCliEngine>>>, error: unknown) {
+  return engine.canUseLegacyPath(error) && (error as NodeJS.ErrnoException).code !== "unsupported_version";
+}
+
 type Compatibility = (invocation: ShellInvocation, callerOwnedFinish?: boolean) => Promise<void>;
 
 const unavailable: Compatibility = async invocation => {
@@ -96,7 +100,7 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
       ));
       if (handled) return;
     } catch (error) {
-      if (!engine.canUseLegacyPath(error)) throw error;
+      if (!canRunOffline(engine, error)) throw error;
     }
     return localSetup(invocation);
   }
@@ -116,7 +120,7 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
         { startIfNeeded: false, operation: project?.op ?? config!.op, signal },
       ));
     } catch (error) {
-      if (!engine.canUseLegacyPath(error)) throw error;
+      if (!canRunOffline(engine, error)) throw error;
       return localSetup(invocation);
     }
   }
@@ -219,7 +223,7 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
       if (enteredSelection) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
         throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-      if ((project || signal || terminal || !installed) && engine.canUseLegacyPath(error)) return fallback();
+      if ((project || signal || terminal || !installed) && canRunOffline(engine, error)) return fallback();
       throw error;
     }
     if (!handled) return fallback();
@@ -236,7 +240,7 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
         return !!effort && runSnapshot(invocation, options, client, effort);
       }, { startIfNeeded: false, operation: snapshot });
     } catch (error) {
-      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
+      if (!installed && canRunOffline(engine, error)) return legacy(invocation);
       throw error;
     }
     if (!handled) return legacy(invocation);
@@ -268,8 +272,8 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
     const code = (error as NodeJS.ErrnoException).code;
     if (!enteredWorkflow && installed && code === "ENOENT")
       throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-    if (checkout && engine.canUseLegacyPath(error)) return fallback();
-    if (!enteredWorkflow && !installed && (engine.canUseLegacyPath(error) || code === "ENOENT")) return fallback();
+    if (checkout && canRunOffline(engine, error)) return fallback();
+    if (!enteredWorkflow && !installed && (canRunOffline(engine, error) || code === "ENOENT")) return fallback();
     throw error;
   }
 }
