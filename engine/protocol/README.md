@@ -15,7 +15,38 @@ Version 1 uses positive safe-integer request IDs. Use a unique ID for each in-fl
 
 The link push can report Rex as down while the engine is reachable. Some operations, including receipt lookup and configuration reads, can still answer. Rex events and Board patches are unsolicited. A client applies a patch against the matching Board revision and requests a fresh Board when it detects a gap or reconnects.
 
-The transport ID correlates a reply. A burst's `params.requestId` identifies the durable mutation and survives disconnects. A timeout or disconnect after dispatch can leave the outcome uncertain. Look up the same request ID with `operation.lookup` and surface the receipt. A separately negotiated unsupported operation can use the legacy path before dispatch. An uncertain mutation must never silently run through a fallback.
+The transport ID correlates a reply on one connection. A durable `params.requestId` identifies a mutation on its owning host across reconnects. A timeout, disconnect or local cancellation after dispatch can leave the outcome uncertain. Version 1 has no cancellation frame. Disconnecting ends the client's wait and does not confirm that work stopped or that effects were rolled back.
+
+Each operation in the [v1 manifest](operations-v1.json) has one `recovery` class. This field is contract metadata for callers and implementers. The v1 envelopes and capability negotiation carry no recovery fields. After reconnecting, negotiate again on the original host and follow the operation's class.
+
+| Recovery class | Caller behavior after a lost reply |
+| --- | --- |
+| Read (`read`) | Retry on the owning host with the same resource selection and any requested revision or cursor. Treat the result as a new observation. Check continuity before merging it with existing data and refresh the snapshot if needed. |
+| Idempotent write (`idempotent-write`) | Repeat the identical parameters only while the documented target, scope and conditions still hold. Confirm that a repeat would preserve intervening work. The new reply reflects current state. |
+| Receipted write (`receipted-write`) | Keep the original request ID, host, parameters and resource identity. Use the operation's lookup or documented same-ID recovery. Report pending, missing or uncertain evidence and reconcile it before starting a new mutation. |
+| External effect with uncertain outcome (`external-effect-uncertain`) | Surface uncertainty and inspect the exact original target and state before deciding on a new action. For a send, check the recipient's terminal and available delivery evidence. For PR or proof work, check the repository, branch, head and PR involved. Delivery may have happened even when the caller had no confirmation. |
+| Long-running work (`long-running`) | Use any progress the operation provides for display and use the final reply for its outcome. If the reply is lost, consult the operation's status or inspect the original resources. Progress, a timeout and a closed connection give no confirmation of cancellation or completion. |
+
+The classes describe recovery after dispatch. A receipted operation can also be slow or invoke an external service. A receipt records the host's evidence, and external delivery can remain uncertain even when the host saved an intent.
+
+Reads can refresh derived state such as a cached handoff. When a projection invokes configured finish or merge checks, its retry safety also depends on what those commands do. The `pr.checks` operation explicitly runs configured checks and can save evidence against a work round. Check the original work round, checkout and PR head for effects before rerunning it.
+
+### Idempotent write scope
+
+- For `settings.set`, `settings.patch` and `settings.unset`, use the same global or effort scope, key and values. For `project.config.update`, confirm the effort still resolves to the same canonical project and use the same field changes. For `prompt.write`, use the same host and named prompt override, including the original text or reset. Read back the relevant settings, project or prompt before repeating if another edit could have changed it.
+- For `checkout.hold`, `checkout.tryHold` and `checkout.release`, verify the same effort, resolved Rex block and items. A name or predecessor ID can resolve to a different block. A release with an empty list removes all of that block's holds, so confirm there are no newly acquired holds to preserve. A repeated hold still observes current conflicts.
+- For `project.git`, omitting `expectedProject` only reads Git status. Initialization requires the same confirmed canonical project root. Recheck its Git status and project identity before repeating. An already initialized root keeps its existing head.
+
+### Receipt recovery
+
+- For `burst.create` and `burst.cli.create`, use `operation.lookup` with the original effort and request ID. A pending receipt calls for further observation. A missing receipt or unavailable Rex evidence leaves launch status unresolved. Progress from `burst.cli.create` uses the transport request ID and does not confirm a launch.
+- For `effort.create`, `effort.init` and `project.lead.open`, use `provisioning.lookup` on the original host with the same request ID. Where applicable, `provisioning.resume` uses that same ID to reconcile recorded creation evidence.
+- For `recorder.request` and `recorder.answer`, receipt recovery requires the original request to have supplied a durable ID on an owner that advertises `recorder.lookup`. Match the operation, effort, request ID and caller block. Without receipt support or an original ID, inspect the original PR and recorder as for an uncertain external effect.
+- For the terminal mutations (`terminal.key`, `terminal.answer`, `terminal.approve`, `terminal.place`, `terminal.detach`, `terminal.reopen`), `port.lease`, `service.start` and `notes.append`, use the documented explicit repeat with the same ID and inputs. This request can perform the write when the host never recorded the original intent. A terminal or service request can report `in_progress` while the original worker holds the request or `uncertain` if the host cannot confirm its effect. Inspect the original resource before any replacement request.
+
+### Long-running status
+
+`signal.wait` observes a selected block and can finish with exit code 124 when its observation deadline expires. A new wait re-observes that target and has its own deadline. After a lost `queue.start` or `queue.defer` reply, inspect the original queue entry and relevant Rex blocks. After lost cleanup, checkout or harness work, inspect the original resource selection and its current state, including any partial changes. V1 provides no generic progress stream or durable status lookup for these workflows.
 
 ### Local provisioning
 
@@ -66,9 +97,8 @@ schema keywords used here and fails on unsupported keywords it encounters.
 Before dispatch, a client can choose a supported legacy or standalone path if
 discovery reports an unsupported version or operation, or the engine is
 unavailable. Cancellation before dispatch stops the request without fallback.
-Once the client writes the operation, cancellation cannot establish whether
-it ran. There is no v1 cancellation frame. Do not replay after dispatch, even
-when a late rejection carries an otherwise eligible fallback code.
+Once the client writes the operation, follow its recovery class. The
+pre-dispatch requirement for fallback also applies after a late rejection.
 
 ### Worked examples
 
@@ -114,7 +144,7 @@ its working directory, original in-effort block and typed options to `burst.cli.
 `burst.cli.create` request can emit progress messages with its wire request ID before its final
 receipt. A progress message does not confirm a launch. Use `operation.lookup` after a lost reply.
 
-A fresh connection ID only correlates a reply. The caller retains the durable request ID with its qualified host and effort. Scope a write to the original selection and never issue a replacement write after uncertain dispatch. For a lost create reply, use operation.lookup with the original effort and request ID. The host can return a pending or uncertain receipt and compare an explicit repeat against its stored input fingerprint. Reusing a request ID for different inputs fails. A confirmed admission failure can occur before a persistent receipt exists.
+The caller retains the durable request ID with its qualified host and effort. Scope a write to the original selection and never issue a replacement write after uncertain dispatch. For a lost create reply, use `operation.lookup` with the original effort and request ID. The host can return a pending or uncertain receipt and compare an explicit repeat against its stored input fingerprint. Reusing a request ID for different inputs fails. A confirmed admission failure can occur before a persistent receipt exists.
 
 Queued and starting receipts have queue identity. Started receipts identify a Rex block and report harness settlement separately. A missing Rex acknowledgement does not justify discarding a checkout or sending another request. For a send whose outcome is unknown, inspect the exact recipient instead of repeating the message. Wait can finish with exit code 124.
 
@@ -160,7 +190,7 @@ interrupt controls out of requests supplied by remote users.
 
 ## Maintain compatibility
 
-Conformance checks require a portable contract for every advertised operation. Add the parameter and result definitions and include a successful call, rejected request and rejected result when changing capabilities. Keep the legacy set and minimum operation names in [the v1 compatibility floor](v1-compatibility-floor.json). A new name can be advertised independently. Changes that break an existing v1 peer require explicit negotiation.
+Conformance checks require a portable contract and one recovery class for every advertised operation. Add the parameter and result definitions and include a successful call, rejected request and rejected result when changing capabilities. Keep the legacy set and minimum operation names in [the v1 compatibility floor](v1-compatibility-floor.json). A new name can be advertised independently. Changes that break an existing v1 peer require explicit negotiation.
 
 Run `node --test engine/protocol/portable.test.mjs` with only the protocol files present. The Node conformance suite runs this corpus plus the engine validator and inventory checks. Shape, authorization and retry behavior have separate coverage.
 
