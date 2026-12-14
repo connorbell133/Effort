@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { serveLink } from "../main/serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 import { readWorkTiming } from "../../../../engine/node/src/engine/workTiming.ts";
 
 test("the owning host durably records normalized timing without writing on each Rex event", { timeout: 20_000 }, async t => {

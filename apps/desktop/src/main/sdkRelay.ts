@@ -1,6 +1,12 @@
 import { createInterface } from "node:readline";
-import { createClient, EngineError } from "@effort/client-ts";
-import type { RelayOptions } from "./serve.ts";
+import { createClient, EngineError, type ClientOptions } from "@effort/client-ts";
+import type { Patch } from "@effort/ui/bridge";
+import type { engineRelay } from "./cli.ts";
+
+export type RelayOptions = Pick<ClientOptions, "onEvent" | "onState"> & {
+  start: typeof engineRelay;
+  onPatch?: (patch: Patch) => void;
+};
 
 /** The desktop owns the stdio relay. The relay can connect to an engine that outlives the app. */
 export const sdkRelay = {

@@ -6,7 +6,11 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "bin": { "rex-effort-gateway": "./bin/rex-effort-gateway.mjs" },
-  "files": ["bin", "dist", "README.md"],
+  "files": ["bin", "dist", "src", "index.ts", "node.ts", "README.md"],
+  "exports": {
+    ".": { "types": "./index.ts", "default": "./dist/index.js" },
+    "./node": { "types": "./node.ts", "default": "./dist/node.js" }
+  },
   "dependencies": {
     "@effort/client-ts": "0.1.0"
   },

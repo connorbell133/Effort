@@ -1,7 +1,7 @@
 import type { IpcMain, WebContents } from "electron";
 import { BURST_CONFIRMATION_CHANNEL } from "@effort/ui/burst-confirmation";
 import { recordDesktopBurstConfirmation } from "../../../../engine/node/src/adapters/burstConfirmationMetrics.ts";
-import { STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
+import { STATE_DIR } from "./localPaths.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 
 export function registerDesktopBurstConfirmation(ipc: IpcMain, appUrl: string) {

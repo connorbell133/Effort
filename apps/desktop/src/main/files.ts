@@ -1,15 +1,14 @@
 // What a chat's file links may open, over IPC and the tailnet's HTTP bridge: a file the block can see (its cwd, its Git or jj
 // workspace), the effort's state dir (reports, briefs, handoff) or ~/.rex-effort/prompts, symlinks resolved; never
 // anything that looks like a secret. Uploads keep their own, narrower rule (uploads.ts).
-import { checkoutOf } from "../../../../engine/node/src/engine/gitinfo.ts";
 import { execFile } from "node:child_process";
 import { open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
+import { imageMime, isImageName, MAX_UPLOAD_BYTES } from "@effort/ui/attachments";
 import type { FileText } from "@effort/ui/bridge";
-import { checkEffort, effortHome, STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
+import { checkEffort, effortHome, localWorkspace, STATE_DIR } from "./localPaths.ts";
 
 /** The most text readFile answers; a longer file comes back cut there, with truncated set. */
 export const MAX_FILE_BYTES = 1 << 20;
@@ -35,16 +34,16 @@ const inside = (path: string, root: string) => {
  * the user's prompts. A cwd at the home folder or above it is no root: it would open every dotfile in it.
  */
 export async function fileRoots(effort: string, cwd: string, home = homedir(), state = STATE_DIR): Promise<string[]> {
-  const [workspace, gitDir] = checkoutOf(cwd);
-  const top = gitDir
+  const workspace = localWorkspace(cwd);
+  const top = workspace?.git
     ? await promisify(execFile)("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { timeout: 5000 }).then(
         (r) => r.stdout.trim(),
         () => "",
       )
-    : workspace ?? "";
+    : workspace?.root ?? "";
   const realHome = await realpath(home).catch(() => home);
   const real = await Promise.all(
-    [cwd, top === workspace ? top : ""].filter(Boolean).map((p) => realpath(p).catch(() => "")),
+    [cwd, top === workspace?.root ? top : ""].filter(Boolean).map((p) => realpath(p).catch(() => "")),
   );
   const own = real.filter((p) => p && !inside(realHome, p));
   const fixed = await Promise.all(

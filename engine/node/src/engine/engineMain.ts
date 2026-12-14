@@ -24,6 +24,10 @@ export async function engineMain([command, ...args]: string[]) {
       process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
       return;
     }
+    case "desktop-read": {
+      console.log(JSON.stringify(await (await import("./desktopReads.ts")).desktopRead(args)));
+      return;
+    }
     case "read-serve":
       if (args.length) throw Error("Usage: rex-effort-engine read-serve");
       return (await import("./readObserver.ts")).serveReadObserver();
@@ -31,6 +35,11 @@ export async function engineMain([command, ...args]: string[]) {
       if (args.length !== 1) throw Error("Usage: rex-effort-engine doctor EFFORT");
       const { installedDiagnosis } = await import("./repairCommands.ts");
       console.log(JSON.stringify(await installedDiagnosis(args[0]!)));
+      return;
+    }
+    case "queue-worker": {
+      if (args.length !== 2 || !args[0] || !args[1]) throw Error("The private queue worker requires a config path and queued name.");
+      await (await import("./queue.ts")).runQueueWorker(args[0], args[1]);
       return;
     }
     case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);

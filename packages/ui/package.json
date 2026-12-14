@@ -61,6 +61,18 @@
     "./bridge-methods": "./src/shared/bridgeMethods.ts",
     "./incidents": "./src/shared/incidents.ts",
     "./burst-confirmation": "./src/shared/burstConfirmationMetrics.ts",
-    "./app-update": "./src/shared/appUpdate.ts"
+    "./app-update": "./src/shared/appUpdate.ts",
+    "./attachments": "./src/shared/attachments.ts",
+    "./dictation": "./src/shared/dictation.ts",
+    "./favorites": "./src/shared/favorites.ts",
+    "./setup": "./src/shared/setup.ts",
+    "./advanced-workflow": "./src/shared/advancedWorkflow.ts",
+    "./checkout-actions": "./src/shared/checkoutActions.ts",
+    "./harness-settings": "./src/shared/harnessSettings.ts",
+    "./host-ids": "./src/shared/hostIds.ts",
+    "./lead-recovery": "./src/shared/leadRecovery.ts",
+    "./open-in-rex-feedback": "./src/shared/openInRexFeedback.ts",
+    "./project-open": "./src/shared/projectOpen.ts",
+    "./review-actions": "./src/shared/reviewActions.ts"
   }
 }

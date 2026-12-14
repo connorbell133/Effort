@@ -11,6 +11,8 @@ npm pack ./packages/gateway --pack-destination /path/to/artifacts
 npm install --prefix /path/to/gateway /path/to/artifacts/effort-client-ts-*.tgz /path/to/artifacts/effort-gateway-*.tgz
 ```
 
+Desktop clients import the routing and HTTP primitives from `@effort/gateway` and `@effort/gateway/node`. These entries are available in the gateway tarball.
+
 Supply the engine socket and a web build from any directory. Without an asset path the gateway serves the bridge routes and event stream. It uses the same password file and `REX_EFFORT_BRIDGE_PASSWORD` precedence as the desktop bridge.
 
 ```sh

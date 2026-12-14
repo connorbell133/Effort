@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
-import { checkEffort } from "../../../../engine/node/src/adapters/effortPaths.ts";
+import { checkEffort } from "./localPaths.ts";
 import { fileRoots, findTexts, isSecretPath, MAX_FILE_BYTES, readText, resolveAllowed } from "./files.ts";
 
 const configHome = process.env.REX_EFFORT_HOME;

@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { serveLink } from "../main/serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 
 const node = process.execPath;
 const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));

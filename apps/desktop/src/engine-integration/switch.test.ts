@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { unframe } from "../../../../engine/node/src/adapters/harness/appserver.ts";
-import { serveLink } from "../main/serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 import type { Bag } from "../../../../engine/node/src/engine/core.ts";
 import { address } from "../../../../engine/node/src/engine/supervisor.ts";
 import { actions, record, updateState } from "../../../../engine/node/src/engine/core.ts";

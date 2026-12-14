@@ -14,6 +14,13 @@ module.exports = async function retainEnginePaths({ appOutDir, electronPlatformN
       executables: { executable: "bin/rex-effort", readExecutable: "bin/rex-effort-read" },
     });
   }
+  // A queue worker from the previous installation may still launch the old CLI name.
+  const oldCli = join(resources, "engine/node/bin/rex-effort");
+  if (!existsSync(oldCli)) {
+    const cli = join(resources, "bin/rex-effort");
+    if (!existsSync(cli)) throw Error("Missing packaged resource bin/rex-effort");
+    symlinkSync(relative(dirname(oldCli), cli), oldCli, "file");
+  }
   const aliases = {
     // Raw headless bridge modules resolve bare imports from Resources, beside the app tree.
     "node_modules/undici": "app/node_modules/undici",
@@ -25,6 +32,9 @@ module.exports = async function retainEnginePaths({ appOutDir, electronPlatformN
     "starter": "engine/node/starter",
     "rex_effort": "engine/node/rex_effort",
   };
+  if (existsSync(join(resources, "apps/desktop/src/main/bridgeServer.ts"))) {
+    aliases["node_modules/@effort/ui"] = "packages/ui";
+  }
   for (const [oldPath, newPath] of Object.entries(aliases)) {
     const link = join(resources, oldPath);
     const source = join(resources, newPath);

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { checkoutOf } from "../../../../engine/node/src/engine/gitinfo.ts";
+import { localWorkspace } from "./localPaths.ts";
 import { promisify } from "node:util";
 import type { BlockDiff, DiffFile } from "@effort/ui/bridge";
 
@@ -103,12 +103,13 @@ export const nothing = (note: string): BlockDiff => ({ source: null, base: null,
  */
 export async function checkoutDiff(cwd: string, recorded = false,
   project?: () => { projectKey: string; enabled: boolean } | null): Promise<BlockDiff | null> {
-  const [workspace, gitDir] = checkoutOf(cwd);
-  if (!workspace) return null;
-  const hasJj = !gitDir || (await stat(join(workspace, ".jj")).catch(() => null))?.isDirectory();
+  const local = localWorkspace(cwd);
+  if (!local) return null;
+  const { root: workspace, git: hasGit } = local;
+  const hasJj = !hasGit || (await stat(join(workspace, ".jj")).catch(() => null))?.isDirectory();
   const owner = hasJj ? project?.() : null;
-  const jj = owner ? { ...owner, colocated: !!gitDir } : undefined;
-  if (!gitDir && !(jj?.enabled && recorded)) {
+  const jj = owner ? { ...owner, colocated: !!hasGit } : undefined;
+  if (!hasGit && !(jj?.enabled && recorded)) {
     return { ...nothing(!jj ? "No owning local project for this workspace." : jj.enabled
       ? "Select Recorded @ to read this workspace’s last snapshot." : "Enable Jujutsu in Project setup to read the recorded change."), jj };
   }
