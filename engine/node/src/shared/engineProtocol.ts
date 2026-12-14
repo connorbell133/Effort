@@ -2,7 +2,7 @@ import { terminalValidators, type TerminalOperations } from "./terminalProtocol.
 import type { ArchivedBlock, BlockModels, HarnessKind, HarnessModel, SlashCommand, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
-import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
+import type { DeferSelection, ReviewOperation, ReviewParams, ReviewSelection } from "./reviewActions.ts";
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
@@ -16,7 +16,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
     "harness.profileModels", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
-    "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
+    "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
 }
@@ -81,6 +81,9 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
   poll: [{ effort?: string }, { ok: true }];
   "linear-credential-changed": [Empty, { ok: true }];
+  "verdict.select": [Effort & { kind: "accept" | "reject"; target: string; text: string }, ReviewSelection];
+  "queue.defer.select": [Effort & { target: string; after: string }, DeferSelection];
+  "queue.list": [Effort & { json?: boolean }, string];
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
@@ -172,7 +175,9 @@ const workExpectation = {
 };
 const verdictFields = {
   effort: validEffort, block: nonempty, text: (value: unknown) => typeof value === "string" && optionalText(value),
-  expectedDone: (value: unknown) => value === undefined || nonempty(value), ...reviewCaller, ...workExpectation,
+  expectedDone: (value: unknown) => value === null || value === undefined || nonempty(value),
+  expectedAvailability: (value: unknown) => value === undefined || value === "live" || value === "recorded",
+  ...reviewCaller, ...workExpectation,
 };
 const queueFields = {
   effort: validEffort, name: nonempty, ...reviewCaller,
@@ -328,9 +333,15 @@ const validators: Validators = {
   block: { block: validBlock, method: value => value === "process" },
   poll: { effort: value => value === undefined || validEffort(value) },
   "linear-credential-changed": {},
+  "verdict.select": { effort: validEffort, kind: value => value === "accept" || value === "reject", target: nonempty, text: finishText },
+  "queue.defer.select": { effort: validEffort, target: nonempty, after: nonempty },
+  "queue.list": { effort: validEffort, json: optionalBoolean },
   "verdict.accept": verdictFields,
   "verdict.reject": verdictFields,
-  "queue.defer": { effort: validEffort, block: nonempty, after: nonempty, preserve: optionalBoolean, ...reviewCaller, ...workExpectation },
+  "queue.defer": {
+    effort: validEffort, block: nonempty, after: nonempty, preserve: optionalBoolean, ...reviewCaller, ...workExpectation,
+    expectedPredecessor: optional(nonempty), expectedPredecessorQueueId: value => value === null || optional(nonempty)(value),
+  },
   "queue.start": queueFields,
   "queue.cancel": queueFields,
   "queue.move": { ...queueFields, position: validBytes, json: optionalBoolean },

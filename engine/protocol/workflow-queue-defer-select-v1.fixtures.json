@@ -1,0 +1,45 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.defer.select",
+        "params": {
+          "effort": "Fixture",
+          "target": "fixture",
+          "after": "first"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "block": "block:fixture",
+          "expectedRound": 2,
+          "expectedCheckout": "/tmp/project",
+          "expectedPredecessor": "first",
+          "expectedPredecessorQueueId": "request-first"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "queue.defer.select",
+        "params": {
+          "effort": "Fixture",
+          "target": "fixture",
+          "after": ""
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

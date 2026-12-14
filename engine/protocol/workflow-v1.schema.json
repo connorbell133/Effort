@@ -667,7 +667,10 @@
           "pattern": "^[^\\u0000]*$"
         },
         "expectedDone": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
         },
         "callerBlock": {
@@ -689,6 +692,12 @@
             "null"
           ],
           "pattern": "^[^\\u0000]*$"
+        },
+        "expectedAvailability": {
+          "enum": [
+            "live",
+            "recorded"
+          ]
         }
       },
       "required": [
@@ -734,6 +743,17 @@
             "null"
           ],
           "pattern": "^[^\\u0000]*$"
+        },
+        "expectedPredecessor": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedPredecessorQueueId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
         }
       },
       "required": [
@@ -834,6 +854,154 @@
     },
     "text": {
       "type": "string"
+    },
+    "verdict-select-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "kind": {
+          "enum": [
+            "accept",
+            "reject"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "kind",
+        "target",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "verdict-select-result": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "expectedRound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedAvailability": {
+          "enum": [
+            "live",
+            "recorded"
+          ]
+        },
+        "expectedDone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "block",
+        "expectedRound",
+        "expectedCheckout",
+        "expectedAvailability",
+        "expectedDone"
+      ],
+      "additionalProperties": false
+    },
+    "queue-defer-select-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "target",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "queue-defer-select-result": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "expectedRound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedPredecessor": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedPredecessorQueueId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "block",
+        "expectedRound",
+        "expectedCheckout",
+        "expectedPredecessor",
+        "expectedPredecessorQueueId"
+      ],
+      "additionalProperties": false
+    },
+    "queue-list-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "json": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
     }
   }
 }

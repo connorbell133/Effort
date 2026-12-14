@@ -1060,6 +1060,11 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "signal.done":
               return runWorkflowInWorker(signalEntry, request.op, request.params, { signal: disconnected.signal, timeoutMs: 120_000 });
             case "queue.start": return bursts.manualQueue(request.params);
+            case "verdict.select":
+            case "queue.defer.select":
+            case "queue.list":
+              return runWorkflowInWorker(new URL("./reviewCommands.ts", import.meta.url), request.op, request.params,
+                { signal: disconnected.signal });
             case "upkeep.preview":
             case "upkeep.apply":
               return runWorkflowInWorker(new URL("./upkeepOperation.ts", import.meta.url), request.op, request.params, { timeoutMs: UPKEEP_TIMEOUT_MS });
