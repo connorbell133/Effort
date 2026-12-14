@@ -82,6 +82,11 @@ switch (cmd) {
   const diffResult = {
     source: "checkout", base: "origin/main", branch: "worker", files: [fileChange], note: null,
   };
+  const jjProject = { projectKey: '["local","/fixture/project"]', enabled: true, colocated: true };
+  const recordedFailure = {
+    source: "jj", base: null, branch: null, files: [], jj: jjProject,
+    note: "This repository has multiple operation heads. The recorded jj change is ambiguous.",
+  };
   let fallback = false;
   let olderDiffOwner = false;
   const sdk: SdkRelay = {
@@ -117,6 +122,9 @@ switch (cmd) {
                   status: "unavailable", reason: "read_failed",
                   diff: { source: "pr", base: pr.url, branch: "closed", files: [], note: "GitHub CLI could not authenticate on this host." },
                 });
+                if (params.block === "block:jj-error") return result(params.recorded
+                  ? { status: "unavailable", reason: "jj_ambiguous", diff: recordedFailure }
+                  : { status: "ready", diff: { ...diffResult, jj: jjProject } });
                 return result({ status: "ready", diff: params.recorded ? { ...diffResult, source: "jj" } : diffResult });
               }
               if (op === "burst.check") return result({ skills: [] });
@@ -168,6 +176,8 @@ switch (cmd) {
     });
     await assert.rejects(() => api.diff(effort, "block:missing"), /no block block:missing in Fixture/);
     assert.equal((await api.diff(effort, "block:local", true)).source, "jj");
+    assert.deepEqual(await api.diff(effort, "block:jj-error", true), recordedFailure);
+    assert.deepEqual(await api.diff(effort, "block:jj-error", false), { ...diffResult, jj: jjProject });
     assert.deepEqual(requests, [
       ["block.diff", { effort, block: "block:local" }],
       ["block.diff", { effort, block: "block:closed" }],
@@ -176,6 +186,8 @@ switch (cmd) {
       ["block.diff", { effort, block: "block:pr-error" }],
       ["block.diff", { effort, block: "block:missing" }],
       ["block.diff", { effort, block: "block:local", recorded: true }],
+      ["block.diff", { effort, block: "block:jj-error", recorded: true }],
+      ["block.diff", { effort, block: "block:jj-error", recorded: false }],
     ]);
     olderDiffOwner = true;
     await assert.rejects(() => api.diff(effort, "block:local"), /Start or update the engine/);

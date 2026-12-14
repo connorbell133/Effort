@@ -12,6 +12,9 @@ export function createDiffAction(viaServe: typeof readFromEngine) {
     const result = await viaServe("block.diff", { effort, block, recorded }, engineRequired, "compatibility");
     if (result.status === "unavailable" && result.reason === "block_unavailable")
       throw Error("no block " + block + " in " + effort);
-    return result.status === "unavailable" ? { ...result.diff, source: null } : result.diff;
+    // Show a PR failure as an unavailable note. The checkout sources drive the comparison selector.
+    return result.status === "unavailable" && result.diff.source === "pr"
+      ? { ...result.diff, source: null }
+      : result.diff;
   };
 }
