@@ -37,9 +37,12 @@ let preserveBackup = false;
 try {
   mkdirSync(output);
   cpSync(join(cli, "bin"), join(output, "bin"), { recursive: true });
+  // Ship only the public dispatcher. The checkout entry binds private engine and web source.
+  const checkoutFiles = new Set(["main.ts", "commandMetadata.ts"].map(name => join(cli, "src", name)));
   cpSync(join(cli, "src"), join(output, "src"), {
-    recursive: true, filter: path => basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts"),
+    recursive: true, filter: path => !checkoutFiles.has(path) && basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts"),
   });
+  writeFileSync(join(output, "src", "main.ts"), 'export { runCli as main } from "./dispatch.ts";\n');
   cpSync(commands, join(output, "src", "commands.json"));
   writeFileSync(join(output, "src", "commandMetadata.ts"), 'export { default as commandMetadata } from "./commands.json" with { type: "json" };\n');
   const bundledSdk = join(output, "node_modules", "@effort", "client-ts");
