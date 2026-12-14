@@ -1,0 +1,49 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.approve",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "requestId": "ui-reply",
+          "approvalId": 13,
+          "decision": "accept"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "done",
+          "value": {
+            "applied": false
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.approve",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "requestId": "ui-reply",
+          "approvalId": 13,
+          "decision": "accept",
+          "session": "thread-from-caller"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

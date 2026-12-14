@@ -65,6 +65,7 @@ type EngineInvocation = {
   options(): Record<string, unknown> | undefined;
   stdin(): string;
   write(output: EngineOutput): void;
+  callerOwnedFinish?: boolean;
   withInterruption?<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>;
 };
 
@@ -118,7 +119,7 @@ async function execute(request: EngineInvocation, clients?: ClientCommands) {
     return text(await (request.withInterruption ? request.withInterruption(run) : run()));
   }
   if (cmd === "pr" || cmd === "proof" || cmd === "checks" || cmd === "record" || cmd === "recorded" || cmd === "record-blocked")
-    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a, effort);
+    return (await import("./finishCli.ts")).finishCommand(cfg, cmd, a, effort, request.callerOwnedFinish);
   if (cmd === "note") return text(note(cfg, a));
   if (cmd === "kickoff") {
     if (!cfg._path) throw Error(cfg.session + " is not a configured effort");

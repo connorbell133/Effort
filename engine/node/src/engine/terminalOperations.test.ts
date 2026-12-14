@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type { Harness } from "../adapters/harness/index.ts";
 
 test("terminal operations scope reads and persist only one effect for a mutation ID", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-terminal-"));
@@ -52,7 +53,8 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   writeFileSync(join(state, "Other", "state.json"), JSON.stringify({
     transcripts: { "block:agent": { session_id: "other-session", kind: "claude", transcript_path: join(dir, "outside.jsonl") } },
   }));
-  const { runWorkflowOperation } = await import("./terminalOperations.ts");
+  const { runWorkflowOperation, approveTerminal } = await import("./terminalOperations.ts");
+  const { createTerminalLive } = await import("./terminalLive.ts");
   const { runWorkflowOperation: checkout } = await import("./checkoutOperations.ts");
   const { resolveCaller } = await import("./configReads.ts");
   const { acquireLock, loadConfig } = await import("./core.ts");
@@ -91,6 +93,40 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.deepEqual(await run("terminal.key", keys), applied);
   await assert.rejects(run("terminal.key", { ...keys, keys: ["esc"] }), /different input/);
   assert.deepEqual(await run("terminal.place", { ...scope, requestId: "placement" }), { status: "done", value: { moved: ["agent"] } });
+
+  const stalePrompt = { ...selected, requestId: "stale-prompt", kind: "codex-hooks", label: "Review hooks" } as const;
+  assert.deepEqual(await run("terminal.answer", stalePrompt), { status: "done", value: { applied: false } });
+  assert.deepEqual(await run("terminal.answer", stalePrompt), { status: "done", value: { applied: false } });
+  const otherEffortApproval = { ...selected, requestId: "unrelated-approval", approvalId: 43, decision: "accept" };
+  const changed: string[] = [];
+  const answers: unknown[][] = [];
+  let listener: (thread: string) => void = () => {};
+  let subscribed: string | undefined;
+  const harnessServer: NonNullable<Harness["server"]> = {
+    readiness: async () => "ready",
+    send: async () => false,
+    onChange: f => { listener = f; },
+    live: async (_home, thread) => {
+      subscribed = thread;
+      listener(thread);
+      return { approvals: [{ id: 43, kind: "command", command: "git status", cwd: dir, reason: null, files: [], at: null }], text: null };
+    },
+    approve: async (_home, thread, id, decision) => {
+      if (thread !== subscribed) return false;
+      answers.push([thread, id, decision]);
+      return true;
+    },
+  };
+  const live = createTerminalLive(block => changed.push(block), () => harnessServer);
+  assert.deepEqual(await approveTerminal(otherEffortApproval, live.approve), { status: "done", value: { applied: false } });
+  const approval = { ...scope, block: "block:second", requestId: "confirmed-approval", approvalId: 43, decision: "accept" };
+  assert.deepEqual(await approveTerminal({ ...approval, requestId: "before-subscribe" }, live.approve),
+    { status: "done", value: { applied: false } });
+  assert.equal((await live.live(approval.block)).approvals[0]?.id, 43);
+  assert.deepEqual(changed, [approval.block]);
+  assert.deepEqual(await approveTerminal(approval, live.approve), { status: "done", value: { applied: true } });
+  assert.deepEqual(await approveTerminal(approval, live.approve), { status: "done", value: { applied: true } });
+  assert.deepEqual(answers, [["fixture-session", 43, "accept"]]);
 
   const lockPlacement = await acquireLock(loadConfig(scope.effort).state + ".burst.lock", true);
   assert.ok(lockPlacement);
@@ -134,6 +170,16 @@ else throw new Error("Unexpected fixture command " + JSON.stringify(args));
   assert.ok("value" in serviceStarted);
   assert.equal("cmd" in serviceStarted.value, false);
   assert.deepEqual(await run("service.start", service), serviceStarted);
+
+  const byName = { ...scope, target: "agent", requestId: "reopen-by-name" };
+  assert.deepEqual(await run("terminal.reopen", byName), {
+    status: "done", value: { effort: "Fixture", block: "block:agent", session: "Fixture", agent: "block:previous-agent", reopened: false },
+  });
+  const namedLookup = readFileSync(log, "utf8");
+  assert.deepEqual(await run("terminal.reopen", byName), {
+    status: "done", value: { effort: "Fixture", block: "block:agent", session: "Fixture", agent: "block:previous-agent", reopened: false },
+  });
+  assert.equal(readFileSync(log, "utf8"), namedLookup);
 
   const reopen = { ...selected, requestId: "interrupted-reopen" };
   const journal = operationJournal("terminal.reopen", "terminal-reopen-receipts");
