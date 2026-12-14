@@ -3,11 +3,22 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+function regularFile(path) {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw Error("Expected a regular CLI build input file: " + path);
+  return path;
+}
+
+function portableResource(path) {
+  const entry = lstatSync(path);
+  if (!entry.isDirectory() && !entry.isFile()) throw Error("Non-portable CLI build resource: " + path);
+  return true;
+}
+
 const cli = fileURLToPath(new URL("../", import.meta.url));
 const { values } = parseArgs({ options: { commands: { type: "string" }, sdk: { type: "string" }, output: { type: "string" } } });
 if (!values.commands || !values.sdk) throw Error("Supply --commands with a CLI command schema and --sdk with a built @effort/client-ts package.");
 
-const commands = realpathSync(values.commands);
+const commands = regularFile(resolve(values.commands));
 const sdk = realpathSync(values.sdk);
 const target = resolve(values.output ?? join(cli, "dist"));
 for (const input of [join(cli, "bin"), join(cli, "src"), sdk]) {
@@ -15,8 +26,9 @@ for (const input of [join(cli, "bin"), join(cli, "src"), sdk]) {
   if (difference !== ".." && !difference.startsWith(".." + sep) && !isAbsolute(difference))
     throw Error("Choose an output path outside the CLI source and SDK inputs.");
 }
-const sdkPackage = JSON.parse(readFileSync(join(sdk, "package.json"), "utf8"));
-const cliPackage = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
+const sdkManifest = regularFile(join(sdk, "package.json"));
+const sdkPackage = JSON.parse(readFileSync(sdkManifest, "utf8"));
+const cliPackage = JSON.parse(readFileSync(regularFile(join(cli, "package.json")), "utf8"));
 const schema = JSON.parse(readFileSync(commands, "utf8"));
 if (!schema || Array.isArray(schema) || typeof schema !== "object" || !Object.hasOwn(schema, "serve") ||
     !Object.values(schema).every(command => typeof command?.description === "string" && Array.isArray(command.args)))
@@ -36,26 +48,20 @@ const backup = join(workspace, "previous");
 let preserveBackup = false;
 try {
   mkdirSync(output);
-  cpSync(join(cli, "bin"), join(output, "bin"), { recursive: true });
+  cpSync(join(cli, "bin"), join(output, "bin"), { recursive: true, filter: portableResource });
   // Ship only the public dispatcher. The checkout entry binds private engine and web source.
   const checkoutFiles = new Set(["main.ts", "commandMetadata.ts"].map(name => join(cli, "src", name)));
   cpSync(join(cli, "src"), join(output, "src"), {
-    recursive: true, filter: path => !checkoutFiles.has(path) && basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts"),
+    recursive: true,
+    filter: path => !checkoutFiles.has(path) && basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts") && portableResource(path),
   });
   writeFileSync(join(output, "src", "main.ts"), 'export { runCli as main } from "./dispatch.ts";\n');
   cpSync(commands, join(output, "src", "commands.json"));
   writeFileSync(join(output, "src", "commandMetadata.ts"), 'export { default as commandMetadata } from "./commands.json" with { type: "json" };\n');
   const bundledSdk = join(output, "node_modules", "@effort", "client-ts");
   mkdirSync(bundledSdk, { recursive: true });
-  cpSync(join(sdk, "dist"), join(bundledSdk, "dist"), {
-    recursive: true,
-    filter: path => {
-      const entry = lstatSync(path);
-      if (!entry.isDirectory() && !entry.isFile()) throw Error("The compiled SDK contains a non-portable resource: " + path);
-      return true;
-    },
-  });
-  cpSync(join(sdk, "package.json"), join(bundledSdk, "package.json"));
+  cpSync(join(sdk, "dist"), join(bundledSdk, "dist"), { recursive: true, filter: portableResource });
+  cpSync(sdkManifest, join(bundledSdk, "package.json"));
   // A development link is local to the checkout. The installed artifact already has the public SDK.
   writeFileSync(join(output, "package.json"), JSON.stringify({ ...cliPackage, scripts: undefined, dependencies: undefined }, null, 2) + "\n");
   writeFileSync(join(output, "cli-artifact.json"), JSON.stringify({

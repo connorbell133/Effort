@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertSnapshotsThroughOwner } from "../src/fixtures/snapshotOwner.ts";
@@ -15,6 +15,67 @@ import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 const suppliedArtifact = process.env.EFFORT_CLI_ARTIFACT_ROOT;
 const suppliedCommands = process.env.EFFORT_CLI_COMMANDS_INPUT;
 assert.equal(Boolean(suppliedArtifact), Boolean(suppliedCommands), "Supply the extracted CLI and its exact command JSON together");
+
+test("reject non-portable CLI build inputs and preserve the current artifact", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-cli-inputs-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cli = join(root, "cli"), sdk = join(root, "sdk"), output = join(root, "installed");
+  const commands = join(root, "metadata", "commands.json");
+  const builder = join(cli, "scripts", "build.mjs");
+  const fixtureFile = (path, content = "fixture\n") => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  };
+  fixtureFile(commands, '{"serve":{"description":"fixture","args":[]}}');
+  fixtureFile(join(cli, "package.json"), '{"name":"@effort/cli","version":"0.1.0"}');
+  fixtureFile(join(sdk, "package.json"), '{"name":"@effort/client-ts","version":"0.1.0"}');
+  for (const path of ["cli/bin/rex-effort", "cli/src/lib/run.ts", "sdk/dist/index.js", "sdk/dist/node.js", "sdk/dist/protocol.js"]) {
+    fixtureFile(join(root, path));
+  }
+  mkdirSync(dirname(builder), { recursive: true });
+  cpSync(new URL("./build.mjs", import.meta.url), builder);
+  for (const path of ["main.ts", "commandMetadata.ts", "excluded.test.ts", "fixtures"]) {
+    symlinkSync(join(root, "absent"), join(cli, "src", path));
+  }
+  const build = () => spawnSync(process.execPath, [builder, "--commands", commands, "--sdk", sdk, "--output", output],
+    { cwd: root, encoding: "utf8", timeout: 5_000 });
+  const valid = build();
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(readFileSync(join(output, "src/main.ts"), "utf8"), 'export { runCli as main } from "./dispatch.ts";\n');
+  assert.deepEqual(readdirSync(join(output, "src")).sort(), ["commandMetadata.ts", "commands.json", "lib", "main.ts"]);
+  const manifest = join(output, "cli-artifact.json");
+  const original = readFileSync(manifest);
+  const rejects = (path, message) => {
+    const result = build();
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.stderr.includes(message + path), result.stderr);
+    assert.deepEqual(readFileSync(manifest), original);
+    assert.ok(!readdirSync(root).some(name => name.startsWith(".cli-artifact-")));
+  };
+  const linkedResources = ["cli/bin/rex-effort", "cli/src/lib/run.ts", "cli/src/lib", "sdk/dist/protocol.js"];
+  const linkedFiles = [join(cli, "package.json"), join(sdk, "package.json"), commands];
+  for (const [path, message] of [
+    ...linkedResources.map(path => [join(root, path), "Non-portable CLI build resource: "]),
+    ...linkedFiles.map(path => [path, "Expected a regular CLI build input file: "]),
+  ]) {
+    const saved = join(root, "outside");
+    renameSync(path, saved);
+    symlinkSync(saved, path);
+    try { rejects(path, message); }
+    finally {
+      rmSync(path);
+      renameSync(saved, path);
+    }
+  }
+
+  const socket = createServer();
+  const socketPath = join(cli, "src", "owner.sock");
+  socket.listen(socketPath);
+  await once(socket, "listening");
+  try { rejects(socketPath, "Non-portable CLI build resource: "); }
+  finally { await new Promise(resolve => socket.close(resolve)); }
+});
 
 test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble the public CLI from declared inputs without engine or desktop source", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-cli-artifact-"));
