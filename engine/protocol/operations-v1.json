@@ -447,6 +447,16 @@
     "result": "delivery-v1.schema.json#/$defs/recordResult",
     "fixtures": "delivery-recorder-answer-v1.fixtures.json"
   },
+  "recorder.lookup": {
+    "version": 1,
+    "advertise": "recorder.lookup",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/recordLookup",
+    "result": "delivery-v1.schema.json#/$defs/recordReceipt",
+    "fixtures": "delivery-recorder-lookup-v1.fixtures.json"
+  },
   "checkout.action": {
     "version": 1,
     "advertise": "checkout.action",
@@ -805,5 +815,50 @@
     "params": "workflow-v1.schema.json#/$defs/queue-list-params",
     "result": "workflow-v1.schema.json#/$defs/text",
     "fixtures": "workflow-queue-list-v1.fixtures.json"
+  },
+  "kickoff.read": {
+    "version": 1,
+    "advertise": "kickoff.read",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/kickoff-read-params",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-kickoff-read-v1.fixtures.json"
+  },
+  "kickoff.ack": {
+    "version": 1,
+    "advertise": "kickoff.ack",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/kickoff-ack-params",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-kickoff-ack-v1.fixtures.json"
+  },
+  "board.details": {
+    "version": 1,
+    "advertise": "board.details",
+    "legacy": false,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "projections-v1.schema.json#/$defs/boardDetails",
+    "fixtures": "board-details-v1.fixtures.json"
+  },
+  "portfolio.programs": {
+    "version": 1,
+    "advertise": "portfolio.programs",
+    "legacy": false,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/empty",
+    "result": "projections-v1.schema.json#/$defs/portfolioPrograms",
+    "fixtures": "portfolio-programs-v1.fixtures.json"
+  },
+  "archived.inventory": {
+    "version": 1,
+    "advertise": "archived.inventory",
+    "legacy": false,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "projections-v1.schema.json#/$defs/archivedInventory",
+    "fixtures": "archived-inventory-v1.fixtures.json"
   }
 }

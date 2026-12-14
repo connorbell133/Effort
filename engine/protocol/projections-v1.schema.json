@@ -1,0 +1,606 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 terminal read projections",
+  "$defs": {
+    "boardDetails": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "reads-v1.schema.json#/$defs/revision"
+        },
+        "session": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "engine": {
+          "enum": [
+            "serve",
+            "board",
+            null
+          ]
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+              },
+              "name": {
+                "type": "string"
+              },
+              "folder": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tickets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "task": {
+                "type": "string"
+              },
+              "prs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "repo",
+                    "n"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "holds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "shared": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "question": {
+                "type": "string"
+              },
+              "done": {
+                "type": "string"
+              },
+              "unfinished": {
+                "type": "string"
+              },
+              "now": {
+                "type": "string"
+              },
+              "verdict": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "verdict": {
+                        "enum": [
+                          "accepted",
+                          "rejected"
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "stale_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "verdict",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "decision": {
+                "enum": [
+                  "",
+                  "ACC",
+                  "REJ"
+                ]
+              },
+              "placed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "folder",
+              "role",
+              "state",
+              "since",
+              "tickets",
+              "task",
+              "prs",
+              "holds",
+              "ports",
+              "shared",
+              "question",
+              "done",
+              "unfinished",
+              "now",
+              "verdict",
+              "decision",
+              "placed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+          }
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+          }
+        },
+        "done": {
+          "type": "array",
+          "items": {
+            "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+          }
+        },
+        "merge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "tickets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "url",
+              "tickets"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "progress": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "stage": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "stage",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "children"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "tickets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "parent": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "prs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "burst": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "state",
+              "parent",
+              "prs",
+              "burst"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checkouts": {
+          "type": "array",
+          "items": {
+            "$ref": "delivery-v1.schema.json#/$defs/checkout"
+          }
+        },
+        "prsStale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkoutTree": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "type": "integer"
+                  },
+                  "rails": {
+                    "type": "array",
+                    "items": {
+                      "type": "boolean"
+                    }
+                  },
+                  "last": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "checkout"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "checkoutKind": {
+                    "enum": [
+                      "main",
+                      "worktree",
+                      "jj",
+                      "folder"
+                    ]
+                  },
+                  "origin": {
+                    "enum": [
+                      "fork",
+                      "base",
+                      "root"
+                    ]
+                  },
+                  "parent": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "base": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "branch": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "missing": {
+                    "type": "boolean"
+                  },
+                  "changes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "pr": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "n": {
+                            "type": "integer"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "ci": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "merge_ready": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "n",
+                          "state",
+                          "ci",
+                          "merge_ready"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "trouble": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "missing",
+                        "two-writers",
+                        "orphan"
+                      ]
+                    }
+                  },
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "enum": [
+                            "writer",
+                            "helper"
+                          ]
+                        },
+                        "state": {
+                          "enum": [
+                            "working",
+                            "needs-you",
+                            "unfinished",
+                            "idle",
+                            "done"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "role",
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "finished": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "key",
+                  "depth",
+                  "rails",
+                  "last",
+                  "kind",
+                  "name",
+                  "path",
+                  "host",
+                  "checkoutKind",
+                  "origin",
+                  "parent",
+                  "base",
+                  "branch",
+                  "missing",
+                  "changes",
+                  "pr",
+                  "trouble",
+                  "agents",
+                  "finished"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "type": "integer"
+                  },
+                  "rails": {
+                    "type": "array",
+                    "items": {
+                      "type": "boolean"
+                    }
+                  },
+                  "last": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "fold"
+                  },
+                  "parentKey": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "depth",
+                  "rails",
+                  "last",
+                  "kind",
+                  "parentKey",
+                  "count"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "session",
+        "sessionId",
+        "engine",
+        "blocks",
+        "agents",
+        "asks",
+        "done",
+        "merge",
+        "progress",
+        "tickets",
+        "checkouts",
+        "prsStale",
+        "checkoutTree"
+      ],
+      "additionalProperties": false
+    },
+    "archivedInventory": {
+      "type": "object",
+      "properties": {
+        "observedAt": {
+          "type": "string"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "$ref": "reads-v1.schema.json#/$defs/archived"
+        }
+      },
+      "required": [
+        "observedAt",
+        "session",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "portfolioPrograms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object",
+            "required": [],
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "required": [
+          "session",
+          "counts"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

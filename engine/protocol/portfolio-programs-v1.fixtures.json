@@ -1,0 +1,48 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "portfolio.programs",
+        "params": {}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "session": "Example",
+            "counts": {
+              "working": 2,
+              "blocked": 1
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "portfolio.programs",
+        "params": {
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    [
+      {
+        "session": "Example",
+        "counts": {
+          "blocked": "1"
+        }
+      }
+    ]
+  ]
+}

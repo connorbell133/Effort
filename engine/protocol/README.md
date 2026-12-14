@@ -201,3 +201,7 @@ Clients needing effort levels opt in by calling `harness.catalog`, which returns
 its model array and omit effort levels.
 Clients supply no process ID, command line, working directory, transcript path or session ID.
 See the [parameter and result schemas](harness-v1.schema.json).
+
+### Recorder receipt recovery
+
+Clients can supply a `requestId` to `recorder.request` and `recorder.answer` when the owner advertises `recorder.lookup`. After a lost reply, look up the same operation, effort, request ID and caller block. Reusing a request ID with the original inputs returns its saved result or `uncertain`. The host rejects reuse with different inputs. If a Rex reply was lost, inspect the recorder’s terminal while the request is uncertain.

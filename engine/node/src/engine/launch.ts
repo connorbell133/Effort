@@ -1,3 +1,4 @@
+import { resolveBoardCli } from "./boardCli.ts";
 import { burstResultLine } from "../shared/burstResult.ts";
 import { advancedWorkflowTimeout, type SwitchOperation } from "../shared/advancedWorkflow.ts";
 import { currentCheckoutCaller } from "./forks.ts";
@@ -25,6 +26,7 @@ import {
   configFiles,
   defaults,
   effortHome,
+  engineExecutable,
   findBlock,
   initConfig,
   loadConfig,
@@ -81,14 +83,16 @@ import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
-const cli = join(root, "bin/rex-effort");
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const json = (o: unknown) => console.log(JSON.stringify(o));
 function openBoard(cfg: Bag) {
   const sid = sessionId(cfg.session),
     view = JSON.parse(rex("session", "inspect", sid, "--json"));
   if (view.windows.some((w: Bag) => w.label?.startsWith("Board"))) throw Error("a Board window already exists");
-  const cmd = runtimeCommand(cli, "-e", cfg._path || cfg.session, "tui");
+  const managed = process.env.REX_EFFORT_DIRECT_ENGINE !== "1" && cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
+  const publicCLI = managed && resolveBoardCli();
+  const cmd = publicCLI ? runtimeCommand(publicCLI.path, "-e", cfg.name, "tui")
+    : ["/usr/bin/env", "REX_EFFORT_DIRECT_ENGINE=1", ...runtimeCommand(engineExecutable, "tui", "--effort", cfg._path || cfg.session)];
   if (existsSync(join(effortHome, ".env.onepass"))) cmd.unshift("dev-env", "--");
   const made = JSON.parse(
     rex("window", "new", "Board", "-s", sid, "-c", effortHome, "--focus=false", "--json", "--", ...cmd),

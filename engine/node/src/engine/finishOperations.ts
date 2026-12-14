@@ -1,3 +1,5 @@
+import { EngineError } from "../shared/engineProtocol.ts";
+import { lookupRecorderReceipt, runRecorderMutation } from "./recorderReceipts.ts";
 import { realpathSync } from "node:fs";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type FinishOperations } from "../shared/finishOperations.ts";
 import { executeCallerOperation, type CallerExecutionContext } from "./callerExecution.ts";
@@ -36,18 +38,21 @@ const operations: { [K in Operation]: (cfg: Bag, params: Params<K>, options: Opt
     return params.format && "head" in result ? { ...result, display: formatProofPost(result, conf.texts.finish_commands) } : result;
   },
   "proof.scope": (cfg, params) => ({ mode: hostedFinish(cfg, params) ? "hosted" : "caller" }),
-  "recorder.request": async (cfg, params) => {
+  "recorder.request": (cfg, params) => runRecorderMutation(cfg, "recorder.request", params, async () => {
     const board = await collect(cfg, { forcePoll: true });
-    return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), { recorder: params.recorder, direct: true, by: params.block ?? null });
-  },
-  "recorder.answer": (cfg, params) => {
+    return requestRecordingOutcome(cfg, board, findPr(board.prs, params.pr), {
+      recorder: params.recorder, direct: true, by: params.block ?? null, requestId: params.requestId,
+    });
+  }),
+  "recorder.answer": (cfg, params) => runRecorderMutation(cfg, "recorder.answer", params, () => {
     const cmd = params.kind === "recorded" ? "recorded" : "record-blocked";
     const texts = finishTexts(cfg);
     if (!params.block || !cfg._path)
       return { status: "refused", message: params.block ? fill(texts.not_configured, { session: cfg.session }) : texts.no_block };
     const caller = callerBlock(cfg, cmd, texts, params.block);
-    return recorderAnswerOutcome(cfg, params.kind, params.pr, params.text, caller);
-  },
+    return recorderAnswerOutcome(cfg, params.kind, params.pr, params.text, caller, params.requestId);
+  }),
+  "recorder.lookup": lookupRecorderReceipt,
 };
 
 export async function runFinishOperation<K extends Operation>(cfg: Bag, op: K, params: Params<K>, options: Options = {}): Promise<Result<K>> {
@@ -55,8 +60,9 @@ export async function runFinishOperation<K extends Operation>(cfg: Bag, op: K, p
     options.signal?.throwIfAborted();
     return await operations[op](cfg, params, options);
   } catch (error) {
-    if (error instanceof RecordingRefusal) return { status: "refused", message: error.message };
-    return finishFailure(error);
+    if (op === "recorder.lookup" || error instanceof EngineError && error.code === "invalid_request") throw error;
+    if (error instanceof RecordingRefusal) return { status: "refused", message: error.message } as Result<K>;
+    return finishFailure(error) as Result<K>;
   }
 }
 

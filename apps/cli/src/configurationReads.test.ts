@@ -40,8 +40,6 @@ test("installed settings, profiles and prompt inspection match the original CLI 
   const home = join(temp, "home"), state = join(temp, "state"), bin = join(temp, "bin"), stopped = join(temp, "stopped");
   for (const path of [join(home, "efforts"), join(home, "prompts"), state, bin, stopped]) mkdirSync(path, { recursive: true });
   writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-  const bootstrap = join(temp, "bootstrap");
-  writeFileSync(join(bin, "rex-effort-engine"), '#!/bin/sh\nprintf started > "$EFFORT_CONFIG_BOOTSTRAP"\n', { mode: 0o700 });
   writeFileSync(join(home, "efforts", "Named.json"), JSON.stringify({
     session: "No Rex", agent_cmd: "codex", merge_ready: ["fixture-missing-check"],
     burst: { profiles: { fixture: { agent: "codex", prompt: "fixture.md" } } },
@@ -49,9 +47,15 @@ test("installed settings, profiles and prompt inspection match the original CLI 
   const prompt = "First line.\n\n  Keep whitespace.\n";
   writeFileSync(join(home, "prompts", "fixture.md"), prompt);
   const from = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
-  const env = { HOME: temp, REX_EFFORT_HOME: home, REX_EFFORT_STATE: state, PATH: bin + delimiter + "/usr/bin:/bin",
-    EFFORT_CONFIG_BOOTSTRAP: bootstrap };
   const engine = from("../../../bin/rex-effort-engine");
+  const bootstrap = join(temp, "bootstrap");
+  writeFileSync(join(bin, "rex-effort-engine"), `#!${process.execPath}
+    const { writeFileSync } = require("node:fs");
+    const args = process.argv.slice(2);
+    if (args[0] === "serve") writeFileSync(${JSON.stringify(bootstrap)}, "started");
+    process.execve(process.execPath, [process.execPath, ${JSON.stringify(engine)}, ...args], process.env);
+  `, { mode: 0o700 });
+  const env = { HOME: temp, REX_EFFORT_HOME: home, REX_EFFORT_STATE: state, PATH: bin + delimiter + "/usr/bin:/bin" };
   const original = from("../../../bin/rex-effort");
   const owner = spawn(process.execPath, [engine, "serve", "--daemon"], { cwd: temp, env, stdio: "ignore" });
   const ended = once(owner, "exit");
@@ -95,19 +99,25 @@ test("installed settings, profiles and prompt inspection match the original CLI 
   assert.match(outputs[2]!.stdout, /no check named fixture-missing-check/);
   assert.ok(JSON.parse(outputs[5]!.stdout).some((row: { name: string }) => row.name === "fixture"));
   assert.deepEqual(outputs[7], { stdout: prompt, stderr: "" });
-  for (const [index, args] of cases.entries()) assert.deepEqual(outputs[index], await invoke(original, args), args.join(" "));
+  for (const [index, args] of cases.entries())
+    assert.deepEqual(outputs[index], await invoke(original, args, { REX_EFFORT_DIRECT_ENGINE: "1" }), args.join(" "));
 
   const outcomes = readdirSync(metrics).flatMap(file => readFileSync(join(metrics, file), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)));
   assert.deepEqual(outcomes.map(({ command, outcome }) => [command, outcome]), [
     ...Array.from({ length: 5 }, () => ["settings", "succeeded"]), ["profiles", "succeeded"], ["prompt", "succeeded"], ["prompt", "succeeded"],
   ], "the original CLI still records the same command outcomes");
 
-  await assert.rejects(invoke(entry, ["settings", "--global"], { REX_EFFORT_STATE: stopped }),
-    { code: 1, stdout: "", stderr: /Start the Effort engine/ });
+  assert.deepEqual(await invoke(entry, ["settings", "--global", "--json"], { REX_EFFORT_STATE: stopped }), outputs[0]);
   assert.equal(existsSync(bootstrap), false, "inspection does not start a daemon");
-  for (const args of [["-e", "Named", "profiles"], ["-e", "Named", "prompt", "fixture.md", "--unset"],
-    ["-e", "Named", "prompt", "fixture.md", "--set", "edited"], ["-e", "Named", "prompt", join(home, "prompts", "fixture.md")],
-    ["-e", join(home, "efforts", "Named.json"), "settings"]])
-    await assert.rejects(invoke(entry, args), { code: 1, stdout: "", stderr: /requires the Effort compatibility installation/ });
-  assert.equal(readFileSync(join(home, "prompts", "fixture.md"), "utf8"), prompt);
+  for (const args of [["-e", "Named", "profiles"], ["-e", join(home, "efforts", "Named.json"), "settings"]]) {
+    assert.deepEqual(await invoke(entry, args), await invoke(original, args, { REX_EFFORT_DIRECT_ENGINE: "1" }));
+  }
+  for (const executable of [entry, original])
+    await assert.rejects(invoke(executable, ["-e", "Named", "prompt", join(home, "prompts", "fixture.md")]),
+      { code: 1, stdout: "", stderr: /not a file name .* refused/ });
+  const edit = (flag: string, ...text: string[]) => invoke(entry, ["-e", "Named", "prompt", "ui.md", flag, ...text]);
+  await edit("--set", "edited");
+  assert.equal(readFileSync(join(home, "prompts", "ui.md"), "utf8"), "edited\n");
+  await edit("--unset");
+  assert.equal(existsSync(join(home, "prompts", "ui.md")), false);
 });

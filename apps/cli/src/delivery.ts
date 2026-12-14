@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { EngineError, FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type Client, type EngineParams, type EngineResult } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 const waiting = new Set(["PENDING", "EXPECTED"]);
 const str = (value: unknown) => typeof value === "string" ? value : undefined;
-type DeliveryClient = Pick<Client, "requestEngine">;
+type DeliveryClient = Pick<Client, "requestEngine"> & Partial<Pick<Client, "ready">>;
 type Caller = { effort: string; block?: string };
 type Options = Record<string, unknown>;
 type WriteOp = "pr.open" | "proof.post" | "recorder.request" | "recorder.answer";
@@ -57,7 +58,7 @@ async function waitForChecks(
 
 export async function runDelivery(
   shell: ShellInvocation, options: Options, client: DeliveryClient, caller: Caller, cwd: string,
-  standalone: () => Promise<void>, waitFor: (op: "recorder.request") => Promise<void>,
+  standalone: () => Promise<void>, waitFor: (op: "recorder.request" | "recorder.lookup") => Promise<void>,
   poll: (signal: AbortSignal) => Promise<unknown> = signal => delay(15_000, undefined, { signal }),
 ): Promise<number | void> {
   const { command, write } = shell;
@@ -92,19 +93,42 @@ export async function runDelivery(
   const pr = str(options.pr) ?? "";
   const request = command === "record";
   const recorded = command === "recorded";
+  const op = request ? "recorder.request" : "recorder.answer";
+  const explicitId = str(options.request_id);
+  let requestId: string | undefined = explicitId ?? randomUUID();
+  const lookup = (requestId: string) => client.requestEngine("recorder.lookup", { ...caller, requestId, operation: op }, undefined, { timeoutMs: 2000 });
+  if (client.ready) {
+    // Probe the additive capability before dispatch so older hosts keep their original request shape.
+    try { await lookup(requestId); }
+    catch (error) {
+      if (!(error instanceof EngineError) || error.code !== "unsupported_operation") throw error;
+      if (explicitId) throw Error("The owner does not support recorder request receipts.");
+      requestId = undefined;
+    }
+  }
   const unconfirmed = (cause?: unknown, detail?: string) => {
     const action = request ? "recording request" : "recorder answer";
     const guidance = `The host did not confirm the ${action} for PR ${JSON.stringify(pr)} in effort ${JSON.stringify(caller.effort)}.` +
-      " Check the Board and the recorder's terminal before trying again.";
+      " Check the Board and the recorder's terminal before trying again." + (requestId ? " Request " + requestId + "." : "");
     return Error(detail ? detail + "\n" + guidance : guidance, { cause });
   };
   if (request) await waitFor("recorder.request");
-  const result = request
-    ? await durableWrite(shell, client, "recorder.request", { ...caller, pr, recorder: str(options.recorder) }, unconfirmed)
-    : await durableWrite(shell, client, "recorder.answer", {
-      ...caller, pr, kind: recorded ? "recorded" : "record_blocked",
+  const result = await (request
+    ? durableWrite(shell, client, "recorder.request", { ...caller, pr, recorder: str(options.recorder), requestId }, unconfirmed)
+    : durableWrite(shell, client, "recorder.answer", {
+      ...caller, pr, requestId, kind: recorded ? "recorded" : "record_blocked",
       text: recorded ? (str(options.url) ?? "") : (Array.isArray(options.text) ? options.text.join(" ") : ""),
-    }, unconfirmed);
+    }, unconfirmed)).catch(async error => {
+    if (!requestId || !error.cause) throw error;
+    try {
+      if (client.ready) await waitFor("recorder.lookup");
+      const receipt = await lookup(requestId);
+      if (receipt?.requestId === requestId && receipt.operation === op) return receipt.result;
+    } catch {
+      // Report the original ambiguous reply if the owner still cannot confirm the receipt.
+    }
+    throw error;
+  });
   if (result?.status === "refused" && str(result.message)?.trim()) throw Error(result.message);
   if (result?.status === "unavailable" || result?.status === "uncertain") throw unconfirmed(undefined, str(result.message));
   if (result?.status !== (request ? "requested" : recorded ? "recorded" : "blocked") ||

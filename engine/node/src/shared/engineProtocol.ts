@@ -6,6 +6,7 @@ import type { DeferSelection, ReviewOperation, ReviewParams, ReviewSelection } f
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
+import type { ArchivedInventory, BoardDetails, PortfolioPrograms } from "./projectionProtocol.ts";
 import type { ProvisioningOperations } from "./provisioning.ts";
 export { scopedSettingEditable, scopedSettingSetEditable } from "./settingsPolicy.ts";
 
@@ -15,8 +16,8 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
-    "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
+    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
+    "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
 }
@@ -40,6 +41,9 @@ export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: strin
 type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
+  "board.details": [Effort, BoardDetails];
+  "portfolio.programs": [Empty, PortfolioPrograms[]];
+  "archived.inventory": [Effort, ArchivedInventory];
   archived: [Effort, ArchivedBlock[]];
   handoff: [Effort, Handoff];
   profiles: [Effort, Profile[]];
@@ -85,13 +89,15 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "verdict.select": [Effort & { kind: "accept" | "reject"; target: string; text: string }, ReviewSelection];
   "queue.defer.select": [Effort & { target: string; after: string }, DeferSelection];
   "queue.list": [Effort & { json?: boolean }, string];
+  "kickoff.read": [Effort & { json?: boolean }, string];
+  "kickoff.ack": [Effort & { text: string; callerBlock?: string; codexThread?: string; by?: string }, string];
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
@@ -253,6 +259,9 @@ const validators: Validators = {
   ...terminalValidators,
   portfolio: {},
   board: { effort: validEffort },
+  "board.details": { effort: validEffort },
+  "portfolio.programs": {},
+  "archived.inventory": { effort: validEffort },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
   profiles: { effort: validEffort },
@@ -320,8 +329,11 @@ const validators: Validators = {
     ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
     pr: value => value === undefined || validBytes(value),
   },
-  "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText },
-  "recorder.answer": { ...finishCaller, kind: value => value === "recorded" || value === "record_blocked", pr: finishText, text: finishText },
+  "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText, requestId: optional(validOperationId) },
+  "recorder.answer": { ...finishCaller, kind: value => value === "recorded" || value === "record_blocked", pr: finishText, text: finishText, requestId: optional(validOperationId) },
+  "recorder.lookup": {
+    ...finishCaller, operation: value => value === "recorder.request" || value === "recorder.answer", requestId: validOperationId,
+  },
   "checkout.action": { effort: validEffort, action: value => value !== "checkpoint" && typeof value === "string" && Object.hasOwn(checkoutOptions, value), path: exactPath, name: optionalText, expected: validCheckoutIdentity },
   "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
   "switch.check": switchFields,
@@ -339,6 +351,8 @@ const validators: Validators = {
   "verdict.select": { effort: validEffort, kind: value => value === "accept" || value === "reject", target: nonempty, text: finishText },
   "queue.defer.select": { effort: validEffort, target: nonempty, after: nonempty },
   "queue.list": { effort: validEffort, json: optionalBoolean },
+  "kickoff.read": { effort: validEffort, json: optionalBoolean },
+  "kickoff.ack": { effort: validEffort, text: finishText, codexThread: optionalText, ...reviewCaller },
   "verdict.accept": verdictFields,
   "verdict.reject": verdictFields,
   "queue.defer": {

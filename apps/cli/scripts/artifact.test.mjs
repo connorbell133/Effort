@@ -183,9 +183,8 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
       assert.equal(invalid.stdout, "");
       assert.equal(invalid.stderr, "unknown option: --unknown\n");
       const selected = call(["-e", "Fixture", command], { env: context, input });
-      assert.equal(selected.status, 1);
-      assert.equal(selected.stdout, "");
-      assert.match(selected.stderr, /requires the Effort compatibility installation/);
+      assert.equal(selected.status, 37, selected.stderr);
+      assert.deepEqual(JSON.parse(selected.stdout).args, [command, "--effort", "Fixture"]);
     }
     const guard = call(["guard", "git-command", "status"]);
     assert.equal(guard.status, 1);
@@ -241,6 +240,31 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   assert.equal(missingOwner.status, 1, missingOwner.stderr);
   assert.equal(missingOwner.stdout, "");
   assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
+
+  await t.test("a future protocol cannot fall through to a private mutation", async () => {
+    const state = join(dir, "future-state");
+    mkdirSync(state);
+    const attempted = [];
+    const owner = createServer(socket => {
+      socket.write('{"link":"up","engine":"typescript"}\n');
+      createInterface({ input: socket }).on("line", line => {
+        const { id, op } = JSON.parse(line);
+        attempted.push(op);
+        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 999, operations: [] } } }) + "\n");
+      });
+    });
+    owner.listen(join(state, "serve.sock"));
+    await once(owner, "listening");
+    try {
+      // The installed helper fixture would print its arguments and exit 0 if invoked.
+      await assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", "hold", "port:3000"], {
+        cwd: workspace, env: { ...env, REX_EFFORT_STATE: state }, timeout: 5_000,
+      }), { code: 1, stdout: "", stderr: "Unsupported engine capabilities\n" });
+      assert.deepEqual(attempted, ["ping"]);
+    } finally {
+      await new Promise(resolve => owner.close(resolve));
+    }
+  });
 
   await assertServiceThroughOwner(t, entry);
   await assertSnapshotsThroughOwner(t, entry);

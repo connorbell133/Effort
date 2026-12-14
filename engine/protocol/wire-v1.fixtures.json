@@ -12,6 +12,9 @@
           "version": 1,
           "operations": [
             "board",
+            "board.details",
+            "portfolio.programs",
+            "archived.inventory",
             "burst.create",
             "operation.lookup",
             "effort.create",

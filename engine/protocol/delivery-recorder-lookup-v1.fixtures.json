@@ -1,0 +1,77 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.lookup",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "operation": "recorder.request",
+          "requestId": "record-7"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "operation": "recorder.request",
+          "requestId": "record-7",
+          "result": {
+            "status": "requested",
+            "pr": "demo/repo#7",
+            "recorder": "recorder",
+            "message": "Requested recording"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "recorder.lookup",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "operation": "recorder.request",
+          "requestId": "absent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "recorder.lookup",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:worker",
+          "operation": "recorder.request",
+          "requestId": "../invalid"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "operation": "pr.open",
+      "requestId": "record-7",
+      "result": {
+        "status": "requested",
+        "pr": "demo/repo#7",
+        "recorder": "recorder",
+        "message": "Requested recording"
+      }
+    }
+  ]
+}

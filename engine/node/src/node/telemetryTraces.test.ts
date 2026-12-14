@@ -176,10 +176,12 @@ test("traces require valid diagnostics consent and preserve real CLI output and 
     }
   };
   const args = ["settings", "--global", "--json"];
-  const failureArgs = ["project-lead", "--PRIVATE-invalid"];
+  const invalid = ["project-lead", "--PRIVATE-invalid"];
+  const failureArgs = ["-e", "Fixture", "project-lead", "--repo", join(f.home, "private-checkout"), "--provider"];
   const normal = await run(args), failure = await run(failureArgs);
   assert.equal(normal.status, 0);
   assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /Choose either --repo or -e/);
   f.consent(false, f.origin, true);
   await f.run("await traceOperation('cli', 'settings', () => {}); await flushTelemetry();");
   f.consent(true, f.origin + "/path");
@@ -190,6 +192,10 @@ test("traces require valid diagnostics consent and preserve real CLI output and 
     REX_EFFORT_POSTHOG_PROJECT_TOKEN: "invalid-synthetic-token",
   });
   assert.equal(f.requests.length, 0);
+  const parseError = await run(invalid);
+  assert.equal(parseError.status, 1);
+  assert.match(parseError.stderr, /unknown option/);
+  assert.equal(f.requests.length, 0, "public parse failures never start the private engine");
   assert.deepEqual(await run(args), normal);
   assert.deepEqual(await run(failureArgs), failure);
   assert.deepEqual(f.requests.flatMap(row => decode(row.body)).map(span => [span.name, span.status]), [

@@ -1,21 +1,23 @@
 import type { ProvisioningOperations } from "./provisioning.js";
 export * from "./provisioning.js";
+import type { ArchivedInventory, BoardDetails, PortfolioPrograms } from "./projections.js";
+export * from "./projections.js";
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
-  "portfolio", "board", "archived", "handoff", "profiles",
+  "portfolio", "board", "board.details", "portfolio.programs", "archived.inventory", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
-  "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
+  "recorder.answer", "recorder.lookup", "checkout.action", "checkout.run", "switch.check", "switch.harness",
   "harness.commands", "harness.models", "harness.profileModels", "harness.catalog",
   "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
-  "verdict.select", "queue.defer.select", "queue.list",
+  "verdict.select", "queue.defer.select", "queue.list", "kickoff.read", "kickoff.ack",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
@@ -28,7 +30,7 @@ export const legacyOperations = [
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
-  "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move",
+  "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup", "verdict.select", "verdict.accept", "queue.list", "kickoff.read", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -289,8 +291,9 @@ export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
 export type PrOpenParams = BurstCaller & FinishFormat & { draft?: boolean; force?: boolean; title?: string; body?: string };
 export type PrChecksParams = BurstCaller & FinishFormat & { wait?: boolean };
 export type ProofPostParams = BurstCaller & FinishFormat & { cwd: string; target: string; pr?: number };
-export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string };
-export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string };
+export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string };
+export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string; requestId?: string };
+export type RecordingLookupParams = BurstCaller & { operation: "recorder.request" | "recorder.answer"; requestId: string };
 
 export type FinishFailure = {
   status: "refused" | "unavailable" | "uncertain";
@@ -303,6 +306,7 @@ export type PrOpenResult = FinishFailure | { status: "created" | "updated" | "re
 export type ProofPostResult = FinishFailure | { status: "posted" | "already_posted"; pr: PullRequestIdentity; head: string; display?: string };
 export type RecordingSuccess = { status: "requested" | "recorded" | "blocked"; pr: string; recorder: string; message: string };
 export type RecordingResult = FinishFailure | RecordingSuccess;
+export type RecordingReceipt = { operation: RecordingLookupParams["operation"]; requestId: string; result: RecordingResult };
 
 export type CheckedPullRequest = PullRequestIdentity & {
   state: string;
@@ -336,6 +340,7 @@ export type FinishOperations = {
   "proof.scope": [ProofPostParams, FinishFailure | { mode: "hosted" | "caller" }];
   "recorder.request": [RecordingRequestParams, RecordingResult];
   "recorder.answer": [RecordingAnswerParams, RecordingResult];
+  "recorder.lookup": [RecordingLookupParams, RecordingReceipt | null];
 };
 
 type ReviewCaller = { callerBlock?: string; by?: string };
@@ -378,6 +383,9 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "switch.harness": [SwitchRequest, SwitchResult];
   "checkout.holds": [Effort, CheckoutHold[]];
   board: [BoardParams, Board];
+  "board.details": [BoardParams, BoardDetails];
+  "portfolio.programs": [Record<string, never>, PortfolioPrograms[]];
+  "archived.inventory": [BoardParams, ArchivedInventory];
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.check": [Omit<BurstParams, "task" | "requestId">, WireObject];
   "burst.create": [BurstParams, BurstCreateReceipt];
@@ -387,6 +395,8 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "queue.defer.select": [Effort & { target: string; after: string }, DeferSelection];
   "queue.defer": [Effort & ReviewCaller & { block: string; after: string; preserve?: boolean } & Partial<DeferSelection>, string];
   "queue.list": [Effort & { json?: boolean }, string];
+  "kickoff.read": [Effort & { json?: boolean }, string];
+  "kickoff.ack": [Effort & ReviewCaller & { text: string; codexThread?: string }, string];
   "queue.start": [QueueSelection, string];
   "queue.cancel": [QueueSelection, string];
   "queue.move": [QueueSelection & { position: number; json?: boolean }, string];

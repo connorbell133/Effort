@@ -87,7 +87,20 @@ test("recorder acknowledgement must confirm the requested action and PR", async 
   await assert.rejects(lost.run({ pr: "#3", text: ["no", "server"] }), /Worker stopped before confirming\.\nThe host did not confirm/);
   const timedOut = adapter("record", () => { throw new EngineError("timeout_after_dispatch", "reply timed out"); });
   await assert.rejects(timedOut.run({ pr: "3" }), /did not confirm the recording request/);
-  assert.deepEqual(timedOut.calls.map(({ op }) => op), ["recorder.request"]);
+  assert.deepEqual(timedOut.calls.map(({ op }) => op), ["recorder.request", "recorder.lookup"]);
+});
+
+test("a lost recorder reply is recovered by reading the same request ID", async () => {
+  const record = adapter("record", (op, params) => {
+    if (op === "recorder.request") throw new EngineError("disconnected_after_dispatch", "reply lost");
+    assert.equal(op, "recorder.lookup");
+    assert.deepEqual(params, { ...caller, operation: "recorder.request", requestId: "fixed-id" });
+    return { operation: "recorder.request", requestId: "fixed-id",
+      result: { status: "requested", pr: "repo/fixture#3", recorder: "worker", message: "Recording requested" } };
+  });
+  await record.run({ pr: "3", request_id: "fixed-id" });
+  assert.deepEqual(record.calls.map(({ op }) => op), ["recorder.request", "recorder.lookup"]);
+  assert.deepEqual(record.output, [{ kind: "text", text: "Recording requested" }]);
 });
 
 test("a URL proof outside the caller's checkout uses explicitly scoped local administration before any write", async () => {

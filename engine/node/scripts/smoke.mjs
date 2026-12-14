@@ -83,6 +83,9 @@ try {
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
   await verifyOfflineInstall({ entry, legacy, temp, home, state, env });
   if (legacy) rmSync(legacy);
+  assert.equal(run([entry, "open", "--effort", "Baseline"]), "Board window window:board\n");
+  const boardCommand = JSON.parse(readFileSync(join(temp, "board-command.json"), "utf8"));
+  assert.deepEqual(boardCommand.slice(-4), [entry, "tui", "--effort", join(home, "efforts", "Baseline.json")]);
   const queueConfig = join(home, "efforts", "DetachedQueue.json");
   const queueState = join(state, "detached-queue.json");
   json(queueConfig, { session: "DetachedQueue", state: queueState });

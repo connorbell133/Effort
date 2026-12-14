@@ -1002,6 +1002,50 @@
         "effort"
       ],
       "additionalProperties": false
+    },
+    "kickoff-read-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "json": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "kickoff-ack-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "codexThread": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "text"
+      ],
+      "additionalProperties": false
     }
   }
 }

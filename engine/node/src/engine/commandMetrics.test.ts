@@ -30,9 +30,9 @@ test("settled CLI results are counted without traces or private arguments", t =>
   const success = run([cli, "settings", "--global", "--json"], "app");
   assert.equal(success.status, 0);
   assert.ok(JSON.parse(success.stdout).length > 0);
-  const failed = run([cli, "project-lead", "--seed-private-option"], "automation");
+  const failed = run([cli, "project-lead", "--repo", "/seed-private-missing-folder", "--inspect"], "automation");
   assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /seed-private-option/);
+  assert.equal(failed.stderr, "Choose an existing project directory.\n");
   assert.equal(run([cli, "settings", "--help"]).status, 0);
   assert.equal(run([cli, "unregistered-seed-private-command"]).status, 1);
 

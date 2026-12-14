@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { actions, loadState, updateState, type Bag } from "./core.ts";
 import { starter } from "./burst.ts";
+import { lookupRecorderReceipt, runRecorderMutation } from "./recorderReceipts.ts";
 import { runFinishOperation } from "./finishOperations.ts";
 import {
   findPr,
@@ -243,5 +244,44 @@ test("a bare number answers the one request still pending, not one already answe
     assert.equal(st.requested["a/web#12"].detail, "https://web", "the earlier answer is untouched");
   } finally {
     done();
+  }
+});
+
+
+test("a lost Rex reply leaves a durable intent and cannot send the same recording twice", async t => {
+  const f = fixture();
+  t.after(f.done);
+  const rex = join(f.cfg.state, "..", "rex");
+  const original = readFileSync(rex, "utf8");
+  writeFileSync(rex, original + 'if [ "$1" = send-key ]; then exit 1; fi\n');
+  const params = { effort: f.cfg.name, pr: "12", block: "block:caller", requestId: "record-12" };
+  const request = (input: typeof params) => runRecorderMutation(f.cfg, "recorder.request", input, () =>
+    requestRecordingOutcome(f.cfg, home("self"), pr, { direct: true, requestId: input.requestId }));
+  assert.equal((await request(params)).status, "uncertain");
+  assert.equal(loadState(f.cfg).requested["a/b#12"].dispatch, "pending");
+  assert.equal((await request(params)).status, "uncertain");
+  assert.equal((await request({ ...params, requestId: "new-id" })).status, "uncertain");
+  assert.equal(f.typed().match(/^send -b/gm)?.length, 1);
+  assert.equal(lookupRecorderReceipt(f.cfg, { ...params, operation: "recorder.request", block: "block:other" }), null);
+  assert.equal(lookupRecorderReceipt(f.cfg, { ...params, operation: "recorder.request" })?.result.status, "uncertain");
+  recorderAnswer(f.cfg, "recorded", "12", "https://proof", recorder);
+  assert.equal(lookupRecorderReceipt(f.cfg, { ...params, operation: "recorder.request" })?.result.status, "requested");
+  assert.equal(f.typed().match(/^send -b/gm)?.length, 1);
+});
+
+test("recorded and blocked answers each commit one durable result", async t => {
+  const f = fixture();
+  t.after(f.done);
+  updateState(f.cfg, st => { st.spawned[recorder.id] = { name: recorder.name }; });
+  for (const [kind, status] of [["recorded", "recorded"], ["record_blocked", "blocked"]] as const) {
+    const params = { effort: f.cfg.name, block: recorder.id, pr: "a/b#12", kind, text: "details", requestId: "answer-" + kind };
+    const result = await runFinishOperation(f.cfg, "recorder.answer", params);
+    assert.equal(result.status, status);
+    assert.deepEqual(await runFinishOperation(f.cfg, "recorder.answer", params), result);
+    assert.deepEqual(await runFinishOperation(f.cfg, "recorder.lookup", {
+      effort: f.cfg.name, block: recorder.id, operation: "recorder.answer", requestId: params.requestId,
+    }), { operation: "recorder.answer", requestId: params.requestId, result });
+    await assert.rejects(runFinishOperation(f.cfg, "recorder.answer", { ...params, text: "changed" }), /identifies different input/);
+    assert.equal(actions(f.cfg, null).filter(action => action.action === kind).length, 1);
   }
 });

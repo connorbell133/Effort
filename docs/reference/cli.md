@@ -188,18 +188,23 @@ Leave automatic queue claims to the engine.
 The independently installed CLI connects to an existing local engine for these reads. If none is running,
 start `rex-effort-engine serve --daemon` in another terminal. These commands never start a daemon themselves.
 
-- `rex-effort portfolio --json` lists the full portfolio, including plain Rex sessions. It needs no current effort.
+- `rex-effort portfolio` shows program status counts across live sessions. Add `--json` for the full portfolio,
+  including closed efforts. It needs no current effort.
 - `rex-effort -e NAME board --json` and `rex-effort -e NAME inbox` read a live, configured effort. The Board JSON
   omits the engine revision. The inbox keeps the Rex hotkey format with `id`, `title`, and `subtitle`.
+- `rex-effort -e NAME board`, `blocks`, and `tickets [PARENT]` read the engine's Board observation. The owner
+  handles scheduled work. The `--dry-run` flag is accepted for text Board compatibility. Add `--json` to
+  `tickets` for its rows.
+- `rex-effort -e NAME archived` verifies the Rex session inventory before listing its archived blocks. Add
+  `--json` for the archive rows.
 - `rex-effort -e NAME checkouts` lists the live checkouts, writer areas, collisions and queued work.
   Add `--json` for the rows supplied by the owner.
 - `rex-effort -e NAME handoff` prints a live handoff. Use `handoff --json` to retrieve the final handoff
   after the session closes. A live handoff also refreshes `handoff.md`.
 
-Inside a configured Rex session you can omit `-e NAME`. Use the compatibility CLI for plain-text `board`
-and `portfolio`, `board --dry-run`, explicit config paths, unregistered session selections, or direct mode
-(`REX_EFFORT_DIRECT_ENGINE=1`). The source CLI can also use its standalone commands when the engine is
-absent or lacks the required operation. The independent CLI reports an error in those cases.
+Inside a Rex session you can omit `-e NAME`. Use the compatibility CLI for explicit config paths or direct
+mode (`REX_EFFORT_DIRECT_ENGINE=1`). The source CLI can also use its standalone commands when the engine
+is absent or lacks the required operation.
 
 ## For agents and bursts
 
@@ -283,3 +288,12 @@ skills it is just the last sentence.
 The block's state records what it runs with: `agent`, `kind`, `model` and `model_source` (`override` from
 `--model`, `profile`, or `default`: the harness's own), and `skills`, each with its name, how it was named (`spec`),
 its real path, the folder it was found in (`source`, `scope`) and its `delivery`. A switch keeps that skill set.
+
+### Kickoffs and review commands
+
+For a configured effort, the CLI uses the local owner for `kickoff`, `accept`, `reject` and `queue` commands.
+`kickoff --json` prints the saved kickoff or `null`. An acknowledgement sends to the recorded source block.
+Acceptance can select a retired block by its recorded identity. If a selected block retires or its work changes
+while a verdict is in flight, select it again before judging it. Queue defer checks the selected block and
+predecessor before closing the block. If a change loses its reply, inspect the Board or the source block before
+retrying.

@@ -32,13 +32,6 @@ function make(command: string, respond: (op: string) => unknown) {
   return { calls, output, run: (args: Record<string, unknown> = {}) => runCleanup(shell, args, client, "Fixture", async op => { readiness.push(op); }, "block:caller") };
 }
 
-test("archived waits for its operation to become ready", async () => {
-  const command = make("archived", () => []);
-  await command.run();
-  assert.deepEqual(command.calls.map(call => call.op), ["archived"]);
-  assert.deepEqual(command.output, [{ kind: "text", text: "nothing archived" }]);
-});
-
 test("archive preview preserves the original text and does not apply", async () => {
   const command = make("archive", () => preview);
   await command.run();

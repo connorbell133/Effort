@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client, EngineOperation, UpkeepRequest } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
-export const usesCleanup = (command: string) => ["archive", "archived", "close", "reopen", "retire", "sweep"].includes(command);
+export const usesCleanup = (command: string) => ["archive", "close", "reopen", "retire", "sweep"].includes(command);
 
 type Options = Record<string, unknown>;
 type ClientOperations = Pick<Client, "requestEngine">;
@@ -19,15 +19,6 @@ export async function runCleanup(
   const { command, write } = shell;
   const text = (text: string) => write({ kind: "text", text });
   const json = (value: unknown) => write({ kind: "json", value });
-  if (command === "archived") {
-    await waitFor("archived");
-    const rows = await client.requestEngine("archived", { effort });
-    if (options.json) return json(rows);
-    if (!rows.length) return text("nothing archived");
-    for (const row of rows)
-      text(`${row.closed_at.slice(0, 16)} ${row.name.padEnd(22)} ${row.role.padEnd(12)} ${row.transcript || row.screen || "-"}`);
-    return;
-  }
   if (command === "reopen") {
     const target = String(options.agent);
     const requestId = randomUUID();

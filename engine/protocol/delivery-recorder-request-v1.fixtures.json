@@ -8,7 +8,8 @@
         "params": {
           "effort": "Fixture",
           "block": "block:worker",
-          "pr": "https://example.invalid/demo/pull/7"
+          "requestId": "record-7",
+          "pr": "demo/repo#7"
         }
       },
       "reply": {
@@ -16,7 +17,7 @@
         "id": 1,
         "result": {
           "status": "requested",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "recorder": "recorder",
           "message": "Requested recording"
         }
@@ -32,7 +33,7 @@
         "params": {
           "effort": "Fixture",
           "block": "block:worker",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "extra": true
         }
       },
@@ -51,7 +52,7 @@
   "invalidResults": [
     {
       "status": "unknown",
-      "pr": "https://example.invalid/demo/pull/7",
+      "pr": "demo/repo#7",
       "recorder": "recorder",
       "message": "Requested recording"
     }

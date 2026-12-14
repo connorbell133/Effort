@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
+import { resolveBoardCli } from "./boardCli.ts";
 import { serveLink } from "../node/engineClient.ts";
 import { ensureEngineSocket } from "../node/engineLifecycle.ts";
 import { DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
@@ -186,6 +187,16 @@ const help: Record<Page, string> = {
   Recorders: "Esc back  ↑↓ choose  R record  A toggle automatic  o open  j jump  y copy",
 };
 
+export function boardCliInvocation(cfg: Bag, args: string[], bundled?: string, path?: string): [string, string[]] {
+  const executable = resolveBoardCli(bundled, path);
+  const registered = cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
+  const effort = executable?.independent !== false && registered ? cfg.name : cfg._path || cfg.session;
+  const parameters = ["-e", effort, ...args];
+  return executable && !executable.onPath
+    ? [process.execPath, [executable.path, ...parameters]]
+    : [executable?.path ?? "rex-effort", parameters];
+}
+
 export async function tuiCommand(initial: Bag): Promise<void> {
   const input = process.stdin,
     output = process.stdout;
@@ -263,11 +274,8 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     return o;
   };
   async function cli(...args: string[]) {
-    const result = await promisify(execFile)(
-      process.execPath,
-      [join(root, "bin/rex-effort"), "-e", cfg._path || cfg.session, ...args],
-      { maxBuffer: 8 << 20 },
-    );
+    const [executable, argv] = boardCliInvocation(cfg, args);
+    const result = await promisify(execFile)(executable, argv, { maxBuffer: 8 << 20 });
     return result.stdout.trim();
   }
   const screen = (b: Bag) => (b.id === screenId ? screenText : b.screen || "");

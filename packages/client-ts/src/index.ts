@@ -58,9 +58,14 @@ function validate(op: EngineOperation, params: unknown) {
   if (!operations.includes(op)) throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const invalid = () => new EngineError("invalid_request", "Invalid engine operation parameters");
   if (!engineRecord(params)) throw invalid();
-  if (op !== "board" && op !== "operation.lookup" && op !== "burst.create") return;
+  if (op === "portfolio.programs") {
+    if (Object.keys(params).length) throw invalid();
+    return;
+  }
+  const effortRead = op === "board" || op === "board.details" || op === "archived.inventory";
+  if (!effortRead && op !== "operation.lookup" && op !== "burst.create") return;
   if (typeof params.effort !== "string" || !/^[^/\\\-\0][^/\\\0]*$/.test(params.effort)) throw invalid();
-  if (op !== "board" && (typeof params.requestId !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(params.requestId))) throw invalid();
+  if (!effortRead && (typeof params.requestId !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(params.requestId))) throw invalid();
   if (op === "burst.create") {
     if (typeof params.task !== "string" || params.task.includes("\0")) throw invalid();
   } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId"))) {

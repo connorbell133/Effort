@@ -14,6 +14,8 @@ import { runCleanup, usesCleanup } from "./cleanup.ts";
 import { projectEditOperation, runProjectEdits } from "./projectEdits.ts";
 import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
+import { localNote, localProjectConfig, localSetup, withSetup } from "./shell/setup.ts";
+import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./shell/privateEngine.ts";
 import { runBurst, supportsBurst } from "./burst.ts";
 import { reviewCommand, runReview } from "./review.ts";
 
@@ -34,6 +36,10 @@ async function loadCliEngine() {
     })) return;
     throw error;
   }
+}
+
+function canRunOffline(engine: NonNullable<Awaited<ReturnType<typeof loadCliEngine>>>, error: unknown) {
+  return engine.canUseLegacyPath(error) && (error as NodeJS.ErrnoException).code !== "unsupported_version";
 }
 
 type Compatibility = (invocation: ShellInvocation, callerOwnedFinish?: boolean) => Promise<void>;
@@ -81,47 +87,68 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
     if (options) await (await import("./read.ts")).readMain(options.args as string[]);
     return;
   }
-  if (installed && invocation.command === "init") {
+  if (invocation.command === "init") {
     if (!invocation.options()) return;
     const selection = initSelection(invocation.effort);
-    if (!selection) return legacy(invocation);
+    if (!selection) return localSetup(invocation);
     const engine = await loadCliEngine();
-    if (!engine) return legacy(invocation);
-    const handled = await invocation.withInterruption(signal => engine.withCliEngine(
-      (client, waitFor) => runEffortInit(selection, invocation, client, waitFor, signal),
-      { operation: "call", signal },
-    ));
-    if (!handled) return legacy(invocation);
-    return;
+    if (!engine) return localSetup(invocation);
+    try {
+      const handled = await invocation.withInterruption(signal => engine.withCliEngine(
+        (client, waitFor) => runEffortInit(selection, invocation, client, waitFor, signal),
+        { startIfNeeded: false, operation: "call", signal },
+      ));
+      if (handled) return;
+    } catch (error) {
+      if (!canRunOffline(engine, error)) throw error;
+    }
+    return localSetup(invocation);
   }
-  // The source adapter owns command reporting including parse failures. Keep that path intact.
-  if (installed && (invocation.command === "project-lead" || isConfigurationRead(invocation.command))) {
+  if (invocation.command === "project-lead" || isConfigurationRead(invocation.command)) {
     const options = invocation.options();
     if (!options) return;
     const project = provisioningRead(invocation, options);
     const config = configurationRead(invocation, options);
-    if (!project && !config) return legacy(invocation);
+    if (!project && !config) return localSetup(invocation);
     const engine = await loadCliEngine();
-    if (!engine) return legacy(invocation);
+    if (!engine) return localSetup(invocation);
     // Host-only inspection never starts a daemon or requires a live Rex session.
-    return invocation.withInterruption(signal => engine.withCliEngine(
-      client => project ? runProvisioningRead(project, invocation, client, signal)
-        : runConfigurationRead(config!, invocation, client, signal),
-      { startIfNeeded: false, operation: project?.op ?? config!.op, signal },
-    ));
+    try {
+      return await invocation.withInterruption(signal => engine.withCliEngine(
+        client => project ? runProvisioningRead(project, invocation, client, signal)
+          : runConfigurationRead(config!, invocation, client, signal),
+        { startIfNeeded: false, operation: project?.op ?? config!.op, signal },
+      ));
+    } catch (error) {
+      if (!canRunOffline(engine, error)) throw error;
+      return localSetup(invocation);
+    }
   }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup, legacy);
   const terminal = invocation.command === "capture" || invocation.command === "key";
   const queue = invocation.command === "queue";
   const verdict = invocation.command === "accept" || invocation.command === "reject";
+  const kickoff = invocation.command === "kickoff";
   const burst = invocation.command === "burst";
   const signal = signalOperation(invocation.command);
+  const checkout = usesCheckout(invocation.command);
   const project = invocation.command === "note" || invocation.command === "project-config";
-  const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command)
-    || (installed && invocation.command === "checkouts");
-  if ((!read && !terminal && !queue && !verdict && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  const fallback = () => {
+    if (invocation.command === "note") return localNote(invocation);
+    if (invocation.command === "project-config") return localProjectConfig(invocation);
+    if (signal || terminal || checkout) {
+      const options = invocation.options();
+      const args = [invocation.command, ...privateEffortArgs(invocation)];
+      if (invocation.command === "hold" && options?.wait) return execPrivateEngine(args);
+      return runPrivateEngine(invocation, args);
+    }
     return legacy(invocation);
+  };
+  const read = ["board", "inbox", "portfolio", "handoff", "blocks", "tickets", "archived"].includes(invocation.command)
+    || (installed && invocation.command === "checkouts");
+  if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+    return fallback();
   }
   const options = invocation.options();
   if (!options) return;
@@ -130,17 +157,18 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
   const queueEdit = queue ? manualQueueEdit(options) : undefined;
   if (queue && !review && !queueEdit && !manualQueueStartName(options)) return legacy(invocation);
   const terminalOp = terminalOperation(invocation.command, options);
-  if (terminal && !terminalOp) return legacy(invocation);
-  const operation = review?.op ?? (queue ? queueEdit?.op ?? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options));
+  if (terminal && !terminalOp) return fallback();
+  const kickoffOp = kickoff ? options.ack === undefined ? "kickoff.read" : "kickoff.ack" : undefined;
+  const operation = kickoffOp ?? review?.op ?? (queue ? queueEdit?.op ?? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options));
   const snapshot = snapshotOperation(invocation.command, options);
   const env = process.env;
   if ((read && !snapshot) || (project && !operation) ||
-      ((read || operation) && env.REX_EFFORT_DIRECT_ENGINE === "1") ||
+      ((read || operation || checkout) && env.REX_EFFORT_DIRECT_ENGINE === "1") ||
       ((signal === "signal.ask" || signal === "signal.done") && !env.REX_BLOCK) ||
       (signal === "block.sendLocal" && env.REX_EFFORT_BY && !["app", "engine"].includes(env.REX_EFFORT_BY)))
-    return legacy(invocation);
+    return fallback();
   const engine = await loadCliEngine();
-  if (!engine) return legacy(invocation);
+  if (!engine) return fallback();
   if (operation) {
     let handled: boolean;
     let enteredSelection = false;
@@ -164,6 +192,11 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
             abort.removeEventListener("abort", cancel);
           }
           if (!selected) return false;
+          if (kickoffOp) {
+            enteredSelection = true;
+            await (await import("./kickoff.ts")).runKickoff(invocation, options, client, selected.effort, abort);
+            return true;
+          }
           if (review) {
             enteredSelection = true;
             await runReview(invocation, review, client, selected.effort, waitFor, abort, env);
@@ -185,27 +218,29 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
           } else if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
           else await runProjectEdits(invocation, options, client, selected.effort, { signal: abort });
           return true;
-        }, { startIfNeeded: installed && !queueEdit && terminalOp !== "terminal.capture", operation, signal: abort }));
+        }, { startIfNeeded: installed && !project && !queueEdit && terminalOp !== "terminal.capture", operation, signal: abort }));
     } catch (error) {
       if (enteredSelection) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
         throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
+      if ((project || signal || terminal || !installed) && canRunOffline(engine, error)) return fallback();
       throw error;
     }
-    if (!handled) return legacy(invocation);
+    if (!handled) return fallback();
     return;
   }
   if (snapshot) {
     let handled: boolean;
     try {
       handled = await engine.withCliEngine(async client => {
-        if (snapshot === "portfolio") return runSnapshot(invocation, options, client);
-        const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
-        return !!selected && runSnapshot(invocation, options, client, selected.effort);
+        if (snapshot === "portfolio" || snapshot === "portfolio.programs") return runSnapshot(invocation, options, client);
+        const caller = engine.terminalCaller(invocation.effort);
+        const selected = await client.requestEngine("caller.resolve", caller);
+        const effort = selected?.effort ?? caller.effort ?? caller.block ?? caller.session;
+        return !!effort && runSnapshot(invocation, options, client, effort);
       }, { startIfNeeded: false, operation: snapshot });
     } catch (error) {
-      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
+      if (!installed && canRunOffline(engine, error)) return legacy(invocation);
       throw error;
     }
     if (!handled) return legacy(invocation);
@@ -221,8 +256,8 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
       if (selected) await waitFor(operation);
       enteredWorkflow = true;
       if (!selected) {
-        if (installed) throw Error("Select a configured effort with -e.");
-        return legacy(invocation);
+        if (installed && !checkout) throw Error("Select a configured effort with -e.");
+        return fallback();
       }
       if (burst) {
         if (!await runBurst(invocation, options, client, selected.effort)) return legacy(invocation);
@@ -231,15 +266,14 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,
       });
-    });
+    }, { startIfNeeded: installed });
   } catch (error) {
     // Only capability discovery and local startup can precede a compatible dispatch.
     const code = (error as NodeJS.ErrnoException).code;
     if (!enteredWorkflow && installed && code === "ENOENT")
       throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-    if (!enteredWorkflow && !installed && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
-      return legacy(invocation);
-    }
+    if (checkout && canRunOffline(engine, error)) return fallback();
+    if (!enteredWorkflow && !installed && (canRunOffline(engine, error) || code === "ENOENT")) return fallback();
     throw error;
   }
 }
@@ -247,5 +281,5 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
 export function runCli(args: string[], compatibility: Compatibility = unavailable) {
   const legacy = installed ? unavailable : compatibility;
   return runShell(args, commandMetadata, request =>
-    withOfflineDoctor(request, invocation => withService(invocation, command => dispatch(command, legacy))));
+    withOfflineDoctor(request, invocation => withService(invocation, command => withSetup(command, setup => dispatch(setup, legacy)))));
 }

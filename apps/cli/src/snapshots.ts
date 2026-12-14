@@ -1,15 +1,17 @@
 import type { Client, WireObject } from "@effort/client-ts";
+import { boardText, blockLines, portfolioLines, ticketLines } from "./projectionOutput.ts";
 import { assertCheckoutList, checkoutLine } from "./checkoutList.ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 type Options = Record<string, unknown>;
 
-/** Text portfolio needs per-program counts. A text Board can own automation. */
-export function snapshotOperation(command: string, options: Options): "portfolio" | "handoff" | "board" | "checkout.list" | undefined {
+export function snapshotOperation(command: string, options: Options) {
   if (command === "checkouts") return "checkout.list";
-  if (command === "portfolio" && options.json) return "portfolio";
+  if (command === "portfolio") return options.json ? "portfolio" : "portfolio.programs";
   if (command === "handoff") return "handoff";
+  if (command === "archived") return "archived.inventory";
   if (command === "inbox" || (command === "board" && options.json)) return "board";
+  if (command === "board" || command === "blocks" || command === "tickets") return "board.details";
   return undefined;
 }
 
@@ -36,7 +38,33 @@ export async function runSnapshot(
     shell.write({ kind: "json", value: await client.requestEngine("portfolio", {}) });
     return true;
   }
+  if (op === "portfolio.programs") {
+    for (const text of portfolioLines(await client.requestEngine(op, {}))) shell.write({ kind: "text", text });
+    return true;
+  }
   if (!effort) return false;
+  if (op === "board.details") {
+    const d = await client.requestEngine(op, { effort });
+    if (shell.command === "board") shell.write({ kind: "text", text: boardText(d) });
+    else if (shell.command === "blocks") {
+      for (const text of blockLines(d)) shell.write({ kind: "text", text });
+    } else {
+      const parent = typeof options.parent === "string" ? options.parent.toUpperCase() : undefined;
+      const rows = parent ? d.tickets.filter(t => t.parent?.toUpperCase() === parent) : d.tickets;
+      if (options.json) shell.write({ kind: "json", value: rows });
+      else shell.write({ kind: "text", text: ticketLines(rows).join("\n") || (parent ? "no subtickets of " + options.parent : "no tickets") });
+    }
+    return true;
+  }
+  if (op === "archived.inventory") {
+    const { rows } = await client.requestEngine(op, { effort });
+    if (options.json) shell.write({ kind: "json", value: rows });
+    else if (!rows.length) shell.write({ kind: "text", text: "nothing archived" });
+    else for (const row of rows) shell.write({ kind: "text",
+      text: `${row.closed_at.slice(0, 16)} ${row.name.padEnd(22)} ${row.role.padEnd(12)} ${row.transcript || row.screen || "-"}`,
+    });
+    return true;
+  }
   if (op === "checkout.list") {
     const rows = await client.requestEngine(op, { effort });
     assertCheckoutList(rows);

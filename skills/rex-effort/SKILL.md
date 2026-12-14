@@ -349,7 +349,7 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   `RECORD #<pr> <worktree> <tickets>` by default and records the request, exactly as the Board's `R` and auto-record do.
   The request line comes from `texts.record_request` unless the effort defines `recorder.request`. As a
   recorder, answer with `rex-effort recorded 12 <url>` or `rex-effort record-blocked 12 "<why>"` (the number without `#`) in your block:
-  they are recorded in the action log like `done` / `ask`. A printed `RECORDED #<pr> <url>` / `RECORDER BLOCKED ...`
+  they are recorded in the action log like `done` / `ask`. If the reply is unconfirmed, run the same command with the printed `--request-id ID` to recover that operation. A printed `RECORDED #<pr> <url>` / `RECORDER BLOCKED ...`
   line is still read off the screen as a fallback.
   Recorders boot the PR's worktree themselves (own isolated server per PR, repo untouched) when config `recorder.setup` is `self` (default);
   with `orchestrator`, the Board asks the orchestrator (`texts.record_via_orchestrator`) to point the shared dev server at
@@ -379,7 +379,7 @@ For a configured effort, `queue start NAME` requests a manual start through the 
 
 An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
 
-With the independently installed CLI, `portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running engine. They never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select a configured effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Text Board and portfolio commands, direct mode, and explicit config paths need the compatibility CLI.
+With the independently installed CLI, `portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` read from a running engine. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select an effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Use the compatibility CLI for direct mode and explicit config paths.
 
 For `ask` and `done`, stay in the Rex block where the work originated. A queued `send` or `wait` timeout exits 124. After a disconnect, look at the target before sending again. The installed CLI runs `doctor` offline using `rex-effort-engine`. Use `-e NAME` for notes and project edits without a live Rex connection. Read back an edit after losing its reply. `note --clear` still uses the compatibility installation.
 
