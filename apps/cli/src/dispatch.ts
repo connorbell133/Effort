@@ -4,6 +4,7 @@ import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runTerminal, terminalOperation } from "./terminal.ts";
 import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
 import { configurationRead, isConfigurationRead, runConfigurationRead } from "./configurationReads.ts";
+import { initSelection, runEffortInit } from "./effortInit.ts";
 import { runSignal, signalOperation } from "./signals.ts";
 import { manualQueueEdit, runQueueEdit } from "./queueEdits.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
@@ -77,6 +78,19 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
   if (invocation.command === "live") {
     const options = invocation.options();
     if (options) await (await import("./read.ts")).readMain(options.args as string[]);
+    return;
+  }
+  if (installed && invocation.command === "init") {
+    if (!invocation.options()) return;
+    const selection = initSelection(invocation.effort);
+    if (!selection) return legacy(invocation);
+    const engine = await loadCliEngine();
+    if (!engine) return legacy(invocation);
+    const handled = await invocation.withInterruption(signal => engine.withCliEngine(
+      (client, waitFor) => runEffortInit(selection, invocation, client, waitFor, signal),
+      { operation: "call", signal },
+    ));
+    if (!handled) return legacy(invocation);
     return;
   }
   // The source adapter owns command reporting including parse failures. Keep that path intact.
