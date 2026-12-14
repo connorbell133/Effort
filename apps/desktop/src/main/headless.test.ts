@@ -25,7 +25,7 @@ test("the bridge's handlers load with no Electron", async () => {
   // Over HTTP nothing that needs the desktop is offered: no Keychain writes, no Terminal window.
   const offered = Object.keys(httpHandlers(handlers, { ready: () => true }));
   for (const name of ["portfolio", "board", "send", "burst", "setupStatus"]) assert.ok(offered.includes(name), name);
-  for (const name of ["saveLinearKey", "removeLinearKey", "openSetupTerminal"]) assert.ok(!offered.includes(name), name);
+  for (const name of ["saveLinearKey", "removeLinearKey", "openSetupTerminal", "serve", "supervise", "touched", "guard", "repair", "scorecard"]) assert.ok(!offered.includes(name), name);
   await assert.rejects(() => handlers.openSetupTerminal("codex-install"), /desktop app/);
 });
 

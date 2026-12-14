@@ -6,7 +6,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { Bag } from "./core.ts";
 import { fill } from "./burst.ts";
-import { bootstrapNewWorktree, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
+import { bootstrapNewWorktree, withGitWorktreeAdd, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 
 const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", ...commandTimeout() });
@@ -360,7 +360,7 @@ export async function makeEffortCheckout(
   if (git("show-ref", "-q", "--verify", "refs/heads/" + slug).status === 0)
     throw Error("a branch " + slug + " exists in " + main + ": name the effort differently, or start it in place with --in-place");
   const commit = rev.stdout.trim();
-  const made = git("worktree", "add", "-q", "-b", slug, path, commit);
+  const made = await withGitWorktreeAdd(main, () => git("worktree", "add", "-q", "-b", slug, path, commit), a.provisioning?.signal);
   if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
   // The project's bootstrap (ignored files such as .env, then its setup command), as a burst's new worktree gets.
   const { boot } = await bootstrapNewWorktree(main, topLevel(checkout) || main, path, slug, commit, bootstrap(main));

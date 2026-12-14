@@ -45,6 +45,10 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - When a burst launch is unconfirmed, **Check request** reads its saved result while the Effort engine is reachable, even during a Rex outage.
 - The desktop sends messages, terminal controls, reviews, and cleanup confirmations to the local engine. If an engine lacks a required operation, Effort asks you to start or update it before making the change.
 
+The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
+
+The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
+
 ## Quickstart
 
 ### 1. Prepare your Mac
@@ -63,6 +67,7 @@ For the packaged app, download the arm64 DMG from [Releases](https://github.com/
 git clone https://github.com/connorbell133/Effort.git
 cd Effort
 pnpm --dir engine/node install --frozen-lockfile
+pnpm --dir packages/ui install --frozen-lockfile
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/desktop install --frozen-lockfile
 export PATH="$PWD/bin:$PATH"
@@ -156,15 +161,21 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 
 ## How it works
 
-Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the renderer in the web package. [Engine development](engine/node/README.md)
+Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the React renderer in `packages/ui/`. [Engine development](engine/node/README.md)
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
+
+For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. The standard build also packages the compatibility shell for older desktop and CLI installations.
+
+Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
+
+The independently assembled CLI uses `rex-effort-engine` on PATH for local `serve` and its daemon controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
 The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference/engine.md#local-work-timing)
 
-Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. A burst finishes through Effort: `rex-effort pr` opens its pull request, `rex-effort checks` shows what is failing and left, `rex-effort proof post` posts proof, and `rex-effort done` records it only once its checks pass. In a repo with no GitHub remote there is no pull request: a burst finishes on its commits and report, and the Start a burst dialog says so. Effort records the effective finish checks and PR intent when it launches a burst. The engine attributes verification and PR evidence to the work round it can confirm. [Finishing](docs/reference/bursts.md#finishing). Each worker gets a worktree of its own, or shares a checkout: then writers split it by file area (`burst --in CHECKOUT --owns src/api`) and helpers edit without committing, with Git hooks for that checkout alone refusing what each may not do ([Shared checkouts](docs/reference/checkouts.md#shared-checkouts)). The human owns the merge. What a checkout runs is held, one block at a time: `rex-effort port` leases a free port, `rex-effort service start NAME -- CMD` runs a server in a block of its own with that port in `$PORT`, and `rex-effort hold` claims a database or file exclusively ([Ports, services and holds](docs/reference/checkouts.md#ports-services-and-holds)). The orchestrator records its verdict on each result with `rex-effort accept` or `reject` (a rejection goes back to the worker with what is missing), and `burst --after BLOCK` queues work that starts in that block's checkout once its current work round is accepted. Another burst after the same predecessor waits while a prior launch may already be running. [Accept, reject and queued bursts](docs/reference/bursts.md#accept-reject-and-queued-bursts).
+Rex runs the agents and owns their terminal blocks. Effort’s engine tracks their status, reports, and pull requests. Each effort has an orchestrator. A **burst** delegates a task to a worker with a profile and working directory. Profiles choose the harness, model, prompt, skills, and completion checks. A burst finishes through Effort: `rex-effort pr` opens its pull request, `rex-effort checks` shows what is failing and left, `rex-effort proof post` posts proof, and `rex-effort done` records it only once its checks pass. In a repo with no GitHub remote there is no pull request: a burst finishes on its commits and report, and the Start a burst dialog says so. Effort records the effective finish checks and PR intent when it launches a burst. The engine attributes verification and PR evidence to the work round it can confirm. [Finishing and caller-specific Git configuration](docs/reference/bursts.md#finishing). Each worker gets a worktree of its own, or shares a checkout: then writers split it by file area (`burst --in CHECKOUT --owns src/api`) and helpers edit without committing, with Git hooks for that checkout alone refusing what each may not do ([Shared checkouts](docs/reference/checkouts.md#shared-checkouts)). The human owns the merge. What a checkout runs is held, one block at a time: `rex-effort port` leases a free port, `rex-effort service start NAME -- CMD` runs a server in a block of its own with that port in `$PORT`, and `rex-effort hold` claims a database or file exclusively ([Ports, services and holds](docs/reference/checkouts.md#ports-services-and-holds)). The orchestrator records its verdict on each result with `rex-effort accept` or `reject` (a rejection goes back to the worker with what is missing), and `burst --after BLOCK` queues work that starts in that block's checkout once its current work round is accepted. Another burst after the same predecessor waits while a prior launch may already be running. [Accept, reject and queued bursts](docs/reference/bursts.md#accept-reject-and-queued-bursts).
 
 Use **Accept work** or **Reject work** on a completion report in the dashboard. The dashboard and CLI use the same verdict checks for the work round. The engine resumes its automatic queue starts after a restart when Rex dispatch had yet to begin. If the host cannot confirm a dispatch, use **Check request** and inspect the Board and Rex before retrying. [Burst write locks](docs/burst-write-locks.md)
 
@@ -200,7 +211,7 @@ After the host confirms a burst, the dashboard looks for its queue entry under *
 
 Effort stores bounded launch timing observations and incident history in the desktop’s local state or in the browser’s storage. The records use times, outcome categories, and randomly generated identifiers. Recent incidents are available under **Settings → Setup → Local incident history**. [Verify visibility incidents](docs/burst-launch-baseline.md#verify-visibility-incidents)
 
-If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text.
+If a burst reply is interrupted, open the effort dashboard on the same app or browser. **Check request** looks up the original request, even if the Board is unavailable or the Rex session is gone. Use **Dismiss after checking** only after inspecting the Board or Rex. Effort saves the request ID on this device without saving the burst text. The desktop app can check the saved request while Rex is disconnected, as long as the Effort engine is running.
 
 | Setting | What it does |
 | --- | --- |
@@ -246,7 +257,25 @@ rex-effort serve --password off     # back to no password
 
 A browser then gets a sign-in page first, and a connection from another Effort carries the password. It takes effect at once, with no restart. Private hosting keeps the runtime and files on your machine; prompts and code sent to Claude or GPT still go to the selected provider.
 
-This setup uses a macOS host.
+This setup uses a macOS host and the desktop-hosted bridge.
+
+### Run the gateway separately
+
+Install the gateway and SDK packages, start the engine, and supply a web build with `index.html`. In a checkout, install dependencies in `packages/ui` and `apps/web` before running `pnpm --dir apps/web build`. The gateway connects to the running engine and serves the assets on loopback. Use the same Effort home for its configuration and bridge password.
+
+```sh
+rex-effort-engine serve --daemon    # keep the engine running in a separate terminal
+export REX_EFFORT_GATEWAY_ENTRY=/path/to/gateway/node_modules/@effort/gateway/bin/rex-effort-gateway.mjs
+export REX_EFFORT_WEB_ROOT=/path/to/web/dist
+rex-effort serve --password show
+rex-effort serve --http
+```
+
+Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway serves the HTTP API and event stream. Stop the gateway independently of the engine.
+
+On macOS, keep the configured gateway running at login with `rex-effort serve --http --install`. Run `rex-effort serve --http --uninstall` before removing the gateway. The engine's login service is controlled separately by `rex-effort serve --install`.
+
+This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
 
 ## Remote hosts
 
@@ -294,6 +323,6 @@ Useful contributions include reproducible setup fixes, harness compatibility, ac
 - [Full technical reference](docs/reference/README.md): CLI commands, settings, signals, recorders, and runtime details.
 - [Repository guidance](AGENTS.md).
 - [Rex](https://www.superlogical.com/rex) provides the terminal and process infrastructure.
-- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](apps/web/src/components/ui/LICENSE-t3code).
+- Parts of the interface are adapted from T3 Code. Retain the [bundled T3 Code license notice](packages/ui/src/components/ui/LICENSE-t3code).
 
 Effort's own code and documentation are licensed under the [MIT License](LICENSE). Third-party material remains subject to its accompanying license notices.

@@ -3,10 +3,10 @@ import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, Verdict } from "../../../../engine/node/src/shared/effort.ts";
 import { blockStatus, statusIn, statusLine, type BlockStatus } from "../../../../engine/node/src/shared/blockStatus.ts";
 import { mapLanes } from "../../../../engine/node/src/shared/checkoutMap.ts";
-import { effortKpis } from "../../../web/src/components/dashboard/dashboard.logic.ts";
-import { homeSource } from "../../../web/src/components/dashboard/CheckoutMap.logic.ts";
-import { agentRows, finishedAgents, needsYou } from "../../../web/src/components/Sidebar.logic.ts";
-import { finished } from "../../../web/src/lib/blocks.ts";
+import { effortKpis } from "@effort/ui/dashboard";
+import { homeSource } from "@effort/ui/checkout-map";
+import { agentRows, finishedAgents, needsYou } from "@effort/ui/sidebar";
+import { finished } from "@effort/ui/blocks";
 
 const accepted: Verdict = { verdict: "accepted", text: "", at: "2026-12-12T11:08:00Z", done: null, by: "o" };
 const burst = (over: Partial<Block> = {}): Block =>

@@ -1,0 +1,17 @@
+{
+  "accepted": [
+    {
+      "request": { "version": 1, "id": 6, "op": "archived.screen", "params": { "block": "block:closed" } },
+      "reply": { "version": 1, "id": 6, "result": "Recorded scrollback.\n" }
+    },
+    {
+      "request": { "version": 1, "id": 7, "op": "archived.screen", "params": { "block": "block:missing" } },
+      "reply": { "version": 1, "id": 7, "result": null }
+    }
+  ],
+  "rejected": [
+    { "code": "invalid_request", "request": { "version": 1, "id": 8, "op": "archived.screen", "params": { "block": "/saved/screen" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 9, "op": "archived.screen", "params": { "block": "block:closed", "path": "/saved/screen" } } }
+  ],
+  "invalidResults": [{ "path": "/saved/screen" }, 42]
+}

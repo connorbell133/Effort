@@ -737,6 +737,43 @@
         }
       ]
     },
+    "terminal-resolveParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\u0000]*[^\\s\u0000][^\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        }
+      },
+      "required": [
+        "effort",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "terminal-resolveResult": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "block",
+        "name"
+      ],
+      "additionalProperties": false
+    },
     "terminal-answerParams": {
       "type": "object",
       "properties": {

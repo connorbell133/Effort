@@ -1,0 +1,55 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.patch",
+        "params": {
+          "scope": {"kind":"global"},
+          "key": "burst.profiles.ui",
+          "fields": {"model":"example"}
+        }
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": [
+          {
+            "area": "Profile ui",
+            "key": "burst.profiles.ui.model",
+            "source": "global",
+            "problem": "",
+            "value": "example"
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.patch",
+        "params": {"scope":{"kind":"effort","effort":"Fixture"},"key":"theme","fields":{}}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.patch",
+        "params": {
+          "scope": {"kind":"global"},
+          "key": "burst.profiles.ui",
+          "fields": {"model":"example"},
+          "remote": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{}]
+}

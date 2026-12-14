@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync }
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expand, fill, loadBurst } from "./burst.ts";
-import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, claimCheckout, withCheckoutSignals, type Bootstrap } from "./checkoutRuntime.ts";
+import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, claimCheckout, withCheckoutSignals, withGitWorktreeAdd, type Bootstrap } from "./checkoutRuntime.ts";
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
 import { advancedWorkflowTimeout, forkWorkerTimeout, type CheckoutCaller, type CheckoutCommand, type CheckoutIdentity, type CheckoutResult } from "../shared/advancedWorkflow.ts";
 import { checkoutActionRequest } from "../shared/checkoutActions.ts";
@@ -438,7 +438,7 @@ async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, 
   if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
     throw Error("branch " + br + " exists: give --branch for another");
   o.signal?.throwIfAborted();
-  git(main, "worktree", "add", "-q", "-b", br, path, commit);
+  await withGitWorktreeAdd(main, () => git(main, "worktree", "add", "-q", "-b", br, path, commit), o.signal);
   // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
   const { boot } = await bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit,
     o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main), o.signal);
