@@ -171,6 +171,24 @@ test("block diff retries the original scope without a live Rex link", async t =>
   assert.deepEqual(await retry, { status: "recovered", result });
 });
 
+test("a lost Run reply requires confirmation and keeps the original command and request ID", async t => {
+  const f = fixture(t);
+  const scope = { effort, block: "block:source", command: "printf first\nprintf second", requestId: "window-attempt", requireCwd: true };
+  const error = await lose(f, "window.run", { ...scope }, "up");
+  assert.equal(error.recoveryClass, "receipted-write");
+  assert.deepEqual(await error.recover(), { status: "uncertain", action: "confirm-scope" });
+  assert.equal(original(f, "window.run").length, 1);
+  const recovery = error.recover({ confirmRepeat: request => {
+    assert.deepEqual(request, { operation: "window.run", params: scope });
+    return true;
+  } });
+  await tick();
+  sent(f, "window.run", scope);
+  const result = { status: "done", value: { session: "session:fixture", block: "block:created" } };
+  f.peer.answer(result);
+  assert.deepEqual(await recovery, { status: "recovered", result });
+});
+
 test("idempotent repeat needs confirmation of the original scope and field values", async t => {
   const f = fixture(t);
   const params = { scope: { kind: "effort", effort }, key: "burst.profiles.worker", fields: { agent: "codex" } };

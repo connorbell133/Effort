@@ -8,9 +8,10 @@ import { writeDesktopHosts } from "./cli.ts";
 import { STATE_DIR } from "./localPaths.ts";
 import { httpHandlers } from "@effort/gateway";
 import { readRoutingSettings } from "@effort/gateway/node";
-import { addLocalProject, dictateWith, handlers, noteEvent, stopHandlers } from "./handlers.ts";
+import { addLocalProject, dictateWith, handlers, noteEvent, runOnEngine, stopHandlers } from "./handlers.ts";
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";
+import { createRunAction } from "./runActions.ts";
 import * as rex from "./rexConnection.ts";
 
 const password = watchedPassword();
@@ -42,17 +43,31 @@ export function startBridge(sdk?: rex.SdkRelay) {
   });
   router.subscribe(noteEvent);
   rex.start(sdk);
+  const routed = {
+    ...router.handlers,
+    run: createRunAction(params => {
+      const { effort, block, requireCwd, command, requestId } = params;
+      return router.bindRun([effort, block, requireCwd, command, requestId], () => runOnEngine(params));
+    }),
+  };
   return {
-    handlers: router.handlers,
+    handlers: routed,
     subscribe: router.subscribe,
     /**
      * The bridge over HTTP on 127.0.0.1:`port`, serving the built renderer from `root` when it is there. A request
      * from another Effort is answered for this host alone.
      */
     listen(port: number, root?: string) {
-      return serveBridge(httpHandlers(router.handlers, { ready: rex.up, offlineReads: router.offlineReads }), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
+      return serveBridge(httpHandlers(routed, { ready: rex.up, offlineReads: router.offlineReads }), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
         info: { version: appVersion(), boardRevisions: true },
-        own: { handlers: httpHandlers(router.own, { ready: rex.up }), subscribe: rex.subscribe },
+        own: {
+          handlers: {
+            ...httpHandlers(router.own, { ready: rex.up }),
+            runReceipt: (effort: string, block: string, requireCwd: boolean, command: string, requestId: string) =>
+              runOnEngine({ effort, block, requireCwd, command, requestId }),
+          },
+          subscribe: rex.subscribe,
+        },
         auth: () => ({ password: password(), names: names() }),
       }).listen(port, "127.0.0.1");
     },

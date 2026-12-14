@@ -21,7 +21,7 @@ import { CHECKOUT_ACTIONS } from "@effort/ui/checkout-actions";
 import { listFolders } from "./folders.ts";
 import { effortArg, newEffortRequest, noteText } from "./desktopArguments.ts";
 import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "@effort/ui/project-open";
-import { EngineError, PROVISIONING_TIMEOUT_MS, type LocalProjectSelection, type SettingsScope } from "@effort/client-ts";
+import { EngineError, PROVISIONING_TIMEOUT_MS, type EngineParams, type LocalProjectSelection, type SettingsScope } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
 import {
   TERMINAL_KEYS,
@@ -241,6 +241,9 @@ function terminalResult<T>(receipt: { status: "done"; value: T } | { status: "in
 }
 
 const blockDiff = createDiffAction(rex.viaServe);
+export const runOnEngine = (params: EngineParams<"window.run">) =>
+  rex.viaEngineMutation("window.run", params, engineRequired);
+const ownRun = createRunAction(params => () => runOnEngine(params));
 const { burstCheck, operationLookup, burst } = createBurstActions({
   viaServe: rex.viaServe,
   launchViaServe: rex.launchViaServe,
@@ -299,7 +302,7 @@ export const handlers = {
     if (!result.applied) throw new Error("answerPrompt: that prompt is no longer on the block's screen");
     rex.changed({ effort, block: blockId });
   },
-  run: createRunAction(cli, rex.changed),
+  run: ownRun,
   upload: (effort: string, blockId: string, name: string, base64: string) => saveUpload(effort, blockId, name, base64),
   file: (path: string) => readUpload(path),
   findFiles: async (effort: string, blockId: string, paths: string[]) => {

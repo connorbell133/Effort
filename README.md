@@ -258,6 +258,8 @@ Effort Core provides scoped terminal reads and service operations over its local
 
 The desktop **Changes** tab reads live checkout diffs and archived pull request diffs from the engine on the block’s host. Connected desktops use that host’s Git, Jujutsu and GitHub CLI. [Checkout and pull request diffs](docs/reference/engine.md#checkout-and-pull-request-diffs)
 
+**Run** on a shell command in chat opens a Rex window on the block’s host and leaves your current window focused. The new block appears on that host’s Board. [Running commands in Rex](docs/reference/engine.md#run-windows)
+
 ## Use it from your phone
 
 Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):

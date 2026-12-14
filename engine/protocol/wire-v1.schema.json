@@ -62,6 +62,7 @@
             "terminal.reopen",
             "port.lease",
             "service.start",
+            "window.run",
             "portfolio",
             "board",
             "board.details",

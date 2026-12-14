@@ -10,6 +10,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
   - Terminal Board lifecycle
   - Engine client protocol
   - Checkout and pull request diffs
+  - Run windows
   - SDK request recovery
 - Local work timing
 - Link requests
@@ -202,6 +203,19 @@ engine’s configured GitHub host. Set the owner’s `GH_HOST` for GitHub Enterp
 reply as a read on the same host.
 The desktop bridge applies its existing browser and peer authentication. The standalone browser gateway
 limits its API to its own route allowlist. [Diff wire contract](../../engine/protocol/diff-v1.schema.json)
+
+### Run windows
+
+The desktop **Run** action uses the owning engine's version 1 `window.run` operation to open a Rex window
+without taking focus. The request names an exact live source block, its effort or Rex session, a command and
+a request ID. The owner resolves the source's current working directory. Pass `requireCwd: true` when
+the last Board observation included a working directory. The new block appears on the owner's Board.
+
+For a connected host, qualify both the effort and block with the same connection name. The originating
+desktop retains the request ID if the peer reply is lost. An owning engine returns the recorded result
+for that ID or reports that the effect is uncertain. Check the original Board before making a fresh Run
+request. The desktop bridge keeps its existing authentication for Run. The standalone browser gateway's
+route allowlist excludes Run. [Run wire contract](../../engine/protocol/run-window-v1.schema.json)
 
 ### SDK request recovery
 

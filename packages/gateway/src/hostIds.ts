@@ -88,6 +88,14 @@ const HOST_ARG: Record<string, number> = {
 
 /** The host a call is for: the one its host argument, first argument or any block id names; "local" otherwise. */
 export function callHost(method: string, args: readonly unknown[], hosts: readonly string[]): string {
+  if (method === "run") {
+    const effortHost = hostOf(args[0], hosts);
+    const blockHost = hostOf(args[1], hosts);
+    if (typeof args[1] === "string" && args[1].includes("@") && !blockHost)
+      throw Error("The Run source names an unknown host.");
+    if (effortHost !== blockHost) throw Error("The Run effort and block must name the same host.");
+    return effortHost ?? "local";
+  }
   if (method === "diff") {
     const targetHost = (id: unknown) => {
       if (typeof id !== "string" || !id.includes("@")) return "local";
@@ -120,6 +128,8 @@ export function callHost(method: string, args: readonly unknown[], hosts: readon
 
 /** A call's arguments as `host` takes them. */
 export function argsToHost(method: string, args: readonly unknown[], host: string): unknown[] {
+  if (method === "run" || method === "runReceipt")
+    return args.map((arg, index) => index < 2 && typeof arg === "string" ? bare(arg, host) : arg);
   const at = HOST_ARG[method];
   return args.map((arg, i) => {
     if (i === at && arg === host) return "local";
@@ -135,6 +145,15 @@ export function argsToHost(method: string, args: readonly unknown[], host: strin
 export function resultFromHost(method: string, value: unknown, host: string): unknown {
   if (value === null || value === undefined) return value;
   switch (method) {
+    case "run": {
+      return typeof value === "string" && isBlock(value) ? qualify(value, host) : value;
+    }
+    case "runReceipt": {
+      const receipt = value as { status?: string; value?: { block?: string } };
+      if (receipt.status !== "done") return value;
+      if (typeof receipt.value?.block !== "string" || !isBlock(receipt.value.block)) return null;
+      return { ...receipt, value: { ...receipt.value, block: qualify(receipt.value.block, host) } };
+    }
     // Confirmation IDs are opaque host-generated fingerprints.
     case "upkeepPreview":
     case "upkeepApply":

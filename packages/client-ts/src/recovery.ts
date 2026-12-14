@@ -67,6 +67,7 @@ const recoveryClasses = {
   "terminal.reopen": "receipted-write",
   "port.lease": "receipted-write",
   "service.start": "receipted-write",
+  "window.run": "receipted-write",
   "archived.screen": "read",
   "effort.create": "receipted-write",
   "effort.init": "receipted-write",
