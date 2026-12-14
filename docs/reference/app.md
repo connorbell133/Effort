@@ -75,10 +75,13 @@ The same selection applies to `serve --http --install` and `serve --http --unins
 The gateway login job stores the installed entry, socket, port and web path in the existing bridge plist.
 The engine has a separate login job. [Gateway login configuration](../../packages/gateway/README.md)
 
-The independent gateway serves the Board and effort list, archive and terminal reads, handoff, profile and
-settings reads, notes, poll, burst preflight and submission, receipt lookup, and message sending. The desktop
-bridge provides transcript and review actions, file and attachment access, dictation and setup. Gateway
-discovery lists the available method names.
+The independent gateway serves the Board, archive and terminal output, scoped recorded history,
+handoff, settings and notes, poll, burst preflight and submission, receipt lookup, and message sending.
+Project edits and provisioning use the host selected directly in the browser. Terminal approvals and keys,
+review actions, file and attachment access, dictation, host administration, and native setup use the desktop
+bridge. Gateway discovery lists the methods available at each bridge, and a named peer can refuse a method
+it lacks. Remote calls route by their effort and block IDs. A missing acknowledgement keeps the original
+burst request ID for receipt lookup on that host. The gateway does not replay it.
 
 `GET /bridge` lists the signed-in methods, `GET /bridge/info` reports the Effort version, password requirement
 and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET /bridge/events` streams changes

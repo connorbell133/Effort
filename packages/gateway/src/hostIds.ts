@@ -2,7 +2,7 @@
 // ("main@studio", "block:ab12@studio"), as user@host reads. The app adds the suffix to everything a host answers and
 // takes it off everything it asks, so each host's engine only ever sees its own ids and reports itself as "local".
 // A local id is never changed: with no hosts configured nothing here runs.
-import type { BridgeEvent, EffortHome, EffortSummary, NewEffort, Patch, ProjectConfig } from "../../../engine/node/src/shared/effort.ts";
+import type { NamedRow, RoutedEvent, RoutedPatch, RoutedSummary } from "./wireTypes.ts";
 
 /** A connection's name: what follows "@". "local" is this machine and never a connection. */
 export const HOST_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -25,7 +25,7 @@ export function hostOf(id: unknown, hosts: readonly string[]): string | null {
 
 // A project key is JSON.stringify([host, root]) (engine/project.ts): the host is rewritten in place.
 const keyPrefix = (host: string) => `[${JSON.stringify(host)},`;
-function projectKey(v: string, from: string, to: string): string {
+export function projectKey(v: string, from: string, to: string): string {
   if (!v.startsWith(keyPrefix(from))) return v;
   try {
     const parsed: unknown = JSON.parse(v);
@@ -76,8 +76,8 @@ function strip(value: unknown, host: string): unknown {
 
 const named = <T extends { name: string }>(row: T, host: string): T => ({ ...(stamp(row, host, true) as T), name: qualify(row.name, host) });
 
-export const summaryFromHost = (row: EffortSummary, host: string): EffortSummary => named(row, host);
-export const homeFromHost = (home: EffortHome, host: string): EffortHome => named(home, host);
+export const summaryFromHost = <T extends NamedRow>(row: T, host: string): T => named(row, host);
+export const homeFromHost = <T extends NamedRow>(home: T, host: string): T => named(home, host);
 
 /** The arguments that name a host, by method: the app's name for it goes over as "local". */
 const HOST_ARG: Record<string, number> = {
@@ -129,16 +129,16 @@ export function resultFromHost(method: string, value: unknown, host: string): un
     case "upkeepApply":
       return value;
     case "portfolio":
-      return (value as EffortSummary[]).map((row) => summaryFromHost(row, host));
+      return (value as RoutedSummary[]).map((row) => summaryFromHost(row, host));
     case "board":
-      return homeFromHost(value as EffortHome, host);
+      return homeFromHost(value as NamedRow, host);
     case "newEffort":
     case "openProjectLead":
     case "addProject":
-      return named(value as NewEffort, host);
+      return named(value as NamedRow, host);
     case "projectConfig":
     case "projectConfigUpdate": {
-      const config = stamp(value, host, false) as ProjectConfig;
+      const config = stamp(value, host, false) as { conflicts?: { efforts: string[] }[] };
       return { ...config, conflicts: config.conflicts?.map((c) => ({ ...c, efforts: c.efforts.map((e) => qualify(e, host)) })) };
     }
     case "burst":
@@ -152,16 +152,16 @@ export function resultFromHost(method: string, value: unknown, host: string): un
 }
 
 /** An event from `host`'s stream, named for this app. */
-export function eventFromHost(event: BridgeEvent, host: string): BridgeEvent {
-  if (!("patch" in event)) return stamp(event, host, true) as BridgeEvent;
+export function eventFromHost<T extends RoutedEvent>(event: T, host: string): T {
+  if (!("patch" in event)) return stamp(event, host, true) as T;
   const p = event.patch;
   if ("summary" in p) return { patch: {
     summary: summaryFromHost(p.summary, host),
     ...(p.boardRevision ? { boardRevision: { ...p.boardRevision, host } } : {}),
-  } };
+  } } as T;
   if ("home" in p) return { patch: {
     effort: qualify(p.effort, host), home: homeFromHost(p.home, host),
     ...(p.revision ? { revision: { ...p.revision, host } } : {}),
-  } };
-  return { patch: stamp(p, host, true) as Patch };
+  } } as T;
+  return { patch: stamp(p, host, true) as RoutedPatch } as T;
 }
