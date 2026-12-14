@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
+import { resolveBoardCli } from "./boardCli.ts";
 import { serveLink } from "../node/engineClient.ts";
 import { ensureEngineSocket } from "../node/engineLifecycle.ts";
 import { DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
@@ -186,11 +187,14 @@ const help: Record<Page, string> = {
   Recorders: "Esc back  ↑↓ choose  R record  A toggle automatic  o open  j jump  y copy",
 };
 
-export function boardCliInvocation(cfg: Bag, args: string[], bundled = join(root, "bin/rex-effort")): [string, string[]] {
-  const local = existsSync(bundled);
+export function boardCliInvocation(cfg: Bag, args: string[], bundled?: string, path?: string): [string, string[]] {
+  const executable = resolveBoardCli(bundled, path);
   const registered = cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
-  const effort = !local && registered ? cfg.name : cfg._path || cfg.session;
-  return [local ? process.execPath : "rex-effort", [...(local ? [bundled] : []), "-e", effort, ...args]];
+  const effort = executable?.independent !== false && registered ? cfg.name : cfg._path || cfg.session;
+  const parameters = ["-e", effort, ...args];
+  return executable && !executable.onPath
+    ? [process.execPath, [executable.path, ...parameters]]
+    : [executable?.path ?? "rex-effort", parameters];
 }
 
 export async function tuiCommand(initial: Bag): Promise<void> {

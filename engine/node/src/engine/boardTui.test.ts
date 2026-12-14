@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,13 +16,34 @@ test("engine-only Board actions pass a registered name to the independent CLI", 
   const registered = join(effortHome, "efforts", "Fixture.json");
   const cfg = { name: "Fixture", session: "Fixture session", _path: registered };
   const args = ["burst", "A task with spaces"];
-  assert.deepEqual(boardCliInvocation(cfg, args, bundled), ["rex-effort", ["-e", "Fixture", ...args]]);
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled), ["rex-effort", ["-e", external, ...args]]);
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: undefined }, args, bundled), ["rex-effort", ["-e", cfg.session, ...args]]);
+  assert.deepEqual(boardCliInvocation(cfg, args, bundled, ""), ["rex-effort", ["-e", "Fixture", ...args]]);
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled, ""), ["rex-effort", ["-e", external, ...args]]);
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: undefined }, args, bundled, ""), ["rex-effort", ["-e", cfg.session, ...args]]);
 
   writeFileSync(bundled, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-  assert.deepEqual(boardCliInvocation(cfg, args, bundled), [process.execPath, [bundled, "-e", registered, ...args]]);
-  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled), [process.execPath, [bundled, "-e", external, ...args]]);
+  assert.deepEqual(boardCliInvocation(cfg, args, bundled, ""), [process.execPath, [bundled, "-e", registered, ...args]]);
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled, ""), [process.execPath, [bundled, "-e", external, ...args]]);
+});
+
+test("an engine-only Board uses the desktop's sibling CLI even when it is absent from PATH", t => {
+  const resources = mkdtempSync("/tmp/effort-board-resources-");
+  t.after(() => rmSync(resources, { recursive: true, force: true }));
+  const bundled = join(resources, "engine", "node", "bin", "rex-effort");
+  const sibling = join(resources, "cli", "bin", "rex-effort");
+  mkdirSync(join(resources, "engine", "node", "bin"), { recursive: true });
+  mkdirSync(join(resources, "cli", "bin"), { recursive: true });
+  writeFileSync(join(resources, "cli", "cli-artifact.json"), "{}");
+  writeFileSync(sibling, "#!" + process.execPath + "\nconsole.log(JSON.stringify(process.argv.slice(2)));\n", { mode: 0o700 });
+  const cfg = { name: "Fixture", session: "Fixture label", _path: join(effortHome, "efforts", "Fixture.json") };
+  const args = ["burst", "A task with spaces"];
+  const [entry, argv] = boardCliInvocation(cfg, args, bundled, "");
+  assert.deepEqual([entry, argv], [process.execPath, [sibling, "-e", "Fixture", ...args]]);
+  assert.deepEqual(JSON.parse(execFileSync(entry, argv, { encoding: "utf8", env: { ...process.env, PATH: "" } })), ["-e", "Fixture", ...args]);
+
+  symlinkSync(sibling, bundled);
+  assert.deepEqual(boardCliInvocation(cfg, args, bundled, ""), [process.execPath, [bundled, "-e", "Fixture", ...args]]);
+  const external = join(resources, "external effort.json");
+  assert.deepEqual(boardCliInvocation({ ...cfg, _path: external }, args, bundled, ""), [process.execPath, [bundled, "-e", external, ...args]]);
 });
 
 function fakeRex(dir: string) {
