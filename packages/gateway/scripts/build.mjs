@@ -13,13 +13,17 @@ if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[\da-z-]+(?:\.[\da-z-]+)*
 
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output);
-for (const name of readdirSync(source)) {
-  if (!name.endsWith(".ts")) continue;
-  const code = stripTypeScriptTypes(readFileSync(join(source, name), "utf8"))
-    .replace(/((?:from\s+|import\s*\(\s*)["']\.\/[\w-]+)\.ts(["'])/g, "$1.js$2");
+function buildModule(directory, name) {
+  const code = stripTypeScriptTypes(readFileSync(join(directory, name), "utf8"))
+    .replace(/((?:from\s+|import\s*\(\s*)["']\.\/)(?:src\/)?([\w-]+)\.ts(["'])/g, "$1$2.js$3");
   if (/(?:engine\/node|apps\/desktop|from\s+["']electron["'])/.test(code))
     throw new Error(name + " retained a dependency on application or engine source");
   writeFileSync(join(output, name.replace(/\.ts$/, ".js")), code);
 }
+
+for (const name of readdirSync(source)) {
+  if (name.endsWith(".ts")) buildModule(source, name);
+}
+for (const entry of ["index.ts", "node.ts"]) buildModule(fileURLToPath(new URL("../", import.meta.url)), entry);
 
 writeFileSync(join(output, "host-release.json"), JSON.stringify({ version }) + "\n");

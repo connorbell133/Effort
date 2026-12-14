@@ -172,6 +172,25 @@ function tryReadPr(read: () => Bag | null): Bag | null {
   }
 }
 
+/** Scoped workers and the daemon serialize writes to the same repository branch. */
+export async function openOwnedPr(cfg: Bag, params: PrOpenParams, conf: Bag, signal?: AbortSignal): Promise<PrOpenResult> {
+  const texts = conf.texts.finish_commands;
+  try {
+    const { rec } = requireBurst(cfg, texts, params.block ?? "");
+    const [top, repo] = repoOf(rec.dir, true);
+    const key = createHash("sha256").update(JSON.stringify([repo?.toLowerCase() || top || rec.dir, rec.branch])).digest("hex");
+    const release = await acquireLock(join(effortState(), ".delivery-locks", "pr-" + key + ".lock"), false, signal);
+    try {
+      signal?.throwIfAborted();
+      return openBurstPr(cfg, params, conf);
+    } finally {
+      release?.();
+    }
+  } catch (error) {
+    return finishFailure(error);
+  }
+}
+
 /** Push the burst's branch and open or update its PR. The branch is read again after the push, before any GitHub write. */
 export function openBurstPr(cfg: Bag, a: Omit<PrOpenParams, "effort">, conf: Bag, pushTimeout = 15 * 60_000): PrOpenResult {
   const texts = conf.texts.finish_commands;

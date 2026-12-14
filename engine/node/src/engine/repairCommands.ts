@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { join } from "node:path";
 import { command, loadBurst, profiles, promptInfo, resolveProfile, settings, shellJoin, writePrompt } from "./burst.ts";
 import { defaults, effortHome, initConfig, loadConfig, scope, sessionId, sessionLabel, type Bag } from "./core.ts";
@@ -7,10 +5,10 @@ import { config } from "./localCommands.ts";
 import { installedEngineExecutable } from "../node/installedEngine.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 
-const commands = ["config", "doctor", "init", "profiles", "prompt", "scorecard", "settings"] as const;
+const commands = ["config", "init", "profiles", "prompt", "scorecard", "settings"] as const;
 type RepairCommand = (typeof commands)[number];
 type Output = { kind: "text"; text: string } | { kind: "json"; value: unknown };
-type Reply = { output: Output; exitCode?: 1 };
+type Reply = { output: Output };
 const text = (value: string): Output => ({ kind: "text", text: value });
 const json = (value: unknown): Output => ({ kind: "json", value });
 
@@ -45,28 +43,6 @@ export async function installedDiagnosis(effort: string): Promise<{ session: str
     const { doctor } = await import("./model.ts");
     return { session: cfg.session, problems: doctor(cfg) };
   });
-}
-
-async function readPrivateDiagnosis(effort: string): Promise<{ session: string; problems: string[] }> {
-  const executable = installedEngineExecutable();
-  const incompatible = () => Object.assign(Error("The installed Effort engine does not support local diagnosis. Reinstall Effort."), { exitCode: 78 });
-  let stdout: string;
-  try {
-    ({ stdout } = await promisify(execFile)(process.execPath, [executable, "doctor", effort], {
-      encoding: "utf8", maxBuffer: 4 << 20,
-    }));
-  } catch (error) {
-    const failure = error as { code?: unknown; stderr?: string; message?: string };
-    const problem = failure.stderr?.trimEnd() || failure.message;
-    if (/^Unknown engine command: doctor\b/.test(problem ?? "")) throw incompatible();
-    throw Object.assign(Error(problem), { exitCode: typeof failure.code === "number" ? failure.code : 1 });
-  }
-  try {
-    const result = JSON.parse(stdout);
-    if (typeof result?.session === "string" && Array.isArray(result.problems) &&
-        result.problems.every((problem: unknown) => typeof problem === "string")) return result;
-  } catch { /* A private executable that answered in a different format cannot be used. */ }
-  throw incompatible();
 }
 
 function settingsOutput(cfg: Bag, a: Bag): Output {
@@ -105,11 +81,6 @@ export async function repairCommand(cmd: RepairCommand, a: Bag, effort: string, 
   if (cmd === "scorecard") return { output: await (await import("./scorecardCli.ts")).scorecardCommand(a, effort, stdin) };
   if (cmd === "init")
     return { output: text(initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort)))) };
-  if (cmd === "doctor") {
-    const { session, problems } = await readPrivateDiagnosis(effort);
-    if (a.json) return { output: json({ problems }) };
-    return { output: text(problems.join("\n") || session + ": nothing broken"), ...(problems.length ? { exitCode: 1 } : {}) };
-  }
   const cfg = loadInvocationConfig(cmd, a, effort);
   if (cmd === "config") return { output: text(config(cfg, a)) };
   if (cmd === "settings") return { output: settingsOutput(cfg, a) };

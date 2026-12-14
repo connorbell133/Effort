@@ -3,9 +3,11 @@ import { checkDependentPlacement, EngineError, type EngineParams } from "../shar
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig, loadState, successor, type Bag } from "./core.ts";
 import { operationFingerprint, operationJournal, type OperationRecord } from "./operationJournal.ts";
-import { createBurst, type BurstCreateContext } from "./launch.ts";
+import { createBurst, holdEffortName, standing, type BurstCreateContext } from "./launch.ts";
 
-export type BurstSubmission = EngineParams<"burst.create">;
+import { loadBurstScope, standingName } from "./burstCliScope.ts";
+
+export type BurstSubmission = EngineParams<"burst.create" | "burst.cli.create">;
 type Pending = { phase: "pending"; step?: "creating" | "created" | "removed"; block?: string };
 type Receipt = OperationRecord<"burst.create", Pending | BurstCreateReceipt>;
 const journal = operationJournal<"burst.create", Receipt["outcome"]>("burst.create", "burst-receipts");
@@ -83,9 +85,13 @@ export async function receiptBeforeAdmissionFailure(params: BurstSubmission, fin
 }
 
 /** A receipt exists before any external work. The request lock works across engine restarts and workers. */
-export async function submitBurst(params: BurstSubmission, signal?: AbortSignal, scheduleQueue?: BurstCreateContext["scheduleQueue"]): Promise<BurstCreateReceipt> {
-  checkDependentPlacement(params);
-  const { requestId, effort, profile, repo, dir, base, name, parent, after, skills, without, task } = params;
+export async function submitBurst(
+  params: BurstSubmission, signal?: AbortSignal, scheduleQueue?: BurstCreateContext["scheduleQueue"], report?: BurstCreateContext["report"],
+): Promise<BurstCreateReceipt> {
+  const cli = "options" in params ? params : undefined;
+  const legacy = cli ? undefined : params as EngineParams<"burst.create">;
+  if (legacy) checkDependentPlacement(legacy);
+  const { requestId, effort, task } = params;
   const fingerprint = burstFingerprint(params);
   const release = await journal.lock(requestId);
   if (!release) {
@@ -120,13 +126,20 @@ export async function submitBurst(params: BurstSubmission, signal?: AbortSignal,
     let outcome: BurstCreateReceipt;
     let cfg: Bag | undefined;
     try {
-      cfg = loadConfig(effort, { allowPath: false });
+      if (cli?.mode === "global") throw Error("Select an effort or a standing session before creating a burst.");
+      if (cli?.mode === "standing") {
+        if (standingName() !== effort) throw Error("The standing session changed. Select it again before launching.");
+        const unlock = await holdEffortName(effort, signal);
+        try { cfg = standing(); } finally { unlock?.(); }
+      } else cfg = cli ? loadBurstScope(cli) : loadConfig(effort, { allowPath: false });
       receipt.state = { path: cfg.state, effort: cfg.name };
       journal.save(receipt);
-      outcome = await createBurst(cfg, {
-        profile, repo, dir, base, name, parent, after, skill: skills, without_skill: without, prompt: task,
-        approved: true, from_orchestrator: !after,
-      }, { requestId, cwd: process.cwd(), actor: "app", onResource, onBlockChange, signal, scheduleQueue });
+      const options = cli ? { ...cli.options, prompt: task, brief: cli.brief?.source === "stdin" ? "-" : cli.brief?.source }
+        : { ...legacy, prompt: task, skill: legacy?.skills, without_skill: legacy?.without, approved: true, from_orchestrator: !legacy?.after };
+      outcome = await createBurst(cfg, options, {
+        requestId, cwd: cli?.cwd ?? process.cwd(), callerBlock: cli?.block, actor: cli ? cli.by : "app",
+        briefText: cli?.brief?.text, onResource, onBlockChange, signal, scheduleQueue, report,
+      });
     } catch (error) {
       const interrupted = { ...receipt, outcome: pending };
       try {

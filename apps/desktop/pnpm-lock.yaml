@@ -17,6 +17,9 @@ importers:
       '@effort/client-ts':
         specifier: link:../../packages/client-ts
         version: link:../../packages/client-ts
+      '@effort/gateway':
+        specifier: link:../../packages/gateway
+        version: link:../../packages/gateway
       '@gespenst/core':
         specifier: 0.2.0
         version: 0.2.0

@@ -65,8 +65,7 @@ test("public queue edits preserve identity, output and lost-reply handling", { t
   await once(server, "listening");
 
   const dispatch = JSON.stringify(new URL("./dispatch.ts", import.meta.url).href);
-  const source = `import { runCli } from ${dispatch};
-    await runCli(process.argv.slice(1), async invocation => invocation.write({kind:"text",text:"compatibility"}));`;
+  const source = `import { runCli } from ${dispatch}; await runCli(process.argv.slice(1));`;
   const env = { HOME: home, REX_EFFORT_HOME: home, REX_EFFORT_STATE: home, PATH: "/usr/bin:/bin", REX_EFFORT_BY: "operator" };
   const invoke = (extras: NodeJS.ProcessEnv, ...args: string[]) => promisify(execFile)(process.execPath,
     ["--input-type=module", "-e", source, "--", "-e", "Fixture", "queue", ...args], { env: { ...env, ...extras }, cwd: home, timeout: 4000 });
@@ -118,11 +117,11 @@ test("public queue edits preserve identity, output and lost-reply handling", { t
   assert.deepEqual(calls.splice(0).map(({ op }) => op), ["caller.resolve", "board", "queue.cancel"]);
   assert.equal(applied, 6);
 
-  assert.equal((await invoke({ REX_BLOCK: "block:elsewhere" }, "cancel", "next")).stdout, "compatibility\n");
+  await assert.rejects(invoke({ REX_BLOCK: "block:elsewhere" }, "cancel", "next"), failed(/does not belong/));
   assert.deepEqual(calls.splice(0).map(({ op }) => op), ["caller.resolve"]);
 
   link = "down";
-  assert.equal((await run("cancel", "next")).stdout, "compatibility\n");
-  assert.equal((await run("move", "next", "0")).stdout, "compatibility\n");
+  for (const args of [["cancel", "next"], ["move", "next", "0"]])
+    await assert.rejects(run(...args), failed(/Fixture is not a configured effort/));
   assert.deepEqual(calls, []);
 });

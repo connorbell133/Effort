@@ -8,7 +8,7 @@ import { flushTelemetry, initializeTelemetry } from "../../../../engine/node/src
 import { applyBoardPatch, reconcileBoard, type BoardObservation } from "../../../../engine/node/src/shared/boardRevisions.ts";
 import type { EffortHome, OperationReceipt } from "../../../../engine/node/src/shared/effort.ts";
 import { board } from "../../../../engine/node/src/shared/fixtures.ts";
-import { type RexEvent, serveLink } from "./serve.ts";
+import { type RexEvent, serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 
 const exporter = new InMemorySpanExporter();
 initializeTelemetry(exporter);

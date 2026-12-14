@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -252,4 +252,56 @@ test("installed recorder commands never replay a mutation whose reply was lost",
     });
     assert.deepEqual(calls.splice(0), [{ op: "caller.resolve", params: caller }, { op, params: { ...caller, pr, ...params } }]);
   }
+});
+
+
+test("installed scoped delivery keeps secrets and local files off the daemon socket", async t => {
+  const dir = mkdtempSync("/tmp/effort-cli-scoped-");
+  const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+  const artifact = join(dir, "installed");
+  execFileSync(process.execPath, [path("../scripts/build.mjs"), "--commands", path("../../../engine/node/src/engine/commands.json"),
+    "--sdk", path("../../../packages/client-ts"), "--output", artifact], { cwd: dir, stdio: "pipe" });
+  const tools = join(dir, "bin");
+  mkdirSync(tools);
+  const log = join(dir, "calls.jsonl");
+  const config = join(dir, "custom effort.json");
+  const fingerprint = "c".repeat(64);
+  writeFileSync(join(tools, "rex-effort-engine"), `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] !== "caller-delivery") process.exit(2);
+const work = JSON.parse(fs.readFileSync(0, "utf8"));
+const { op, params } = work.request;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ...work, account: process.env.GH_CONFIG_DIR === "caller-account" }) + "\\n");
+const response = {
+  "caller.resolve": { effort: "Fixture", block: "block:caller" },
+  "proof.post": { status: "posted", pr: { n: 3, url: "https://example.invalid/3" }, head: "abc", display: "proof posted" },
+  "upkeep.preview": { lines: ["archive first"], resources: [{ id: "block:first", fingerprint: ${JSON.stringify(fingerprint)} }] },
+  "upkeep.apply": { lines: ["could not archive"], resources: [{ id: "block:first", status: "failed" }] },
+};
+console.log(JSON.stringify({ result: response[op] }));
+`, { mode: 0o700 });
+  let connections = 0;
+  const server = createServer(socket => { connections++; socket.destroy(); });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const entry = join(artifact, "bin", "rex-effort");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: tools, GH_CONFIG_DIR: "caller-account" };
+  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [entry, "-e", config, ...args], { cwd: dir, env });
+  assert.equal((await cli("proof", "post", "relative-proof.md")).stdout, "proof posted\n");
+  await assert.rejects(cli("archive", "--yes"), error => {
+    const failure = error as Error & { code: number; stdout: string };
+    assert.equal(failure.code, 1);
+    assert.equal(failure.stdout, "could not archive\n");
+    return true;
+  });
+  const requests = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(requests.map(row => row.request.op), ["caller.resolve", "proof.post", "caller.resolve", "upkeep.preview", "upkeep.apply"]);
+  assert.ok(requests.every(row => row.selection === config && row.account));
+  assert.deepEqual(requests[1]?.request.params, { ...caller, cwd: dir, target: "relative-proof.md", format: "text" });
+  assert.deepEqual(requests[4]?.request.params.expected, [{ id: "block:first", fingerprint }]);
+  assert.equal(connections, 0);
 });

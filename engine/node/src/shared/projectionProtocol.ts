@@ -1,4 +1,4 @@
-import type { ArchivedBlock, BoardRevision, Checkout } from "./effort.ts";
+import type { ArchivedBlock, BoardRevision, Checkout, WorkSource } from "./effort.ts";
 
 export interface ProjectionBlock {
   id: string;
@@ -20,6 +20,9 @@ export interface ProjectionBlock {
   verdict: { verdict: "accepted" | "rejected"; text: string; stale_at?: string | null } | null;
   decision: "" | "ACC" | "REJ";
   placed: boolean;
+  app: string | null;
+  cwd: string;
+  signalAt: string | null;
 }
 
 export interface ProjectionTicket {
@@ -31,8 +34,34 @@ export interface ProjectionTicket {
   burst: string | null;
 }
 
+export interface ProjectionPr {
+  repo: string;
+  n: number;
+  url: string;
+  title: string;
+  tickets: string[];
+  state: string;
+  ci: string;
+  review: string;
+  cell: string;
+  recent: boolean;
+  block: string | null;
+  branch: string;
+  head: string;
+  worktree: string | null;
+  proof: { url: string; sha: string } | null;
+  changed: string[];
+  linear: string[];
+}
+
+export interface BoardPrDetails {
+  checks: { bucket: string; name: string }[];
+  briefs: string[];
+  designFiles: string[];
+}
+
 export type CheckoutTreeRow = { key: string; depth: number; rails: boolean[]; last: boolean } & (
-  | { kind: "fold"; parentKey: string; count: number }
+  | { kind: "fold"; parentKey: string; count: number; open: boolean }
   | {
     kind: "checkout";
     name: string; path: string; host: string; checkoutKind: "main" | "worktree" | "jj" | "folder";
@@ -45,6 +74,14 @@ export type CheckoutTreeRow = { key: string; depth: number; rails: boolean[]; la
   }
 );
 
+export type ProjectionCheckoutAction = {
+  id: "fork" | "catch-up" | "merge-back" | "abandon";
+  label: string;
+  description: string;
+  needsName?: boolean;
+  confirm?: boolean;
+};
+
 export interface BoardDetails {
   revision: BoardRevision;
   session: string;
@@ -54,12 +91,17 @@ export interface BoardDetails {
   agents: string[];
   asks: string[];
   done: string[];
+  prs: ProjectionPr[];
   merge: { url: string; tickets: string[] }[];
-  progress: { id: string; title: string; children: { id: string; stage: string; title: string }[] }[];
+  progress: { id: string; title: string; children: { id: string; stage: string; title: string; pr: string | null }[] }[];
   tickets: ProjectionTicket[];
   checkouts: Checkout[];
   checkoutTree: CheckoutTreeRow[];
+  checkoutActions: Record<string, ProjectionCheckoutAction[]>;
   prsStale: string | null;
+  theme: string;
+  workSources?: { github: WorkSource; linear: WorkSource };
+  recorder: { request: string; auto: boolean; setup: string; repos: string[]; idle: string[] } | null;
 }
 
 export interface PortfolioPrograms {

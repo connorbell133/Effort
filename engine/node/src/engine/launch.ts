@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
 import { clashes, describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
@@ -25,6 +25,7 @@ import {
   configFiles,
   defaults,
   effortHome,
+  engineExecutable,
   findBlock,
   initConfig,
   loadConfig,
@@ -81,14 +82,17 @@ import { settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
-const cli = join(root, "bin/rex-effort");
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const json = (o: unknown) => console.log(JSON.stringify(o));
 function openBoard(cfg: Bag) {
   const sid = sessionId(cfg.session),
     view = JSON.parse(rex("session", "inspect", sid, "--json"));
   if (view.windows.some((w: Bag) => w.label?.startsWith("Board"))) throw Error("a Board window already exists");
-  const cmd = runtimeCommand(cli, "-e", cfg._path || cfg.session, "tui");
+  const managed = process.env.REX_EFFORT_DIRECT_ENGINE !== "1" && cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
+  const publicCLI = managed && [join(root, "bin/rex-effort"), join(root, "../../cli/bin/rex-effort"),
+    ...(process.env.PATH || "").split(delimiter).filter(Boolean).map(dir => resolve(dir, "rex-effort"))].find(path => executable(path));
+  const cmd = publicCLI ? runtimeCommand(publicCLI, "-e", cfg.name, "tui")
+    : ["/usr/bin/env", "REX_EFFORT_DIRECT_ENGINE=1", ...runtimeCommand(engineExecutable, "tui", "--effort", cfg._path || cfg.session)];
   if (existsSync(join(effortHome, ".env.onepass"))) cmd.unshift("dev-env", "--");
   const made = JSON.parse(
     rex("window", "new", "Board", "-s", sid, "-c", effortHome, "--focus=false", "--json", "--", ...cmd),
@@ -96,7 +100,7 @@ function openBoard(cfg: Bag) {
   api(sid, "session.move_window", { window_id: made.window_id, before_window_id: view.windows[0].window_id });
   return "Board window " + made.window_id;
 }
-function standing() {
+export function standing() {
   const st = loadBurst({}).standing,
     name = st.session,
     path = join(effortHome, "efforts", name + ".json");
@@ -644,6 +648,7 @@ export interface BurstCreateContext {
   callerBlock?: string;
   actor?: string;
   readStdin?: () => string;
+  briefText?: string;
   report?: (kind: "progress" | "diagnostic", text: string) => void;
   onResult?: (result: BurstCreateResult) => void;
   queueLaunch?: QueueLaunch;
@@ -700,7 +705,7 @@ async function startBlock(
     context.onResource?.({ checkout: canonicalCheckoutPath(src) });
     mkdirSync(src, { recursive: true });
   }
-  const briefText = a.brief && a.brief !== "-" ? readFileSync(resolve(context.cwd, expand(a.brief)), "utf8") : a.ticketText;
+  const briefText = a.brief && a.brief !== "-" ? context.briefText ?? readFileSync(resolve(context.cwd, expand(a.brief)), "utf8") : a.ticketText;
   if (!a.brief && !briefText && !a.task) throw Error("give a prompt and/or --brief FILE");
   const text =
     [
@@ -1162,11 +1167,12 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
     for (const k of ignored(c, p, fallback))
       context.report?.("diagnostic", "warning: harness " + (p.agent || fallback) + " has no " + k + " flag: '" + p[k] + "' is ignored");
     if (a.brief === "-") {
-      text = context.readStdin?.() ?? "";
+      text = context.briefText ?? context.readStdin?.() ?? "";
       if (!text.trim() && !task) throw Error("--brief -: nothing on stdin");
     }
     // A replacement's brief comes first; a --brief FILE is added after it, as a prompt is.
-    else if (replacing && a.brief) text = readFileSync(resolve(context.cwd, expand(a.brief)), "utf8");
+    else if (a.brief && (replacing || context.briefText !== undefined))
+      text = context.briefText ?? readFileSync(resolve(context.cwd, expand(a.brief)), "utf8");
     const id = !a.brief && !replacing && (task || blockName);
     if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
       text = await ticketText(cfg, id);
@@ -1180,7 +1186,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
     const { queueBurst, startStandaloneQueueWhenReady } = await import("./queue.ts");
     // A brief read from stdin is kept beside the effort's briefs until the burst starts.
     const entry = queueBurst(cfg, a, text !== undefined && a.brief !== "-" ? blockName ?? null : null,
-      undefined, a.brief === "-" ? text : undefined, undefined, context);
+      undefined, a.brief === "-" || context.briefText !== undefined ? text : undefined, undefined, context);
     record(cfg, "queue", {
       by: context.callerBlock || context.actor || null, request_id: context.requestId,
       name: entry.name, queued_at: entry.at, after: entry.after, text: "after " + entry.after_name,

@@ -29,7 +29,9 @@ export interface Subscription {
   onConnectionState?(state: ConnectionState): void;
 }
 
+export type LaunchProgress = { kind: "progress" | "diagnostic"; text: string };
 export interface RequestOptions {
+  onProgress?: (progress: LaunchProgress) => void;
   timeoutMs?: number;
   traceparent?: string;
 }
@@ -63,12 +65,12 @@ function validate(op: EngineOperation, params: unknown) {
     return;
   }
   const effortRead = op === "board" || op === "board.details" || op === "archived.inventory";
-  if (!effortRead && op !== "operation.lookup" && op !== "burst.create") return;
+  if (!effortRead && op !== "operation.lookup" && op !== "burst.create" && op !== "burst.cli.create") return;
   if (typeof params.effort !== "string" || !/^[^/\\\-\0][^/\\\0]*$/.test(params.effort)) throw invalid();
   if (!effortRead && (typeof params.requestId !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(params.requestId))) throw invalid();
-  if (op === "burst.create") {
+  if (op === "burst.create" || op === "burst.cli.create") {
     if (typeof params.task !== "string" || params.task.includes("\0")) throw invalid();
-  } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId"))) {
+  } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId") && !(op === "board.details" && key === "expanded"))) {
     throw invalid();
   }
 }
@@ -115,6 +117,7 @@ export function createClient(opts: ClientOptions): Client {
     resolve: (v: unknown) => void;
     reject: (e: Error) => void;
     timer: ReturnType<typeof setTimeout>;
+    onProgress?: RequestOptions["onProgress"];
   }>();
   const ready = (op: EngineOperation) => engineOperationNeedsRex(op) ? up : identified;
   const subscribers = new Set<Subscription>();
@@ -162,6 +165,12 @@ export function createClient(opts: ClientOptions): Client {
     } else if (typeof m.id === "number" && Number.isSafeInteger(m.id) && m.id > 0) {
       const p = pending.get(m.id);
       if (!p) return;
+      if ("progress" in m && !("result" in m) && !("error" in m)) {
+        if (p.versioned && m.version === ENGINE_PROTOCOL_VERSION && engineRecord(m.progress)
+          && (m.progress.kind === "progress" || m.progress.kind === "diagnostic") && typeof m.progress.text === "string")
+          p.onProgress?.({ kind: m.progress.kind, text: m.progress.text });
+        return;
+      }
       pending.delete(m.id);
       clearTimeout(p.timer);
       if ((p.versioned && m.version !== ENGINE_PROTOCOL_VERSION) || ("error" in m) === ("result" in m)) {
@@ -196,8 +205,8 @@ export function createClient(opts: ClientOptions): Client {
   }
 
   function dispatch<T>(op: string, params: object = {}, {
-    versioned = false, traceparent, needsRex = true, timeoutMs,
-  }: { versioned?: boolean; traceparent?: string; needsRex?: boolean; timeoutMs?: number } = {}): Promise<T> {
+    versioned = false, traceparent, needsRex = true, timeoutMs, onProgress,
+  }: RequestOptions & { versioned?: boolean; needsRex?: boolean } = {}): Promise<T> {
     const input = peer;
     if (!(needsRex ? up : identified) || !input) return Promise.reject(unavailable());
     const id = next++;
@@ -206,13 +215,13 @@ export function createClient(opts: ClientOptions): Client {
     // The launch worker reports its outcome just after its execution deadline.
     const provisioning = op === "effort.create" || op === "effort.init" || op === "project.lead.open";
     const timeout = timeoutMs ?? (provisioning ? PROVISIONING_TIMEOUT_MS + 5000
-      : versioned && op === "burst.create" ? 125_000 : opts.timeoutMs ?? 30_000);
+      : versioned && (op === "burst.create" || op === "burst.cli.create") ? 125_000 : opts.timeoutMs ?? 30_000);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new EngineError("timeout_after_dispatch", `rex-effort serve: no answer to ${op}`));
       }, timeout);
-      pending.set(id, { versioned, needsRex, resolve: resolve as (v: unknown) => void, reject, timer });
+      pending.set(id, { versioned, needsRex, resolve: resolve as (v: unknown) => void, reject, timer, onProgress });
       try { input.write(line); } catch (cause) {
         clearTimeout(timer);
         pending.delete(id);
@@ -247,7 +256,7 @@ export function createClient(opts: ClientOptions): Client {
       try { payload = JSON.parse(JSON.stringify(params)); }
       catch (cause) { throw new EngineError("invalid_request", "Expected JSON parameters", { cause }); }
       validate(op, payload);
-      const { traceparent, timeoutMs } = options ?? {};
+      const { traceparent, timeoutMs, onProgress } = options ?? {};
       if (!ready(op) || !peer) throw unavailable();
       const needsRex = engineOperationNeedsRex(op);
       const scope = needsRex ? "rex" : "host";
@@ -263,7 +272,7 @@ export function createClient(opts: ClientOptions): Client {
         throw new EngineError("unsupported_operation", "Unsupported engine operation");
       // The caller can cancel before this write. Once dispatched, preserve the response or report uncertainty.
       return dispatch<EngineResult<K>>(op, payload, {
-        versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex, timeoutMs,
+        versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex, timeoutMs, onProgress,
       });
     },
     stop() {

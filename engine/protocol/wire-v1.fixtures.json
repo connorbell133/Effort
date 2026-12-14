@@ -13,6 +13,11 @@
           "operations": [
             "board",
             "board.details",
+            "board.focus",
+            "board.itemAction",
+            "board.kickoff",
+            "board.prDetails",
+            "board.recordingHistory",
             "portfolio.programs",
             "archived.inventory",
             "burst.create",

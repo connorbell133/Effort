@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { liveBlocks } from "../../../../engine/node/src/engine/readObserver.ts";
-import { serveLink } from "./serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 
 test("Rex snapshot matches Python's placed, detached and blocked terminal projections", () => {
   const snap = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/rex-snapshot.json", import.meta.url), "utf8"));

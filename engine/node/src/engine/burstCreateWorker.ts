@@ -15,7 +15,9 @@ type Work = (
   | { kind: "queue"; cfg: Bag; name: string; token: string }
   | { kind: "manualQueue"; cfg: Bag; params: ReviewParams<"queue.start">; owner: QueueOwner; token: string }
 ) & { deadline: number };
-type Reply = { result: BurstCreateReceipt | string } | { error: string; code?: string } | { schedule: Bag };
+type BurstReport = NonNullable<import("./launch.ts").BurstCreateContext["report"]>;
+type Reply = { result: BurstCreateReceipt | string } | { error: string; code?: string } | { schedule: Bag }
+  | { progress: { kind: Parameters<BurstReport>[0]; text: string } };
 type Command = "stop" | { starting: string[] };
 type RunningWorker = { stopped: Promise<void>; cancel: () => void };
 
@@ -103,7 +105,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
   }
 
   /** A connection can disappear while its worker is running. The receipt belongs to the host. */
-  function create(params: BurstSubmission): Promise<BurstCreateReceipt> {
+  function create(params: BurstSubmission, report?: BurstReport): Promise<BurstCreateReceipt> {
     const { requestId, effort } = params;
     const fingerprint = burstFingerprint(params);
     const existing = running.get(requestId);
@@ -135,7 +137,8 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
           let starting: string[] = [];
           try { starting = schedule(reply.schedule); } catch (error) { log(error); }
           worker.postMessage({ starting } satisfies Command);
-        } else if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
+        } else if ("progress" in reply) report?.(reply.progress.kind, reply.progress.text);
+        else if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
         else if (typeof reply.result !== "string") resolve(reply.result);
       });
       worker.once("error", uncertain);
@@ -204,7 +207,11 @@ if (!isMainThread) {
         const result = await startQueued(work.cfg, work.params.name, undefined, signal, { ...work.params, owner: work.owner, claimToken: work.token });
         port.postMessage({ result } satisfies Reply);
       }
-      else port.postMessage({ result: await submitBurst(work.params, signal, scheduleQueue) } satisfies Reply);
+      else {
+        const report: BurstReport | undefined = "options" in work.params
+          ? (kind, text) => port.postMessage({ progress: { kind, text } } satisfies Reply) : undefined;
+        port.postMessage({ result: await submitBurst(work.params, signal, scheduleQueue, report) } satisfies Reply);
+      }
     });
   } catch (err) {
     port.postMessage({

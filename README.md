@@ -51,13 +51,13 @@ The installed CLI reads live terminal screens with `capture` through a running o
 
 Use `rex-effort -e NAME queue start BURST` to start a queued burst manually. With a live Board you can also use `queue move BURST POSITION` or `queue cancel BURST`. The engine checks the entry and its predecessor before acting. [Manual queue actions and compatibility](docs/reference/cli.md#manual-queue-starts)
 
-With the independently installed CLI, `rex-effort portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` require a running local engine. These snapshot commands never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)
+With the independently installed CLI, `rex-effort portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` use a running local engine when available. The private executable can collect a snapshot while the daemon is stopped. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)
 
-The independently installed CLI can start the local engine for `send`, `ask`, `done` and `wait` on a configured effort. If a send ends without confirmation, check the target block before sending again. `doctor` runs the private engine executable directly and works with the daemon stopped. The same installation reads and appends notes and reads and updates `project-config` by effort name. `note --clear` still needs the compatibility installation.
+The independently installed CLI can start the local engine for `send`, `ask`, `done` and `wait` on a configured effort. If a send ends without confirmation, check the target block before sending again. `doctor` runs the private engine executable directly and works with the daemon stopped. The same installation reads and appends notes and reads and updates `project-config` by effort name. `note --clear N` uses the local engine helper.
 
-The installed CLI also supports [approved placement checks and agent helpers](docs/reference/cli.md#placement-checks-and-agent-helpers). A preview does not consume a brief. Starting a burst with a brief still requires the compatibility installation.
+The installed CLI uses the local owner to preview and start bursts with the caller’s placement, skills and brief. A preview does not consume brief input. The owner also records verdicts, lists and defers queued bursts, and delivers kickoff acknowledgements. [Placement checks and agent helpers](docs/reference/cli.md#placement-checks-and-agent-helpers)
 
-Use `rex-effort -e LABEL init` to register an existing Rex session with the local engine. The [installed CLI guide](docs/reference/cli.md#installed-cli-setup) covers session selection and which commands still need a compatibility installation.
+Use `rex-effort -e LABEL init` to register an existing Rex session with the local engine. The [installed CLI guide](docs/reference/cli.md#installed-cli-setup) covers session selection, startup and offline administration.
 
 With a running local engine, the installed CLI can read settings, profiles, prompts and [project details](docs/reference/cli.md#project-inspection) even when Rex is offline. Use `rex-effort -e NAME checkouts` for a live checkout inventory.
 
@@ -183,7 +183,7 @@ Opening `rex-effort tui` for a registered effort starts or reconnects to the loc
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
-For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. The standard build also packages the compatibility shell for older desktop and CLI installations.
+For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. Build the public CLI separately from the command catalog and the compiled TypeScript SDK.
 
 Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
 
@@ -204,6 +204,8 @@ The connected dashboard reads launch settings and profiles, checks the burst, an
 One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference/bursts.md#kickoff), [Recorders](docs/reference/board.md#panes-and-keys)
 
 If a recorder command reports an unconfirmed result and prints a request ID, rerun the same command with `--request-id ID` to recover that operation. If its effect is still uncertain, check the recorder’s terminal before starting another request.
+
+Delivery and cleanup accept an explicit effort config path with `-e`. The CLI runs these operations through the local engine process with the invoking shell’s Git and GitHub configuration. For `proof post FILE`, a relative path is resolved from the invoking checkout.
 
 | Settings scope | Where it lives |
 | --- | --- |

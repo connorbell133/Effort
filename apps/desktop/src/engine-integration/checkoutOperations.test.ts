@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DIRECT_ENGINE_ENV } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { serveLink } from "../main/serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 
 const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
 

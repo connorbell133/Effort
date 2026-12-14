@@ -28,9 +28,14 @@ export async function engineMain([command, ...args]: string[]) {
       process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
       return;
     }
+    case "desktop-read": {
+      console.log(JSON.stringify(await (await import("./desktopReads.ts")).desktopRead(args)));
+      return;
+    }
     case "read-serve":
       if (args.length) throw Error("Usage: rex-effort-engine read-serve");
       return (await import("./readObserver.ts")).serveReadObserver();
+    case "caller-delivery": return (await import("./callerDelivery.ts")).callerDeliveryMain(args);
     case "doctor": {
       if (args.length !== 1) throw Error("Usage: rex-effort-engine doctor EFFORT");
       const { installedDiagnosis } = await import("./repairCommands.ts");
@@ -60,6 +65,15 @@ export async function engineMain([command, ...args]: string[]) {
       return (await import("./localCheckoutCommands.ts")).localCheckoutCommand(command, args);
     case "send": case "ask": case "done": case "wait":
       return (await import("./localCheckoutCommands.ts")).localSignalCommand(command, args);
+    case "accept": case "reject": case "queue": case "kickoff":
+      return (await import("./localReviewCommands.ts")).localReviewCommand(command, args);
+    case "burst":
+      return (await import("./localReviewCommands.ts")).localBurstCommand(args);
+    case "archived": case "blocks": case "board": case "checkouts": case "handoff": case "inbox": case "portfolio": case "tickets":
+      return (await import("./localProjectionCommands.ts")).localProjectionCommand(command, args);
+    case "archive": case "checks": case "close": case "pr": case "proof": case "record": case "recorded": case "record-blocked":
+    case "reopen": case "retire": case "sweep":
+      return (await import("./localFinishCommands.ts")).localFinishCommand(command, args);
     case "config": case "init": case "new": case "note": case "open": case "profiles": case "project-config":
     case "project-lead": case "prompt": case "recorder-add": case "scorecard": case "settings": case "tui":
       return (await import("./administration.ts")).administrationCommand(command, args);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -96,14 +97,16 @@ test("approved CLI preflight, queue and uncertain launch share the public engine
   ]);
 });
 
-test("approved rich preflights match the original CLI through a real owner in another directory", { timeout: 30_000 }, async t => {
+test("approved rich preflights match the original CLI through a real owner in another directory", { timeout: 60_000 }, async t => {
   const dir = realpathSync(mkdtempSync("/tmp/effort-cli-rich-check-"));
   let daemon: ReturnType<typeof spawn> | undefined;
   let stopped: Promise<unknown> | undefined;
   let proxy: ReturnType<typeof createServer> | undefined;
+  let supervisor: ReturnType<typeof createServer> | undefined;
   t.after(async () => {
     try {
       if (proxy?.listening) await new Promise<void>(done => proxy!.close(() => done()));
+      if (supervisor?.listening) await new Promise<void>(done => supervisor!.close(() => done()));
       daemon?.kill("SIGTERM");
       await stopped;
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -120,12 +123,20 @@ test("approved rich preflights match the original CLI through a real owner in an
   await git("-c", "user.name=Effort fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
   writeFileSync(join(dir, "efforts", "Baseline.json"), JSON.stringify({
     session: "Baseline", state: join(dir, "effort-state.json"), auto_detach: false, nudge_max: 0,
-    burst: { worktrees: join(dir, "worktrees"), profiles: { fixture: { agent: "claude", skills: ["skip-skill"] } } },
+    burst: {
+      worktrees: join(dir, "worktrees"),
+      agents: { raw: { cmd: "fixture-harness", kind: "opencode" } },
+      profiles: { fixture: { agent: "claude", skills: ["skip-skill"] } },
+    },
   }));
-  writeFileSync(join(dir, "rex.json"), '{"sid":"session:preflight","ids":{}}');
+    const startedBlock = "block:" + randomUUID();
+  writeFileSync(join(dir, "rex.json"), JSON.stringify({
+    sid: "session:preflight", ids: { Started: startedBlock },
+  }));
   writeFileSync(join(dir, "blocks.json"), "{}");
   writeFileSync(join(dir, "events.jsonl"), "");
-  const rex = readFileSync(new URL("../../../engine/node/scripts/fixtures/smoke-rex.cjs", import.meta.url), "utf8");
+  const rex = readFileSync(new URL("../../../engine/node/scripts/fixtures/smoke-rex.cjs", import.meta.url), "utf8")
+    .replace("process.env.EFFORT_BURST_FIXTURE", JSON.stringify(dir));
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
   const engine = fileURLToPath(new URL("../../../bin/rex-effort-engine", import.meta.url));
   daemon = spawn(process.execPath, [engine, "serve", "--daemon"], {
@@ -173,5 +184,68 @@ test("approved rich preflights match the original CLI through a real owner in an
   const unapproved = await preview(["--dir", "repo"], false, false);
   assert.equal(JSON.parse(unapproved.stdout).layout.approved, false);
   await assert.rejects(preview(["--in", "MissingBlock"], false), /--in MissingBlock: no folder or block of that name/);
-  assert.equal(seen.length, start, "unapproved checks and block targets keep the original CLI route");
+  assert.deepEqual(seen.slice(start).filter(row => row.op !== "ping").map(row => row.op), [
+    "burst.cli.resolve", "burst.cli.check", "burst.cli.resolve", "burst.cli.check",
+  ]);
+  assert.equal(unapproved.stdout, (await preview(["--dir", "repo"], true, false)).stdout);
+  const launch = (options: string[], stdin: string) => {
+    const child = spawn(process.execPath, [cli, "-e", "Baseline", "burst", ...options], {
+      cwd: dir, env: { ...env, REX_BLOCK: "block:prior" }, stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdin.end(stdin);
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (bytes: Buffer) => { stdout += bytes.toString(); });
+    child.stderr.on("data", (bytes: Buffer) => { stderr += bytes.toString(); });
+    return once(child, "close").then(([code]) => ({ code, stdout, stderr }));
+  };
+  writeFileSync(join(dir, "blocks.json"), JSON.stringify({
+    "block:prior": {
+      block: { block_id: "block:prior", label: "Prior", creator_name: "com.superlogical.terminal" },
+      status: { records: [{ app: "opencode", state: "working" }] },
+      process: { foreground: { cwd: repo, name: "fixture-harness" } },
+    },
+  }));
+  const { address } = await import("../../../engine/node/src/engine/supervisor.ts");
+  supervisor = createServer(peer => peer.once("data", () => peer.end('{"running":true}\n')));
+  supervisor.listen(address(startedBlock, true));
+  await once(supervisor, "listening");
+  const started = await launch(["Some work", "--brief", "-", "--name", "Started", "--repo", "repo", "--base", "HEAD",
+    "--agent", "raw", "--until", "report", "--approved"], "# Brief\n\nOriginal stdin.\n");
+  assert.equal(started.code, 0, started.stderr);
+  assert.match(started.stdout, /Started block:/);
+  const state = JSON.parse(readFileSync(join(dir, "effort-state.json"), "utf8"));
+  assert.match(readFileSync(state.spawned[startedBlock].brief, "utf8"), /^# Brief\n\nOriginal stdin\.\n\nSome work/);
+  const sent = seen.filter(row => row.op === "burst.cli.create");
+  assert.equal(sent.length, 1);
+  const params = sent[0]!.params as import("@effort/client-ts").EngineParams<"burst.cli.create">;
+  assert.equal(params.block, "block:prior");
+  assert.equal(params.cwd, dir);
+  assert.equal(params.brief?.text, "# Brief\n\nOriginal stdin.\n");
+  const { createClient } = await import("@effort/client-ts");
+  const { socketTransport } = await import("@effort/client-ts/node");
+  const peer = createClient({ connect: socketTransport(socketPath) });
+  peer.start();
+  try {
+    for (let i = 0; i < 200 && !peer.ready("burst.cli.create"); i++) await delay(25);
+    await assert.rejects(peer.requestEngine("burst.cli.create", { ...params, brief: { source: "stdin", text: "changed" } }),
+      /already used for different burst settings/);
+    assert.equal((await peer.requestEngine("operation.lookup", { effort: params.effort, requestId: params.requestId }))?.result.phase, "started");
+  } finally { peer.stop(); }
+
+  writeFileSync(join(dir, "queued.md"), "# Queued file\n");
+  const queued = await launch(["--after", "Prior", "--brief", "queued.md", "--name", "Queued", "--agent", "raw"], "");
+  assert.equal(queued.code, 0, queued.stderr);
+  assert.equal(queued.stdout, "queued Queued after Prior: it starts in its checkout once rex-effort accept Prior\n");
+  const queue = JSON.parse(readFileSync(join(dir, "effort-state.json"), "utf8")).queue;
+  assert.equal(readFileSync(queue[0].args.brief, "utf8"), "# Queued file\n");
+
+  const denied = await launch(["Denied launch", "--dir", "repo", "--agent", "raw"], "");
+  assert.equal(denied.code, 1);
+  assert.equal(denied.stdout, "");
+  assert.match(denied.stderr, /protected|writer/i);
+  const failed = await launch(["Failed launch", "--repo", "repo", "--base", "HEAD", "--agent", "raw", "--name", "Failed"], "");
+  assert.equal(failed.code, 1);
+  assert.equal(failed.stdout, "");
+  assert.match(failed.stderr, /confirm|Unexpected fixture/);
+
 });

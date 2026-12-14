@@ -830,7 +830,7 @@
     "advertise": "board.details",
     "legacy": false,
     "needsRex": true,
-    "params": "reads-v1.schema.json#/$defs/effort",
+    "params": "projections-v1.schema.json#/$defs/boardDetailsParams",
     "result": "projections-v1.schema.json#/$defs/boardDetails",
     "fixtures": "board-details-v1.fixtures.json"
   },
@@ -851,5 +851,80 @@
     "params": "reads-v1.schema.json#/$defs/effort",
     "result": "projections-v1.schema.json#/$defs/archivedInventory",
     "fixtures": "archived-inventory-v1.fixtures.json"
+  },
+  "board.prDetails": {
+    "version": 1,
+    "advertise": "board.prDetails",
+    "legacy": false,
+    "needsRex": true,
+    "params": "projections-v1.schema.json#/$defs/boardPrParams",
+    "result": "projections-v1.schema.json#/$defs/boardPrDetails",
+    "fixtures": "board-pr-details-v1.fixtures.json"
+  },
+  "board.recordingHistory": {
+    "version": 1,
+    "advertise": "board.recordingHistory",
+    "legacy": false,
+    "needsRex": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "projections-v1.schema.json#/$defs/recordingHistory",
+    "fixtures": "board-recording-history-v1.fixtures.json"
+  },
+  "burst.cli.resolve": {
+    "version": 1,
+    "advertise": "burst.cli.resolve",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/burst-cli-resolve-params",
+    "result": "workflow-v1.schema.json#/$defs/burst-cli-resolve-result",
+    "fixtures": "workflow-burst-cli-resolve-v1.fixtures.json"
+  },
+  "burst.cli.check": {
+    "version": 1,
+    "advertise": "burst.cli.check",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/burst-cli-check-params",
+    "result": "workflow-v1.schema.json#/$defs/skillCheck",
+    "fixtures": "workflow-burst-cli-check-v1.fixtures.json"
+  },
+  "burst.cli.create": {
+    "version": 1,
+    "advertise": "burst.cli.create",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/burst-cli-create-params",
+    "result": "workflow-v1.schema.json#/$defs/receipt",
+    "fixtures": "workflow-burst-cli-create-v1.fixtures.json"
+  },
+  "board.focus": {
+    "version": 1,
+    "advertise": "board.focus",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "projections-v1.schema.json#/$defs/boardFocusParams",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "board-focus-v1.fixtures.json"
+  },
+  "board.itemAction": {
+    "version": 1,
+    "advertise": "board.itemAction",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "projections-v1.schema.json#/$defs/boardItemActionParams",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "board-item-action-v1.fixtures.json"
+  },
+  "board.kickoff": {
+    "version": 1,
+    "advertise": "board.kickoff",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "projections-v1.schema.json#/$defs/boardKickoffParams",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "fixtures": "board-kickoff-v1.fixtures.json"
   }
 }

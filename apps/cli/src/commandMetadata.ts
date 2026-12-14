@@ -1,3 +1,3 @@
-import commands from "../../../engine/node/src/engine/commands.json" with { type: "json" };
+import commands from "./commands.json" with { type: "json" };
 
 export const commandMetadata = commands;

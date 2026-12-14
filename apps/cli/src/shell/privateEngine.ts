@@ -9,12 +9,12 @@ export function privateEngineInvocation(args: string[]): [entry: string, argv: s
   return isAbsolute(entry) ? [process.execPath, [entry, ...args]] : [entry, args];
 }
 
-export function execPrivateEngine(args: string[]) {
+export function execPrivateEngine(args: string[], env = process.env) {
   if (!process.execve) throw Error("The Effort engine requires Node.js 24 on macOS or Linux.");
   const [entry, argv] = privateEngineInvocation(args);
   return isAbsolute(entry)
-    ? process.execve(entry, [entry, ...argv], process.env)
-    : process.execve("/usr/bin/env", ["env", entry, ...argv], process.env);
+    ? process.execve(entry, [entry, ...argv], env)
+    : process.execve("/usr/bin/env", ["env", entry, ...argv], env);
 }
 
 export async function runPrivateEngine(invocation: ShellInvocation, args: string[]): Promise<number> {

@@ -146,6 +146,21 @@
               },
               "placed": {
                 "type": "boolean"
+              },
+              "app": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "signalAt": {
+                "type": [
+                  "null",
+                  "string"
+                ]
               }
             },
             "required": [
@@ -167,7 +182,10 @@
               "now",
               "verdict",
               "decision",
-              "placed"
+              "placed",
+              "app",
+              "cwd",
+              "signalAt"
             ],
             "additionalProperties": false
           }
@@ -236,12 +254,19 @@
                     },
                     "title": {
                       "type": "string"
+                    },
+                    "pr": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
                     }
                   },
                   "required": [
                     "id",
                     "stage",
-                    "title"
+                    "title",
+                    "pr"
                   ],
                   "additionalProperties": false
                 }
@@ -520,6 +545,9 @@
                   },
                   "count": {
                     "type": "integer"
+                  },
+                  "open": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -529,11 +557,237 @@
                   "last",
                   "kind",
                   "parentKey",
-                  "count"
+                  "count",
+                  "open"
                 ],
                 "additionalProperties": false
               }
             ]
+          }
+        },
+        "prs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "tickets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "state": {
+                "type": "string"
+              },
+              "ci": {
+                "type": "string"
+              },
+              "review": {
+                "type": "string"
+              },
+              "cell": {
+                "type": "string"
+              },
+              "recent": {
+                "type": "boolean"
+              },
+              "block": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "branch": {
+                "type": "string"
+              },
+              "head": {
+                "type": "string"
+              },
+              "worktree": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "proof": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string"
+                      },
+                      "sha": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "url",
+                      "sha"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "linear": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "repo",
+              "n",
+              "url",
+              "title",
+              "tickets",
+              "state",
+              "ci",
+              "review",
+              "cell",
+              "recent",
+              "block",
+              "branch",
+              "head",
+              "worktree",
+              "proof",
+              "changed",
+              "linear"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "theme": {
+          "type": "string"
+        },
+        "recorder": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "type": "string"
+                },
+                "auto": {
+                  "type": "boolean"
+                },
+                "setup": {
+                  "type": "string"
+                },
+                "repos": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "idle": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "request",
+                "auto",
+                "setup",
+                "repos",
+                "idle"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "workSources": {
+          "type": "object",
+          "properties": {
+            "github": {
+              "enum": [
+                "ready",
+                "unconfigured",
+                "disconnected",
+                "loading",
+                "unavailable",
+                "stale"
+              ]
+            },
+            "linear": {
+              "enum": [
+                "ready",
+                "unconfigured",
+                "disconnected",
+                "loading",
+                "unavailable",
+                "stale"
+              ]
+            }
+          },
+          "required": [
+            "github",
+            "linear"
+          ],
+          "additionalProperties": false
+        },
+        "checkoutActions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "enum": [
+                    "fork",
+                    "catch-up",
+                    "merge-back",
+                    "abandon"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "needsName": {
+                  "type": "boolean"
+                },
+                "confirm": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "description"
+              ],
+              "additionalProperties": false
+            }
           }
         }
       },
@@ -551,7 +805,11 @@
         "tickets",
         "checkouts",
         "prsStale",
-        "checkoutTree"
+        "checkoutTree",
+        "prs",
+        "theme",
+        "recorder",
+        "checkoutActions"
       ],
       "additionalProperties": false
     },
@@ -601,6 +859,170 @@
         ],
         "additionalProperties": false
       }
+    },
+    "boardPrParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "effort",
+        "repo",
+        "n"
+      ],
+      "additionalProperties": false
+    },
+    "boardPrDetails": {
+      "type": "object",
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bucket": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "bucket",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "briefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "designFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "checks",
+        "briefs",
+        "designFiles"
+      ],
+      "additionalProperties": false
+    },
+    "recordingHistory": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "boardDetailsParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "expanded": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-effort-maxUtf16CodeUnits": 8192,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "maxItems": 1024
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "boardFocusParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+        }
+      },
+      "required": [
+        "effort",
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "boardItemActionParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+        },
+        "kind": {
+          "enum": [
+            "ask",
+            "done"
+          ]
+        },
+        "expected": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "reply": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "kind",
+        "expected"
+      ],
+      "additionalProperties": false
+    },
+    "boardKickoffParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "$ref": "reads-v1.schema.json#/$defs/qualifiedBlock"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "ticket"
+      ],
+      "additionalProperties": false
     }
   }
 }

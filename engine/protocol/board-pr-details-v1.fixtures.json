@@ -1,0 +1,51 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.prDetails",
+        "params": {
+          "effort": "Example",
+          "repo": "example/effort",
+          "n": 1
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "checks": [
+            {
+              "bucket": "pass",
+              "name": "unit"
+            }
+          ],
+          "briefs": [
+            "Read the board"
+          ],
+          "designFiles": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.prDetails",
+        "params": {
+          "effort": "Example",
+          "repo": "example/effort",
+          "n": 1,
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

@@ -40,24 +40,20 @@ try {
     cpSync(fileURLToPath(new URL("../dist/", import.meta.url)), artifact, { recursive: true, verbatimSymlinks: true });
   const manifest = JSON.parse(readFileSync(join(artifact, "engine-artifact.json"), "utf8"));
   assert.equal(manifest.executable, "bin/rex-effort-engine");
-  if (engineOnlyArtifact !== undefined)
-    assert.equal(manifest.compatibilityExecutable, undefined, "the extracted artifact must be engine-only");
+  assert.equal(manifest.compatibilityExecutable, undefined, "the extracted artifact must be engine-only");
   for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
   const entry = join(artifact, manifest.executable);
-  const legacy = manifest.compatibilityExecutable ? join(artifact, manifest.compatibilityExecutable) : undefined;
   const env = { HOME: temp, PATH: bin + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: state,
     EFFORT_BURST_FIXTURE: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
   const run = (args, options = {}) => execFileSync(process.execPath, args, { cwd: temp, env, encoding: "utf8", ...options });
-  if (legacy) {
-    assert.ok(JSON.parse(run([legacy, "profiles", "--json"])).length > 0, "the compatibility executable finds defaults");
-    const trace = join(temp, "trace.jsonl");
-    run([legacy, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
-    const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
-  } else {
-    assert.ok(!existsSync(join(artifact, "bin", "rex-effort")), "the engine-only package omits the public CLI");
-    assert.ok(!existsSync(join(artifact, "shell")), "the engine-only package omits the compatibility shell");
-  }
+  assert.ok(!existsSync(join(artifact, "bin", "rex-effort")), "the engine package omits the public CLI");
+  assert.ok(!existsSync(join(artifact, "shell")), "the engine package omits the client shell");
+
+  assert.ok(JSON.parse(run([entry, "profiles", "--json"])).length > 0, "the owner finds defaults");
+  const trace = join(temp, "trace.jsonl");
+  run([entry, "settings", "--global", "--json"], { env: { ...env, REX_EFFORT_TRACE_FILE: trace } });
+  const traceRows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.ok(traceRows.some(row => row.name === "effort.cli.settings"), "packaged production dependencies export a trace");
 
   for (const dir of [bin, repo, trees, state, join(home, "efforts")]) mkdirSync(dir, { recursive: true });
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" });
@@ -81,8 +77,7 @@ try {
   writeFileSync(join(temp, "events.jsonl"), "");
   const rex = readFileSync(new URL("./fixtures/smoke-rex.cjs", import.meta.url), "utf8");
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
-  await verifyOfflineInstall({ entry, legacy, temp, home, state, env });
-  if (legacy) rmSync(legacy);
+  await verifyOfflineInstall({ entry, temp, home, state, env });
   const queueConfig = join(home, "efforts", "DetachedQueue.json");
   const queueState = join(state, "detached-queue.json");
   json(queueConfig, { session: "DetachedQueue", state: queueState });

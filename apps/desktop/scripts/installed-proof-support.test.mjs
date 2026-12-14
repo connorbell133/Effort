@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { serveLink } from "../src/main/serve.ts";
+import { serveLink } from "../../../engine/node/src/node/engineClient.ts";
 import { assertInstalledBurstAvailable, installedTranscriptEntry, openProofProbe } from "./installed-proof-support.mjs";
 
 async function temp(t) {

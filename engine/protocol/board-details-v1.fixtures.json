@@ -51,7 +51,10 @@
               "now": "Reading",
               "verdict": null,
               "decision": "",
-              "placed": true
+              "placed": true,
+              "app": "codex",
+              "cwd": "/fixture",
+              "signalAt": null
             }
           ],
           "agents": [
@@ -68,7 +71,8 @@
                 {
                   "id": "EFT-193",
                   "stage": "started",
-                  "title": "Read Board"
+                  "title": "Read Board",
+                  "pr": null
                 }
               ]
             }
@@ -87,7 +91,11 @@
           ],
           "checkouts": [],
           "prsStale": null,
-          "checkoutTree": []
+          "checkoutTree": [],
+          "prs": [],
+          "theme": "tokyo-night",
+          "recorder": null,
+          "checkoutActions": {}
         }
       }
     }
@@ -141,7 +149,10 @@
           "now": "Reading",
           "verdict": null,
           "decision": "",
-          "placed": true
+          "placed": true,
+          "app": "codex",
+          "cwd": "/fixture",
+          "signalAt": null
         }
       ],
       "agents": [
@@ -158,7 +169,8 @@
             {
               "id": "EFT-193",
               "stage": "started",
-              "title": "Read Board"
+              "title": "Read Board",
+              "pr": null
             }
           ]
         }
@@ -177,7 +189,11 @@
       ],
       "checkouts": [],
       "prsStale": null,
-      "checkoutTree": []
+      "checkoutTree": [],
+      "prs": [],
+      "theme": "tokyo-night",
+      "recorder": null,
+      "checkoutActions": {}
     }
   ]
 }

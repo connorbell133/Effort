@@ -1,10 +1,11 @@
+import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
-import { blockInventory, boardDetails, portfolioPrograms, sessionInventory } from "./readProjections.ts";
+import { blockInventory, boardCheckoutLanes, boardDetails, boardPrDetails, checkoutTree, portfolioPrograms, recordingHistory, sessionInventory } from "./readProjections.ts";
 import type { BoardPatch, BoardRevision, EffortHome, EffortSummary } from "../shared/effort.ts";
 import { randomUUID } from "node:crypto";
 import {
   ENGINE_PROTOCOL_VERSION, engineCapabilities, engineRecord, engineRejection, engineRequestId, EngineError,
-  rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineUpdate, type RexEvent,
+  rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineRequest, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
 import { archivedScreen } from "../adapters/transcriptHistory.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
@@ -300,6 +301,7 @@ class Live {
   d: Bag | null = null;
   page: (EffortHome & { revision: BoardRevision }) | null = null;
   details: BoardDetails | null = null;
+  checkoutLanes: ReturnType<typeof boardCheckoutLanes> = [];
   info: Bag | null = null;
   problems: string[] = [];
   view: Bag = {};
@@ -323,6 +325,7 @@ class Live {
   stateStamp: string;
   actionsStamp: string;
   private detach = detachMemo();
+  private boardBadge = "";
   private readonly markerWrites = new AbortController();
   private readonly suppressedMarkers: SuppressedScreenSignals = new Map();
   private timing?: WorkTimingRecorder;
@@ -411,6 +414,22 @@ class Live {
         String(e).slice(0, 120);
     }
     if (!this.retired) void this.mark(false, true);
+  }
+  private async updateBoardBadge(d: Bag) {
+    const board = d.blocks.find((b: Bag) => b.placed && b.wlabel?.startsWith("Board"));
+    if (!board) return;
+    const work = d.agent_blocks.filter((b: Bag) => b.state === "working").length;
+    const blocked = d.agent_blocks.filter((b: Bag) => b.state === "blocked").length;
+    const inbox = d.asks.length + d.merge.length + d.done.length;
+    const label = "Board ⟳" + work + (blocked ? " ✋" + blocked : "") + (inbox ? " ✉" + inbox : "");
+    if (label === this.boardBadge) return;
+    try {
+      await this.model.link.request("call", {
+        method: "session.set_window_label",
+        args: { session_id: this.sid, window_id: board.window, label },
+      });
+      this.boardBadge = label;
+    } catch { /* A window can close while the Board updates. */ }
   }
   async step(layout: boolean, full: boolean, ids: Set<string>) {
     return withProjectResolution(() => this.resolvedStep(layout,full,ids));
@@ -529,7 +548,9 @@ class Live {
     const info = await summary(cfg, true, d, this.problems);
     if (this.retired) return;
     this.page = this.model.publishBoard(next as EffortHome);
-    this.details = boardDetails(d, this.page);
+    this.checkoutLanes = structuredClone(boardCheckoutLanes(d));
+    this.details = boardDetails(d, this.page, this.checkoutLanes);
+    if (acts && layout) void this.updateBoardBadge(d);
     if (!equal(info, this.info)) {
       this.info = info;
       this.model.push({ patch: { summary: info as EffortSummary } });
@@ -742,6 +763,29 @@ export class ServiceModel {
     this.readingPlainBoards.set(cfg.name, read);
     return read;
   }
+  async boardAction(request: Extract<EngineRequest, { op: "board.focus" | "board.itemAction" | "board.kickoff" }>) {
+    const live = this.find(request.params.effort);
+    if (!this.link.up || !live?.d) throw Error("No live Board for that effort.");
+    const { op, params } = request;
+    if (op === "board.focus") {
+      const block = live.d.blocks.find((b: Bag) => b.id === params.block);
+      if (!block) throw Error("The selected block is absent from this effort.");
+      jump(live.sid, block);
+    } else if (op === "board.kickoff") {
+      const block = live.d.agent_blocks.find((b: Bag) => b.id === params.block && b.role === "orchestrator");
+      if (!block) throw Error("The orchestrator changed. Select the current block before kicking off.");
+      sendKickoff(live.cfg, block, params.ticket);
+    } else {
+      if (params.reply !== undefined && params.kind !== "ask") throw Error("Only a question can receive a reply.");
+      const rows = params.kind === "ask" ? live.d.asks : live.d.done;
+      const block = rows.find((b: Bag) => b.id === params.block);
+      const current = block && (block.signal?.at || (params.kind === "ask" ? block.question : block.done));
+      if (params.expected !== current) throw Error("The inbox item changed. Select the current item and try again.");
+      itemAction(live.cfg, block, params.kind, params.reply);
+      void live.mark(false, false, undefined, true);
+    }
+    return { ok: true } as const;
+  }
   async query(q: Bag): Promise<unknown> {
     switch (q.op) {
       case "ping":
@@ -791,7 +835,11 @@ export class ServiceModel {
           const configured = await this.configuredBoard(q.effort);
           const snapshot = configured ?? await this.plainBoard(loadConfig(q.effort, { allowPath: q.op === "board" }));
           if (q.op === "board") return snapshot.home;
-          if (snapshot.details) return snapshot.details;
+          if (snapshot.details) {
+            if (!q.expanded?.length) return snapshot.details;
+            const live = this.find(q.effort);
+            return live ? { ...snapshot.details, checkoutTree: checkoutTree(live.checkoutLanes, new Set<string>(q.expanded)) } : snapshot.details;
+          }
           throw Error("no Rex session named " + snapshot.home.session);
         }
         const out: [string, Bag][] = [];
@@ -808,6 +856,17 @@ export class ServiceModel {
             ...this.plain.map((label) => summary(loadConfig(label), true)),
           ];
         });
+      }
+      case "board.prDetails": {
+        const live = this.find(q.effort);
+        const pr = live?.details?.prs.find(p => p.repo === q.repo && p.n === q.n);
+        if (!live || !pr) throw Error("That pull request is absent from the observed Board.");
+        return boardPrDetails(live.cfg, pr);
+      }
+      case "board.recordingHistory": {
+        const live = this.find(q.effort);
+        if (!live?.d) throw Error("No live Board for that effort.");
+        return recordingHistory(live.cfg, live.d, block => this.link.request("screen", { block, bytes: 65536 }));
       }
       case "handoff": {
         const cfg = loadConfig(q.effort),
@@ -869,25 +928,12 @@ async function relay({ socket, buffered }: EngineConnection) {
   }
 }
 
-export type ServeBridge = { entry: string; http: () => Promise<void>; password: (action?: string) => unknown };
-
-export async function serveCommand(args: string[], bridge?: ServeBridge) {
-  if (args.includes("--password")) {
-    if (!bridge) throw Error("The bridge password command requires an Effort client");
-    return bridge.password(args[args.indexOf("--password") + 1]);
-  }
+export async function serveCommand(args: string[]) {
   if (args.includes("--install") || args.includes("--uninstall")) {
-    if (args.includes("--http") && !bridge) throw Error("The HTTP bridge requires an Effort client");
-    const http = args.includes("--http");
-    return console.log(manageLaunchAgent(args.includes("--uninstall"), http, http ? bridge?.entry : undefined));
+    return console.log(manageLaunchAgent(args.includes("--uninstall"), false));
   }
   delete process.env.REX_BLOCK;
   delete process.env.REX_SESSION;
-  if (args.includes("--http")) {
-    if (!bridge) throw Error("The HTTP bridge requires an Effort client");
-    mkdirSync(stateDir, { recursive: true });
-    return bridge.http();
-  }
   if (args.includes("--connect") || args.includes("--connect-only")) {
     const connection = await openEngineConnection({ mode: args.includes("--connect-only") ? "connect-only" : "start-if-needed", target: "local" });
     if (!connection) throw Error("No local Effort engine is listening. Run rex-effort-engine serve --daemon to start it.");
@@ -1015,6 +1061,17 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
                 { pool: "configuration", signal: disconnected.signal });
             case "burst.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
             case "burst.create": return bursts.create(request.params);
+            case "burst.cli.resolve":
+              return runWorkflowInWorker(new URL("./burstCliScope.ts", import.meta.url), request.op, request.params,
+                { signal: disconnected.signal });
+            case "burst.cli.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
+            case "burst.cli.create":
+              return bursts.create(request.params, (kind, text) => write({
+                version: ENGINE_PROTOCOL_VERSION, id: request.id, progress: { kind, text },
+              }));
+            case "board.focus":
+            case "board.itemAction":
+            case "board.kickoff": return model.boardAction(request);
             case "terminal.history": return history.query(request.params);
             case "terminal.live": return terminalLive.live(request.params.block);
             case "terminal.approve": return approveTerminal(request.params, terminalLive.approve, disconnected.signal);

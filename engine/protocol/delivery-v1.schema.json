@@ -1365,6 +1365,9 @@
         "recorder": {
           "type": "string",
           "pattern": "^[^\\u0000]*$"
+        },
+        "viaOrchestrator": {
+          "type": "boolean"
         }
       },
       "required": [

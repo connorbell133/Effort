@@ -1,6 +1,6 @@
 import type { ProvisioningOperations } from "./provisioning.js";
 export * from "./provisioning.js";
-import type { ArchivedInventory, BoardDetails, PortfolioPrograms } from "./projections.js";
+import type { ArchivedInventory, BoardDetails, BoardPrDetails, PortfolioPrograms } from "./projections.js";
 export * from "./projections.js";
 
 export const ENGINE_PROTOCOL_VERSION = 1;
@@ -8,9 +8,10 @@ export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
   "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
-  "portfolio", "board", "board.details", "portfolio.programs", "archived.inventory", "archived", "handoff", "profiles",
+  "portfolio", "board", "board.details", "board.focus", "board.itemAction", "board.kickoff", "board.prDetails", "board.recordingHistory", "portfolio.programs", "archived.inventory", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
+  "burst.cli.resolve", "burst.cli.check", "burst.cli.create",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
@@ -290,7 +291,7 @@ export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
 export type PrOpenParams = BurstCaller & FinishFormat & { draft?: boolean; force?: boolean; title?: string; body?: string };
 export type PrChecksParams = BurstCaller & FinishFormat & { wait?: boolean };
 export type ProofPostParams = BurstCaller & FinishFormat & { cwd: string; target: string; pr?: number };
-export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string };
+export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string; viaOrchestrator?: boolean };
 export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string; requestId?: string };
 export type RecordingLookupParams = BurstCaller & { operation: "recorder.request" | "recorder.answer"; requestId: string };
 
@@ -349,6 +350,19 @@ export type DeferSelection = WorkSelection & { expectedPredecessor: string; expe
 type VerdictParams = Effort & ReviewCaller & { block: string; text: string } & Partial<ReviewSelection>;
 type QueueSelection = Effort & ReviewCaller & { name: string; expectedQueueId?: string; expectedAfter?: string; expectedCheckout?: string | null };
 
+export type BurstCliSelection = { effort: string; mode: "effort" | "session" | "global" | "standing"; block?: string };
+export type BurstCliOptions = {
+  profile?: string; name?: string; repo?: string; dir?: string; in?: string; branch?: string; base?: string;
+  replace?: string; move_to?: string; after?: string; from_orchestrator?: boolean; approved?: boolean;
+  as?: "writer" | "helper"; agent?: string; model?: string; level?: string; until?: string; shared?: boolean;
+  skill?: string[]; without_skill?: string[]; fork?: true | string; parent?: string; holds?: string;
+  owns?: string[]; from_last_commit?: boolean; ask_writer?: boolean;
+};
+type BurstCliCheckParams = BurstCliSelection & { cwd: string; options: BurstCliOptions };
+type BurstCliCreateParams = BurstCliCheckParams & {
+  requestId: string; task: string; brief?: { source: "file" | "stdin"; text: string }; by?: string;
+};
+
 type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations & {
   archived: [BoardParams, ArchivedRow[]];
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
@@ -377,17 +391,29 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "checkout.release": [CheckoutHoldParams, CheckoutHold];
   "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
   "checkout.changed": [Effort & { block: string }, { block: string; checkout: string; rows: CheckoutChange[] }];
+  "checkout.action": [Effort & {
+    action: "fork" | "catch-up" | "merge-back" | "abandon"; path: string; name?: string;
+    expected?: { main: string; branch: string | null; head: string | null; parent: string | null; baseCommit: string | null; fork: string | null };
+  }, CheckoutResult];
   "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
   "switch.check": [SwitchRequest, WireObject];
   "switch.harness": [SwitchRequest, SwitchResult];
   "checkout.holds": [Effort, CheckoutHold[]];
   board: [BoardParams, Board];
-  "board.details": [BoardParams, BoardDetails];
+  "board.details": [BoardParams & { expanded?: string[] }, BoardDetails];
+  "board.focus": [BoardParams & { block: string }, { ok: true }];
+  "board.itemAction": [BoardParams & { block: string; kind: "ask" | "done"; expected: string; reply?: string }, { ok: true }];
+  "board.kickoff": [BoardParams & { block: string; ticket: string }, { ok: true }];
+  "board.prDetails": [BoardParams & { repo: string; n: number }, BoardPrDetails];
+  "board.recordingHistory": [BoardParams, string[][]];
   "portfolio.programs": [Record<string, never>, PortfolioPrograms[]];
   "archived.inventory": [BoardParams, ArchivedInventory];
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.check": [Omit<BurstParams, "task" | "requestId">, WireObject];
   "burst.create": [BurstParams, BurstCreateReceipt];
+  "burst.cli.resolve": [{ effort?: string; block?: string; session?: string; check: boolean }, BurstCliSelection];
+  "burst.cli.check": [BurstCliCheckParams, WireObject];
+  "burst.cli.create": [BurstCliCreateParams, BurstCreateReceipt];
   "verdict.select": [Effort & { kind: "accept" | "reject"; target: string; text: string }, ReviewSelection];
   "verdict.accept": [VerdictParams, string];
   "verdict.reject": [VerdictParams, string];

@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { effortHome as defaultEffortHome, stateDir } from "./paths.ts";
 
 const label = "com.rex-effort.bridge";
 
@@ -41,11 +42,11 @@ export function removeGatewayLogin(host = localHost()) {
   return "removed " + file;
 }
 
-type Install = { entry: string; args: string[]; effortHome: string; state: string };
+type Install = { entry: string; args: string[]; effortHome?: string; state?: string };
 
 export function installGatewayLogin(options: Install, host = localHost()) {
   requireMac(host);
-  const { entry, args, effortHome, state } = options;
+  const { entry, args, effortHome = defaultEffortHome(), state = stateDir() } = options;
   const executable = realpathSync(entry);
   if (!lstatSync(executable).isFile()) throw Error("The installed gateway entry must be a file.");
 

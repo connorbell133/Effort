@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Client, EngineParams, EngineResult } from "@effort/client-ts";
+import type { BurstCliOptions, Client, EngineOperation, EngineParams, EngineResult } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 const overrides = ["agent", "model", "level", "until", "branch", "replace", "move_to", "fork", "as",
@@ -67,6 +67,11 @@ export async function runBurst(
     if (canUseLegacyPath(error)) return false;
     throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
   }
+  renderBurst(shell, result, effort, requestId);
+  return true;
+}
+
+function renderBurst(shell: ShellInvocation, result: EngineResult<"burst.create">, effort: string, requestId: string) {
   if (!result || result.requestId !== requestId || result.effort !== effort)
     throw Error("The host returned no matching launch receipt. Burst request " + requestId + ".");
   if ("message" in result) throw Error(result.message + " Request " + requestId + ".");
@@ -80,5 +85,52 @@ export async function runBurst(
     : result.phase === "starting" ? "starting " + result.name + ": " + result.afterName + " is already accepted"
     : "queued " + result.name + " after " + result.afterName + ": it starts in its checkout once rex-effort accept " + result.afterName;
   shell.write({ kind: "text", text });
-  return true;
+}
+
+const richFlags = [
+  "profile", "name", "repo", "dir", "in", "branch", "base", "replace", "move_to", "after", "from_orchestrator",
+  "approved", "as", "agent", "model", "level", "until", "shared", "skill", "without_skill", "fork", "parent",
+  "holds", "owns", "from_last_commit", "ask_writer",
+] as const satisfies ReadonlyArray<keyof BurstCliOptions>;
+
+export async function runRichBurst(
+  shell: ShellInvocation, args: Record<string, unknown>, client: Client,
+  waitFor: (operation: EngineOperation) => Promise<void>, signal: AbortSignal, env = process.env,
+) {
+  const check = !!args.check;
+  const op = check ? "burst.cli.check" : "burst.cli.create";
+  const scope = await client.requestEngine("burst.cli.resolve", {
+    effort: shell.effort || undefined, block: env.REX_BLOCK, session: env.REX_SESSION, check,
+  }, signal);
+  if (!scope || typeof scope.effort !== "string" || !["effort", "session", "global", "standing"].includes(scope.mode)
+    || (scope.block && scope.block !== env.REX_BLOCK)) throw Error("The owner did not confirm the burst's effort and caller.");
+  await waitFor(op);
+  const cwd = process.cwd();
+  const options: BurstCliOptions = Object.fromEntries(richFlags.map(flag => [flag, args[flag]]));
+  const { effort, mode, block } = scope;
+  const params = { effort, mode, block, cwd, options } satisfies EngineParams<"burst.cli.check">;
+  if (check) {
+    const result = await client.requestEngine("burst.cli.check", params, signal);
+    shell.write({ kind: "json", value: result });
+    return;
+  }
+  const source = args.brief;
+  const brief: EngineParams<"burst.cli.create">["brief"] = source === "-" ? { source: "stdin", text: shell.stdin() }
+    : typeof source === "string" && source ? {
+      source: "file",
+      text: readFileSync(resolve(cwd, source === "~" ? homedir() : source.startsWith("~/") ? join(homedir(), source.slice(2)) : source), "utf8"),
+    } : undefined;
+  signal.throwIfAborted();
+  const requestId = randomUUID();
+  let result: EngineResult<"burst.cli.create">;
+  try {
+    result = await client.requestEngine("burst.cli.create", { ...params,
+      requestId, task: typeof args.prompt === "string" ? args.prompt : "", brief, by: env.REX_EFFORT_BY,
+    }, signal, { onProgress: ({ kind, text }) => shell.write(kind === "progress" ? { kind: "text", text } : { kind: "progress", text }) });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "cancelled_before_dispatch") signal.throwIfAborted();
+    if (!(error as { afterDispatch?: boolean })?.afterDispatch) throw error;
+    throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
+  }
+  renderBurst(shell, result, effort, requestId);
 }

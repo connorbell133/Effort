@@ -33,7 +33,7 @@ A standalone installation runs `bin/rex-effort-engine serve --daemon` from the e
 manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
-Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The standard build also contains the compatibility shell.
+Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The public CLI ships as a separate artifact.
 
 Run `rex-effort -e EFFORT doctor` or `rex-effort -e EFFORT doctor --json` with the daemon stopped.
 Diagnosis uses the installed engine executable and reads local state and Rex. It
@@ -100,8 +100,10 @@ observer you started with `rex-effort live serve`.
 ### Terminal Board lifecycle
 
 For a registered effort with a JSON config in the local Effort `efforts/` directory, `rex-effort tui` connects to the engine
-or starts a background daemon on demand. The daemon owns automatic actions, including nudges and notifications. The
-Board reconnects if the engine connection drops. Quitting the Board closes that connection and leaves the daemon running.
+or starts a background daemon on demand. The daemon owns model refresh and automatic actions, including nudges
+and notifications. The installed CLI renders its Board, PR details, recorder history, and screen preview from
+the same connection. When the engine or its Rex link drops, the terminal keeps the last observed Board visible and
+shows the disconnection. Quitting the Board closes that connection and leaves the daemon running.
 
 Plain Rex sessions, config files outside the local effort registry, and `REX_EFFORT_DIRECT_ENGINE=1 rex-effort tui`
 use the standalone Board path. A standalone Board follows the automation lease described above. To stop automation
@@ -357,3 +359,15 @@ The CLI previews upkeep against the selected effort and sends the exact resource
 Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of a built engine directory before running `pnpm --dir apps/desktop package:mac`. This stages the artifact at `engine/node/dist` and packages it at `Contents/Resources/engine/node`. Packaging checks the declared resources and executable and preserves relative links and the manifest. With no supplied engine, the packaging command builds the engine from the checkout.
 
 Set `EFFORT_DESKTOP_CLI_ARTIFACT` to a built CLI directory to include its public dispatcher at `Contents/Resources/cli/bin/rex-effort` and `rex-effort-read` in the same directory. The bundled CLI can start the adjacent engine. A separate CLI installation finds `rex-effort-engine` on `PATH` and can connect to the running owner. The desktop retains `Contents/Resources/bin/rex-effort` for workflows that still use the compatibility dispatcher and keeps the previous-layout engine worker aliases. [macOS release](../macos-release.md)
+
+To use a supported engine installation with the desktop, set `REX_EFFORT_ENGINE_ENTRY` to the absolute path of its `bin/rex-effort-engine`. The relay connects through the usual state location and leaves the owner running when the desktop closes.
+
+For an isolated assembly, prepare extracted `@effort/ui`, `@effort/client-ts`, and `@effort/gateway` packages and built engine and CLI directories. The assembler builds the shell in an empty directory and packages it with the supplied engine and CLI:
+
+```sh
+node apps/desktop/scripts/build-isolated.mjs /absolute/desktop-build \
+  --ui /absolute/ui --sdk /absolute/sdk --gateway /absolute/gateway \
+  --engine /absolute/engine --cli /absolute/cli
+```
+
+The bundle runs its stable CLI entries with the installed CLI package and serves HTTP through the packaged gateway. Existing bundles can still resolve the previous engine worker paths during upgrades.

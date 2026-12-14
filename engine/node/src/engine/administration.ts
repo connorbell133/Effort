@@ -10,9 +10,8 @@ export async function administrationCommand(command: string, args: string[]) {
   await observeCliCommand(command, raw, async () => {
     const options = parse(command, raw);
     if (isOfflineRepair(command)) {
-      const { output, exitCode } = await repairCommand(command, options, effort, () => readFileSync(0, "utf8"));
+      const { output } = await repairCommand(command, options, effort, () => readFileSync(0, "utf8"));
       console.log(output.kind === "json" ? JSON.stringify(output.value) : output.text);
-      if (exitCode) process.exitCode = exitCode;
       return;
     }
     if (command === "project-lead" && options.repo !== undefined && effort) throw Error("Choose either --repo or -e");

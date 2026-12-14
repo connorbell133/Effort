@@ -20,6 +20,9 @@
     },
     {
       "$ref": "#/$defs/patch"
+    },
+    {
+      "$ref": "#/$defs/progress"
     }
   ],
   "$defs": {
@@ -62,6 +65,11 @@
             "portfolio",
             "board",
             "board.details",
+            "board.focus",
+            "board.itemAction",
+            "board.kickoff",
+            "board.prDetails",
+            "board.recordingHistory",
             "portfolio.programs",
             "archived.inventory",
             "archived",
@@ -81,6 +89,9 @@
             "provisioning.lookup",
             "provisioning.resume",
             "burst.check",
+            "burst.cli.resolve",
+            "burst.cli.check",
+            "burst.cli.create",
             "upkeep.preview",
             "upkeep.apply",
             "operation.lookup",
@@ -335,6 +346,42 @@
       "required": [
         "id",
         "result"
+      ],
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "progress": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "progress",
+                "diagnostic"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "progress"
       ],
       "additionalProperties": false
     }

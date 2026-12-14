@@ -1,11 +1,11 @@
-import type { Client as SdkClient, EngineError as SdkError, EngineOperation as SdkOperation, EngineParams as SdkParams } from "@effort/client-ts";
-import { ENGINE_PROTOCOL_VERSION, EngineError, engineCapabilities, validateEngineRequest, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { EngineError, canUseLegacyPath, operations, type Client as SdkClient, type EngineOperation as SdkOperation, type EngineParams as SdkParams } from "@effort/client-ts";
+import { ENGINE_PROTOCOL_VERSION, EngineError as ValidationError, validateEngineRequest, type EngineOperation, type EngineParams, type EngineRead, type EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "../../../../engine/node/src/shared/effort.ts";
+import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "@effort/ui/bridge";
 import { cli, engineRelay, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
-import { canUseLegacyPath, serveLink, type RelayClient, type RelayOptions } from "./serve.ts";
+import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
 
 let legacyOwner = false;
 const versionedBoards = new Set<string>();
@@ -35,40 +35,37 @@ const relayOptions: RelayOptions = {
 
 export interface SdkRelay {
   connect(options: RelayOptions): SdkClient;
-  error: typeof SdkError;
   trace<T>(op: string, run: (carrier: { traceparent?: string }) => Promise<T>): Promise<T>;
 }
 
-function sdkLink(sdk: SdkRelay): RelayClient {
+function sdkLink(sdk: SdkRelay) {
   const client = sdk.connect(relayOptions);
   return {
     start: client.start,
     stop: client.stop,
     up: client.up,
-    ready: op => client.ready(op as SdkOperation),
+    ready: (op: EngineOperation) => client.ready(op as SdkOperation),
     requestEngine<K extends EngineOperation>(
       op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
     ): Promise<EngineResult<K>> {
-      const operation = engineCapabilities.operations.includes(op) ? op : "unknown";
+      const operation = operations.includes(op as SdkOperation) ? op : "unknown";
       return sdk.trace(operation, async ({ traceparent }) => {
         if (signal?.aborted) throw new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
-        validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params });
         try {
-          // The desktop contracts specialize the same wire values projected by the SDK.
-          return await client.requestEngine(op as SdkOperation, params as SdkParams<SdkOperation>, signal,
-            { ...options, traceparent }) as EngineResult<K>;
+          validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params });
         } catch (error) {
-          if (error instanceof sdk.error) throw new EngineError(error.code, error.message, {
-            afterDispatch: error.afterDispatch, cause: error,
-          });
+          if (error instanceof ValidationError) throw new EngineError(error.code, error.message, { cause: error });
           throw error;
         }
+        // The desktop contracts specialize the same wire values projected by the SDK.
+        return await client.requestEngine(op as SdkOperation, params as SdkParams<SdkOperation>, signal,
+          { ...options, traceparent }) as EngineResult<K>;
       });
     },
   };
 }
 
-let serve: RelayClient = serveLink({ ...relayOptions, engine: "typescript" });
+let serve = sdkLink({ ...sdkRelay, trace: (_operation, run) => run({}) });
 let stopped = false;
 export function start(sdk?: SdkRelay) {
   if (sdk) serve = sdkLink(sdk);

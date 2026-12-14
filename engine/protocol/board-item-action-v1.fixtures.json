@@ -1,0 +1,48 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.itemAction",
+        "params": {
+          "effort": "Example",
+          "block": "block:worker",
+          "kind": "ask",
+          "expected": "2026-12-13T10:00:00Z",
+          "reply": "Proceed"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "ok": true
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.itemAction",
+        "params": {
+          "effort": "Example",
+          "block": "block:worker",
+          "kind": "ask",
+          "expected": "2026-12-13T10:00:00Z",
+          "reply": "Proceed",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "ok": false
+    }
+  ]
+}

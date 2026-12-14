@@ -131,8 +131,7 @@ function fixture(t: test.TestContext) {
 }
 
 const typedCaller = { effort: "e", block: "block:me" };
-const engineCommand = ["--input-type=module", "-e",
-  "import { main } from " + JSON.stringify(new URL("./cli.ts", import.meta.url).href) + "; await main(process.argv.slice(1));", "--"];
+const engineCommand = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
 const currentPr = { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" };
 
 test("pr then done keeps a confirmed receipt only for the completed work", async t => {
@@ -368,7 +367,7 @@ fi
   const socket = join(f.root, "serve.sock");
   for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
   assert.ok(existsSync(socket), stderr);
-  const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [...engineCommand, "-e", "e", ...args], {
+  const run = ([command, ...args]: string[], local = false) => promisify(execFile)(process.execPath, [engineCommand, command!, "--effort", "e", ...args], {
     env: {
       ...env, REX_BLOCK: "block:me",
       ...(local ? { GH_CONFIG_DIR: join(f.root, "gh"), EFFORT_FIXTURE_ENV_ONLY_CANARY: "cli-test-value" } : {}),
@@ -444,8 +443,8 @@ test("finish keeps explicit execution context local and does not repeat a lost h
   await once(server, "listening");
   stop = () => new Promise<void>(resolve => server.close(() => resolve()));
 
-  const run = (args: string[], options: { effort?: string; cwd?: string; environment?: NodeJS.ProcessEnv } = {}) =>
-    promisify(execFile)(process.execPath, [...engineCommand, "-e", options.effort ?? "e", ...args], {
+  const run = ([command, ...args]: string[], options: { effort?: string; cwd?: string; environment?: NodeJS.ProcessEnv } = {}) =>
+    promisify(execFile)(process.execPath, [engineCommand, command!, "--effort", options.effort ?? "e", ...args], {
       env: { HOME: f.root, PATH: process.env.PATH, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root,
         REX_BLOCK: "block:me", REX_EFFORT_TRACE_FILE: traces, ...options.environment },
       cwd: options.cwd ?? f.dir, timeout: 8000,
@@ -895,4 +894,51 @@ test("an accepted burst is not unfinished and gets no more nudges, until it does
   triage(f.cfg, [b], st, f.conf);
   assert.match(b.unfinished, /open the pull request/);
   assert.equal(b.left.length, 2, "pr and report are left again");
+});
+
+test("the private delivery engine keeps explicit configuration, proof files, and GitHub account scope local", t => {
+  const f = fixture(t);
+  const tools = join(f.root, "bin");
+  const engine = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
+  const selection = join(f.root, "unregistered effort.json");
+  const gitConfig = join(f.root, "caller.gitconfig");
+  const accountConfig = join(f.root, "caller account");
+  const hooks = join(f.root, "local-hooks");
+  const hookLog = join(f.root, "hook-used");
+  const accountLog = join(f.root, "account-used");
+  const rex = join(tools, "rex");
+  writeFileSync(rex, `#!${process.execPath}
+const rows = { sessions: [{ label: "S", session_id: "session:fixture" }] };
+const block = { blocks: [{ block: { block_id: "block:me", creator_name: "com.superlogical.terminal" } }] };
+console.log(JSON.stringify(process.argv[2] === "session" ? rows : block));
+`, { mode: 0o700 });
+  writeFileSync(selection, JSON.stringify({ session: "S", state: f.cfg.state }));
+  mkdirSync(hooks);
+  writeFileSync(gitConfig, "[core]\n\thooksPath = " + JSON.stringify(hooks) + "\n");
+  writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\n: > " + JSON.stringify(hookLog) + "\n", { mode: 0o700 });
+  writeFileSync(join(tools, "gh"), FAKE_GH.replace("const save =", () =>
+    'if (process.env.GH_CONFIG_DIR === ' + JSON.stringify(accountConfig) + ') fs.writeFileSync(' + JSON.stringify(accountLog) + ', "");\nconst save ='));
+  const privateOperation = (op: string, params: object, scope = selection) => JSON.parse(execFileSync(process.execPath, [engine, "caller-delivery"], {
+    cwd: f.dir, encoding: "utf8", input: JSON.stringify({ selection: scope, request: { version: 1, id: 1, op, params } }),
+    env: { ...process.env, HOME: f.root, REX_EFFORT_HOME: f.root, GH_CONFIG_DIR: accountConfig, GIT_CONFIG_GLOBAL: gitConfig },
+  }));
+  const selected = privateOperation("caller.resolve", {}).result;
+  assert.deepEqual(selected, { effort: "unregistered effort", block: "block:me" });
+  assert.equal(privateOperation("pr.open", { ...selected, format: "text" }).result.status, "created");
+  assert.ok(existsSync(hookLog));
+  assert.ok(existsSync(accountLog));
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  assert.equal(f.git(f.bare, "rev-parse", "refs/heads/dev-42"), head);
+  f.setWorld({ head, ci: "PENDING" });
+  assert.deepEqual(privateOperation("pr.status", selected).result.pr, { n: 7, state: "OPEN", ci: "PENDING" });
+  const content = "https://github.com/user-attachments/assets/private-proof";
+  writeFileSync(join(f.dir, "proof.md"), content);
+  const proof = { ...selected, cwd: f.dir, target: "proof.md", pr: 7, format: "text" };
+  assert.equal(privateOperation("proof.post", proof).result.status, "posted");
+  assert.equal(privateOperation("proof.post", proof).result.status, "already_posted");
+  assert.deepEqual(f.world().comments, [proofComment(head, content)]);
+  assert.equal(f.calls().filter(([, action]) => action === "create").length, 1);
+  assert.equal(f.calls().filter(([, action]) => action === "comment").length, 1);
+  assert.equal(privateOperation("proof.post", proof, join(f.root, "missing.json")).error.code, "invalid_request");
+  assert.equal(privateOperation("proof.post", { ...proof, cwd: f.root }).error.code, "invalid_request");
 });

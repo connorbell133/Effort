@@ -49,8 +49,8 @@ let preserveBackup = false;
 try {
   mkdirSync(output);
   cpSync(join(cli, "bin"), join(output, "bin"), { recursive: true, filter: portableResource });
-  // Ship only the public dispatcher. The checkout entry binds private engine and web source.
-  const checkoutFiles = new Set(["main.ts", "commandMetadata.ts"].map(name => join(cli, "src", name)));
+  // Install the command catalog supplied by the engine's contract build.
+  const checkoutFiles = new Set(["main.ts", "commandMetadata.ts", "commands.json"].map(name => join(cli, "src", name)));
   cpSync(join(cli, "src"), join(output, "src"), {
     recursive: true,
     filter: path => !checkoutFiles.has(path) && basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts") && portableResource(path),

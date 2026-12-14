@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertSnapshotsThroughOwner } from "../src/fixtures/snapshotOwner.ts";
 import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 
@@ -118,6 +118,37 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   const { executable, readExecutable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
+
+  await t.test("the bundled CLI starts its adjacent engine with the current runtime", async () => {
+    const resources = join(dir, "Resources");
+    const engineBin = join(resources, "engine", "node", "bin");
+    const state = join(dir, "bundled-state");
+    mkdirSync(engineBin, { recursive: true });
+    mkdirSync(state);
+    cpSync(output, join(resources, "cli"), { recursive: true });
+    writeFileSync(join(engineBin, "rex-effort-engine"), `
+const { createServer } = require("node:net");
+const { createInterface } = require("node:readline");
+const { join } = require("node:path");
+if (JSON.stringify(process.argv.slice(2)) !== '["serve","--connect"]') process.exit(2);
+createServer(socket => {
+  socket.write(JSON.stringify({ link: "up", engine: "typescript" }) + "\\n");
+  createInterface({ input: socket }).on("line", line => {
+    const { id } = JSON.parse(line);
+    socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio"] } } }) + "\\n");
+  });
+}).listen(join(process.env.REX_EFFORT_STATE, "serve.sock"));
+`, { mode: 0o755 });
+    const probe = `
+      const { withCliEngine } = await import(process.argv[1]);
+      await withCliEngine(async () => console.log("bundled owner ready"), { operation: "portfolio" });
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", probe,
+      pathToFileURL(join(resources, "cli/src/localEngine.ts")).href], {
+      cwd: workspace, env: { ...process.env, PATH: "/usr/bin:/bin", REX_EFFORT_STATE: state }, timeout: 4000,
+    });
+    assert.equal(stdout.trim(), "bundled owner ready");
+  });
 
   const privateBin = join(dir, "private");
   mkdirSync(privateBin);

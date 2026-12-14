@@ -632,8 +632,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
     }
     console.log(JSON.stringify(out));`);
   chmodSync(join(dir, "rex"), 0o700);
-  const core = new URL("./core.ts", import.meta.url).href, cli = new URL("./cli.ts", import.meta.url).href;
-  const program = `import {defaults} from ${JSON.stringify(core)}; defaults.board_window=true; import {main} from ${JSON.stringify(cli)}; await main(['-e','legacy','project-lead','--host','local','--json']);`;
+  const core = new URL("./core.ts", import.meta.url).href, cli = new URL("./engineMain.ts", import.meta.url).href;
+  const program = `import {defaults} from ${JSON.stringify(core)}; defaults.board_window=true; import {engineMain} from ${JSON.stringify(cli)}; await engineMain(['project-lead','--effort','legacy','--host','local','--json']);`;
   const env = { ...process.env, HOME: dir, CODEX_HOME: join(dir, "codex-profile"), PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
   const invoke = (code = program) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env });
   const projectModule = new URL("./projectConfig.ts", import.meta.url).href;
@@ -690,7 +690,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.deepEqual(JSON.parse(reopenLead.stdout), made);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "state", made.name, "state.json"), "utf8")).transcripts, state.transcripts);
   const fromCheckout = (path: string) => program.replace(
-    "['-e','legacy','project-lead','--host','local','--json']",
+    "['project-lead','--effort','legacy','--host','local','--json']",
     JSON.stringify(["project-lead", "--repo=" + path, "--json"]),
   );
   assert.deepEqual(JSON.parse((await invoke(fromCheckout(tree))).stdout), made);

@@ -4,11 +4,11 @@ import { advancedWorkflowTimeout } from "../../../../engine/node/src/shared/adva
 import {
   checkHostUrl, parseHosts, routeHosts as createRouter,
   type Handlers, type RouterOptions as GatewayOptions,
-} from "../../../../packages/gateway/index.ts";
-import { checkPassword, HostConnection, type ConnectionOptions } from "../../../../packages/gateway/node.ts";
+} from "@effort/gateway";
+import { checkPassword, HostConnection, type ConnectionOptions } from "@effort/gateway/node";
 
 export { checkHostUrl, parseHosts };
-export { hostPasswords, VIA_HEADER } from "../../../../packages/gateway/node.ts";
+export { hostPasswords, VIA_HEADER } from "@effort/gateway/node";
 
 type GlossarySource = Required<Pick<Bridge, "board" | "settings" | "diff">>;
 type RouterOptions = Omit<GatewayOptions, "connect" | "checkPassword" | "dictate"> &
