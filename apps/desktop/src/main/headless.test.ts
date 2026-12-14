@@ -25,7 +25,7 @@ test("the bridge's handlers load with no Electron", async () => {
   // Over HTTP nothing that needs the desktop is offered: no Keychain writes, no Terminal window.
   const offered = Object.keys(httpHandlers(handlers, { ready: () => true }));
   for (const name of ["portfolio", "board", "send", "burst", "setupStatus"]) assert.ok(offered.includes(name), name);
-  for (const name of ["saveLinearKey", "removeLinearKey", "openSetupTerminal"]) assert.ok(!offered.includes(name), name);
+  for (const name of ["saveLinearKey", "removeLinearKey", "openSetupTerminal", "serve", "supervise", "touched", "guard", "repair", "scorecard"]) assert.ok(!offered.includes(name), name);
   await assert.rejects(() => handlers.openSetupTerminal("codex-install"), /desktop app/);
 });
 
@@ -79,6 +79,73 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
   ]);
 });
 
+test("desktop terminal writes stay scoped and interrupted sends stay uncertain", async t => {
+  const dir = mkdtempSync("/tmp/effort-terminal-route-");
+  const requests: { op: string; params: Record<string, unknown> }[] = [];
+  const operations = ["terminal.key", "terminal.live", "terminal.answer", "terminal.reopen", "block.send"];
+  const server = createServer(socket => {
+    const send = (entry: object) => socket.write(JSON.stringify(entry) + "\n");
+    send({ link: "up", engine: "typescript", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { op, id, params } = JSON.parse(line);
+      if (op === "ping") {
+        send({ id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
+        return;
+      }
+      requests.push({ op, params });
+      if (op === "block.send") { socket.destroy(); return; }
+      if (op === "terminal.live") {
+        send({ version: 1, id, result: { approvals: [], text: "streamed by the owner" } });
+        send({ version: 1, event: { event: "effort.terminal_live_changed", block: "block:worker" } });
+        return;
+      }
+      const value = op === "terminal.key" ? { block: params.block, name: "Worker", keys: params.keys }
+        : op === "terminal.answer" ? { applied: false }
+        : { effort: "Fixture", block: "block:replacement", session: "session:fixture", agent: "codex", reopened: true };
+      send({ version: 1, id, result: { status: "done", value } });
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
+  const script = `
+    import assert from "node:assert/strict";
+    import { handlers } from ${JSON.stringify(new URL("./handlers.ts", import.meta.url).href)};
+    import { start, stop, subscribe } from ${JSON.stringify(new URL("./rexConnection.ts", import.meta.url).href)};
+    start();
+    let off;
+    const liveChange = new Promise(resolve => { off = subscribe(event => { if (event.block === "block:worker") resolve(); }); });
+    try {
+      assert.equal((await handlers.live("block:worker")).text, "streamed by the owner");
+      await liveChange;
+      await handlers.key("Fixture", "block:worker", "enter");
+      await assert.rejects(() => handlers.answerPrompt("Fixture", "block:worker", "codex-hooks", "Review hooks"), /no longer on/);
+      assert.equal((await handlers.reopen("Fixture", "block:worker")).block, "block:replacement");
+      await assert.rejects(() => handlers.approve("Fixture", "block:worker", 7, "accept"), /connected Effort engine/);
+      await assert.rejects(() => handlers.upkeepApply("Fixture", "sweep", [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }]),
+        /connected Effort engine/);
+      await assert.rejects(() => handlers.send("Fixture", "block:worker", "one message"), { name: "UnknownDelivery" });
+    } finally { off(); stop(); }
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 12_000 });
+  assert.deepEqual(requests.map(({ op, params }) => [op, params.effort, params.block]), [
+    ["terminal.live", undefined, "block:worker"],
+    ["terminal.key", "Fixture", "block:worker"],
+    ["terminal.answer", "Fixture", "block:worker"],
+    ["terminal.reopen", "Fixture", "block:worker"],
+    ["block.send", "Fixture", "block:worker"],
+  ]);
+  assert.deepEqual(requests[1]!.params.keys, ["enter"]);
+  assert.equal(requests[2]!.params.label, "Review hooks");
+  const ids = requests.filter(({ op }) => ["terminal.key", "terminal.answer", "terminal.reopen"].includes(op)).map(({ params }) => params.requestId);
+  for (const id of ids) assert.match(String(id), /^[a-f0-9-]{36}$/);
+  assert.equal(new Set(ids).size, 3);
+});
+
 test("the app path and version are read without Electron", async () => {
   const { appPath, appVersion, effortRoot, setAppPath } = await import("./appPath.ts");
   assert.match(appPath(), /apps\/desktop$/);
@@ -113,8 +180,9 @@ test("the browser bridge uses CLI preflight when an older host lacks burst.check
 
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
   const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
+  // Match the desktop's direct fallback. A synchronous SDK probe would block this test's own fake server.
   const expected = execFileSync(process.execPath, [entry, "-e", "Fixture", "burst", "--check", "--approved", "--dir", dir],
-    { env, encoding: "utf8", stdio: "pipe" });
+    { env: { ...env, REX_EFFORT_DIRECT_BURST: "1", REX_EFFORT_DIRECT_ENGINE: "1" }, encoding: "utf8", stdio: "pipe" });
   const script = `
     import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
     import { once } from "node:events";

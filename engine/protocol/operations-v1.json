@@ -282,7 +282,7 @@
     "version": 1,
     "advertise": "upkeep.preview",
     "legacy": false,
-    "needsRex": true,
+    "needsRex": false,
     "localOnly": false,
     "params": "delivery-v1.schema.json#/$defs/preview",
     "result": "delivery-v1.schema.json#/$defs/previewResult",
@@ -292,7 +292,7 @@
     "version": 1,
     "advertise": "upkeep.apply",
     "legacy": false,
-    "needsRex": true,
+    "needsRex": false,
     "localOnly": false,
     "params": "delivery-v1.schema.json#/$defs/apply",
     "result": "delivery-v1.schema.json#/$defs/applyResult",
@@ -388,6 +388,16 @@
     "result": "delivery-v1.schema.json#/$defs/checksResult",
     "fixtures": "delivery-pr-checks-v1.fixtures.json"
   },
+  "pr.status": {
+    "version": 1,
+    "advertise": "pr.status",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/status",
+    "result": "delivery-v1.schema.json#/$defs/statusResult",
+    "fixtures": "delivery-pr-status-v1.fixtures.json"
+  },
   "proof.post": {
     "version": 1,
     "advertise": "proof.post",
@@ -397,6 +407,16 @@
     "params": "delivery-v1.schema.json#/$defs/proof",
     "result": "delivery-v1.schema.json#/$defs/proofResult",
     "fixtures": "delivery-proof-post-v1.fixtures.json"
+  },
+  "proof.scope": {
+    "version": 1,
+    "advertise": "proof.scope",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/proof",
+    "result": "delivery-v1.schema.json#/$defs/proofScope",
+    "fixtures": "delivery-proof-scope-v1.fixtures.json"
   },
   "recorder.request": {
     "version": 1,
@@ -457,5 +477,297 @@
     "params": "delivery-v1.schema.json#/$defs/switch",
     "result": "delivery-v1.schema.json#/$defs/switched",
     "fixtures": "delivery-switch-harness-v1.fixtures.json"
+  },
+  "terminal.capture": {
+    "version": 1,
+    "advertise": "terminal.capture",
+    "legacy": false,
+    "needsRex": false,
+    "params": "terminal-v1.schema.json#/$defs/terminal-captureParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-captureResult",
+    "fixtures": "terminal-capture-v1.fixtures.json"
+  },
+  "terminal.history": {
+    "version": 1,
+    "advertise": "terminal.history",
+    "legacy": false,
+    "needsRex": false,
+    "params": "terminal-v1.schema.json#/$defs/terminal-historyParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-historyResult",
+    "fixtures": "terminal-history-v1.fixtures.json"
+  },
+  "terminal.key": {
+    "version": 1,
+    "advertise": "terminal.key",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-keyParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-keyResult",
+    "fixtures": "terminal-key-v1.fixtures.json"
+  },
+  "terminal.place": {
+    "version": 1,
+    "advertise": "terminal.place",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-placeParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-placeResult",
+    "fixtures": "terminal-place-v1.fixtures.json"
+  },
+  "terminal.detach": {
+    "version": 1,
+    "advertise": "terminal.detach",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-detachParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-detachResult",
+    "fixtures": "terminal-detach-v1.fixtures.json"
+  },
+  "terminal.reopen": {
+    "version": 1,
+    "advertise": "terminal.reopen",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-reopenParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-reopenResult",
+    "fixtures": "terminal-reopen-v1.fixtures.json"
+  },
+  "port.lease": {
+    "version": 1,
+    "advertise": "port.lease",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/port-leaseParams",
+    "result": "terminal-v1.schema.json#/$defs/port-leaseResult",
+    "fixtures": "port-lease-v1.fixtures.json"
+  },
+  "service.start": {
+    "version": 1,
+    "advertise": "service.start",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/service-startParams",
+    "result": "terminal-v1.schema.json#/$defs/service-startResult",
+    "fixtures": "service-start-v1.fixtures.json"
+  },
+  "archived.screen": {
+    "version": 1,
+    "advertise": "archived.screen",
+    "legacy": false,
+    "needsRex": false,
+    "params": "operations-v1.schema.json#/$defs/archivedScreenParams",
+    "result": "operations-v1.schema.json#/$defs/archivedScreen",
+    "fixtures": "archived-screen-v1.fixtures.json"
+  },
+  "effort.create": {
+    "version": 1,
+    "advertise": "effort.create",
+    "legacy": false,
+    "needsRex": true,
+    "params": "provisioning-v1.schema.json#/$defs/createParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "fixtures": "effort-create-v1.fixtures.json"
+  },
+  "effort.init": {
+    "version": 1,
+    "advertise": "effort.init",
+    "legacy": false,
+    "needsRex": true,
+    "params": "provisioning-v1.schema.json#/$defs/initParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "fixtures": "effort-init-v1.fixtures.json"
+  },
+  "project.inspect": {
+    "version": 1,
+    "advertise": "project.inspect",
+    "legacy": false,
+    "needsRex": false,
+    "params": "provisioning-v1.schema.json#/$defs/inspectParams",
+    "result": "provisioning-v1.schema.json#/$defs/inspected",
+    "fixtures": "project-inspect-v1.fixtures.json"
+  },
+  "project.lead.open": {
+    "version": 1,
+    "advertise": "project.lead.open",
+    "legacy": false,
+    "needsRex": true,
+    "params": "provisioning-v1.schema.json#/$defs/leadParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "fixtures": "project-lead-open-v1.fixtures.json"
+  },
+  "provisioning.lookup": {
+    "version": 1,
+    "advertise": "provisioning.lookup",
+    "legacy": false,
+    "needsRex": false,
+    "params": "provisioning-v1.schema.json#/$defs/idParams",
+    "result": "provisioning-v1.schema.json#/$defs/optionalReceipt",
+    "fixtures": "provisioning-lookup-v1.fixtures.json"
+  },
+  "provisioning.resume": {
+    "version": 1,
+    "advertise": "provisioning.resume",
+    "legacy": false,
+    "needsRex": false,
+    "params": "provisioning-v1.schema.json#/$defs/idParams",
+    "result": "provisioning-v1.schema.json#/$defs/optionalReceipt",
+    "fixtures": "provisioning-resume-v1.fixtures.json"
+  },
+  "settings.set": {
+    "version": 1,
+    "advertise": "settings.set",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/set",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "config-settings-set-v1.fixtures.json"
+  },
+  "settings.patch": {
+    "version": 1,
+    "advertise": "settings.patch",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/patch",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "config-settings-patch-v1.fixtures.json"
+  },
+  "settings.unset": {
+    "version": 1,
+    "advertise": "settings.unset",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/unset",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "config-settings-unset-v1.fixtures.json"
+  },
+  "project.config.update": {
+    "version": 1,
+    "advertise": "project.config.update",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/project",
+    "result": "reads-v1.schema.json#/$defs/projectConfig",
+    "fixtures": "config-project-config-update-v1.fixtures.json"
+  },
+  "prompt.read": {
+    "version": 1,
+    "advertise": "prompt.read",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/promptRead",
+    "result": "config-v1.schema.json#/$defs/prompt",
+    "fixtures": "config-prompt-read-v1.fixtures.json"
+  },
+  "prompt.write": {
+    "version": 1,
+    "advertise": "prompt.write",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/promptWrite",
+    "result": "config-v1.schema.json#/$defs/prompt",
+    "fixtures": "config-prompt-write-v1.fixtures.json"
+  },
+  "notes.append": {
+    "version": 1,
+    "advertise": "notes.append",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/append",
+    "result": "reads-v1.schema.json#/$defs/notes",
+    "fixtures": "config-notes-append-v1.fixtures.json"
+  },
+  "project.provider": {
+    "version": 1,
+    "advertise": "project.provider",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/inspectParams",
+    "result": "provisioning-v1.schema.json#/$defs/provider",
+    "fixtures": "setup-project-provider-v1.fixtures.json"
+  },
+  "project.git": {
+    "version": 1,
+    "advertise": "project.git",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/gitParams",
+    "result": "provisioning-v1.schema.json#/$defs/gitStatus",
+    "fixtures": "setup-project-git-v1.fixtures.json"
+  },
+  "project.lead.binding": {
+    "version": 1,
+    "advertise": "project.lead.binding",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/bindingParams",
+    "result": "provisioning-v1.schema.json#/$defs/binding",
+    "fixtures": "setup-project-lead-binding-v1.fixtures.json"
+  },
+  "terminal.resolve": {
+    "version": 1,
+    "advertise": "terminal.resolve",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-resolveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-resolveResult",
+    "fixtures": "terminal-resolve-v1.fixtures.json"
+  },
+  "checkout.tryHold": {
+    "version": 1,
+    "advertise": "checkout.tryHold",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "delivery-v1.schema.json#/$defs/hold",
+    "result": "delivery-v1.schema.json#/$defs/tryHold",
+    "fixtures": "delivery-checkout-try-hold-v1.fixtures.json"
+  },
+  "caller.resolve": {
+    "version": 1,
+    "advertise": "caller.resolve",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "caller-v1.schema.json#/$defs/params",
+    "result": "caller-v1.schema.json#/$defs/result",
+    "fixtures": "caller-resolve-v1.fixtures.json"
+  },
+  "terminal.answer": {
+    "version": 1,
+    "advertise": "terminal.answer",
+    "legacy": false,
+    "needsRex": true,
+    "params": "terminal-v1.schema.json#/$defs/terminal-answerParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-answerResult",
+    "fixtures": "terminal-answer-v1.fixtures.json"
+  },
+  "terminal.approve": {
+    "version": 1,
+    "advertise": "terminal.approve",
+    "legacy": false,
+    "needsRex": false,
+    "params": "terminal-v1.schema.json#/$defs/terminal-approveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-approveResult",
+    "fixtures": "terminal-approve-v1.fixtures.json"
+  },
+  "terminal.live": {
+    "version": 1,
+    "advertise": "terminal.live",
+    "legacy": false,
+    "needsRex": false,
+    "params": "terminal-v1.schema.json#/$defs/terminal-liveParams",
+    "result": "terminal-v1.schema.json#/$defs/terminal-liveResult",
+    "fixtures": "terminal-live-v1.fixtures.json"
   }
 }

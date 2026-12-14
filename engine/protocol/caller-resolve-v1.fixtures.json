@@ -1,0 +1,40 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "caller.resolve",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "session": "session:fixture"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "effort": "Fixture",
+          "block": "block:agent"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "caller.resolve",
+        "params": {
+          "effort": "/tmp/external.json"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

@@ -5,7 +5,7 @@ import { collect } from "./model.ts";
 import { closePlanned, retirePlanned, sweep } from "./upkeep.ts";
 import { UpkeepPlan } from "./upkeepPlan.ts";
 
-export const UPKEEP_TIMEOUT_MS = 150_000;
+export { UPKEEP_TIMEOUT_MS } from "../shared/upkeep.ts";
 
 async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
   if (req.block && req.action !== "retire") throw Error("A block can only be selected for retirement.");

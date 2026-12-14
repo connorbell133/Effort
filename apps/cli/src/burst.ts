@@ -1,0 +1,84 @@
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Client, EngineParams, EngineResult } from "@effort/client-ts";
+import type { ShellInvocation } from "./shell/run.ts";
+
+const overrides = ["agent", "model", "level", "until", "branch", "replace", "move_to", "fork", "as",
+  "shared", "holds", "from_last_commit", "ask_writer"];
+
+function callerPlacement(args: Record<string, unknown>): { dir?: string; repo?: string } | undefined {
+  if (!args.check || args.after || args.from_orchestrator || [args.dir, args.repo, args.in].filter(Boolean).length !== 1) return;
+  if (Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$|CLAUDE_CONFIG_DIR$|CODEX_HOME$|OPENCODE_DISABLE_CLAUDE_CODE)/.test(key))) return;
+  if ([args.profile, args.name, args.base, args.parent].some(value => typeof value === "string" && /^--?[^0-9\s]\S*$/.test(value))) return;
+  if ([args.skill, args.without_skill].some(values => Array.isArray(values) && values.some(value =>
+    typeof value !== "string" || !value.trim() || value.length > 1024))) return;
+
+  const path = args.in || args.dir || args.repo;
+  if (typeof path !== "string" || !path) return;
+  const absolute = resolve(path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
+  if (args.in) {
+    // --in also accepts a block name. The public request can carry a directory, so only use a path that resolves here.
+    try { if (!statSync(absolute, { throwIfNoEntry: false })?.isDirectory()) return; }
+    catch { return; }
+  }
+  return args.repo ? { repo: absolute } : { dir: absolute };
+}
+
+export function supportsBurst(args: Record<string, unknown>): boolean {
+  if (!(args.check || args.prompt) || !args.approved) return false;
+  // Only the explicit directory preflight can omit a brief. Creation needs the actual brief input.
+  const explicit = callerPlacement(args);
+  if ((args.brief || args.in) && !explicit) return false;
+  return !!(args.after || args.from_orchestrator || explicit)
+    && !process.env.REX_BLOCK && process.env.REX_EFFORT_DIRECT_BURST !== "1" && process.env.REX_EFFORT_DIRECT_ENGINE !== "1"
+    && !(args.after && (args.from_orchestrator || args.repo || args.dir || (args.base && args.base !== "HEAD")))
+    && !overrides.some(key => args[key]) && !(Array.isArray(args.owns) && args.owns.length);
+}
+
+export async function runBurst(
+  shell: ShellInvocation, args: Record<string, unknown>, client: Client, effort: string,
+): Promise<boolean> {
+  const { canUseLegacyPath } = await import("@effort/client-ts");
+  const { profile, name, dir, repo, base, parent, after, skill, without_skill, prompt } = args;
+  const placement = callerPlacement(args);
+  if (args.check && !placement && (args.in || (!after && !args.from_orchestrator))) return false;
+  const params = { effort, profile, name, dir, repo, base: after ? undefined : base, parent, after,
+    skills: skill, without: without_skill, ...placement } as EngineParams<"burst.check">;
+
+  if (args.check) {
+    try {
+      const result = await shell.withInterruption(signal => client.requestEngine("burst.check", params, signal));
+      shell.write({ kind: "json", value: result });
+      return true;
+    } catch (error) {
+      if (canUseLegacyPath(error)) return false;
+      throw error;
+    }
+  }
+
+  const requestId = randomUUID();
+  const task = prompt as string;
+  let result: EngineResult<"burst.create">;
+  try {
+    result = await shell.withInterruption(signal => client.requestEngine("burst.create", { ...params, task, requestId }, signal));
+  } catch (error) {
+    if (canUseLegacyPath(error)) return false;
+    throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
+  }
+  if (!result || result.requestId !== requestId || result.effort !== effort)
+    throw Error("The host returned no matching launch receipt. Burst request " + requestId + ".");
+  if ("message" in result) throw Error(result.message + " Request " + requestId + ".");
+  const present = (value: unknown) => typeof value === "string" && value.length > 0;
+  const valid = result.phase === "started" ? present(result.block) && present(result.label)
+    : (result.phase === "starting" || result.phase === "queued") &&
+      present(result.queueId) && present(result.after) && present(result.afterName);
+  if (!valid || !present(result.name))
+    throw Error("The host returned an invalid launch receipt. Burst request " + requestId + ".");
+  const text = result.phase === "started" ? result.label
+    : result.phase === "starting" ? "starting " + result.name + ": " + result.afterName + " is already accepted"
+    : "queued " + result.name + " after " + result.afterName + ": it starts in its checkout once rex-effort accept " + result.afterName;
+  shell.write({ kind: "text", text });
+  return true;
+}

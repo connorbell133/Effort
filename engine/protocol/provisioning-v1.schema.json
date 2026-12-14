@@ -1,0 +1,525 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort provisioning operations",
+  "$defs": {
+    "requestId": {
+      "$ref": "operations-v1.schema.json#/$defs/requestId"
+    },
+    "idParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/requestId"
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "createParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "requestId": {
+          "$ref": "#/$defs/requestId"
+        },
+        "checkout": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "expectedProject": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9 _.-]{0,62}[A-Za-z0-9_.-])?$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "level": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "host",
+        "requestId",
+        "checkout",
+        "expectedProject",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "initParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "requestId": {
+          "$ref": "#/$defs/requestId"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^session:[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "required": [
+        "host",
+        "requestId",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "inspectParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "host": {
+              "const": "local"
+            },
+            "checkout": {
+              "type": "string",
+              "pattern": "^/[^\\u0000]*$"
+            }
+          },
+          "required": [
+            "host",
+            "checkout"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "host": {
+              "const": "local"
+            },
+            "effort": {
+              "$ref": "operations-v1.schema.json#/$defs/effort"
+            }
+          },
+          "required": [
+            "host",
+            "effort"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "leadParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "host": {
+              "const": "local"
+            },
+            "requestId": {
+              "$ref": "#/$defs/requestId"
+            },
+            "expectedProject": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+            },
+            "agent": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+            },
+            "checkout": {
+              "type": "string",
+              "pattern": "^/[^\\u0000]*$"
+            }
+          },
+          "required": [
+            "host",
+            "requestId",
+            "expectedProject",
+            "checkout"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "host": {
+              "const": "local"
+            },
+            "requestId": {
+              "$ref": "#/$defs/requestId"
+            },
+            "expectedProject": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+            },
+            "agent": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+            },
+            "effort": {
+              "$ref": "operations-v1.schema.json#/$defs/effort"
+            }
+          },
+          "required": [
+            "host",
+            "requestId",
+            "expectedProject",
+            "effort"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "inspected": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "selected": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "known": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "const": "local"
+                },
+                "effort": {
+                  "type": "string",
+                  "pattern": "^[^\\u0000]*$"
+                },
+                "block": {
+                  "type": "string",
+                  "pattern": "^[^\\u0000]*$"
+                }
+              },
+              "required": [
+                "host",
+                "effort",
+                "block"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "key",
+        "name",
+        "root",
+        "selected",
+        "known"
+      ],
+      "additionalProperties": false
+    },
+    "effort": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "orchestrator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "disposition": {
+          "enum": [
+            "created",
+            "reused"
+          ]
+        },
+        "terminalOnly": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host",
+        "name",
+        "session",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "$ref": "#/$defs/requestId"
+            },
+            "operation": {
+              "enum": [
+                "effort.create",
+                "effort.init",
+                "project.lead.open"
+              ]
+            },
+            "phase": {
+              "const": "complete"
+            },
+            "effort": {
+              "$ref": "#/$defs/effort"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "phase",
+            "effort"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "$ref": "#/$defs/requestId"
+            },
+            "operation": {
+              "enum": [
+                "effort.create",
+                "effort.init",
+                "project.lead.open"
+              ]
+            },
+            "phase": {
+              "enum": [
+                "in_progress",
+                "uncertain",
+                "failed"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "problem": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "phase",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "optionalReceipt": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/receipt"
+        }
+      ]
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "existing"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "existing": {
+          "type": "boolean"
+        }
+      }
+    },
+    "gitParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "effort"
+      ],
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "expectedProject": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      }
+    },
+    "gitStatus": {
+      "enum": [
+        "plain",
+        "unborn",
+        "ready",
+        "workspace"
+      ]
+    },
+    "bindingParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "effort",
+        "block",
+        "project"
+      ],
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]+$"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      }
+    },
+    "binding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "effort",
+            "block",
+            "session",
+            "kind"
+          ],
+          "properties": {
+            "project": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]+$"
+            },
+            "session": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "detached"
+          ],
+          "properties": {
+            "detached": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "project",
+                "effort",
+                "block",
+                "session",
+                "kind",
+                "terminal"
+              ],
+              "properties": {
+                "project": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]+$"
+                },
+                "session": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "const": "codex"
+                },
+                "terminal": {
+                  "const": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

@@ -21,6 +21,7 @@ jobs:
       - run: pnpm --dir apps/web install --frozen-lockfile
       - run: pnpm --dir apps/desktop install --frozen-lockfile
       - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs
+      - run: node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
       - run: node apps/desktop/scripts/check-package-boundaries.mjs
       - run: pnpm --dir packages/ui typecheck
       - run: pnpm --dir packages/ui test
@@ -43,6 +44,9 @@ jobs:
           name: recipient-navigation
           path: ${{ runner.temp }}/recipient-proof/
           if-no-files-found: error
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - run: pnpm --dir packages/client-ts build
+      - run: pnpm --dir apps/cli install --frozen-lockfile
       - run: pnpm --dir apps/desktop test
       - run: pnpm --dir apps/cli test
       - run: pnpm --dir apps/web typecheck
@@ -61,19 +65,97 @@ jobs:
       - run: pnpm --dir engine/node test
       - run: pnpm --dir engine/node build
       - run: pnpm --dir engine/node smoke
+      - name: Package and exercise only the engine and its declared integrations
+        run: |
+          isolated="$(mktemp -d)"
+          trap 'rm -rf "$isolated"' EXIT
+          installed="$isolated/installed"
+          artifact="$RUNNER_TEMP/effort-engine-artifact"
+          archive="$artifact/effort-engine.tar.gz"
+          mkdir -p "$isolated/engine/node" "$isolated/bin" "$installed" "$artifact"
+          cp -a engine/node/{bin,src,starter,rex_effort,scripts,package.json,pnpm-lock.yaml,tsconfig.json} "$isolated/engine/node/"
+          cp -a LICENSE rex skills .claude-plugin hooks "$isolated/"
+          cp -a bin/rex-effort-guard "$isolated/bin/"
+          test ! -e "$isolated/apps"
+          pnpm --dir "$isolated/engine/node" install --frozen-lockfile --offline
+          pnpm --dir "$isolated/engine/node" typecheck
+          pnpm --dir "$isolated/engine/node" build --engine-only
+          tar -czf "$archive" -C "$isolated/engine/node/dist" .
+          tar -xzf "$archive" -C "$installed"
+          entry="$(node -p 'require(process.argv[1]).executable' "$installed/engine-artifact.json")"
+          test "$entry" = bin/rex-effort-engine
+          test -x "$installed/$entry"
+          pnpm --dir "$isolated/engine/node" smoke --engine-only-artifact="$installed"
+          node .github/scripts/package-artifact-metadata.mjs engine "$(git rev-parse HEAD)" "$archive" "$entry" > "$artifact/artifact.json"
       - name: Stage the built engine for desktop packaging without engine source
         env:
           DESKTOP_STAGE: ${{ runner.temp }}/effort-desktop-engine
         run: |
-          artifact="$GITHUB_WORKSPACE/engine/node/dist"
+          artifact="$RUNNER_TEMP/effort-engine-artifact"
+          unpacked="$(mktemp -d)"
+          trap 'rm -rf "$unpacked"' EXIT
+          tar -xzf "$artifact/effort-engine.tar.gz" -C "$unpacked"
+          artifact="$unpacked"
           desktop="$DESKTOP_STAGE/apps/desktop"
           mkdir -p "$desktop/scripts"
           cp apps/desktop/package.json "$desktop/"
-          cp apps/desktop/scripts/build-engine.mjs "$desktop/scripts/"
+          cp apps/desktop/scripts/{build-engine,stage-artifact}.mjs "$desktop/scripts/"
           EFFORT_DESKTOP_ENGINE_ARTIFACT="$artifact" node "$desktop/scripts/build-engine.mjs"
           test ! -e "$DESKTOP_STAGE/engine/node/src"
           cmp "$artifact/engine-artifact.json" "$DESKTOP_STAGE/engine/node/dist/engine-artifact.json"
           "$DESKTOP_STAGE/engine/node/dist/bin/rex-effort-engine" --help | grep -F 'Usage: rex-effort-engine'
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-engine-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/effort-engine-artifact/effort-engine.tar.gz
+            ${{ runner.temp }}/effort-engine-artifact/artifact.json
+          if-no-files-found: error
+  standalone-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - name: Verify gateway packs from isolated source
+        run: node --test packages/gateway/test/source-build.test.mjs
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir engine/node build
+      - run: node --test apps/web/scripts/build-isolated.test.mjs
+      - name: Build web assets from only the web, UI and SDK sources
+        run: |
+          staged_web="$(mktemp -d "$RUNNER_TEMP/effort-web.XXXXXX")"
+          node apps/web/scripts/build-isolated.mjs "$staged_web"
+          printf 'EFFORT_TEST_WEB_STAGE_ROOT=%s\n' "$staged_web" >> "$GITHUB_ENV"
+      - run: node --test packages/gateway/test/browser-routes.test.mjs
+      - name: Verify separate gateway, engine, and browser installations
+        env:
+          EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
+      - run: node --test packages/gateway/test/launchAgent.test.ts
+      - name: Record verified gateway and web artifact provenance
+        env:
+          EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts
+        run: |
+          artifact="$EFFORT_STANDALONE_ARTIFACT_DIR"
+          revision="$(git rev-parse HEAD)"
+          gateway_archives=("$artifact/gateway/"*.tgz)
+          test "${#gateway_archives[@]}" -eq 1
+          node .github/scripts/package-artifact-metadata.mjs gateway "$revision" "${gateway_archives[0]}" bin/rex-effort-gateway.mjs > "$artifact/gateway/artifact.json"
+          node .github/scripts/package-artifact-metadata.mjs web "$revision" "$artifact/web/effort-web.tar.gz" index.html > "$artifact/web/artifact.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-browser-gateway-artifacts/gateway/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-web-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-browser-gateway-artifacts/web/
+          if-no-files-found: error
   release-scripts:
     runs-on: ubuntu-latest
     steps:

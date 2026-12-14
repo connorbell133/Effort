@@ -5,24 +5,23 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { flushTelemetry, traceOperation } from "../../../../engine/node/src/node/telemetry.ts";
-import { recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
-import type { ProjectSelection } from "../../../../engine/node/src/shared/projectOpen.ts";
 import { desktopSetupMethods } from "../../../../packages/gateway/index.ts";
 import { setAppPath } from "./appPath.ts";
-import { effortArgs } from "../../../../engine/node/src/adapters/args.ts";
 import { bridgePort, startBridge } from "./bridgeServer.ts";
 import { cli } from "./cli.ts";
-import { handlers, launchProjectLead, setOpenPath } from "./handlers.ts";
+import { handlers, inspectSetupProject, launchProjectLead, setOpenPath, setSetupJournal, setupProjectGit, setupProjectProvider } from "./handlers.ts";
 import { createProjectFolder } from "./projectFolder.ts";
 import { trustedCredentialFrame } from "./setupBoundary.ts";
 import { registerTerminalBridge } from "./terminalBridge.ts";
+import { sdkRelay } from "./sdkRelay.ts";
 
 /** The desktop's bridge: the shared handlers (bridgeServer.ts) over IPC, and what only a desktop window can do. */
 export function registerBridge() {
   setAppPath(app.getAppPath());
   setOpenPath((file) => shell.openPath(file));
+  setSetupJournal(app.getPath("userData"));
   registerTerminalBridge(handlers.board);
-  const bridge = startBridge();
+  const bridge = startBridge({ ...sdkRelay, trace: (op, run) => traceOperation("client", op, run) });
   bridge.subscribe((event) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if ("patch" in event) win.webContents.send("rexEffort:patch", event.patch);
@@ -59,18 +58,17 @@ export function registerBridge() {
   };
   ipcMain.handle("desktop:projectGit", async (event, effort: string, project: string, initialize: boolean) => {
     trusted(event);
-    const args = effortArgs(effort, "project-lead", "--json");
     if (initialize === true) {
       const win = BrowserWindow.fromWebContents(event.sender);
       if (!win) throw Error("The project has no window.");
-      const owner: ProjectSelection = JSON.parse(await cli("rex-effort", ...args, "--inspect"));
+      const owner = await handlers.inspectProject(effort);
       if (owner.key !== project) throw Error("The project working folder changed.");
       const answer = await dialog.showMessageBox(win, { type: "question", buttons: ["Cancel", "Create base commit"],
         defaultId: 0, cancelId: 0, message: "Set up Git for parallel work?",
         detail: owner.root + "\n\nEffort will initialize Git if needed and create an empty first commit. Your files stay outside that commit." });
-      if (answer.response === 1) return JSON.parse(await cli("rex-effort", ...args, "--initialize-git", "--project-key=" + project));
+      if (answer.response === 1) return setupProjectGit(effort, project);
     }
-    return JSON.parse(await cli("rex-effort", ...args, "--git-state"));
+    return setupProjectGit(effort);
   });
   ipcMain.handle("desktop:chooseProjectFolder", async (event, mode: boolean | "parent") => {
     const empty = mode === true;
@@ -99,11 +97,11 @@ export function registerBridge() {
     trusted(event);
     const folder = grants.get(event.sender)?.get(ticket);
     if (!folder || folder.parent) throw Error("Choose the project folder again.");
-    const args = ["project-lead", "--repo=" + folder.path, "--json"];
-    if (action === "inspect" || action === "provider")
-      return JSON.parse(await cli("rex-effort", ...args, "--" + action));
+    const selection = { host: "local" as const, checkout: folder.path };
+    if (action === "inspect") return inspectSetupProject(selection);
+    if (action === "provider") return setupProjectProvider(selection);
     if (action !== "open" || typeof project !== "string" || !project) throw Error("Confirm the project working root.");
-    return launchProjectLead(...args, "--project-key=" + project, ...recoveryAgentArgs(agent));
+    return launchProjectLead(selection, agent, project);
   });
   for (const [name, handler] of Object.entries(bridge.handlers) as [string, (...a: unknown[]) => Promise<unknown>][])
     ipcMain.handle(`rexEffort:${name}`, (e, ...args) => {

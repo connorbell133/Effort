@@ -8,7 +8,7 @@ import { defineConfig } from "electron-vite";
 const ui = dirname(fileURLToPath(import.meta.resolve("@effort/ui")));
 
 export default defineConfig({
-  main: { build: { externalizeDeps: { exclude: ["electron-updater"] } } },
+  main: { build: { externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts"] } } },
   // CommonJS: a sandboxed renderer only runs a CJS preload.
   preload: { build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } } },
   renderer: {
