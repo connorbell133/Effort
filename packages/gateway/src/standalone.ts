@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { createClient, EngineError, type Patch } from "@effort/client-ts";
+import { createClient, EngineError } from "@effort/client-ts";
 import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
 import { browserSdkHandlers } from "./browserOperations.ts";
@@ -126,13 +126,9 @@ export async function main(args: string[], version: string) {
     subscribers.add(listener);
     return () => { subscribers.delete(listener); };
   };
-  let observePatch: (patch: Patch) => void = () => {};
   const client = createClient({
     connect: socketTransport(socket),
-    onPatch(patch) {
-      observePatch(patch);
-      emit({ patch } as unknown as RoutedEvent);
-    },
+    onPatch: patch => emit({ patch } as unknown as RoutedEvent),
     onState: () => emit({ host: "local", setup: true, portfolio: true }),
     onEvent: event => {
       if (event.block) emit({ block: event.block });
@@ -140,7 +136,6 @@ export async function main(args: string[], version: string) {
     },
   });
   const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }));
-  observePatch = workflows.observePatch;
   const router = routeHosts(workflows.handlers, {
     subscribe, version,
     hosts: () => config().hosts,

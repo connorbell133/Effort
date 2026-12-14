@@ -85,6 +85,16 @@ bridge. Gateway discovery lists the methods available at each bridge, and a name
 it lacks. Remote calls route by their effort and block IDs. A missing acknowledgement keeps the original
 burst request ID for receipt lookup on that host. The gateway does not replay it.
 
+A direct block link can open recorded chat on a fresh standalone gateway. For a block-only read, the gateway asks
+the selected host to resolve the live block or find it in the archive. It refuses a block that matches more than
+one effort on that host.
+
+On the standalone gateway, `POST /bridge/transcriptSlice` accepts
+`[{"effort":"main@studio","block":"block:agent@studio"},{"limit":20}]` and `POST /bridge/capture`
+accepts `[{"effort":"main@studio","block":"block:agent@studio"}]`. Both IDs select the same host.
+Use this form for recorded history or saved scrollback when the owner is running and Rex's archive inventory is unavailable.
+The desktop bridge uses its existing block ID calls for these reads.
+
 `GET /bridge` lists the signed-in methods, `GET /bridge/info` reports the Effort version, password requirement
 and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET /bridge/events` streams changes
 as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
