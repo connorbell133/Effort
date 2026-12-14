@@ -2,9 +2,12 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
+import { runSignal, signalOperation } from "./signals.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
 import { runCleanup, usesCleanup } from "./cleanup.ts";
+import { projectEditOperation, runProjectEdits } from "./projectEdits.ts";
+import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
 import { runBurst, supportsBurst } from "./burst.ts";
 
@@ -71,17 +74,59 @@ async function dispatch(invocation: ShellInvocation) {
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
   const burst = invocation.command === "burst";
+  const signal = signalOperation(invocation.command);
+  const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command);
-  if ((!read && !burst && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  if ((!read && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) return legacy(invocation);
+  const operation = signal ?? projectEditOperation(invocation.command, options);
   const snapshot = snapshotOperation(invocation.command, options);
-  if (read && (!snapshot || process.env.REX_EFFORT_DIRECT_ENGINE === "1")) return legacy(invocation);
+  const env = process.env;
+  if ((read && !snapshot) || (project && !operation) ||
+      ((read || operation) && env.REX_EFFORT_DIRECT_ENGINE === "1") ||
+      ((signal === "signal.ask" || signal === "signal.done") && !env.REX_BLOCK) ||
+      (signal === "block.sendLocal" && env.REX_EFFORT_BY && !["app", "engine"].includes(env.REX_EFFORT_BY)))
+    return legacy(invocation);
   const engine = await loadCliEngine();
   if (!engine) return legacy(invocation);
+  if (operation) {
+    let handled: boolean;
+    try {
+      handled = await invocation.withInterruption(abort =>
+        engine.withCliEngine(async (client, waitFor) => {
+          // Caller discovery is read-only. Stop this private socket on interruption.
+          const cancel = () => client.stop();
+          abort.addEventListener("abort", cancel, { once: true });
+          let selected;
+          try {
+            if (project && !invocation.effort) await waitFor("checkout.run");
+            const caller = project && invocation.effort ? { effort: invocation.effort } : engine.terminalCaller(invocation.effort);
+            selected = await client.requestEngine("caller.resolve", caller, abort);
+          } catch (error) {
+            abort.throwIfAborted();
+            throw error;
+          } finally {
+            abort.removeEventListener("abort", cancel);
+          }
+          if (!selected) return false;
+          await waitFor(operation);
+          if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
+          else await runProjectEdits(invocation, options, client, selected.effort, { signal: abort });
+          return true;
+        }, { startIfNeeded: installed, operation, signal: abort }));
+    } catch (error) {
+      if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
+        throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
+      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
+      throw error;
+    }
+    if (!handled) return legacy(invocation);
+    return;
+  }
   if (snapshot) {
     let handled: boolean;
     try {
@@ -130,4 +175,5 @@ async function dispatch(invocation: ShellInvocation) {
   }
 }
 
-export const main = (args: string[]) => runShell(args, commandMetadata, request => withService(request, dispatch));
+export const main = (args: string[]) => runShell(args, commandMetadata,
+  request => withOfflineDoctor(request, invocation => withService(invocation, dispatch)));
