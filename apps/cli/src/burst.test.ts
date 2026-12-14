@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -52,7 +53,7 @@ test("approved CLI preflight, queue and uncertain launch share the public engine
     [cli, "-e", "Fixture", "burst", "--approved", ...args], { env, cwd: dir, timeout: 12_000 });
   const { stdout } = await run("--check", "--from-orchestrator", "--dir", dir);
   assert.deepEqual(JSON.parse(stdout), preview);
-  assert.deepEqual(observed, [
+  assert.deepEqual(observed.slice(), [
     { op: "caller.resolve", params: { effort: "Fixture" } },
     { op: "burst.check", params: { effort: "Fixture", dir, skills: [], without: [] } },
   ]);
@@ -93,4 +94,84 @@ test("approved CLI preflight, queue and uncertain launch share the public engine
   assert.deepEqual(observed.slice(0, 8).map(row => row.op), [
     "caller.resolve", "burst.check", "caller.resolve", "burst.create", "caller.resolve", "burst.create", "caller.resolve", "burst.create",
   ]);
+});
+
+test("approved rich preflights match the original CLI through a real owner in another directory", { timeout: 30_000 }, async t => {
+  const dir = realpathSync(mkdtempSync("/tmp/effort-cli-rich-check-"));
+  let daemon: ReturnType<typeof spawn> | undefined;
+  let stopped: Promise<unknown> | undefined;
+  let proxy: ReturnType<typeof createServer> | undefined;
+  t.after(async () => {
+    try {
+      if (proxy?.listening) await new Promise<void>(done => proxy!.close(() => done()));
+      daemon?.kill("SIGTERM");
+      await stopped;
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  const bin = join(dir, "bin"), repo = join(dir, "repo"), hostState = join(dir, "host");
+  const skill = join(repo, ".agents", "skills", "preflight-skill");
+  for (const path of [bin, hostState, join(dir, "efforts"), skill]) mkdirSync(path, { recursive: true });
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: bin + ":/usr/bin:/bin", EFFORT_BURST_FIXTURE: dir };
+  const exec = promisify(execFile);
+  const git = (...args: string[]) => exec("git", ["-C", repo, ...args], { env });
+  await git("init", "-qb", "main");
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: preflight-skill\ndescription: fixture\n---\n");
+  await git("add", ".");
+  await git("-c", "user.name=Effort fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+  writeFileSync(join(dir, "efforts", "Baseline.json"), JSON.stringify({
+    session: "Baseline", state: join(dir, "effort-state.json"), auto_detach: false, nudge_max: 0,
+    burst: { worktrees: join(dir, "worktrees"), profiles: { fixture: { agent: "claude", skills: ["skip-skill"] } } },
+  }));
+  writeFileSync(join(dir, "rex.json"), '{"sid":"session:preflight","ids":{}}');
+  writeFileSync(join(dir, "blocks.json"), "{}");
+  writeFileSync(join(dir, "events.jsonl"), "");
+  const rex = readFileSync(new URL("../../../engine/node/scripts/fixtures/smoke-rex.cjs", import.meta.url), "utf8");
+  writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
+  const engine = fileURLToPath(new URL("../../../bin/rex-effort-engine", import.meta.url));
+  daemon = spawn(process.execPath, [engine, "serve", "--daemon"], {
+    cwd: hostState, env: { ...env, REX_EFFORT_STATE: hostState }, stdio: "ignore",
+  });
+  stopped = once(daemon, "exit");
+  const socketPath = join(hostState, "serve.sock");
+  for (let i = 0; i < 200 && !existsSync(socketPath) && daemon.exitCode === null; i++) await delay(25);
+  assert.ok(existsSync(socketPath), "fixture owner should start");
+
+  const seen: Record<string, unknown>[] = [];
+  proxy = createServer(cli => {
+    const owner = createConnection(socketPath);
+    cli.on("close", () => owner.destroy());
+    cli.on("error", () => owner.destroy());
+    owner.on("close", () => cli.destroy());
+    owner.on("error", () => cli.destroy());
+    createInterface({ input: cli }).on("line", line => seen.push(JSON.parse(line)));
+    cli.pipe(owner).pipe(cli);
+  });
+  proxy.listen(join(dir, "serve.sock"));
+  await once(proxy, "listening");
+  const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const preview = (options: string[], direct: boolean, approved = true) => exec(process.execPath,
+    [cli, "-e", "Baseline", "burst", "--check", ...(approved ? ["--approved"] : []), "--profile", "fixture", "--skill", "preflight-skill",
+      "--without-skill", "skip-skill", ...options], { cwd: dir, env: direct ? { ...env, REX_EFFORT_DIRECT_BURST: "1" } : env, timeout: 12_000 });
+  for (const [options, placement] of [
+    [["--repo", "repo", "--base", "HEAD"], { repo, base: "HEAD" }],
+    [["--dir", "repo", "--brief", "missing.md"], { dir: repo }],
+    [["--in", "repo", "--brief", "-"], { dir: repo }],
+  ] as const) {
+    const expected = await preview([...options], true);
+    const start = seen.length;
+    const actual = await preview([...options], false);
+    assert.equal(actual.stdout, expected.stdout);
+    assert.equal(actual.stderr, expected.stderr);
+    assert.deepEqual(seen.slice(start).filter(row => row.op !== "ping").map(({ op, params }) => [op, params]), [
+      ["caller.resolve", { effort: "Baseline" }],
+      ["burst.check", { effort: "Baseline", profile: "fixture", ...placement, skills: ["preflight-skill"], without: ["skip-skill"] }],
+    ]);
+    assert.deepEqual(JSON.parse(actual.stdout).skills.map(({ name }: { name: string }) => name), ["preflight-skill"]);
+  }
+
+  const start = seen.length;
+  const unapproved = await preview(["--dir", "repo"], false, false);
+  assert.equal(JSON.parse(unapproved.stdout).layout.approved, false);
+  await assert.rejects(preview(["--in", "MissingBlock"], false), /--in MissingBlock: no folder or block of that name/);
+  assert.equal(seen.length, start, "unapproved checks and block targets keep the original CLI route");
 });

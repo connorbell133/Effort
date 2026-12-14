@@ -66,8 +66,15 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
     "#!/usr/bin/env node",
     'const fs = require("node:fs");',
     'const args = process.argv.slice(2);',
-    'console.log(JSON.stringify({ args, input: args.includes("--connect") ? fs.readFileSync(0, "utf8") : null }));',
-    'if (args.includes("--uninstall")) process.exitCode = 37;',
+    'if (["transcript", "touched", "supervise"].includes(args[0])) {',
+    '  const { REX_BLOCK: block, REX_SESSION: session, REX_EFFORT_DIRECT_ENGINE: direct } = process.env;',
+    '  process.stdout.write(JSON.stringify({ args, input: fs.readFileSync(0).toString("base64"), block, session, direct, cwd: process.cwd(), pid: process.pid }));',
+    '  process.stderr.write("private " + args[0]);',
+    '  process.exitCode = 37;',
+    '} else {',
+    '  console.log(JSON.stringify({ args, input: args.includes("--connect") ? fs.readFileSync(0, "utf8") : null }));',
+    '  if (args.includes("--uninstall")) process.exitCode = 37;',
+    '}',
     "",
   ].join("\n"), { mode: 0o755 });
   writeFileSync(gateway, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
@@ -92,6 +99,56 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
   assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, "");
   assert.match(invalid.stderr, /unknown option: --unrecognized/);
+
+  await t.test("installed hook forwarding preserves ambient context and standard streams", () => {
+    const context = { ...env, REX_BLOCK: "block:origin", REX_SESSION: "session:origin", REX_EFFORT_DIRECT_ENGINE: "0" };
+    const input = Buffer.from([0xff, 0x00, 0x0a, 0xe2, 0x98, 0x83]);
+    for (const args of [["transcript"], ["touched"], ["touched", "--check"]]) {
+      const result = call(args, { env: context, input, timeout: 5_000 });
+      assert.equal(result.status, 37, result.stderr);
+      assert.equal(result.stderr, "private " + args[0]);
+      const { pid, ...payload } = JSON.parse(result.stdout);
+      assert.notEqual(pid, result.pid);
+      assert.deepEqual(payload, {
+        args, input: input.toString("base64"), block: "block:origin", session: "session:origin", direct: "0", cwd: realpathSync(workspace),
+      });
+    }
+    for (const command of ["transcript", "touched"]) {
+      const help = call([command, "--help"]);
+      assert.equal(help.status, 0, help.stderr);
+      assert.match(help.stdout, new RegExp("usage: rex-effort " + command));
+      const invalid = call([command, "--unknown"]);
+      assert.equal(invalid.status, 1);
+      assert.equal(invalid.stdout, "");
+      assert.equal(invalid.stderr, "unknown option: --unknown\n");
+      const selected = call(["-e", "Fixture", command], { env: context, input });
+      assert.equal(selected.status, 1);
+      assert.equal(selected.stdout, "");
+      assert.match(selected.stderr, /requires the Effort compatibility installation/);
+    }
+    const guard = call(["guard", "git-command", "status"]);
+    assert.equal(guard.status, 1);
+    assert.equal(guard.stdout, "");
+    assert.equal(guard.stderr, "unknown command: guard\n");
+  });
+
+  await t.test("installed supervise transfers its process, caller effort and uninterpreted harness arguments", () => {
+    const harness = ["runner", "--help", "--effort", "nested", "--argv-file", "/tmp/harness arguments.json"];
+    const result = call(["--effort=Fixture Effort", "supervise", "--", ...harness], { input: "terminal input\n", timeout: 5_000 });
+    assert.equal(result.status, 37, result.stderr);
+    assert.equal(result.stderr, "private supervise");
+    const { pid, args, input } = JSON.parse(result.stdout);
+    assert.equal(pid, result.pid, "the private supervisor must replace the CLI process");
+    assert.deepEqual(args, ["supervise", "--effort", "Fixture Effort", "--", ...harness]);
+    assert.equal(Buffer.from(input, "base64").toString(), "terminal input\n");
+
+    const help = call(["supervise", "--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /usage: rex-effort supervise/);
+    const missing = call(["supervise", "--"]);
+    assert.equal(missing.status, 1);
+    assert.equal(missing.stderr, "usage: rex-effort supervise -- COMMAND [ARG ...]\n");
+  });
 
   const readEntry = join(output, readExecutable);
   assert.match(execFileSync(process.execPath, [readEntry, "--help"], { cwd: workspace, encoding: "utf8" }), /rex-effort-read serve/);

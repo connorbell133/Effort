@@ -55,6 +55,8 @@ With the independently installed CLI, `rex-effort portfolio --json`, `inbox`, `b
 
 The independently installed CLI can start the local engine for `send`, `ask`, `done` and `wait` on a configured effort. If a send ends without confirmation, check the target block before sending again. `doctor` runs the private engine executable directly and works with the daemon stopped. The same installation reads and appends notes and reads and updates `project-config` by effort name. `note --clear` still needs the compatibility installation.
 
+The installed CLI also supports [approved placement checks and agent helpers](docs/reference/cli.md#placement-checks-and-agent-helpers). A preview does not consume a brief. Starting a burst with a brief still requires the compatibility installation.
+
 The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
 
 ## Quickstart

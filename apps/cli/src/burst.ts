@@ -1,12 +1,37 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Client, EngineParams, EngineResult } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
-const overrides = ["agent", "model", "level", "until", "branch", "brief", "replace", "move_to", "fork", "as", "in",
+const overrides = ["agent", "model", "level", "until", "branch", "replace", "move_to", "fork", "as",
   "shared", "holds", "from_last_commit", "ask_writer"];
 
+function callerPlacement(args: Record<string, unknown>): { dir?: string; repo?: string } | undefined {
+  if (!args.check || args.after || args.from_orchestrator || [args.dir, args.repo, args.in].filter(Boolean).length !== 1) return;
+  if (Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$|CLAUDE_CONFIG_DIR$|CODEX_HOME$|OPENCODE_DISABLE_CLAUDE_CODE)/.test(key))) return;
+  if ([args.profile, args.name, args.base, args.parent].some(value => typeof value === "string" && /^--?[^0-9\s]\S*$/.test(value))) return;
+  if ([args.skill, args.without_skill].some(values => Array.isArray(values) && values.some(value =>
+    typeof value !== "string" || !value.trim() || value.length > 1024))) return;
+
+  const path = args.in || args.dir || args.repo;
+  if (typeof path !== "string" || !path) return;
+  const absolute = resolve(path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
+  if (args.in) {
+    // --in also accepts a block name. The public request can carry a directory, so only use a path that resolves here.
+    try { if (!statSync(absolute, { throwIfNoEntry: false })?.isDirectory()) return; }
+    catch { return; }
+  }
+  return args.repo ? { repo: absolute } : { dir: absolute };
+}
+
 export function supportsBurst(args: Record<string, unknown>): boolean {
-  return !!(args.check || args.prompt) && !!args.approved && !!(args.after || args.from_orchestrator)
+  if (!(args.check || args.prompt) || !args.approved) return false;
+  // Only the explicit directory preflight can omit a brief. Creation needs the actual brief input.
+  const explicit = callerPlacement(args);
+  if ((args.brief || args.in) && !explicit) return false;
+  return !!(args.after || args.from_orchestrator || explicit)
     && !process.env.REX_BLOCK && process.env.REX_EFFORT_DIRECT_BURST !== "1" && process.env.REX_EFFORT_DIRECT_ENGINE !== "1"
     && !(args.after && (args.from_orchestrator || args.repo || args.dir || (args.base && args.base !== "HEAD")))
     && !overrides.some(key => args[key]) && !(Array.isArray(args.owns) && args.owns.length);
@@ -17,8 +42,10 @@ export async function runBurst(
 ): Promise<boolean> {
   const { canUseLegacyPath } = await import("@effort/client-ts");
   const { profile, name, dir, repo, base, parent, after, skill, without_skill, prompt } = args;
+  const placement = callerPlacement(args);
+  if (args.check && !placement && (args.in || (!after && !args.from_orchestrator))) return false;
   const params = { effort, profile, name, dir, repo, base: after ? undefined : base, parent, after,
-    skills: skill, without: without_skill } as EngineParams<"burst.check">;
+    skills: skill, without: without_skill, ...placement } as EngineParams<"burst.check">;
 
   if (args.check) {
     try {

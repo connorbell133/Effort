@@ -5,6 +5,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 ## Contents
 
 - For the human
+  - [Placement checks and agent helpers](#placement-checks-and-agent-helpers)
   - [Terminal reads and keys](#terminal-reads-and-keys)
   - [Manual queue starts](#manual-queue-starts)
   - [Snapshot commands](#snapshot-commands)
@@ -94,6 +95,20 @@ project configuration before repeating it. The CLI does not retry the edit.
 
 Clearing notes, selecting an explicit config file for project edits, and direct mode still use the
 compatibility installation. The source CLI retains its existing offline edits when no owner is available.
+
+### Placement checks and agent helpers
+
+When the user has already approved a layout, a caller outside Rex can run
+`burst --check --approved` with one of `--repo PATH`, `--dir PATH` or `--in DIRECTORY`.
+The CLI resolves paths relative to the caller before contacting the owner. It preserves the order of
+skill additions and omissions. A check does not read a brief file or stdin. Approval requirements
+are unchanged. Block-name placement, custom Git or harness environments, advanced overrides and
+creation with a brief still require the compatibility installation.
+
+On macOS and Linux the installed `supervise` hands the terminal process to `rex-effort-engine`.
+The installed `transcript` and `touched` hooks use the same private executable with the invoking
+block and session, stdin and exit status. Explicit `-e` for either hook requires the compatibility
+installation. Keep the private executable on PATH alongside the CLI.
 
 ### Terminal reads and keys
 
