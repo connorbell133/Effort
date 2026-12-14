@@ -4,11 +4,14 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { needsInstalledRecovery } from "./installed-recovery-paths.mjs";
 
-test("selects the tested PR merge by paths and ignores unrelated base advances", async t => {
-  const cwd = mkdtempSync(join(tmpdir(), "installed-recovery-paths-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+test("selects the tested PR merge after its base advances", async t => {
+  const root = mkdtempSync(join(tmpdir(), "installed-recovery-paths-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "source");
+  mkdirSync(cwd);
   const git = (...args) => execFileSync("git", [
     "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args,
   ], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -19,10 +22,12 @@ test("selects the tested PR merge by paths and ignores unrelated base advances",
   }
   git("init", "-qb", "base");
   put("engine/protocol/old.json");
+  put("docs/input.json");
   git("add", ".");
   git("commit", "-qm", "common");
   const common = git("rev-parse", "HEAD");
   put("apps/cli/src/dispatch.ts");
+  put("packages/ui/src/unrelated.ts");
   git("add", ".");
   git("commit", "-qm", "base advanced on a relevant file");
   const base = git("rev-parse", "HEAD");
@@ -47,6 +52,9 @@ test("selects the tested PR merge by paths and ignores unrelated base advances",
       mkdirSync(join(cwd, "docs"), { recursive: true });
       renameSync(join(cwd, "engine/protocol/old.json"), join(cwd, "docs/old.json"));
     }, true],
+    ["move into an input directory", () => {
+      renameSync(join(cwd, "docs/input.json"), join(cwd, "engine/protocol/input.json"));
+    }, true],
   ];
   for (const [name, change, expected] of cases) {
     await t.test(name, () => {
@@ -59,9 +67,31 @@ test("selects the tested PR merge by paths and ignores unrelated base advances",
       git("merge", "--no-ff", "--no-commit", topic);
       git("commit", "-qm", "merge");
       const revision = git("rev-parse", "HEAD");
-      assert.equal(needsInstalledRecovery(base, revision, cwd), expected);
-      assert.throws(() => needsInstalledRecovery(common, revision, cwd), /first parent/);
+      assert.equal(needsInstalledRecovery(topic, revision, cwd), expected);
+      if (name === "docs only") {
+        assert.throws(() => needsInstalledRecovery(common, revision, cwd), /second parent/);
+        assert.throws(() => needsInstalledRecovery(topic, base, cwd), /checked-out PR merge/);
+        assert.throws(() => needsInstalledRecovery("HEAD", revision, cwd), /PR head revision/);
+        assert.throws(() => needsInstalledRecovery(topic, "HEAD", cwd), /tested merge revision/);
+        const tooShallow = join(root, "merge only");
+        git("clone", "--quiet", "--depth", "1", "--branch", "base", pathToFileURL(cwd).href, tooShallow);
+        assert.throws(() => needsInstalledRecovery(topic, revision, tooShallow), /merge commit with both parents/);
+      }
+      if (name === "docs only" || name === "protocol file") {
+        const shallow = join(root, name);
+        git("clone", "--quiet", "--depth", "2", "--branch", "base", pathToFileURL(cwd).href, shallow);
+        git("-C", shallow, "checkout", "--quiet", "--detach", revision);
+        assert.equal(git("-C", shallow, "rev-parse", "--is-shallow-repository"), "true");
+        assert.throws(() => git("-C", shallow, "cat-file", "-e", common));
+        const script = fileURLToPath(new URL("./installed-recovery-paths.mjs", import.meta.url));
+        const result = execFileSync(process.execPath, [script], {
+          cwd: shallow, encoding: "utf8",
+          env: { ...process.env, BASE_SHA: common, PR_HEAD_SHA: topic, MERGE_SHA: revision },
+        });
+        assert.equal(result.trim(), "required=" + expected);
+      }
       git("reset", "--hard", base);
     });
   }
+  assert.throws(() => needsInstalledRecovery(common, base, cwd), /merge commit with both parents/);
 });
