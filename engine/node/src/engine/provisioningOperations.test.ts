@@ -37,7 +37,7 @@ test("typed provisioning deduplicates effort and project ownership and never res
   const socket = join(dir, "state", "serve.sock");
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"),
     PATH: dir + ":/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
-  const entry = fileURLToPath(new URL("../../bin/rex-effort", import.meta.url));
+  const entry = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
   const rexDB = join(dir, "sessions.json");
   const rows = (): { label: string; session_id: string; block: string }[] => JSON.parse(readFileSync(rexDB, "utf8"));
   let daemon: ChildProcess | undefined;

@@ -1,0 +1,26 @@
+{
+  "accepted": [
+    {
+      "request": {"version":1,"id":1,"op":"harness.catalog","params":{"kind":"claude"}},
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "models": [{"id":"opus","label":"Opus","description":"Claude"}],
+          "efforts": ["low","high"]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {"version":1,"id":1,"op":"harness.catalog","params":{"kind":"claude","cwd":"/tmp"}},
+      "code": "invalid_request"
+    },
+    {
+      "request": {"version":1,"id":1,"op":"harness.catalog","params":{"kind":"custom"}},
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [[],{"models":[]},{"models":[],"efforts":[true]}]
+}

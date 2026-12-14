@@ -154,7 +154,12 @@ test("approved rich preflights match the original CLI through a real owner in an
     cli.on("error", () => owner.destroy());
     owner.on("close", () => cli.destroy());
     owner.on("error", () => cli.destroy());
-    createInterface({ input: cli }).on("line", line => seen.push(JSON.parse(line)));
+    const frames = createInterface({ input: cli });
+    frames.on("line", line => seen.push(JSON.parse(line)));
+    frames.on("error", (error: NodeJS.ErrnoException) => {
+      // The CLI may end its side between a progress frame and the settled reply.
+      if (error.code !== "EPIPE" && error.code !== "ECONNRESET") throw error;
+    });
     cli.pipe(owner).pipe(cli);
   });
   proxy.listen(join(dir, "serve.sock"));

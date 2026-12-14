@@ -154,18 +154,21 @@ async function dispatch(invocation: ShellInvocation) {
   const checkout = usesCheckout(invocation.command);
   const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff", "blocks", "tickets", "archived", "checkouts"].includes(invocation.command);
+  const explicitFile = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json");
   const fallback = () => {
     if (invocation.command === "note") return localNote(invocation);
     if (invocation.command === "project-config") return localProjectConfig(invocation);
     if (signal || terminal || checkout || read || burst || kickoff || queue || verdict) {
       const options = invocation.options();
-      const args = [invocation.command, ...privateEffortArgs(invocation)];
+      const useObservation = invocation.command === "board" && !explicitFile && process.env.REX_EFFORT_DIRECT_ENGINE !== "1";
+      const scoped = useObservation ? { ...invocation, raw: ["--dry-run", ...invocation.raw] } : invocation;
+      const args = [invocation.command, ...privateEffortArgs(scoped)];
       if (invocation.command === "hold" && options?.wait) return execPrivateEngine(args);
       return runPrivateEngine(invocation, args);
     }
     throw Error("No CLI route for " + invocation.command);
   };
-  if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || explicitFile) {
     return fallback();
   }
   const options = invocation.options();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -178,6 +178,8 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     assert.deepEqual(result, { stdout: "", stderr: "" }, args.join(" "));
   }
   assert.equal(existsSync(bootstrap), false, "snapshot commands never launch an engine");
+  assert.match(readFileSync(local, "utf8"), /^board --effort Alias --dry-run --json$/m,
+    "a managed Board read remains observational when it uses the private projection");
 
   await t.test("the installed terminal Board renders and reconnects on its own owner socket", async t => {
     const worker = {

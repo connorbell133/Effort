@@ -1,3 +1,4 @@
+import type { HarnessCatalog } from "@effort/client-ts";
 import type { Bridge, HarnessKind } from "@effort/ui/bridge";
 import { legacyHarnessRead } from "./cli.ts";
 
@@ -10,19 +11,30 @@ function blockParams(block: string, hint?: string | null) {
 
 type Read = typeof import("./rexConnection.ts").viaServe;
 
-export function profileCatalog(read: Read, compat = legacyHarnessRead) {
-  return async (kind: HarnessKind) => {
-    const result = await read("harness.profileModels", { kind }, () => compat("harness.profileModels", { kind }), "compatibility");
-    // The first version advertised only a model list. Do not guess effort levels or retry a successful read.
-    return Array.isArray(result) ? { models: result, efforts: [] } : result;
+function readProfileModels(read: Read, compat: typeof legacyHarnessRead) {
+  return async (kind: HarnessKind): Promise<HarnessCatalog> => {
+    const params = { kind };
+    const result: unknown = await read("harness.profileModels", params, () => compat("harness.profileModels", params), "compatibility");
+    if (Array.isArray(result)) return { models: result, efforts: [] };
+    // One earlier build returned a catalog under the original operation name.
+    if (result && typeof result === "object" && "models" in result && Array.isArray(result.models)
+      && "efforts" in result && Array.isArray(result.efforts) && result.efforts.every(level => typeof level === "string")) {
+      return { models: result.models, efforts: result.efforts };
+    }
+    throw Error("The engine returned an invalid harness model list.");
   };
+}
+
+export function profileCatalog(read: Read, compat = legacyHarnessRead) {
+  const older = readProfileModels(read, compat);
+  return (kind: HarnessKind) => read("harness.catalog", { kind }, () => older(kind), "compatibility");
 }
 
 export function harnessReads(
   read: Read,
   compat = legacyHarnessRead,
 ): Discovery {
-  const catalog = profileCatalog(read, compat);
+  const catalog = readProfileModels(read, compat);
   return {
     commands(block, hint) {
       const params = blockParams(block, hint);

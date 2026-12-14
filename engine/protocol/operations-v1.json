@@ -134,6 +134,15 @@
     "result": "harness-v1.schema.json#/$defs/profileModels",
     "fixtures": "harness-profileModels-v1.fixtures.json"
   },
+  "harness.catalog": {
+    "version": 1,
+    "advertise": "harness.catalog",
+    "legacy": false,
+    "needsRex": false,
+    "params": "harness-v1.schema.json#/$defs/profile",
+    "result": "harness-v1.schema.json#/$defs/catalog",
+    "fixtures": "harness-catalog-v1.fixtures.json"
+  },
   "screen": {
     "version": 1,
     "advertise": "screen",

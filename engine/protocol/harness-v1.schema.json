@@ -32,19 +32,15 @@
         "additionalProperties": false
       }
     },
-    "profileModels": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "models": {"$ref":"#/$defs/modelList"},
-            "efforts": {"type":"array","items":{"type":"string"}}
-          },
-          "required": ["models","efforts"],
-          "additionalProperties": false
-        },
-        {"$ref":"#/$defs/modelList"}
-      ]
+    "profileModels": {"$ref":"#/$defs/modelList"},
+    "catalog": {
+      "type": "object",
+      "properties": {
+        "models": {"$ref":"#/$defs/modelList"},
+        "efforts": {"type":"array","items":{"type":"string"}}
+      },
+      "required": ["models","efforts"],
+      "additionalProperties": false
     },
     "models": {
       "oneOf": [

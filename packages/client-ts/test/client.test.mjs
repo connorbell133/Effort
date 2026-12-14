@@ -88,6 +88,20 @@ test("inventory, capability flags and examples agree with the portable contracts
   }
 });
 
+test("an older capability list leaves the catalog request off the wire", async t => {
+  const { client, sent, ping, receive } = fixture(t);
+  const params = { kind: "claude" };
+  const catalog = assert.rejects(client.requestEngine("harness.catalog", params), failure("unsupported_operation", false, true));
+  await ping({ ...current, protocol: { ...current.protocol, operations: ["harness.profileModels"] } });
+  await catalog;
+  assert.deepEqual(sent.map(request => request.op), ["ping"]);
+  const models = client.requestEngine("harness.profileModels", params);
+  await tick();
+  assert.deepEqual(sent.map(request => request.op), ["ping", "harness.profileModels"]);
+  receive({ version: 1, id: sent[1].id, result: [{ id: "opus", label: "Opus", description: "" }] });
+  assert.deepEqual(await models, [{ id: "opus", label: "Opus", description: "" }]);
+});
+
 test("one discovery, reordered answers, invalid IDs, interleaved pushes and snapshots", async t => {
   const { client, sent, ping, events, patches, receive } = fixture(t);
   const payload = { ...params };

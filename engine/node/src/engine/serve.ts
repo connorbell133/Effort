@@ -1091,6 +1091,7 @@ export async function serveCommand(args: string[]) {
             case "harness.commands":
             case "harness.models":
             case "harness.profileModels":
+            case "harness.catalog":
               return import("./harnessReads.ts").then(({ discoverHarness }) =>
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "archived.screen": return archivedScreen(stateDir, request.params.block);

@@ -120,6 +120,7 @@
             "harness.commands",
             "harness.models",
             "harness.profileModels",
+            "harness.catalog",
             "archived.screen",
             "screen",
             "call",

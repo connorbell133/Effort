@@ -9,18 +9,17 @@ import { ENGINE_PROTOCOL_VERSION, validateEngineRequest, type EngineRequest, typ
 import type { BlockModels, HarnessKind } from "../shared/effort.ts";
 
 const run = promisify(execFile);
-type Discovery = Extract<EngineRequest, { op: "harness.commands" | "harness.models" | "harness.profileModels" }>;
+type Discovery = Extract<EngineRequest, { op: "harness.commands" | "harness.models" | "harness.profileModels" | "harness.catalog" }>;
 
 /** Only the host resolves the block, its command line and its recorded session. */
 export async function discoverHarness(
   request: Discovery, processOf: (block: string) => Promise<unknown>,
 ): Promise<EngineResult<Discovery["op"]>> {
   const home = homedir();
-  if (request.op === "harness.profileModels") {
+  if (request.op === "harness.profileModels" || request.op === "harness.catalog") {
     const list = harnessFor(request.params.kind)?.models;
-    if (!list) return { models: [], efforts: [] };
-    const { models, efforts } = await list({ home, cwd: home, args: "" }, null, null);
-    return { models, efforts };
+    const { models, efforts } = list ? await list({ home, cwd: home, args: "" }, null, null) : { models: [], efforts: [] };
+    return request.op === "harness.profileModels" ? models : { models, efforts };
   }
 
   const { block, harness } = request.params;
@@ -47,7 +46,7 @@ export async function discoverHarness(
 export async function discoverOffline([op, json, ...extra]: string[]) {
   if (!json || extra.length) throw Error("Expected a harness operation and its parameters");
   const request = validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params: JSON.parse(json) });
-  if (request.op !== "harness.commands" && request.op !== "harness.models" && request.op !== "harness.profileModels")
+  if (request.op !== "harness.commands" && request.op !== "harness.models" && request.op !== "harness.profileModels" && request.op !== "harness.catalog")
     throw Error("Expected a harness read");
   return discoverHarness(request, async block => {
     const result = await run("rex", ["block", "call", "-s", block, "-b", block, "process", "{}"], { timeout: 10_000 });

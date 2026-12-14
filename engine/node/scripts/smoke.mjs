@@ -78,6 +78,9 @@ try {
   const rex = readFileSync(new URL("./fixtures/smoke-rex.cjs", import.meta.url), "utf8");
   writeFileSync(join(bin, "rex"), "#!" + process.execPath + "\n" + rex, { mode: 0o700 });
   await verifyOfflineInstall({ entry, temp, home, state, env });
+  assert.equal(run([entry, "open", "--effort", "Baseline"]), "Board window window:board\n");
+  const boardCommand = JSON.parse(readFileSync(join(temp, "board-command.json"), "utf8"));
+  assert.deepEqual(boardCommand.slice(-4), [entry, "tui", "--effort", join(home, "efforts", "Baseline.json")]);
   const queueConfig = join(home, "efforts", "DetachedQueue.json");
   const queueState = join(state, "detached-queue.json");
   json(queueConfig, { session: "DetachedQueue", state: queueState });

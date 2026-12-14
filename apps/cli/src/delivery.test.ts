@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import { EngineError, FINISH_OPERATION_TIMEOUT_MS, type Client, type RequestOptions } from "@effort/client-ts";
@@ -265,6 +266,8 @@ test("installed scoped delivery keeps secrets and local files off the daemon soc
   mkdirSync(tools);
   const log = join(dir, "calls.jsonl");
   const config = join(dir, "custom effort.json");
+  const receipt = join(dir, "receipt.json");
+  const accepted = join(dir, "accepted");
   const fingerprint = "c".repeat(64);
   writeFileSync(join(tools, "rex-effort-engine"), `#!${process.execPath}
 const fs = require("node:fs");
@@ -278,7 +281,22 @@ const response = {
   "upkeep.preview": { lines: ["archive first"], resources: [{ id: "block:first", fingerprint: ${JSON.stringify(fingerprint)} }] },
   "upkeep.apply": { lines: ["could not archive"], resources: [{ id: "block:first", status: "failed" }] },
 };
-console.log(JSON.stringify({ result: response[op] }));
+if (op === "recorder.request") {
+  const result = { status: "requested", pr: params.pr, recorder: "Fixture recorder", message: "recording requested" };
+  if (process.env.EFFORT_INTERRUPT_FIXTURE !== "unconfirmed")
+    fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ operation: op, requestId: params.requestId, result }));
+  const keep = setInterval(() => {}, 1000);
+  process.once("SIGTERM", () => {
+    clearInterval(keep);
+    if (process.env.EFFORT_INTERRUPT_FIXTURE === "settled") console.log(JSON.stringify({ result }));
+  });
+  fs.writeFileSync(${JSON.stringify(accepted)}, "queued");
+} else if (op === "recorder.lookup") {
+  const path = ${JSON.stringify(receipt)};
+  console.log(JSON.stringify({ result: fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, "utf8")) : null }));
+} else {
+  console.log(JSON.stringify({ result: response[op] }));
+}
 `, { mode: 0o700 });
   let connections = 0;
   const server = createServer(socket => { connections++; socket.destroy(); });
@@ -303,5 +321,46 @@ console.log(JSON.stringify({ result: response[op] }));
   assert.ok(requests.every(row => row.selection === config && row.account));
   assert.deepEqual(requests[1]?.request.params, { ...caller, cwd: dir, target: "relative-proof.md", format: "text" });
   assert.deepEqual(requests[4]?.request.params.expected, [{ id: "block:first", fingerprint }]);
+  for (const mode of ["settled", "receipt", "unconfirmed"] as const) {
+    await t.test("an interrupted scoped recording reports " + mode, async () => {
+      rmSync(accepted, { force: true });
+      rmSync(receipt, { force: true });
+      writeFileSync(log, "");
+      const proc = spawn(process.execPath, [entry, "-e", config, "record", "owner/repo#3", "--request-id", mode], {
+        cwd: dir, env: { ...env, EFFORT_INTERRUPT_FIXTURE: mode },
+      });
+      const done = once(proc, "close");
+      let stdout = "", stderr = "";
+      proc.stdout!.on("data", bytes => { stdout += bytes.toString(); });
+      proc.stderr!.on("data", bytes => { stderr += bytes.toString(); });
+      const deadline = setTimeout(() => proc.kill("SIGKILL"), 7000);
+      try {
+        for (let i = 0; i < 200 && proc.exitCode === null; i++) {
+          try { if (readFileSync(accepted, "utf8") === "queued") break; } catch { /* Wait until the child handles SIGTERM. */ }
+          await delay(25);
+        }
+        assert.equal(readFileSync(accepted, "utf8"), "queued");
+        proc.kill("SIGINT");
+        if (mode === "unconfirmed") {
+          assert.deepEqual(await done, [1, null]);
+          assert.equal(stdout, "");
+          assert.match(stderr, /did not confirm the recording request.* Request unconfirmed\.\n/);
+        } else {
+          assert.deepEqual(await done, [0, null], stderr);
+          assert.equal(stdout, "recording requested\n");
+          assert.equal(stderr, "");
+        }
+        const submitted = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line).request);
+        assert.deepEqual(submitted.map(({ op }: { op: string }) => op),
+          mode === "settled" ? ["caller.resolve", "recorder.request"] : ["caller.resolve", "recorder.request", "recorder.lookup"]);
+        assert.equal(submitted[1].params.requestId, mode);
+        if (mode !== "settled") assert.equal(submitted[2].params.requestId, mode);
+      } finally {
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+        await done;
+        clearTimeout(deadline);
+      }
+    });
+  }
   assert.equal(connections, 0);
 });

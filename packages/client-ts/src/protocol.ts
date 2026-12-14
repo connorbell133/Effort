@@ -16,7 +16,7 @@ export const operations = [
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
   "recorder.answer", "recorder.lookup", "checkout.action", "checkout.run", "switch.check", "switch.harness",
-  "harness.commands", "harness.models", "harness.profileModels",
+  "harness.commands", "harness.models", "harness.profileModels", "harness.catalog",
   "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.select", "queue.defer.select", "queue.list", "kickoff.read", "kickoff.ack",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
@@ -30,7 +30,7 @@ export const legacyOperations = [
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
-  "harness.profileModels", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup", "verdict.select", "verdict.accept", "queue.list", "kickoff.read", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
@@ -112,6 +112,7 @@ export interface SlashCommand {
   sigil?: "$";
 }
 export interface HarnessModel { id: string; label: string; description: string }
+export interface HarnessCatalog { models: HarnessModel[]; efforts: string[] }
 export interface BlockModels {
   harness: HarnessKind;
   models: HarnessModel[];
@@ -428,7 +429,8 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   portfolio: [Record<string, never>, WireObject[]];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
-  "harness.profileModels": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] } | HarnessModel[]];
+  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
+  "harness.catalog": [{ kind: HarnessKind }, HarnessCatalog];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];

@@ -130,19 +130,20 @@ test("installed gateways preserve browser permissions and remote recovery across
   let daemon, remoteDaemon, server, peer, controlled, browser, client;
   try {
     for (const directory of [gateway, peerInstall, tarballs, bin, repo, join(home, "efforts"), state, worktrees]) mkdirSync(directory, { recursive: true });
-    cpSync(join(root, "engine/node/dist"), engine, { recursive: true });
+    cpSync(process.env.EFFORT_TEST_ENGINE_ARTIFACT ?? join(root, "engine/node/dist"), engine, { recursive: true });
     cpSync(join(webSource, "apps/web/dist"), web, { recursive: true });
     assert.ok(existsSync(join(engine, "engine-artifact.json")));
     assert.ok(existsSync(join(web, "index.html")));
 
-    const hostRelease = JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version;
+    const gatewaySource = process.env.EFFORT_TEST_GATEWAY_SOURCE ?? join(root, "packages/gateway");
+    const hostRelease = JSON.parse(readFileSync(join(gatewaySource, "package.json"), "utf8")).effortHostRelease;
     const pack = (cwd, packEnv = env) => {
       const info = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
       isolatedExec("npm", ["pack", "--pack-destination", tarballs], cwd, packEnv);
       return join(tarballs, info.name.replace(/^@/, "").replace("/", "-") + "-" + info.version + ".tgz");
     };
-    const sdkTar = pack(join(webSource, "packages/client-ts"));
-    const gatewayTar = pack(join(root, "packages/gateway"), { ...env, EFFORT_GATEWAY_HOST_RELEASE: hostRelease });
+    const sdkTar = process.env.EFFORT_TEST_SDK_ARCHIVE ?? pack(join(webSource, "packages/client-ts"));
+    const gatewayTar = pack(gatewaySource, { ...env, EFFORT_GATEWAY_HOST_RELEASE: hostRelease });
     for (const install of [gateway, peerInstall]) {
       writeFileSync(join(install, "package.json"), '{"name":"isolated-gateway","private":true}\n');
       isolatedExec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", sdkTar, gatewayTar], install);
@@ -267,17 +268,20 @@ test("installed gateways preserve browser permissions and remote recovery across
     const rexFixture = readFileSync(join(root, "apps/desktop/scripts/fixtures/burst-rex.cjs"), "utf8");
     writeFileSync(join(bin, "rex"), "#!" + node + "\n" + rexFixture, { mode: 0o700 });
 
-    const engineCli = join(engine, "bin/rex-effort");
+    const compatibilityCli = join(engine, "bin/rex-effort");
+    const publicCli = [standaloneCli, cli];
+    const entrypoints = existsSync(compatibilityCli) ? [[compatibilityCli, gateway], publicCli] : [publicCli];
+    const [entry, callerDirectory] = entrypoints[0];
     daemon = child(repo, env, join(engine, "bin/rex-effort-engine"), "serve", "--daemon");
     await until(() => existsSync(socket), "engine socket");
     const launcher = join(gateway, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs");
     const selected = { ...env, REX_EFFORT_GATEWAY_ENTRY: launcher, REX_EFFORT_ENGINE_SOCKET: socket,
       REX_EFFORT_WEB_ROOT: web, REX_EFFORT_HTTP_PORT: "0" };
-    const password = isolatedExec(node, [engineCli, "serve", "--password", "show"], gateway, selected).trim();
+    const password = isolatedExec(node, [entry, "serve", "--password", "show"], callerDirectory, selected).trim();
     assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     assert.match(password, /^[A-Za-z0-9_-]{20,}$/);
     assert.equal(isolatedExec(node, [standaloneCli, "serve", "--password", "show"], cli, selected, 5000).trim(), password);
-    for (const [entry, cwd] of [[engineCli, gateway], [standaloneCli, cli]]) {
+    for (const [entry, cwd] of entrypoints) {
       for (const flags of [["--password", "reset", "--help"], ["--http", "--help"]]) {
         const help = isolatedExec(node, [entry, "serve", ...flags], cwd, selected, 5000);
         assert.match(help, /usage: rex-effort serve/);
@@ -289,7 +293,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     }
     if (process.platform !== "darwin") {
       for (const flags of [["--install"], ["--uninstall"]]) {
-        assert.throws(() => isolatedExec(node, [engineCli, "serve", "--http", ...flags], gateway, selected, 5000),
+        assert.throws(() => isolatedExec(node, [entry, "serve", "--http", ...flags], callerDirectory, selected, 5000),
           error => error.status === 1 && error.stderr.includes("launchd requires macOS"));
       }
     }
@@ -334,7 +338,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     controlled = await faultProxy(peerUrl);
     writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: controlled.url } }));
     writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: peerPassword }), { mode: 0o600 });
-    server = child(gateway, selected, engineCli, "serve", "--http");
+    server = child(callerDirectory, selected, entry, "serve", "--http");
     const port = await portOf(server);
     const url = "http://127.0.0.1:" + port;
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);

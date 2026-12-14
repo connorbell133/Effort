@@ -26,8 +26,10 @@ extraResources:
       - apps/desktop/package.json
       # `rex-effort live` and `serve --http` run the main process's handlers by Node, with no Electron.
       - apps/desktop/src/main/**/*.ts
+      - apps/desktop/scripts/headlessEntry.mjs
       - apps/web/server/**/*.ts
       - apps/cli/src/**/*.ts
+      - apps/cli/src/commands.json
       - apps/cli/package.json
       - '!**/*.test.ts'
   # Headless handlers run from Resources and resolve the same public SDK as Electron.
