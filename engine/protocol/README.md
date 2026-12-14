@@ -190,13 +190,14 @@ the effort state. They do not survive deletion of that state.
 
 ## Harness discovery
 
-Hosts explicitly advertise `harness.commands`, `harness.models` and `harness.profileModels`.
+Hosts explicitly advertise `harness.commands`, `harness.models`, `harness.profileModels` and `harness.catalog`.
 The first two resolve the qualified block through Rex on the host. An optional Board
 harness hint takes precedence over process detection. A shell returns an empty command
 list and a null model picker. A recognized harness without a catalog retains its empty picker.
 Profile catalogs use the host's home directory and need no live Rex connection.
-`harness.profileModels` returns `{ models, efforts }` for the profile and switch pickers.
-Clients also accept the earlier bare model list with no advertised effort levels.
-They must not guess levels or retry a completed catalog read.
+`harness.profileModels` returns the model array required by existing v1 clients.
+Clients needing effort levels opt in by calling `harness.catalog`, which returns
+`{ models, efforts }`. When the host only advertises `harness.profileModels`, use
+its model array and omit effort levels.
 Clients supply no process ID, command line, working directory, transcript path or session ID.
 See the [parameter and result schemas](harness-v1.schema.json).

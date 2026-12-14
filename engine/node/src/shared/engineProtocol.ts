@@ -15,7 +15,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "harness.profileModels", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
+    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
     "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
@@ -74,7 +74,8 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
-  "harness.profileModels": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] } | HarnessModel[]];
+  "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
+  "harness.catalog": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] }];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
@@ -150,6 +151,7 @@ export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
 
 export const validOperationId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value);
 const validBlock = (value: unknown) => typeof value === "string" && /^block:[\w-]{1,64}$/.test(value);
+const validHarnessKind = (value: unknown) => value === "claude" || value === "codex" || value === "opencode";
 const harnessBlock = {
   block: validBlock,
   harness: (value: unknown) => value === undefined || value === null || (typeof value === "string" && /^[\w-]{1,40}$/.test(value)),
@@ -326,7 +328,8 @@ const validators: Validators = {
   "switch.harness": switchFields,
   "harness.commands": harnessBlock,
   "harness.models": harnessBlock,
-  "harness.profileModels": { kind: value => value === "claude" || value === "codex" || value === "opencode" },
+  "harness.profileModels": { kind: validHarnessKind },
+  "harness.catalog": { kind: validHarnessKind },
   "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
