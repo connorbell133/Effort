@@ -1,0 +1,177 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "op": "ping"
+      },
+      "reply": {
+        "id": 1,
+        "result": {
+          "engine": "typescript-read",
+          "pid": 295
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 2,
+        "op": "sessions"
+      },
+      "reply": {
+        "id": 2,
+        "result": [
+          {
+            "session_id": "session:example",
+            "label": "Example"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "id": 3,
+        "op": "blocks",
+        "session": "session:example"
+      },
+      "reply": {
+        "id": 3,
+        "result": [
+          {
+            "id": "block:worker",
+            "name": "Worker",
+            "folder": "Engine",
+            "placed": false,
+            "state": "idle",
+            "cwd": "/fixture",
+            "ports": [
+              3000
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "id": 4,
+        "op": "screen",
+        "block": "block:worker"
+      },
+      "reply": {
+        "id": 4,
+        "result": "First line\n  text with spaces\n"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 5,
+        "op": "block.send",
+        "block": "block:worker"
+      },
+      "reply": {
+        "id": 5,
+        "error": "unsupported read operation"
+      }
+    },
+    {
+      "request": {
+        "id": 6,
+        "op": "call",
+        "method": "session.list"
+      },
+      "reply": {
+        "id": 6,
+        "error": "unsupported read operation"
+      }
+    },
+    {
+      "request": {
+        "id": 7,
+        "op": "blocks",
+        "session": "Example"
+      },
+      "reply": {
+        "id": 7,
+        "error": "expected a full Rex session ID"
+      }
+    },
+    {
+      "request": {
+        "id": 8,
+        "op": "screen",
+        "block": "worker"
+      },
+      "reply": {
+        "id": 8,
+        "error": "expected a full Rex block ID"
+      }
+    },
+    {
+      "request": {
+        "op": "ping"
+      },
+      "reply": {
+        "error": "expected a request ID"
+      }
+    }
+  ],
+  "pushes": [
+    {
+      "engine": "typescript-read",
+      "link": "down"
+    },
+    {
+      "engine": "typescript-read",
+      "link": "up"
+    },
+    {
+      "event": {
+        "event": "block_closed",
+        "session": "session:example",
+        "block": "block:worker"
+      }
+    }
+  ],
+  "invalidResults": [
+    {
+      "op": "ping",
+      "result": {
+        "engine": "typescript",
+        "pid": 295
+      }
+    },
+    {
+      "op": "sessions",
+      "result": [
+        {
+          "label": "Example"
+        }
+      ]
+    },
+    {
+      "op": "blocks",
+      "result": [
+        {
+          "id": "block:worker",
+          "name": "Worker",
+          "folder": "Engine",
+          "placed": false,
+          "state": "idle",
+          "cwd": "/fixture",
+          "ports": [
+            3000
+          ],
+          "screen": "terminal output"
+        }
+      ]
+    },
+    {
+      "op": "screen",
+      "result": {
+        "text": "selected screen"
+      }
+    }
+  ]
+}

@@ -52,15 +52,12 @@ picked is Claude Code on its default model. The new effort's dashboard opens.
 The app runs every command without `$REX_BLOCK`, so a burst it starts records the parent it passes (`--parent`), none
 by default.
 
-Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. A launch uses the compatibility CLI only if capability discovery fails before dispatch.
+Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. If capability discovery fails before dispatch, the desktop can use the same typed operation in its installed engine.
 
 ## HTTP bridge, phone and attachments
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
-On a desktop installation `rex-effort serve --http` uses the built-in headless bridge through
-`apps/web/server/headless.ts`, `bridgeServer.ts` and `handlers.ts` by default. The listening bridge owns the port
-while the desktop can still use IPC. The desktop install and uninstall flags manage its launchd agent
-(`com.rex-effort.bridge`, log in `bridge.log`).
+On a desktop installation `rex-effort serve --http` starts the packaged `@effort/gateway` executable. The gateway serves the packaged renderer and connects to the local engine, starting it if needed. The gateway owns the HTTP port while the desktop continues using IPC. The `--install` and `--uninstall` flags manage the gateway launchd agent (`com.rex-effort.bridge`, log in `bridge.log`).
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -111,7 +108,7 @@ yourself), then point
 http://127.0.0.1:5199`. The dev server and its `/bridge` proxy stay for development (live reload).
 
 Added to the Home Screen (iPhone: Share → Add to Home Screen; Android: Install), that URL opens as its own app: the
-page links `manifest.webmanifest` (scope and start `/`, standalone) and the Effort icons (`apps/web/public`).
+page links `manifest.webmanifest` (scope and start `/`, standalone) and the Effort icons from `packages/ui/public`.
 A chat link to the app's own origin (a block, `?file=` included) opens in place; GitHub and other sites still open in
 the browser. No service worker: offline, it shows nothing.
 

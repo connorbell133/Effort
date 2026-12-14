@@ -1,6 +1,7 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createClient, EngineError, type Patch } from "@effort/client-ts";
@@ -80,11 +81,11 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
 export async function main(args: string[], version: string) {
   const { values } = parseArgs({ args, options: {
     help: { type: "boolean", short: "h" }, password: { type: "string" },
-    port: { type: "string" }, socket: { type: "string" }, "web-root": { type: "string" },
+    port: { type: "string" }, socket: { type: "string" }, "web-root": { type: "string" }, engine: { type: "string" },
     install: { type: "boolean" }, uninstall: { type: "boolean" },
   } });
   if (values.help) {
-    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH] [--install|--uninstall]\nrex-effort-gateway --password show|reset|off");
+    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH] [--engine PATH] [--install|--uninstall]\nrex-effort-gateway --password show|reset|off");
     return;
   }
   if (values.password !== undefined) return password(values.password);
@@ -94,10 +95,16 @@ export async function main(args: string[], version: string) {
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw Error("Port must be an integer from 0 to 65535.");
   const assets = values["web-root"] ?? process.env.REX_EFFORT_WEB_ROOT;
   if (assets !== undefined && !existsSync(join(resolve(assets), "index.html"))) throw Error("The web root must contain index.html.");
-  const socket = values.socket ?? process.env.REX_EFFORT_ENGINE_SOCKET ?? join(stateDir(), "serve.sock");
+  const localSocket = resolve(stateDir(), "serve.sock");
+  const socket = values.socket ?? process.env.REX_EFFORT_ENGINE_SOCKET ?? localSocket;
+  const engine = values.engine;
+  if (engine && (!isAbsolute(engine) || resolve(socket) !== localSocket)) {
+    throw Error("The bundled engine needs an absolute executable path and its configured local socket.");
+  }
   if (values.install) {
     const args = ["--socket", resolve(socket), "--port", String(port)];
     if (assets !== undefined) args.push("--web-root", resolve(assets));
+    if (engine) args.push("--engine", engine);
     return console.log(installGatewayLogin({
       entry: fileURLToPath(new URL("../bin/rex-effort-gateway.mjs", import.meta.url)), args,
       effortHome: resolve(effortHome()), state: resolve(stateDir()),
@@ -155,6 +162,7 @@ export async function main(args: string[], version: string) {
     own: { handlers: httpSurface(router, client.up, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });
+  let relay: ChildProcess | undefined;
   const interrupted = () => { server.close(); server.closeAllConnections(); };
   process.once("SIGINT", interrupted);
   process.once("SIGTERM", interrupted);
@@ -165,6 +173,13 @@ export async function main(args: string[], version: string) {
       server.listen(port, "127.0.0.1", () => {
         const address = server.address();
         if (address && typeof address !== "string") console.error(`Effort bridge on http://127.0.0.1:${address.port}`);
+        if (engine) {
+          const env = { ...process.env };
+          delete env.REX_BLOCK;
+          delete env.REX_SESSION;
+          relay = spawn(process.execPath, [engine, "serve", "--connect"], { env, stdio: ["pipe", "ignore", "inherit"] });
+          relay.on("error", error => console.error("Effort engine relay: " + error.message));
+        }
       });
     });
   } finally {
@@ -172,5 +187,7 @@ export async function main(args: string[], version: string) {
     process.off("SIGTERM", interrupted);
     router.stop();
     client.stop();
+    relay?.stdin?.destroy();
+    relay?.kill();
   }
 }

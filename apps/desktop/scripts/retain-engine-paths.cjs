@@ -22,7 +22,7 @@ module.exports = async function retainEnginePaths({ appOutDir, electronPlatformN
     symlinkSync(relative(dirname(oldCli), cli), oldCli, "file");
   }
   const aliases = {
-    // Raw headless bridge modules resolve bare imports from Resources, beside the app tree.
+    // Preserve the installed Node resolution paths beside the Electron app.
     "node_modules/undici": "app/node_modules/undici",
     "node_modules/transcribe-cpp": "app/node_modules/transcribe-cpp",
     // A daemon from the previous layout may still have lazy worker URLs in this bundle.
@@ -32,9 +32,6 @@ module.exports = async function retainEnginePaths({ appOutDir, electronPlatformN
     "starter": "engine/node/starter",
     "rex_effort": "engine/node/rex_effort",
   };
-  if (existsSync(join(resources, "apps/desktop/src/main/bridgeServer.ts"))) {
-    aliases["node_modules/@effort/ui"] = "packages/ui";
-  }
   for (const [oldPath, newPath] of Object.entries(aliases)) {
     const link = join(resources, oldPath);
     const source = join(resources, newPath);

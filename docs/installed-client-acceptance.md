@@ -14,7 +14,7 @@ For Milestone 8, build the historical Linux Electron package at `a994ca5bb717c94
 
 ## CI run
 
-Run **Installed client acceptance** with the full candidate revision and the producer run IDs for **test**, **Client SDK** and **UI package**. Each producer can also be dispatched on the candidate ref when its regular change filter did not run. Verify the full checked-out SHA of each producer before starting acceptance and supply its run attempt if it differs from the first attempt. The workflow checks each inner archive against its producer metadata and checks the CLI's recorded SDK inputs. It builds the Linux desktop with only the verified package inputs and desktop sources available, then installs the candidate artifacts in separate directories. The resulting manifest marks `desktopAssembly` as `"isolated"`, which enables the trace assertion for zero public CLI invocations by desktop and gateway. The pinned M8 build runs in the same job for both version directions and matched timing.
+Run **Installed client acceptance** with the full candidate revision and the producer run IDs for **test**, **Client SDK** and **UI package**. Each producer can also be dispatched on the candidate ref when its regular change filter did not run. Verify the full checked-out SHA of each producer before starting acceptance and supply its run attempt if it differs from the first attempt. The workflow checks each inner archive against its producer metadata and checks the CLI's recorded SDK inputs and the gateway's recorded engine and SDK inputs. It builds the Linux desktop with only the verified package inputs and desktop sources available, then installs the candidate artifacts in separate directories. The resulting manifest marks `desktopAssembly` as `"isolated"`, which enables the trace assertion for zero public CLI invocations by desktop and gateway. The main test workflow also produces a native artifact from the same run's inputs and checks it with both bundled and separately installed engine layouts. The pinned M8 build runs in the acceptance job for both version directions and matched timing.
 
 A successful run uploads `recovery.json`, `version-skew.json`, `timing.json`, `process-counts.json` and `provenance.json`. The candidate and baseline archive digests are recorded in the JSON. The fixture uses scripted Rex and temporary Git state. Signed macOS behavior remains a separate rehearsal.
 
@@ -43,9 +43,59 @@ The serial timing run measures the first desktop launch, a warm Chromium launch,
 
 `--installed-skew-only` runs the two cross-version combinations and a synthetic future-version refusal. `--installed-skew` also runs the same-version baseline and candidate. The cross-version result reports successful launches and refused commands according to the owner's advertised operations.
 
-## Local Linux evidence
+## Same-revision Linux rehearsal
 
-The local trials used the following archive bytes. The engine and standalone CLI were built independently. The Linux desktop used the existing compatibility package with bundled resources and connected through a private relay to the separately installed engine. The `isolated` manifest establishes separate installation roots. Desktop assembly from producer artifacts, a signed and notarized macOS installation, and a real Rex harness first turn still require verification.
+On 14 December 2026 UTC, the candidate engine, CLI, gateway, web and Electron desktop all came from source `14c97d0b4452b921412feb0e47fd1c028ffd31e0`. The Linux x64 rehearsal used Node 24.22.3, Electron 45.6.1 with Linux archive SHA-256 `c0970f342bf3d1483195437015f1bb0d319478f6c3d210d538ed21e4222f6a3c` verified, Chromium 156.0.8078.79, real Git, scripted Rex and a synthetic harness. The desktop was built without sibling engine, CLI or web source using the verified UI, SDK, gateway, engine and CLI packages. Its bundled engine and CLI manifests matched the separately extracted packages byte for byte. An unavailable offline pnpm metadata entry required reusing dependencies from an earlier isolated desktop build with byte-identical package and lock files. The candidate's public package links resolved to the newly extracted inputs. Git confirmed that published revision `08ae102bc8234f39f403e0b0d8aa69fe95d5b50f` has the same tree, `cb1a6a73248dfc56defded4a1c27802068637517`, and the source trees compare byte for byte. [Reproducible source](https://github.com/connorbell133/Effort/commit/08ae102bc8234f39f403e0b0d8aa69fe95d5b50f)
+
+| Component | Archive | SHA-256 |
+| --- | --- | --- |
+| Engine | `effort-engine.tar.gz` | `de0cd585ff2cbcc603802fd7c1b6e0af9246e939d3a1165f44617a3fed16accd` |
+| CLI | `effort-cli.tgz` | `f30e7807a4ba30572b984b27e2b3514a63efd932533929452247c6ca9ea96e97` |
+| Desktop | `effort-desktop-linux.tar.gz` | `cf6df852eedfa19c8eaf3edbbcb1f5d15720e1310a10048dcd0871c962186cb1` |
+| Gateway | `effort-gateway-0.1.0.tgz` | `207151c1eca458555ec52027fd75538ed59c54fe90b813e61486e59ec56753d6` |
+| Web | `effort-web.tar.gz` | `7ede7d9d30bc4c8bf1ba75a396d49305ba0667b1affa9135897f33dba4039d4b` |
+| SDK input | `effort-client-ts-0.1.0.tgz` | `681d8ddc39e8eba2139727f83b22fa52e1a0e8e1af8cacd15e9053650abf55cc` |
+| UI input | `effort-ui-0.1.3.tgz` | `3da9569ef7d172f924eec3c9a9e6f1532ac2ac14ea77c1f9eea30c7dc5decad4` |
+
+The installed CLI artifact suite passed all seven tests. Recovery returned two started receipts and one each queued, denied and uncertain. The queued CLI and transcript hook exited zero. The denied and failed launches exited one. A new probe observed the same owner after every client closed. The fixture rejected a stale Board revision, recovered the original dropped reply after reload, read its receipt during a Rex outage and preserved work after an engine restart. Rex reported zero duplicate creations. The recovery trace counted 245 engine, 22 desktop, 1 gateway and 1 queued CLI first execs. The desktop used one private relay. The desktop and gateway invoked the public CLI zero times.
+
+In the two-way skew run, the current desktop and browser each launched work on the M8 owner. Its v1 advertised operations omit `caller.resolve`. The current CLI refused effort-scoped Board and burst with exit one, while `portfolio --json` and the installed transcript hook exited zero. The fallback trap recorded zero private helper invocations. The M8 desktop and browser each launched work on the 14c97d0 owner and the M8 CLI queued one dependent burst. Its queue command and hook exited zero. The synthetic protocol-999 peer received three discovery pings and zero mutation frames, and state, audit, Rex events and worktrees retained their original contents.
+
+The paired untraced fixture used ten new efforts per layout, with M8 first, and verified two starts and one queued request in every trial. The measured engine was ready before submission. First desktop and warm browser times describe distinct surfaces. The queue sample starts at CLI invocation. Other builds shared the Linux host during the run. The wall-clock differences reflect those conditions as well as changes in the software and packages. With ten trials, the nearest-rank p95 is the maximum. Values are in milliseconds.
+
+| Measurement | M8 median / p95 | 14c97d0 median / p95 |
+| --- | ---: | ---: |
+| First desktop submission, Board row | 1126 / 1989 | 539 / 982 |
+| First desktop submission, confirmation | 5077 / 6618 | 4144 / 4725 |
+| Warm browser submission, Board row | 1453 / 2108 | 611 / 1421 |
+| Warm browser submission, confirmation | 5228 / 6346 | 4130 / 4826 |
+| Queued CLI invocation, browser row | 1490 / 4206 | 695 / 1152 |
+| Queued CLI invocation, command exit | 1390 / 4083 | 622 / 1110 |
+
+The paired trace used one additional fixture per layout and counted the first exec of each traced process. Gateway startup and the queued CLI used fewer execs in the candidate. The trace measured engine, desktop, gateway and queued CLI work. Chromium ran outside the traced process trees.
+
+| Traced scope | M8 first execs | 14c97d0 first execs |
+| --- | ---: | ---: |
+| Engine | 247 | 247 |
+| Desktop | 19 | 22 |
+| Gateway | 11 | 1 |
+| Queued CLI | 2 | 1 |
+
+The M8 desktop invoked the historical public CLI 1 times and its gateway invoked it 2 times. The candidate desktop used one private relay and neither desktop nor gateway ran the public CLI.
+
+The local runner revision was `05e0312070c5a9135fb7154239be4a51f0e4de50`. To reproduce the trial, use the candidate archives above and the M8 `a994ca5` archive described below with the four commands in the Run section. Add `--trace` to the recovery command to collect recovery process counts separately from timing. The source SHA and archive hashes identify this local run. The CI workflow provides the equivalent producer-based rehearsal with workflow IDs. Hosted CI using the final merged artifacts, an authorized signed Mac installation and a real harness first turn still need their own evidence. [Run](#run) · [CI run](#ci-run) · [Signed Mac verification record](macos-release.md#signed-upgrade-verification-record)
+
+| Proof of local run | SHA-256 |
+| --- | --- |
+| Artifact manifest | `5ef7576a9b1765018c28f0d4011b0b3ef2fc429e99df71131aae5dbdc18902ee` |
+| Traced recovery | `a11cf12a57586d178cf64b21ed76e24d4b92d2500f2bad2aabe43c96e1ba3106` |
+| Both version directions and future-version refusal | `bb57cd70a4482e82c1ba898eaebf5fb451ce335c2ec37cfdc8eeb71bb11058d9` |
+| Untraced timing, 10 trials per layout | `0d9152e7d208a5ca5911e6db227dce733f4bf2cd73df6257b9f2313c4dbb4193` |
+| Paired process trace | `7bfe441d4269a209e400108dad8a5409e5b7ffaf512a2c194ed4b7421e2f5d50` |
+
+## Earlier local Linux evidence
+
+The local trials used the following archive bytes. The engine and standalone CLI were built independently. The Linux desktop used the existing compatibility package with bundled resources and connected through a private relay to the separately installed engine. The `isolated` manifest establishes separate installation roots. These earlier measurements describe the compatibility desktop.
 
 | Archive | Source revision | Inner SHA-256 |
 | --- | --- | --- |

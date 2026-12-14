@@ -22,8 +22,11 @@ async function readInputs(revision, downloads, components) {
   const supplied = Object.fromEntries(await Promise.all(components.map(async component =>
     [component, await checkedArtifact(revision, component, join(downloads, component))])));
   const inputs = JSON.parse(await readFile(join(downloads, "cli", "inputs.json"), "utf8"));
-  const sdk = supplied.sdk;
-  assert.deepEqual(inputs.sdk, { ...sdk, archive: basename(sdk.archive) }, "CLI and gateway must use the verified SDK archive");
+  const identity = entry => ({ ...entry, archive: basename(entry.archive) });
+  assert.deepEqual(inputs.sdk, identity(supplied.sdk), "CLI must use the verified SDK archive");
+  const gateway = JSON.parse(await readFile(join(downloads, "gateway", "inputs.json"), "utf8"));
+  assert.deepEqual(gateway, { version: 1, engine: identity(supplied.engine), sdk: identity(supplied.sdk) },
+    "Gateway must have tested the verified engine and SDK archives");
   return supplied;
 }
 

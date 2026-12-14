@@ -14,13 +14,11 @@ import { httpHandlers } from "@effort/gateway";
 // `rex-effort serve --http` runs these modules by Node alone: an Electron import anywhere in what they load would
 // make a host need the desktop app again.
 test("the bridge's handlers load with no Electron", async () => {
-  const [{ handlers }, { startBridge, bridgePort }, { httpCommand }] = await Promise.all([
+  const [{ handlers }, { startBridge, bridgePort }] = await Promise.all([
     import("./handlers.ts"),
     import("./bridgeServer.ts"),
-    import("../../../web/server/headless.ts"),
   ]);
   assert.equal(typeof startBridge, "function");
-  assert.equal(typeof httpCommand, "function");
   assert.equal(bridgePort(), Number(process.env.REX_EFFORT_HTTP_PORT) || 5199);
   // Over HTTP nothing that needs the desktop is offered: no Keychain writes, no Terminal window.
   const offered = Object.keys(httpHandlers(handlers, { ready: () => true }));

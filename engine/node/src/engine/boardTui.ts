@@ -7,7 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
-import { api, effortHome, engineExecutable, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, sendWork, updateState, type Bag } from "./core.ts";
+import { api, effortHome, engineExecutable, engineOf, engineResources, loadConfig, loadState, rawBlocks, rex, sendText, sendWork, updateState, type Bag } from "./core.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
@@ -472,7 +472,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
   }
   function listen() {
     if (!d || watch || reconnect || closed) return;
-    const child = (watch = spawn("rex", ["do", "-s", d.sid, join(root, "rex_effort/watch.lua")], {
+    const child = (watch = spawn("rex", ["do", "-s", d.sid, join(engineResources, "rex_effort/watch.lua")], {
       stdio: ["ignore", "pipe", "ignore"],
     }));
     child.stdout.on("data", () => {

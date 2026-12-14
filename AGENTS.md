@@ -5,15 +5,12 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
 
 ## Layout
 
-- `bin/rex-effort` — stable entry point to the client in `apps/cli/`; `rex/effort.lua` — Rex actions and hotkeys.
-- `engine/node/src/engine/` — Node 24 TypeScript runtime. `cli.ts` dispatches commands, `core.ts` handles Rex calls, config and locked state, and `model.ts` projects the board, portfolio and inbox.
-- `serve.ts` and `rex_effort/link.lua` — the shared event link, model, GitHub poller and background engine. The app uses `serve --connect`. `boardTui.ts` is the interactive terminal Board.
-- `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` — new efforts, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff.
-- `engine/protocol/` — the versioned wire contract between the engine and its clients: JSON Schema, fixtures and a conformance test.
-- `packages/ui/` — shared React renderer and browser-safe contracts. `apps/web/` — browser entry and `server/headless.ts`, the bridge with no app (`serve --http`). `apps/cli/` — the shell client behind `bin/rex-effort`.
-- `apps/desktop/src/main/` — the Electron shell and bridge: `handlers.ts` (what IPC and HTTP serve; no Electron), `bridgeServer.ts`, `hosts.ts` (connections to other hosts), `bridge.ts` and `index.ts`.
-- `engine/node/src/shared/effort.ts` — the JSON contract for the app and CLI.
-- `packages/gateway/` — host qualification (`main@studio`), named routing, and the public bridge policy used by the desktop and browser.
+- `bin/rex-effort` is the stable CLI entry. `apps/cli/src/dispatch.ts` routes commands and `apps/cli/src/boardTui.ts` renders the managed terminal Board. `rex/effort.lua` supplies Rex actions and hotkeys.
+- `engine/node/src/engine/` runs the Node 24 owner. `engineMain.ts` handles private engine commands, `serve.ts` owns the local socket and background work, and `core.ts` handles Rex calls, config and locked state. `model.ts` projects the Board, portfolio and inbox. `rex_effort/link.lua` provides the Rex event link.
+- `launch.ts`, `burst.ts`, `supervisor.ts` and `switch.ts` implement effort launches, profiles, bursts and harness changes. `upkeep.ts` handles archive, retirement, sweep and handoff. The engine's `boardTui.ts` supports explicitly local sessions and config files.
+- `engine/protocol/` describes the versioned wire contract. `packages/client-ts/` provides the public SDK used by the clients.
+- `packages/ui/` provides the shared renderer and UI contracts. `apps/web/` is the browser entry. `packages/gateway/` serves HTTP and events for `rex-effort serve --http`, qualifies host identities such as `main@studio` and defines public bridge routing.
+- `apps/desktop/src/main/` connects the Electron shell to the SDK over the private `serve --connect` relay. `handlers.ts`, `bridgeServer.ts` and `hosts.ts` provide application actions, the desktop bridge and connections to other hosts. `bridge.ts` and `index.ts` attach them to Electron.
 - `starter/` — `burst.json` (built-in burst defaults) and `prompts/*.md`.
 - `skills/rex-effort/SKILL.md` — the skill agents in an effort load.
 - `skills/effort-*` — the orchestrator's slash commands (burst, status, sweep, unstick, handoff, doctor, close). How one
@@ -41,15 +38,15 @@ with a regression test next to the TypeScript module. Keep them machine-independ
 
 ## Running it while developing
 
-Develop in the browser, not the desktop window. From the checkout, run the bridge and the rebuild watcher, then open
-http://127.0.0.1:5199 and reload the page after a change:
+Build the desktop renderer and its public package dependencies once with `pnpm --dir apps/desktop build`.
+Then run the gateway and rebuild watcher from the checkout. Reload http://127.0.0.1:5199 after a renderer change.
 
-    bin/rex-effort serve --http              # the bridge on 5199 (REX_EFFORT_HTTP_PORT changes it)
-    pnpm --dir apps/desktop build:watch     # rebuilds apps/desktop/out/ on every change, about 1.5 s
+    bin/rex-effort serve --http              # HTTP port 5199, set REX_EFFORT_HTTP_PORT to override
+    pnpm --dir apps/desktop build:watch     # rebuilds the desktop shell and renderer in apps/desktop/out/
 
-A renderer change needs only a page reload; an engine or main-process change needs the bridge restarted. Asked to
-"start the server", start these two, not the Electron app (`pnpm dev`, `pnpm live`). Only one bridge can hold the
-port: the desktop app serves it too while open.
+Rebuild the gateway with `pnpm --dir apps/desktop build:gateway` before restarting it after a gateway change.
+Restart the engine separately after an engine change. Run the gateway and watcher for browser development.
+The desktop bridge also listens on the same port, so run one HTTP listener at a time.
 
 ## Design rules
 

@@ -29,6 +29,7 @@ async function fixture(t) {
     writeFileSync(join(directory, "artifact.json"), JSON.stringify(metadata[component]));
   }
   writeFileSync(join(inputs, "cli", "inputs.json"), JSON.stringify({ sdk: metadata.sdk }));
+  writeFileSync(join(inputs, "gateway", "inputs.json"), JSON.stringify({ version: 1, engine: metadata.engine, sdk: metadata.sdk }));
   return { root, inputs, metadata };
 }
 
@@ -52,6 +53,10 @@ test("rejects mixed revisions and a substituted CLI SDK before installation", as
   writeFileSync(join(inputs, "cli", "inputs.json"), JSON.stringify({ sdk: { ...metadata.sdk, sha256: "0".repeat(64) } }));
   await assert.rejects(installProofArtifacts(revision, inputs, destination), /verified SDK archive/);
   writeFileSync(join(inputs, "cli", "inputs.json"), JSON.stringify({ sdk: metadata.sdk }));
+  const gatewayInputs = join(inputs, "gateway", "inputs.json");
+  writeFileSync(gatewayInputs, JSON.stringify({ version: 1, engine: metadata.engine, sdk: { ...metadata.sdk, sha256: "1".repeat(64) } }));
+  await assert.rejects(installProofArtifacts(revision, inputs, destination), /tested the verified engine and SDK/);
+  writeFileSync(gatewayInputs, JSON.stringify({ version: 1, engine: metadata.engine, sdk: metadata.sdk }));
   writeFileSync(join(inputs, "gateway", "gateway.tgz"), "replacement bytes");
   await assert.rejects(installProofArtifacts(revision, inputs, destination), /gateway payload digest/);
 });

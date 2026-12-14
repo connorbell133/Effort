@@ -16,12 +16,12 @@ import {
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { defaults, effortHome, engineExecutable, root, type Bag } from "./core.ts";
+import { defaults, effortHome, engineExecutable, engineResources, root, type Bag } from "./core.ts";
 import { selectSkills, type Skill } from "./skills.ts";
 import { nodePath } from "./ownership.ts";
 import type { Profile, SettingRow } from "../shared/effort.ts";
 
-const starterDir = join(root, "starter");
+const starterDir = join(engineResources, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
 export const kinds = ["claude", "codex", "opencode"];
 const options = ["model", "effort", "plugin", "skills", "tools"];

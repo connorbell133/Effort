@@ -343,10 +343,11 @@ test("installed gateways preserve browser permissions and remote recovery across
     const url = "http://127.0.0.1:" + port;
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
-    assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture",
+    assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture", "closeBlock", "closeEffort",
       "configPatch", "configSet", "configUnset", "handoff", "hosts", "init", "inspectProject", "newEffort",
       "notes", "openProjectLead", "operationLookup", "poll", "portfolio", "profiles", "projectConfig",
-      "projectConfigUpdate", "prompt", "promptSet", "send", "settings", "transcriptSlice"].sort());
+      "projectConfigUpdate", "prompt", "promptSet", "retire", "send", "settings", "sweep", "transcriptSlice",
+      "upkeepApply", "upkeepPreview"].sort());
     assert.equal(info.version, hostRelease);
     assert.equal(info.artifactVersion, JSON.parse(readFileSync(join(root, "packages/gateway/package.json"), "utf8")).version);
     for (const name of ["requestEngine", "linear-credential-changed", "saveLinearKey", "dictate", "file",

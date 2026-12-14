@@ -184,3 +184,21 @@ test("delivery constraints reject out-of-range claims, paths and ambiguous selec
   invalid("upkeep.apply", { skip: Array(2001).fill("skip") });
   invalid("upkeep.apply", { actor: "😀".repeat(65) });
 });
+
+test("observer fixtures describe only read operations and never expose screen data through block inventory", () => {
+  const schema = json("observer-v1.schema.json");
+  const { accepted, rejected, pushes, invalidResults } = json("observer-v1.fixtures.json");
+  assert.deepEqual(accepted.map(({ request }) => request.op), ["ping", "sessions", "blocks", "screen"]);
+  for (const { request, reply } of accepted) {
+    assert.ok(matches(schema.$defs.request, request, schema));
+    assert.ok(matches(schema.$defs.reply, reply, schema));
+    assert.ok(matches(schema.$defs[request.op], reply.result, schema));
+    assert.equal(reply.id, request.id);
+  }
+  for (const { request, reply } of rejected) {
+    assert.ok(!matches(schema.$defs.request, request, schema));
+    assert.ok(matches(schema.$defs.error, reply, schema));
+  }
+  for (const push of pushes) assert.ok(matches("event" in push ? schema.$defs.event : schema.$defs.link, push, schema));
+  for (const { op, result } of invalidResults) assert.ok(!matches(schema.$defs[op], result, schema));
+});

@@ -1,15 +1,21 @@
 name: UI package
 on:
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      ui-artifact-id:
+        value: ${{ jobs.ui.outputs.ui-artifact-id }}
   pull_request:
-    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs']
+    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs', '.github/scripts/verify-package-resources*.mjs']
   push:
     branches: [main]
-    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs']
+    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs', '.github/scripts/verify-package-resources*.mjs']
 permissions:
   contents: read
 jobs:
   ui:
+    outputs:
+      ui-artifact-id: ${{ steps.ui-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -34,8 +40,14 @@ jobs:
           test "${#archives[@]}" -eq 1
           cp .github/scripts/verify-installed-ui.mjs "$consumer/verify-installed-ui.mjs"
           node "$consumer/verify-installed-ui.mjs" "$ui" "${archives[0]}" "$(command -v google-chrome)"
-          node .github/scripts/package-artifact-metadata.mjs ui "$(git rev-parse HEAD)" "${archives[0]}" src/bootstrap.ts > "$artifact/artifact.json"
+          revision="$(git rev-parse HEAD)"
+          node .github/scripts/package-artifact-metadata.mjs ui "$revision" "${archives[0]}" src/bootstrap.ts > "$artifact/artifact.json"
+          installed="$stage/installed-evidence"
+          mkdir "$installed"
+          tar -xzf "${archives[0]}" --strip-components=1 -C "$installed"
+          node .github/scripts/verify-package-resources.mjs ui "$revision" "$installed" > "$artifact/resources.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: ui-artifact
         with:
           name: effort-ui-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-ui-artifact/

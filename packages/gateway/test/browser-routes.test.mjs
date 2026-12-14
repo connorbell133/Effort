@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
+import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
 
 const hosts = ["studio", "laptop"];
 
@@ -75,4 +75,32 @@ test("send preserves lead and terminal bindings and checks both target identitie
     { kind: "opencode" }, { terminal: false }, { kind: "claude", terminal: true }, { unknown: true }])
     assert.throws(() => send({ ...codex, ...overrides }), /Invalid parameters/);
   assert.throws(() => send({ ...codex, effort: "Board@studio" }), /more than one host/);
+});
+
+
+test("browser cleanup preserves confirmation tokens and requires exact selections", () => {
+  const selection = { id: "a".repeat(64), fingerprint: "b".repeat(64) };
+  const skip = ["/work@studio/keep"];
+  assert.deepEqual(browserCall("upkeepPreview", ["Board@studio", "sweep", skip], hosts), {
+    host: "studio", args: ["Board", "sweep", skip],
+  });
+  assert.deepEqual(browserCall("upkeepApply", ["Board@studio", "sweep", [selection], skip], hosts), {
+    host: "studio", args: ["Board", "sweep", [selection], skip],
+  });
+  assert.deepEqual(browserCall("closeBlock", ["Board@studio", "block:known@studio"], hosts), {
+    host: "studio", args: ["Board", "block:known"],
+  });
+  assert.throws(() => browserCall("closeBlock", ["Board@studio", "block:known@laptop"], hosts), /more than one host/);
+  assert.throws(() => browserCall("upkeepApply", ["Board", "sweep", []], hosts), /Confirm a current cleanup preview/);
+  assert.throws(() => browserCall("upkeepApply", ["Board", "sweep", [selection, selection]], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("upkeepApply", ["Board", "sweep", [{ ...selection, block: "block:known" }]], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("upkeepPreview", ["Board", "delete", skip], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("upkeepPreview", ["Board", "close", ["invalid\0path"]], hosts), /Invalid parameters/);
+  for (const legacy of ["sweep", "retire", "closeEffort"]) {
+    assert.deepEqual(browserCall(legacy, ["Board", true], hosts), { host: "local", args: ["Board", true] });
+    assert.throws(() => browserCall(legacy, ["Board", false], hosts), /confirm a new cleanup preview/);
+  }
+  assert.equal(isBrowserWrite("upkeepPreview"), false);
+  assert.equal(isBrowserWrite("upkeepApply"), true);
+  assert.equal(isBrowserWrite("closeBlock"), true);
 });

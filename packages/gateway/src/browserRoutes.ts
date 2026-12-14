@@ -13,6 +13,8 @@ const effortRead = { min: 1, max: 1, first: "effort" } as const;
 const writes = {
   burst: { min: 2, max: 2, first: "effort", extra: "burst" },
   send: { min: 3, max: 4, first: "effort", extra: "send" },
+  upkeepApply: { min: 3, max: 4, first: "effort" },
+  closeBlock: { min: 2, max: 2, first: "effort" },
   addNote: { min: 2, max: 3, first: "effort" },
   configSet: { min: 3, max: 4, first: "effort" },
   configPatch: { min: 3, max: 4, first: "effort" },
@@ -42,6 +44,10 @@ const routes = {
   poll: { min: 0, max: 1, first: "effort" },
   operationLookup: { min: 2, max: 2, first: "effort" },
   burstCheck: { min: 1, max: 2, first: "effort", extra: "burst" },
+  upkeepPreview: { min: 2, max: 3, first: "effort" },
+  sweep: { min: 2, max: 3, first: "effort" },
+  retire: { min: 2, max: 2, first: "effort" },
+  closeEffort: { min: 2, max: 2, first: "effort" },
 } as const satisfies Record<string, Route>;
 
 export type BrowserMethod = keyof typeof routes;
@@ -63,6 +69,7 @@ export function isGlobalBrowserEdit(method: BrowserMethod, args: readonly unknow
 const effortId = /^[^/\\\-\0][^/\\\0]*$/;
 const blockId = /^block:[\w-]{1,64}$/;
 const requestKey = /^[a-z0-9_-]{1,128}$/i;
+const fingerprint = /^[a-f0-9]{64}$/;
 const burstFields = ["profile", "repo", "dir", "base", "name", "parent", "after", "skills", "without", "task", "requestId"];
 const historyFields = ["log", "rev", "before", "start", "limit", "continuity"];
 const prototypeFields = ["__proto__", "constructor", "prototype"];
@@ -82,6 +89,28 @@ function text(value: unknown, method: string): asserts value is string {
 
 function requestId(value: unknown, method: string) {
   if (typeof value !== "string" || !requestKey.test(value)) throw invalid(method);
+}
+
+function upkeepSkip(value: unknown, method: string) {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > 2000) throw invalid(method);
+  for (const path of value) {
+    text(path, method);
+    if (path.length > 4096) throw invalid(method);
+  }
+}
+
+function upkeepSelections(value: unknown, method: string) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 2000)
+    throw Error("Confirm a current cleanup preview before applying it.");
+  const ids = new Set<string>();
+  for (const item of value) {
+    const selection = record(item, method, ["id", "fingerprint"]);
+    const { id, fingerprint: confirmation } = selection;
+    if (typeof id !== "string" || !fingerprint.test(id) || ids.has(id)
+        || typeof confirmation !== "string" || !fingerprint.test(confirmation)) throw invalid(method);
+    ids.add(id);
+  }
 }
 
 export function browserCall(method: BrowserMethod, raw: readonly unknown[], hosts: readonly string[]) {
@@ -180,6 +209,23 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
   }
 
   switch (method) {
+    case "upkeepPreview":
+    case "upkeepApply": {
+      if (args[1] !== "retire" && args[1] !== "sweep" && args[1] !== "close") throw invalid(method);
+      const apply = method === "upkeepApply";
+      if (apply) upkeepSelections(args[2], method);
+      upkeepSkip(args[apply ? 3 : 2], method);
+      break;
+    }
+    case "sweep":
+    case "retire":
+    case "closeEffort":
+      if (args[1] !== true) throw Error("Refresh Effort and confirm a new cleanup preview before applying it.");
+      if (method === "sweep") upkeepSkip(args[2], method);
+      break;
+    case "closeBlock":
+      args[1] = identity(args[1], "block");
+      break;
     case "operationLookup":
       requestId(args[1], method);
       break;

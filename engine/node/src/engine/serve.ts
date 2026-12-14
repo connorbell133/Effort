@@ -63,7 +63,7 @@ import {
   loadConfig,
   loadState,
   projectBlocks,
-  root,
+  engineResources,
   run,
   serveLockPath,
   serveSocketPath,
@@ -167,10 +167,10 @@ export class Link {
       const env = { ...process.env };
       delete env.REX_BLOCK;
       delete env.REX_SESSION;
-      const paths = { fifo, snap: join(root, "rex_effort/snap.lua") };
+      const paths = { fifo, snap: join(engineResources, "rex_effort/snap.lua") };
       child = this.proc = spawn(
         "rex",
-        ["do", "--all", join(root, "rex_effort/link.lua"), "--args", JSON.stringify(paths)],
+        ["do", "--all", join(engineResources, "rex_effort/link.lua"), "--args", JSON.stringify(paths)],
         {
           env,
           stdio: ["ignore", "pipe", "ignore"],

@@ -1,22 +1,15 @@
 # Effort package boundaries
 
-Milestone 9 requires the engine artifact, clients and HTTP gateway to install independently. The engine's existing check still rejects Electron and application imports. The package audit reports new source dependencies the other way and records existing exceptions while clients move to public interfaces.
+The engine artifact, CLI, desktop, browser, gateway, SDK and shared UI each have isolated build or install checks. The engine remains independent of all clients. Desktop compiles against the published UI, SDK and gateway packages before it stages prebuilt engine and CLI artifacts. The browser renderer is a static web artifact served by the installed gateway. The CLI builds from its command catalog and compiled SDK. The desktop layouts serve headless HTTP through the public gateway entry and retain the established launcher paths.
 
-| Source owner | Existing edges to reduce |
-| --- | --- |
-| Engine and protocol | The engine test and build tools use private engine files. The Node conformance test links the published protocol to the Node validator. Portable tests run independently. |
-| Desktop | IPC, development and packaging still share renderer and bridge code. Main handlers and scripts directly import engine modules and invoke domain commands. |
-| Web | Renderer types and helpers still live in the engine tree. The headless entry point still reaches into desktop handlers. |
-| CLI | The shell and Terminal Board use the public SDK. Local administration uses named private engine helpers, and `serve --http` delegates to the installed gateway. The CLI builds from its command catalog and compiled SDK. |
-| SDK, gateway and UI | These packages should declare public dependencies explicitly when added. The boundary audit already scans these roots if present. |
+The boundary check scans runtime modules and artifact build entry points. It checks imports, re-exports, dynamic imports, CommonJS requires and type imports against each package's manifest and published entry points. It refuses application-to-application dependencies and client filesystem calls that reference engine-owned state. Test suites can import source fixtures for cross-client and protocol checks. Runtime entry points cannot import those fixtures. The isolated build and install checks exercise resources, paths and dependencies that cannot be verified from import declarations alone.
 
-The check covers ordinary imports, imports used as types, re-exports, dynamic imports and CommonJS require calls. It maps the renderer alias, follows resolvable symlinks, and checks bare package references against the importing package's manifest. Checking each edge also catches a dependency that passes through an intermediate module in a scanned package. Direct references to operational state files in recognized filesystem calls and literal Rex, Effort, Git and GitHub CLI invocations are tracked separately. These checks cannot infer every computed path or tool invocation. Independent source-free installs and runtime tests remain required.
-
-Run the checks after installing desktop dependencies.
+Run the boundary and portable protocol checks after installing desktop dependencies.
 
 ~~~sh
-node --test apps/desktop/scripts/check-package-boundaries.test.mjs
+node --test apps/desktop/scripts/check-package-boundaries.test.mjs .github/scripts/verify-package-resources.test.mjs
 node apps/desktop/scripts/check-package-boundaries.mjs
+node --test engine/protocol/node-conformance.test.mjs
 ~~~
 
-The checked-in JSON records existing occurrences by source file, kind and reference. Reduce the matching count when removing an exception. During a move, inspect any relocated allowances and preserve only the dependencies already present in the code being moved. Review new computed imports and use public package entry points. To inspect the current inventory, run the checker with `--print`.
+The CI producers upload the tested archives, an `artifact.json` with the full Git revision and archive checksum, and a `resources.json` with package versions and checksums for required installed files. The desktop job verifies the five supplied archives from the same workflow run and includes their evidence with the desktop archive. These records describe local CI artifacts. Publishing and signing use the separate release workflow.

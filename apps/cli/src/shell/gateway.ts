@@ -14,6 +14,8 @@ export function withGateway(request: ShellInvocation, invoke: CommandAdapter): P
   const args = typeof password === "string" ? ["--password", password] : [];
   if (!args.length && uninstall) args.push("--uninstall");
   else if (!args.length && install) args.push("--install");
+  const engine = process.env.REX_EFFORT_GATEWAY_ENGINE_ENTRY;
+  if (http && typeof password !== "string" && !uninstall && engine) args.push("--engine", engine);
   return request.withInterruption(async signal => {
     const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" });
     const stop = () => child.kill(signal.reason?.exitCode === 130 ? "SIGINT" : "SIGTERM");

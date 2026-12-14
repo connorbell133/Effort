@@ -98,7 +98,7 @@ export const api = (sid: string, method: string, args: Bag = {}): Bag =>
   JSON.parse(rex("api", "call", "-s", sid, method, JSON.stringify(args)) || "{}");
 export const sessions = (): Bag[] => JSON.parse(rex("session", "list", "--json")).sessions;
 export function snapshotArgs(query: Bag): string[] {
-  return ["do", ...(query.sid ? ["-s", query.sid] : []), join(root, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify(query)];
+  return ["do", ...(query.sid ? ["-s", query.sid] : []), join(engineResources, "rex_effort/snap.lua"), "--json", "--args", JSON.stringify(query)];
 }
 export function locate(name = ""): Bag {
   const block = name.startsWith("block:") ? name : process.env.REX_BLOCK || "";
