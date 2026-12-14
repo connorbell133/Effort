@@ -49,7 +49,10 @@ test("approved CLI preflight, queue and uncertain launch share the public engine
     rmSync(dir, { recursive: true, force: true });
   });
   const cli = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
-  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
+  const env = {
+    HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin",
+    GITHUB_ACTIONS: "true", SSH_AUTH_SOCK: join(dir, "ssh-agent.sock"), GIT_PAGER: "cat",
+  };
   const run = (...args: string[]) => promisify(execFile)(process.execPath,
     [cli, "-e", "Fixture", "burst", "--approved", ...args], { env, cwd: dir, timeout: 12_000 });
   const { stdout } = await run("--check", "--from-orchestrator", "--dir", dir);
@@ -129,9 +132,10 @@ test("approved rich preflights match the original CLI through a real owner in an
       profiles: { fixture: { agent: "claude", skills: ["skip-skill"] } },
     },
   }));
-    const startedBlock = "block:" + randomUUID();
+  const startedBlock = "block:" + randomUUID();
+  const scopedBlock = "block:" + randomUUID();
   writeFileSync(join(dir, "rex.json"), JSON.stringify({
-    sid: "session:preflight", ids: { Started: startedBlock },
+    sid: "session:preflight", ids: { Started: startedBlock, Scoped: scopedBlock },
   }));
   writeFileSync(join(dir, "blocks.json"), "{}");
   writeFileSync(join(dir, "events.jsonl"), "");
@@ -193,9 +197,9 @@ test("approved rich preflights match the original CLI through a real owner in an
     "burst.cli.resolve", "burst.cli.check", "burst.cli.resolve", "burst.cli.check",
   ]);
   assert.equal(unapproved.stdout, (await preview(["--dir", "repo"], true, false)).stdout);
-  const launch = (options: string[], stdin: string) => {
+  const launch = (options: string[], stdin: string, caller: NodeJS.ProcessEnv = { REX_BLOCK: "block:prior" }) => {
     const child = spawn(process.execPath, [cli, "-e", "Baseline", "burst", ...options], {
-      cwd: dir, env: { ...env, REX_BLOCK: "block:prior" }, stdio: ["pipe", "pipe", "pipe"],
+      cwd: dir, env: { ...env, ...caller }, stdio: ["pipe", "pipe", "pipe"],
     });
     child.stdin.end(stdin);
     let stdout = "", stderr = "";
@@ -253,4 +257,54 @@ test("approved rich preflights match the original CLI through a real owner in an
   assert.equal(failed.stdout, "");
   assert.match(failed.stderr, /confirm|Unexpected fixture/);
 
+  const customConfig = join(dir, "custom-config");
+  const xdg = { XDG_CONFIG_HOME: customConfig };
+  const scopedPreview = (agent: string, caller: NodeJS.ProcessEnv, skill = "caller-only") => exec(process.execPath,
+    [cli, "-e", "Baseline", "burst", "--check", "--approved", "--agent", agent, "--dir", "repo", "--skill", skill],
+    { cwd: dir, env: { ...env, ...caller }, timeout: 12_000 });
+  const claudeSkill = join(dir, ".claude", "skills", "claude-shared");
+  mkdirSync(claudeSkill, { recursive: true });
+  writeFileSync(join(claudeSkill, "SKILL.md"), "---\nname: claude-shared\ndescription: fixture\n---\n");
+  assert.deepEqual(JSON.parse((await scopedPreview("raw", {}, "claude-shared")).stdout).unavailable, []);
+
+  const firstScopedRequest = seen.length;
+  for (const [agent, components, caller] of [
+    ["codex", [], { CODEX_HOME: customConfig }],
+    ["claude", [], { CLAUDE_CONFIG_DIR: customConfig }],
+    ["raw", ["opencode"], xdg],
+  ] as const) {
+    const callerSkill = join(customConfig, ...components, "skills", "caller-only");
+    mkdirSync(callerSkill, { recursive: true });
+    writeFileSync(join(callerSkill, "SKILL.md"), "---\nname: caller-only\ndescription: fixture\n---\n");
+    const actual = await scopedPreview(agent, caller);
+    assert.equal(JSON.parse(actual.stdout).skills[0].path, callerSkill);
+  }
+  await assert.rejects(scopedPreview("raw", { XDG_CONFIG_HOME: join(dir, "absent-config") }),
+    /skill 'caller-only': no SKILL\.md/);
+  const disabled = await scopedPreview("raw", { OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1" }, "claude-shared");
+  assert.deepEqual(JSON.parse(disabled.stdout).unavailable, ["claude-shared"]);
+  const gitConfig = join(dir, "caller.gitconfig");
+  writeFileSync(gitConfig, "");
+  assert.equal(JSON.parse((await scopedPreview("raw", { GIT_CONFIG_GLOBAL: gitConfig }, "preflight-skill")).stdout).skills[0].path, skill);
+
+  const scopedSupervisor = createServer(peer => peer.once("data", () => peer.end('{"running":true}\n')));
+  scopedSupervisor.listen(address(scopedBlock, true));
+  t.after(() => new Promise<void>(done => scopedSupervisor.close(() => done())));
+  await once(scopedSupervisor, "listening");
+  const launchArgs = ["Scoped launch", "--repo", "repo", "--base", "HEAD", "--agent", "raw", "--name", "Scoped",
+    "--skill", "caller-only", "--until", "report", "--approved"];
+  const refused = await launch(launchArgs, "", { XDG_CONFIG_HOME: join(dir, "absent-config") });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /skill 'caller-only': no SKILL\.md/);
+  const scoped = await launch(launchArgs, "", xdg);
+  assert.equal(scoped.code, 0, scoped.stderr);
+  assert.match(scoped.stdout, /Scoped block:/);
+  const scopedState = JSON.parse(readFileSync(join(dir, "effort-state.json"), "utf8"));
+  assert.equal(scopedState.spawned[scopedBlock].skills[0].path, join(customConfig, "opencode", "skills", "caller-only"));
+
+  // This approved queue form could otherwise re-enter the legacy owner bridge from inside the private engine.
+  const scopedQueue = await launch(["Scoped queue", "--after", "Prior", "--name", "ScopedQueued", "--approved"], "", xdg);
+  assert.equal(scopedQueue.code, 0, scopedQueue.stderr);
+  assert.match(scopedQueue.stdout, /^queued ScopedQueued after Prior:/);
+  assert.deepEqual(seen.slice(firstScopedRequest), []);
 });

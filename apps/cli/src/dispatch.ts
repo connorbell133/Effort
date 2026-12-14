@@ -16,7 +16,7 @@ import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
 import { localNote, localProjectConfig, localSetup, withSetup } from "./shell/setup.ts";
 import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./shell/privateEngine.ts";
-import { runBurst, runRichBurst, supportsBurst } from "./burst.ts";
+import { runBurst, runRichBurst, supportsBurst, usesCallerBurst } from "./burst.ts";
 import { reviewCommand, runReview } from "./review.ts";
 
 const hostedFinishCommands = new Set(["pr", "checks", "proof"]);
@@ -155,6 +155,8 @@ async function dispatch(invocation: ShellInvocation) {
   const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff", "blocks", "tickets", "archived", "checkouts"].includes(invocation.command);
   const explicitFile = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json");
+  // Caller-local tooling and skill discovery must use the inherited environment for both preview and launch.
+  const callerBurst = burst && usesCallerBurst();
   const fallback = () => {
     if (invocation.command === "note") return localNote(invocation);
     if (invocation.command === "project-config") return localProjectConfig(invocation);
@@ -164,17 +166,16 @@ async function dispatch(invocation: ShellInvocation) {
       const scoped = useObservation ? { ...invocation, raw: ["--dry-run", ...invocation.raw] } : invocation;
       const args = [invocation.command, ...privateEffortArgs(scoped)];
       if (invocation.command === "hold" && options?.wait) return execPrivateEngine(args);
-      return runPrivateEngine(invocation, args);
+      return runPrivateEngine(invocation, args, callerBurst ? { ...process.env, REX_EFFORT_DIRECT_BURST: "1" } : undefined);
     }
     throw Error("No CLI route for " + invocation.command);
   };
-  if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || explicitFile) {
+  if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || explicitFile || callerBurst) {
     return fallback();
   }
   const options = invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) {
-    if (process.env.REX_EFFORT_DIRECT_BURST === "1" || process.env.REX_EFFORT_DIRECT_ENGINE === "1") return fallback();
     const engine = await loadCliEngine();
     if (!engine) return fallback();
     let consumedInput = false;

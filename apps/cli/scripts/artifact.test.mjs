@@ -289,8 +289,12 @@ createServer(socket => {
     await once(owner, "listening");
     try {
       // The installed helper fixture would print its arguments and exit 0 if invoked.
+      const managed = {
+        HOME: workspace, REX_EFFORT_HOME: workspace, REX_EFFORT_STATE: state, PATH: env.PATH,
+        GITHUB_ACTIONS: "true", SSH_AUTH_SOCK: join(dir, "ssh-agent.sock"), GIT_PAGER: "cat",
+      };
       const refuse = (args, message) => assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", ...args], {
-        cwd: workspace, env: { ...env, REX_EFFORT_STATE: state }, timeout: 8_000,
+        cwd: workspace, env: managed, timeout: 8_000,
       }), { code: 1, stdout: "", stderr: message + "\n" });
       await refuse(["hold", "port:3000"], "Unsupported engine capabilities");
       protocol = { version: 1, operations: ["board", "burst.check", "burst.create"] };

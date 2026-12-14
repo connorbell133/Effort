@@ -8,9 +8,20 @@ import type { ShellInvocation } from "./shell/run.ts";
 const overrides = ["agent", "model", "level", "until", "branch", "replace", "move_to", "fork", "as",
   "shared", "holds", "from_last_commit", "ask_writer"];
 
+const callerEnvironment = [
+  "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
+  "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+  "GIT_SSH", "GIT_SSH_COMMAND",
+];
+
+export function usesCallerBurst(env = process.env): boolean {
+  return env.REX_EFFORT_DIRECT_BURST === "1" || env.REX_EFFORT_DIRECT_ENGINE === "1"
+    || callerEnvironment.some(key => env[key] !== undefined);
+}
+
 function callerPlacement(args: Record<string, unknown>): { dir?: string; repo?: string } | undefined {
   if (!args.check || args.after || args.from_orchestrator || [args.dir, args.repo, args.in].filter(Boolean).length !== 1) return;
-  if (Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$|CLAUDE_CONFIG_DIR$|CODEX_HOME$|OPENCODE_DISABLE_CLAUDE_CODE)/.test(key))) return;
   if ([args.profile, args.name, args.base, args.parent].some(value => typeof value === "string" && /^--?[^0-9\s]\S*$/.test(value))) return;
   if ([args.skill, args.without_skill].some(values => Array.isArray(values) && values.some(value =>
     typeof value !== "string" || !value.trim() || value.length > 1024))) return;
@@ -32,7 +43,7 @@ export function supportsBurst(args: Record<string, unknown>): boolean {
   const explicit = callerPlacement(args);
   if ((args.brief || args.in) && !explicit) return false;
   return !!(args.after || args.from_orchestrator || explicit)
-    && !process.env.REX_BLOCK && process.env.REX_EFFORT_DIRECT_BURST !== "1" && process.env.REX_EFFORT_DIRECT_ENGINE !== "1"
+    && !process.env.REX_BLOCK
     && !(args.after && (args.from_orchestrator || args.repo || args.dir || (args.base && args.base !== "HEAD")))
     && !overrides.some(key => args[key]) && !(Array.isArray(args.owns) && args.owns.length);
 }
