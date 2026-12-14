@@ -14,7 +14,6 @@ import { loadConfig } from "../../../../engine/node/src/engine/core.ts";
 import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { collectSetup, setupHarnessConfig, setupHarnessKind } from "./setup.ts";
-import type { GlossarySource } from "../../../../packages/gateway/index.ts";
 import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -316,6 +315,8 @@ async function legacyUpkeep(effort: string, action: UpkeepAction, dry: boolean, 
  * dictation_vocabulary, then the files the block changed. Built for each segment (about 50 ms, beside the model's
  * queue): no cache. Each part is left out when it fails or takes over 3 s.
  */
+type GlossarySource = Required<Pick<Bridge, "board" | "settings" | "diff">>;
+
 async function effortGlossary(effort: string, blockId: string | null, from: GlossarySource): Promise<string> {
   const soon = <T,>(p: Promise<T>, none: T) => Promise.race([p.catch(() => none), new Promise<T>((r) => setTimeout(() => r(none), 3000))]);
   const [home, rows, diff] = await Promise.all([
