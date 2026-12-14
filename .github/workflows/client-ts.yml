@@ -23,8 +23,9 @@ jobs:
           sdk="$RUNNER_TEMP/effort-sdk-source"
           artifact="$RUNNER_TEMP/effort-sdk-artifact"
           mkdir -p "$sdk" "$artifact"
-          git archive HEAD packages/client-ts | tar -xf - -C "$sdk"
-          test ! -e "$sdk/apps" && test ! -e "$sdk/engine"
+          git archive HEAD packages/client-ts engine/protocol/*.json | tar -xf - -C "$sdk"
+          test ! -e "$sdk/apps"
+          test ! -e "$sdk/engine/node"
           pnpm --dir "$sdk/packages/client-ts" install --frozen-lockfile
           EFFORT_SDK_ARTIFACT_DIR="$artifact" pnpm --dir "$sdk/packages/client-ts" test
           archives=("$artifact"/*.tgz)
