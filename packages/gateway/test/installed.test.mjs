@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -466,6 +466,15 @@ test("installed gateways preserve browser permissions and remote recovery across
       assert.equal(await client.requestEngine("operation.lookup", { effort, requestId: remoteId }), null);
     } finally {
       remoteClient.stop();
+    }
+    const artifactDir = process.env.EFFORT_STANDALONE_ARTIFACT_DIR;
+    if (artifactDir) {
+      const gatewayArtifact = resolve(artifactDir, "gateway");
+      const webArtifact = resolve(artifactDir, "web");
+      mkdirSync(gatewayArtifact, { recursive: true });
+      mkdirSync(webArtifact, { recursive: true });
+      cpSync(gatewayTar, join(gatewayArtifact, basename(gatewayTar)));
+      isolatedExec("tar", ["-czf", join(webArtifact, "effort-web.tar.gz"), "-C", web, "."], temp);
     }
     console.log("Verified authenticated browser workflow, stale patch, gateway outage and reconnect, and independent durable receipt after a lost acknowledgement.");
   } catch (error) {

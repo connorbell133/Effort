@@ -113,8 +113,30 @@ jobs:
           printf 'EFFORT_TEST_WEB_STAGE_ROOT=%s\n' "$staged_web" >> "$GITHUB_ENV"
       - run: node --test packages/gateway/test/browser-routes.test.mjs
       - name: Verify separate gateway, engine, and browser installations
+        env:
+          EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts
         run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
       - run: node --test packages/gateway/test/launchAgent.test.ts
+      - name: Record verified gateway and web artifact provenance
+        env:
+          EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts
+        run: |
+          artifact="$EFFORT_STANDALONE_ARTIFACT_DIR"
+          revision="$(git rev-parse HEAD)"
+          gateway_archives=("$artifact/gateway/"*.tgz)
+          test "${#gateway_archives[@]}" -eq 1
+          node .github/scripts/package-artifact-metadata.mjs gateway "$revision" "${gateway_archives[0]}" bin/rex-effort-gateway.mjs > "$artifact/gateway/artifact.json"
+          node .github/scripts/package-artifact-metadata.mjs web "$revision" "$artifact/web/effort-web.tar.gz" index.html > "$artifact/web/artifact.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-browser-gateway-artifacts/gateway/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-web-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-browser-gateway-artifacts/web/
+          if-no-files-found: error
   release-scripts:
     runs-on: ubuntu-latest
     steps:
