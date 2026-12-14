@@ -280,9 +280,15 @@ createServer(socket => {
     const owner = createServer(socket => {
       socket.write('{"link":"up","engine":"typescript"}\n');
       createInterface({ input: socket }).on("line", line => {
-        const { id, op } = JSON.parse(line);
+        const { id, op, params } = JSON.parse(line);
         attempted.push(op);
-        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol } }) + "\n");
+        const result = op === "caller.resolve" ? { effort: "Fixture" }
+          : op !== "burst.create" ? { runtime: "typescript", protocol }
+          : params.after ? { phase: "queued", effort: params.effort, requestId: params.requestId,
+              name: params.name, queueId: "queued-fixture", after: params.after, afterName: "Predecessor" }
+            : { phase: "failed", effort: params.effort, requestId: params.requestId,
+                name: params.name, message: "Fixture owner refused " + params.name };
+        socket.write(JSON.stringify({ id, result }) + "\n");
       });
     });
     owner.listen(join(state, "serve.sock"));
@@ -293,15 +299,33 @@ createServer(socket => {
         HOME: workspace, REX_EFFORT_HOME: workspace, REX_EFFORT_STATE: state, PATH: env.PATH,
         GITHUB_ACTIONS: "true", SSH_AUTH_SOCK: join(dir, "ssh-agent.sock"), GIT_PAGER: "cat",
       };
-      const refuse = (args, message) => assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", ...args], {
-        cwd: workspace, env: managed, timeout: 8_000,
-      }), { code: 1, stdout: "", stderr: message + "\n" });
+      const acceptance = { ...managed, XDG_CONFIG_HOME: join(dir, "config-xdg"),
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") };
+      const invoke = (args, env = managed) => promisify(execFile)(process.execPath, [entry, "-e", "Fixture", ...args], {
+        cwd: workspace, env, timeout: 8_000,
+      });
+      const refuse = (args, message, env) => assert.rejects(invoke(args, env), { code: 1, stdout: "", stderr: message + "\n" });
+      const queued = ["burst", "--after=block:predecessor", "--approved", "--profile", "fixture", "--name", "Queued", "--", "Fixture task"];
       await refuse(["hold", "port:3000"], "Unsupported engine capabilities");
+      await refuse(queued, "Unsupported engine capabilities", acceptance);
       protocol = { version: 1, operations: ["board", "burst.check", "burst.create"] };
       await refuse(["board", "--json"], "Unsupported engine operation");
       await refuse(["burst", "--check", "--approved", "--dir", workspace], "Unsupported engine operation");
       await refuse(["burst", "--approved", "Fixture task"], "Unsupported engine operation");
-      assert.deepEqual(attempted, ["ping", "ping", "ping", "ping"]);
+      await refuse(queued, "Unsupported engine operation", acceptance);
+      assert.deepEqual(attempted, Array(6).fill("ping"));
+
+      protocol.operations.push("caller.resolve");
+      const scheduled = await invoke(queued, acceptance);
+      assert.equal(scheduled.stdout, "queued Queued after Predecessor: it starts in its checkout once rex-effort accept Predecessor\n");
+      assert.equal(scheduled.stderr, "");
+      for (const [name, placement] of [["Denied", ["--dir", workspace]], ["Failed", []]]) {
+        await assert.rejects(invoke(["burst", "--from-orchestrator", "--approved", "--profile", "fixture", "--name", name,
+          ...placement, "--", "Fixture task"], acceptance), {
+          code: 1, stdout: "", stderr: new RegExp("^Fixture owner refused " + name + " Request "),
+        });
+      }
+      assert.deepEqual(attempted.slice(6), Array.from({ length: 3 }, () => ["ping", "caller.resolve", "burst.create"]).flat());
     } finally {
       await new Promise(resolve => owner.close(resolve));
     }

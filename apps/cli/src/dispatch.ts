@@ -155,13 +155,14 @@ async function dispatch(invocation: ShellInvocation) {
   const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff", "blocks", "tickets", "archived", "checkouts"].includes(invocation.command);
   const explicitFile = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json");
+  const burstOptions = burst ? invocation.options() : undefined;
   // Caller-local tooling and skill discovery must use the inherited environment for both preview and launch.
-  const callerBurst = burst && usesCallerBurst();
+  const callerBurst = !!burstOptions && usesCallerBurst(burstOptions);
   const fallback = () => {
     if (invocation.command === "note") return localNote(invocation);
     if (invocation.command === "project-config") return localProjectConfig(invocation);
     if (signal || terminal || checkout || read || burst || kickoff || queue || verdict) {
-      const options = invocation.options();
+      const options = burstOptions ?? invocation.options();
       const useObservation = invocation.command === "board" && !explicitFile && process.env.REX_EFFORT_DIRECT_ENGINE !== "1";
       const scoped = useObservation ? { ...invocation, raw: ["--dry-run", ...invocation.raw] } : invocation;
       const args = [invocation.command, ...privateEffortArgs(scoped)];
@@ -173,7 +174,7 @@ async function dispatch(invocation: ShellInvocation) {
   if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || explicitFile || callerBurst) {
     return fallback();
   }
-  const options = invocation.options();
+  const options = burstOptions ?? invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) {
     const engine = await loadCliEngine();
