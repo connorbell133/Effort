@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
@@ -11,30 +11,40 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertServiceThroughOwner } from "../src/fixtures/connectedOwner.ts";
 
-test("assemble the public CLI from declared inputs without engine or desktop source", async t => {
+const suppliedArtifact = process.env.EFFORT_CLI_ARTIFACT_ROOT;
+const suppliedCommands = process.env.EFFORT_CLI_COMMANDS_INPUT;
+assert.equal(Boolean(suppliedArtifact), Boolean(suppliedCommands), "Supply the extracted CLI and its exact command JSON together");
+
+test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble the public CLI from declared inputs without engine or desktop source", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-cli-artifact-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const cli = fileURLToPath(new URL("../", import.meta.url));
-  const commandsSource = fileURLToPath(new URL("../../../engine/node/src/engine/commands.json", import.meta.url));
-  const sdk = fileURLToPath(new URL("../../../packages/client-ts", import.meta.url));
   const workspace = join(dir, "isolated");
-  const staged = join(workspace, "cli");
-  const output = join(workspace, "installed");
-  mkdirSync(staged, { recursive: true });
-  for (const part of ["bin", "src", "scripts", "package.json"]) {
-    cpSync(join(cli, part), join(staged, part), { recursive: true, filter: name => !name.endsWith("node_modules") });
+  mkdirSync(workspace);
+  const output = suppliedArtifact ? realpathSync(suppliedArtifact) : join(workspace, "installed");
+  const commands = suppliedCommands ? realpathSync(suppliedCommands) : join(workspace, "commands.json");
+  if (!suppliedArtifact) {
+    const cli = fileURLToPath(new URL("../", import.meta.url));
+    const commandsSource = fileURLToPath(new URL("../../../engine/node/src/engine/commands.json", import.meta.url));
+    const sdk = fileURLToPath(new URL("../../../packages/client-ts", import.meta.url));
+    const staged = join(workspace, "cli");
+    mkdirSync(staged);
+    for (const part of ["bin", "src", "scripts", "package.json"]) {
+      cpSync(join(cli, part), join(staged, part), { recursive: true, filter: name => !name.endsWith("node_modules") });
+    }
+    cpSync(commandsSource, commands);
+    execFileSync(process.execPath, [join(staged, "scripts", "build.mjs"), "--commands", commands,
+      "--sdk", sdk, "--output", output], { cwd: workspace, stdio: "pipe" });
   }
-  const commands = join(workspace, "commands.json");
-  cpSync(commandsSource, commands);
-  execFileSync(process.execPath, [join(staged, "scripts", "build.mjs"), "--commands", commands,
-    "--sdk", sdk, "--output", output], { cwd: workspace, stdio: "pipe" });
   const entry = join(output, "bin", "rex-effort");
   const run = (...args) => execFileSync(process.execPath, [entry, ...args], { cwd: workspace, encoding: "utf8" });
   assert.equal(existsSync(join(workspace, "engine")), false);
   assert.equal(existsSync(join(workspace, "apps", "desktop")), false);
   assert.match(run("--help"), /usage: rex-effort/i);
   assert.match(run("service", "--help"), /the service block's name/);
-  assert.equal(readFileSync(join(output, "src", "commands.json"), "utf8"), readFileSync(commands, "utf8"));
+  assert.deepEqual(readFileSync(join(output, "src", "commands.json")), readFileSync(commands));
+  assert.equal(existsSync(join(output, "engine")), false);
+  assert.equal(existsSync(join(output, "apps")), false);
+  assert.equal(existsSync(join(output, "src", "fixtures")), false);
   const { executable, readExecutable, resources } = JSON.parse(readFileSync(join(output, "cli-artifact.json"), "utf8"));
   assert.equal(executable, "bin/rex-effort");
   assert.ok(resources.every(path => existsSync(join(output, path))));
