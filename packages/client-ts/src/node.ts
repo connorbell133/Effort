@@ -2,8 +2,6 @@ import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import type { ClientOptions } from "./index.js";
 
-export * from "./launcher.js";
-
 /** Connect to an existing socket. No process launch, path discovery or state access. */
 export function socketTransport(path: string): ClientOptions["connect"] {
   return receiver => {

@@ -1,8 +1,9 @@
 # @effort/client-ts
 
 A client for an Effort v1 engine. The root ESM entry uses web APIs
-and has no dependencies. The Node subpath provides direct Unix socket
-attachment and optional executable startup.
+and has no dependencies. The `@effort/client-ts/node` entry provides direct
+Unix socket attachment. Use `@effort/client-ts/node/launcher` for executable
+startup.
 
 ```ts
 import { createClient } from "@effort/client-ts";
@@ -46,8 +47,9 @@ response envelopes and trusts the peer's result payloads.
 ## Starting and attaching to an engine from Node
 
 Call `ensureEngineReady({ executable: "/opt/effort/another engine" })` from
-`@effort/client-ts/node` before connecting a client that may start a local
-owner. Pass the owner's socket path separately to `socketTransport(path)`.
+`@effort/client-ts/node/launcher` before connecting a client that may start
+a local owner. Pass the owner's socket path separately to `socketTransport(path)`
+from `@effort/client-ts/node`.
 Use `socketTransport(path)` on its own to connect without launching a
 process. The caller supplies the socket path and any installation-specific
 environment needed to put the executable and client on the same socket.
@@ -89,7 +91,7 @@ Handle the child's error and close events, wait for the greeting and
 end stdin when detaching. To interrupt a stalled relay, terminate only
 that child. Closing the relay or a direct socket client leaves the owner
 running. Owner shutdown is handled by the engine or its service manager.
-TypeScript consumers of the Node subpath use `@types/node`.
+TypeScript consumers of the launcher use `@types/node`.
 
 ## Development
 

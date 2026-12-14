@@ -5,7 +5,8 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { engineInvocation, ensureEngineReady, socketTransport, startEngineRelay } from "../dist/node.js";
+import { engineInvocation, ensureEngineReady, startEngineRelay } from "../dist/launcher.js";
+import { socketTransport } from "../dist/node.js";
 
 function temporaryDirectory(t) {
   // Keep the fixture Unix socket within the system path length limit.
