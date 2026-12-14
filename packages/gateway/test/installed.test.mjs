@@ -150,6 +150,17 @@ test("installed gateways preserve browser permissions and remote recovery across
     assert.equal(existsSync(join(gateway, "node_modules/electron")), false);
     assert.equal(existsSync(join(gateway, "node_modules/@effort/engine-node")), false);
 
+    const cliSource = join(temp, "cli-source"), cli = join(temp, "cli");
+    const commands = join(temp, "commands.json");
+    mkdirSync(join(cliSource, "scripts"), { recursive: true });
+    for (const path of ["bin", "src", "package.json", "scripts/build.mjs"]) {
+      cpSync(join(root, "apps/cli", path), join(cliSource, path), { recursive: true });
+    }
+    cpSync(join(engine, "src/engine/commands.json"), commands);
+    isolatedExec(node, [join(cliSource, "scripts/build.mjs"), "--commands", commands,
+      "--sdk", join(gateway, "node_modules/@effort/client-ts"), "--output", cli], cliSource);
+    const standaloneCli = join(cli, "bin/rex-effort");
+
     const operationsUrl = pathToFileURL(join(gateway, "node_modules/@effort/gateway/dist/browserOperations.js")).href;
     const { browserSdkHandlers } = await import(operationsUrl);
     const calls = [];
@@ -265,14 +276,17 @@ test("installed gateways preserve browser permissions and remote recovery across
     const password = isolatedExec(node, [engineCli, "serve", "--password", "show"], gateway, selected).trim();
     assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     assert.match(password, /^[A-Za-z0-9_-]{20,}$/);
-    for (const flags of [["--password", "reset", "--help"], ["--http", "--help"]]) {
-      const help = isolatedExec(node, [engineCli, "serve", ...flags], gateway, selected, 5000);
-      assert.match(help, /usage: rex-effort serve/);
+    assert.equal(isolatedExec(node, [standaloneCli, "serve", "--password", "show"], cli, selected, 5000).trim(), password);
+    for (const [entry, cwd] of [[engineCli, gateway], [standaloneCli, cli]]) {
+      for (const flags of [["--password", "reset", "--help"], ["--http", "--help"]]) {
+        const help = isolatedExec(node, [entry, "serve", ...flags], cwd, selected, 5000);
+        assert.match(help, /usage: rex-effort serve/);
+      }
+      assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
+      assert.throws(() => isolatedExec(node, [entry, "serve", "--password", "reset", "--unknown"], cwd, selected, 5000),
+        error => error.status === 1 && error.stderr.includes("unknown option: --unknown"));
+      assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     }
-    assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
-    assert.throws(() => isolatedExec(node, [engineCli, "serve", "--password", "reset", "--unknown"],
-      gateway, selected, 5000), { status: 1 });
-    assert.equal(isolatedExec(node, [launcher, "--password", "show"], gateway).trim(), password);
     if (process.platform !== "darwin") {
       for (const flags of [["--install"], ["--uninstall"]]) {
         assert.throws(() => isolatedExec(node, [engineCli, "serve", "--http", ...flags], gateway, selected, 5000),
@@ -280,6 +294,22 @@ test("installed gateways preserve browser permissions and remote recovery across
       }
     }
     const portOf = service => until(() => /Effort bridge on http:\/\/127\.0\.0\.1:(\d+)/.exec(service.stderr())?.[1], "gateway port");
+    const auth = { authorization: "Bearer " + password };
+    const data = args => ({ method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(args) });
+    server = child(cli, selected, standaloneCli, "serve", "--http");
+    const standaloneBoard = "http://127.0.0.1:" + await portOf(server) + "/bridge/board";
+    assert.equal((await fetch(standaloneBoard, { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
+    const board = await until(async () => {
+      const response = await fetch(standaloneBoard, data([effort]));
+      if (response.status === 202) return false;
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json();
+    }, "authenticated Board through standalone CLI");
+    assert.equal(board.name, effort);
+    assert.ok(board.blocks.some(block => block.id === predecessor));
+    assert.deepEqual(await stop(server), [0, null]);
+    server = undefined;
+
     const peerRoot = join(temp, "remote"), peerHome = join(peerRoot, "home"), peerState = join(peerRoot, "state");
     const peerSocket = join(peerState, "serve.sock");
     mkdirSync(peerRoot);
@@ -307,8 +337,6 @@ test("installed gateways preserve browser permissions and remote recovery across
     server = child(gateway, selected, engineCli, "serve", "--http");
     const port = await portOf(server);
     const url = "http://127.0.0.1:" + port;
-    const auth = { authorization: "Bearer " + password };
-    const data = args => ({ method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(args) });
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
     assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture",
@@ -476,7 +504,7 @@ test("installed gateways preserve browser permissions and remote recovery across
       cpSync(gatewayTar, join(gatewayArtifact, basename(gatewayTar)));
       isolatedExec("tar", ["-czf", join(webArtifact, "effort-web.tar.gz"), "-C", web, "."], temp);
     }
-    console.log("Verified authenticated browser workflow, stale patch, gateway outage and reconnect, and independent durable receipt after a lost acknowledgement.");
+    console.log("Verified standalone CLI gateway launch and password, authenticated browser workflow, stale patch, gateway outage and reconnect, and independent durable receipt after a lost acknowledgement.");
   } catch (error) {
     console.error({ daemon: daemon?.stderr(), gateway: server?.stderr(), peer: peer?.stderr() });
     throw error;
