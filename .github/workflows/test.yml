@@ -87,6 +87,23 @@ jobs:
           test -x "$installed/$entry"
           pnpm --dir "$isolated/engine/node" smoke --engine-only-artifact="$installed"
           node .github/scripts/package-artifact-metadata.mjs engine "$(git rev-parse HEAD)" "$archive" "$entry" > "$artifact/artifact.json"
+      - name: Stage the built engine for desktop packaging without engine source
+        env:
+          DESKTOP_STAGE: ${{ runner.temp }}/effort-desktop-engine
+        run: |
+          artifact="$RUNNER_TEMP/effort-engine-artifact"
+          unpacked="$(mktemp -d)"
+          trap 'rm -rf "$unpacked"' EXIT
+          tar -xzf "$artifact/effort-engine.tar.gz" -C "$unpacked"
+          artifact="$unpacked"
+          desktop="$DESKTOP_STAGE/apps/desktop"
+          mkdir -p "$desktop/scripts"
+          cp apps/desktop/package.json "$desktop/"
+          cp apps/desktop/scripts/{build-engine,stage-artifact}.mjs "$desktop/scripts/"
+          EFFORT_DESKTOP_ENGINE_ARTIFACT="$artifact" node "$desktop/scripts/build-engine.mjs"
+          test ! -e "$DESKTOP_STAGE/engine/node/src"
+          cmp "$artifact/engine-artifact.json" "$DESKTOP_STAGE/engine/node/dist/engine-artifact.json"
+          "$DESKTOP_STAGE/engine/node/dist/bin/rex-effort-engine" --help | grep -F 'Usage: rex-effort-engine'
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: effort-engine-${{ github.run_attempt }}

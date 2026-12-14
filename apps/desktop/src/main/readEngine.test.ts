@@ -32,8 +32,8 @@ test(
     const install = join(dir, "installed");
     const cliSource = new URL("../../../../apps/cli/", import.meta.url);
     await mkdir(join(install, "bin"), { recursive: true });
-    await mkdir(join(install, "src"));
-    for (const resource of ["bin/rex-effort-read", "src/read.ts", "src/readConnection.ts"])
+    await mkdir(join(install, "src", "shell"), { recursive: true });
+    for (const resource of ["bin/rex-effort-read", "src/read.ts", "src/readConnection.ts", "src/shell/engineExecutable.ts"])
       await copyFile(new URL(resource, cliSource), join(install, resource));
     await writeFile(join(install, "package.json"), '{"type":"module"}');
     await writeFile(join(install, "cli-artifact.json"), "{}");

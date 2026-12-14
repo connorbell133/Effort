@@ -1,11 +1,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { bundledEngine } from "./shell/engineExecutable.ts";
 
 const home = homedir();
 const configuredState = process.env.REX_EFFORT_STATE || "~/.local/state/rex-effort";
@@ -13,10 +12,8 @@ const state = configuredState === "~" ? home : configuredState.startsWith("~/") 
 const readSocket = process.env.REX_EFFORT_READ_SOCKET || join(state, "read-engine", "serve.sock");
 
 function observerCommand() {
-  const bundled = new URL("../../../bin/rex-effort-engine", import.meta.url);
-  const standalone = existsSync(new URL("../cli-artifact.json", import.meta.url));
-  if (!standalone && existsSync(bundled))
-    return { executable: process.execPath, args: [fileURLToPath(bundled), "read-serve"] };
+  const bundled = bundledEngine();
+  if (bundled) return { executable: process.execPath, args: [bundled, "read-serve"] };
   return { executable: "/usr/bin/env", args: ["rex-effort-engine", "read-serve"] };
 }
 

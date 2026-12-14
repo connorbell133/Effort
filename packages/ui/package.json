@@ -55,6 +55,10 @@
     "./sidebar": "./src/components/Sidebar.logic.ts",
     "./blocks": "./src/lib/blocks.ts",
     "./burst-recovery": "./src/lib/burstRecovery.ts",
-    "./burst-metrics": "./src/lib/burstConfirmationMetrics.ts"
+    "./burst-metrics": "./src/lib/burstConfirmationMetrics.ts",
+    "./bridge-methods": "./src/shared/bridgeMethods.ts",
+    "./incidents": "./src/shared/incidents.ts",
+    "./burst-confirmation": "./src/shared/burstConfirmationMetrics.ts",
+    "./app-update": "./src/shared/appUpdate.ts"
   }
 }

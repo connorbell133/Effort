@@ -351,3 +351,9 @@ Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /a
 The CLI previews upkeep against the selected effort and sends the exact resource IDs and fingerprints when applying a change. An explicit `retire BLOCK` still retires that block without `--yes`. `archive` and `close` show the same plan when run without confirmation. If the engine connection is lost during apply, preview the effort again before trying another change.
 
 `reopen` resolves a saved agent name or block on the host. The engine follows that agent's recorded successor and returns an uncertainty receipt if it loses confirmation of the Rex replacement. Explicit offline administration still uses the invoking configuration and environment.
+
+### Supply engine and CLI packages to the desktop
+
+Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of a built engine directory before running `pnpm --dir apps/desktop package:mac`. This stages the artifact at `engine/node/dist` and packages it at `Contents/Resources/engine/node`. Packaging checks the declared resources and executable and preserves relative links and the manifest. With no supplied engine, the packaging command builds the engine from the checkout.
+
+Set `EFFORT_DESKTOP_CLI_ARTIFACT` to a built CLI directory to include its public dispatcher at `Contents/Resources/cli/bin/rex-effort` and `rex-effort-read` in the same directory. The bundled CLI can start the adjacent engine. A separate CLI installation finds `rex-effort-engine` on `PATH` and can connect to the running owner. The desktop retains `Contents/Resources/bin/rex-effort` for workflows that still use the compatibility dispatcher and keeps the previous-layout engine worker aliases. [macOS release](../macos-release.md)

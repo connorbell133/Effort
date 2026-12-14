@@ -447,3 +447,5 @@ For a configured effort, the SDK-backed CLI uses the local engine for holds, che
 
 
 The CLI artifact build uses an explicit command inventory and built SDK. When testing an installed CLI, verify the help and the typed workflow against that artifact's `bin/rex-effort` and a separate engine socket.
+
+For desktop packaging verification with a prebuilt engine, set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the directory containing its manifest. Set `EFFORT_DESKTOP_CLI_ARTIFACT` to include a separately built CLI under `Contents/Resources/cli`. Use the existing package verification and signed rehearsal procedures for the resulting bundle.
