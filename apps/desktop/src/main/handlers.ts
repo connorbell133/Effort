@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import { EngineError, checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../../../../engine/node/src/shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
+import { legacyCheckout, legacyCheckoutActions, legacySwitchCheck, legacySwitchHarness } from "./legacyWorkflow.ts";
+import { engineRequired } from "./engineRequired.ts";
 import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
-import { applyUpkeep, previewUpkeep, UPKEEP_TIMEOUT_MS } from "../../../../engine/node/src/engine/upkeepOperation.ts";
-import { withCommandDeadline } from "../../../../engine/node/src/engine/commandDeadline.ts";
-import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../../engine/node/src/shared/upkeep.ts";
+import { UPKEEP_TIMEOUT_MS, validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../../engine/node/src/shared/upkeep.ts";
 import type { EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { leadFailureMessage, recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
-import { engineResources, loadConfig, terminalPrompt } from "../../../../engine/node/src/engine/core.ts";
-import { lockDeliveryWork } from "../../../../engine/node/src/engine/signalDelivery.ts";
+import { loadConfig } from "../../../../engine/node/src/engine/core.ts";
 import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
 import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { collectSetup, setupHarnessConfig, setupHarnessKind } from "./setup.ts";
@@ -21,10 +20,9 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { effortRoot } from "./appPath.ts";
-import { availableActions, checkoutActionArgs, CHECKOUT_ACTIONS } from "../../../../engine/node/src/shared/checkoutActions.ts";
+import { CHECKOUT_ACTIONS } from "../../../../engine/node/src/shared/checkoutActions.ts";
 import { listFolders } from "./folders.ts";
 import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "../../../../engine/node/src/adapters/args.ts";
-import { createBlockSender } from "../../../../engine/node/src/adapters/blockSend.ts";
 import { resolveLeadBinding } from "../../../../engine/node/src/adapters/leadBinding.ts";
 import type { LeadBindingResult, ProjectSelection } from "../../../../engine/node/src/shared/projectOpen.ts";
 import type { LocalProjectSelection } from "@effort/client-ts";
@@ -50,11 +48,11 @@ import type {
   SwitchTarget,
 } from "../../../../engine/node/src/shared/effort.ts";
 import * as rex from "./rexConnection.ts";
-import { cli, loginPath, which } from "./cli.ts";
+import { cli, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
 import { blockHarness } from "../../../../engine/node/src/adapters/commands.ts";
 import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
-import { harnessTargets, switchArgs, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
+import { harnessTargets, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
 import { favoritesFrom, toggleFavorite } from "../../../../engine/node/src/shared/favorites.ts";
 import type { HostMethod } from "../../../../engine/node/src/shared/hostIds.ts";
 import { PENDING } from "./http.ts";
@@ -188,31 +186,6 @@ async function leadBinding(effort: string, block: string, project: string): Prom
   }, "compatibility");
 }
 
-/** session (a thread) → the block it is recorded for: whose chat a server's live change is. */
-const sessionBlocks = new Map<string, string>();
-const listening = new Set<unknown>();
-
-/**
- * A block's harness server and the session its record names: only a session recorded for a block of the human's
- * efforts (effort state), so a caller never names a thread itself.
- */
-async function serverOf(blockId: unknown) {
-  if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw new Error("a block id");
-  const known = await recordedLog(STATE_DIR, blockId);
-  const server = (known?.session && harnessFor(known.kind)?.server) || null;
-  if (server && known?.session) {
-    sessionBlocks.set(known.session, blockId);
-    if (!listening.has(server)) {
-      listening.add(server);
-      server.onChange((session) => {
-        const block = sessionBlocks.get(session);
-        if (block) rex.liveChanged(block);
-      });
-    }
-  }
-  return { server, session: known?.session ?? null };
-}
-
 /**
  * A block's slash commands: from its foreground process (which harness, in which folder, with which command line) and
  * what that harness loads, read on each ask. Implementation note: reads this Mac's files, also for a block on another host.
@@ -318,29 +291,16 @@ function screenTail(blockId: string): Promise<string> {
   });
 }
 
-/** The checkout commands the CLI these handlers run has: its own commands.json, read on each ask (a newer CLI may add one). */
-async function cliCheckoutActions(): Promise<string[]> {
-  try {
-    return availableActions(Object.keys(JSON.parse(await readFile(join(engineResources, "src/engine/commands.json"), "utf8"))));
-  } catch {
-    return [];
-  }
-}
-
 const upkeepTimeout = { timeoutMs: UPKEEP_TIMEOUT_MS + 2000 };
 const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[]): UpkeepRequest => {
   if (!validUpkeepAction(action) || !validUpkeepSkip(skip)) throw Error("Invalid upkeep action or skip list.");
   return { effort: effortArg(effort), action, ...(skip?.length ? { skip } : {}) };
 };
-async function localUpkeep<T>(params: UpkeepRequest, call: (cfg: ReturnType<typeof loadConfig>) => Promise<T>): Promise<T> {
-  await loginPath();
-  return withCommandDeadline(Date.now() + UPKEEP_TIMEOUT_MS, () => call(loadConfig(params.effort, { allowPath: false })));
-}
 const readUpkeep = (params: UpkeepRequest) =>
-  rex.viaEngineMutation("upkeep.preview", params, () => localUpkeep(params, cfg => previewUpkeep(cfg, params)), undefined, upkeepTimeout);
+  rex.viaEngineMutation("upkeep.preview", params, engineRequired, undefined, upkeepTimeout);
 async function writeUpkeep(params: UpkeepRequest, expected?: UpkeepSelection[]) {
   const result = await rex.viaEngineMutation("upkeep.apply", { ...params, expected },
-    () => localUpkeep(params, cfg => applyUpkeep(cfg, params, expected)), undefined, upkeepTimeout);
+    engineRequired, undefined, upkeepTimeout);
   rex.changed({ effort: params.effort, ...(params.action === "close" ? { portfolio: true } : {}), ...(params.block ? { block: params.block } : {}) });
   return result;
 }
@@ -372,21 +332,10 @@ async function effortGlossary(effort: string, blockId: string | null, from: Glos
 export const dictateWith = async (from: GlossarySource, effort: string, blockId: string | null, pcm: string): ReturnType<typeof transcribe> =>
   transcribe(pcm, () => effortGlossary(effort, blockId, from), undefined, await dictationSelection());
 
-const standaloneSend = createBlockSender({
-  foreground: foregroundOf,
-  projectLead: async (effort) => {
-    const config = loadConfig(checkEffort(effort));
-    return config._path ? { config, state: JSON.parse(await readFile(config.state, "utf8")) } : null;
-  },
-  leadBinding,
-  recordedLog: (block) => recordedLog(STATE_DIR, block),
-  rex: (...args) => cli("rex", ...args),
-  changed: () => {},
-  lockWork: async (effort, block, signal) => {
-    const cfg = loadConfig(checkEffort(effort));
-    if (cfg._path) return lockDeliveryWork(cfg, block, signal);
-  },
-});
+function terminalResult<T>(receipt: { status: "done"; value: T } | { status: "in_progress" | "uncertain"; message: string }): T {
+  if (receipt.status !== "done") throw Error(receipt.message);
+  return receipt.value;
+}
 
 // IPC and HTTP serve the same request handlers.
 export const handlers = {
@@ -416,10 +365,7 @@ export const handlers = {
   send: async (effort: string, block: string, text: string, binding?: SendBinding) => {
     const params = { effort: effortArg(effort), block, text, binding };
     try {
-      const result = await rex.viaEngineMutation("block.send", params, async () => {
-        await standaloneSend(effort, block, text, binding);
-        return { status: "delivered", message: "Message sent." };
-      }, undefined, { timeoutMs: 120_000 });
+      const result = await rex.viaEngineMutation("block.send", params, engineRequired, undefined, { timeoutMs: 120_000 });
       if (result.status !== "delivered") throw Error(result.message);
       rex.changed({ effort, block });
     } catch (error) {
@@ -430,16 +376,16 @@ export const handlers = {
   },
   key: async (effort: string, blockId: string, key: string) => {
     if (!(TERMINAL_KEYS as readonly string[]).includes(key)) throw new Error(`key: one of ${TERMINAL_KEYS.join(", ")}`);
-    await cli("rex", "send-key", "-b", blockId, key);
+    terminalResult(await rex.viaEngineMutation("terminal.key",
+      { effort: effortArg(effort), block: blockId, keys: [key], requestId: randomUUID() }, engineRequired));
     rex.changed({ effort, block: blockId }); // its screen changed: the peek reads it again
   },
   answerPrompt: async (effort: string, blockId: string, kind: string, label: string) => {
-    if (typeof kind !== "string" || typeof label !== "string") throw new Error("answerPrompt: a prompt kind and a choice");
-    // The screen now, not a cached one: the keys go only to the prompt that is on it, never to one that replaced it.
+    if (kind !== "codex-hooks" || typeof label !== "string") throw new Error("answerPrompt: a prompt kind and a choice");
     captures.delete(blockId);
-    const choice = terminalPrompt(await screenTail(blockId), kind)?.choices.find((c) => c.label === label);
-    if (!choice) throw new Error("answerPrompt: that prompt is no longer on the block's screen");
-    for (const key of choice.keys) await cli("rex", "send-key", "-b", blockId, key);
+    const result = terminalResult(await rex.viaEngineMutation("terminal.answer",
+      { effort: effortArg(effort), block: blockId, kind, label, requestId: randomUUID() }, engineRequired));
+    if (!result.applied) throw new Error("answerPrompt: that prompt is no longer on the block's screen");
     rex.changed({ effort, block: blockId });
   },
   run: async (effort: string, fromBlockId: string, cwd: string, command: string) => {
@@ -462,9 +408,9 @@ export const handlers = {
   },
   openInRex: (block: string) => openInRex(block),
   reopen: async (effort: string, blockId: string): Promise<ReopenResult> => {
-    // A Rex block id, never a flag: it goes on rex-effort's command line.
-    if (typeof blockId !== "string" || !/^block:[\w-]+$/.test(blockId)) throw new Error("reopen: a block id");
-    const out: ReopenResult = JSON.parse((await cli("rex-effort", ...effortArgs(effort, "reopen", blockId, "--json"))).trim().split("\n").at(-1)!);
+    if (typeof blockId !== "string" || !/^block:[\w-]{1,64}$/.test(blockId)) throw new Error("reopen: a block id");
+    const out = terminalResult(await rex.viaEngineMutation("terminal.reopen",
+      { effort: effortArg(effort), block: blockId, requestId: randomUUID() }, engineRequired, undefined, { timeoutMs: 125_000 }));
     rex.changed({ effort });
     return out;
   },
@@ -492,25 +438,19 @@ export const handlers = {
   },
   switchCheck: async (effort: string, blockId: string, agent: string, model: string): Promise<SkillCheck> => {
     const targets = await handlers.switchTargets(effort, blockId);
-    const fallback = async (): Promise<SkillCheck> =>
-      JSON.parse(await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, undefined, true)));
-    return rex.viaEngineMutation("switch.check", switchRequest(effort, blockId, agent, model, targets), fallback,
-      undefined, advancedWorkflowTimeout("switch.check"));
+    return rex.viaEngineMutation("switch.check", switchRequest(effort, blockId, agent, model, targets),
+      () => legacySwitchCheck(effort, blockId, agent, model, targets), undefined, advancedWorkflowTimeout("switch.check"));
   },
   switchHarness: async (effort: string, blockId: string, agent: string, model: string, without?: string[]): Promise<string> => {
     const targets = await handlers.switchTargets(effort, blockId);
-    const result = await rex.viaEngineMutation("switch.harness", switchRequest(effort, blockId, agent, model, targets, without), async () => {
-      const text = await cli("rex-effort", ...switchArgs(effort, blockId, agent, model, targets, without));
-      return text.trim().split("\n").at(-1)!;
-    }, undefined, advancedWorkflowTimeout("switch.harness"));
+    const result = await rex.viaEngineMutation("switch.harness", switchRequest(effort, blockId, agent, model, targets, without),
+      () => legacySwitchHarness(effort, blockId, agent, model, targets, without), undefined, advancedWorkflowTimeout("switch.harness"));
     rex.changed({ effort });
     if (typeof result !== "string") for (const warning of result.warnings ?? []) console.error(warning);
     return typeof result === "string" ? result : result.block;
   },
-  live: async (blockId: string): Promise<BlockLive> => {
-    const { server, session } = await serverOf(blockId);
-    return server && session ? server.live(homedir(), session) : { approvals: [], text: null };
-  },
+  live: (blockId: string): Promise<BlockLive> => rex.viaEngineMutation("terminal.live", { block: blockId },
+    async () => ({ approvals: [], text: null })),
   // The block's current session as its harness recorded it (the record names the file, never the caller), followed as
   // the chat is: a write to it is the block's change.
   session: async (blockId: string): Promise<BlockSession | null> => {
@@ -524,9 +464,9 @@ export const handlers = {
   approve: async (effort: string, blockId: string, id: number | string, decision: string) => {
     if (typeof id !== "number" && typeof id !== "string") throw new Error("approve: a request id");
     if (typeof decision !== "string") throw new Error("approve: a decision");
-    const { server, session } = await serverOf(blockId);
-    // Only a question this block's own thread asks now: the id is looked up there, never passed on as it came.
-    if (!server || !session || !(await server.approve(homedir(), session, id, decision))) throw new Error("approve: not an open question of this block");
+    const result = terminalResult(await rex.viaEngineMutation("terminal.approve",
+      { effort: effortArg(effort), block: blockId, approvalId: id, decision, requestId: randomUUID() }, engineRequired));
+    if (!result.applied) throw new Error("approve: not an open question of this block");
     rex.changed({ effort, block: blockId });
   },
   diff: blockDiff,
@@ -628,19 +568,15 @@ export const handlers = {
     JSON.parse(await cli("rex-effort", ...effortArgs(effort, "doctor", "--json"))).problems,
   checkoutActions: async (effort: string) => {
     effortArg(effort);
-    return cliCheckoutActions();
+    return legacyCheckoutActions();
   },
   // The host rechecks the exact checkout from its own state. An older host can use the standalone CLI before dispatch.
   checkoutAction: async (effort: string, action: string, path: string, name?: string, expected?: CheckoutIdentity): Promise<string> => {
     const choice = CHECKOUT_ACTIONS.find(item => item.id === action);
     if (!choice) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
-    const result = await rex.viaEngineMutation("checkout.action", { effort: effortArg(effort), action: choice.id, path, name, expected }, async () => {
-      const available = await cliCheckoutActions();
-      if (!available.includes(action)) throw new Error(`${String(action)}: not a checkout command this rex-effort has`);
-      const home = await handlers.board(effort);
-      const args = checkoutActionArgs(action, path, home.checkouts ?? [], available, name, expected);
-      return (await cli("rex-effort", ...effortArgs(effort, ...args))).trim();
-    }, undefined, advancedWorkflowTimeout("checkout.action", choice.id));
+    const result = await rex.viaEngineMutation("checkout.action", { effort: effortArg(effort), action: choice.id, path, name, expected },
+      () => legacyCheckout(effort, action, path, name, expected, () => handlers.board(effort)),
+      undefined, advancedWorkflowTimeout("checkout.action", choice.id));
     if (typeof result !== "string" && result.exitCode) throw new Error(result.text);
     rex.changed({ effort });
     return typeof result === "string" ? result : result.text;

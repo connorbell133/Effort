@@ -1,11 +1,15 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createConnection } from "node:net";
+import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { api, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, sendWork, updateState, type Bag } from "./core.ts";
+import { serveLink } from "../node/engineClient.ts";
+import { ensureEngineSocket } from "../node/engineLifecycle.ts";
+import { DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
+import { api, effortHome, engineOf, loadConfig, loadState, rawBlocks, rex, root, sendText, sendWork, updateState, type Bag } from "./core.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
@@ -389,7 +393,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     const head = [
       cfg.name,
       page,
-      d?.engine && "engine " + d.engine,
+      service && !service.up() ? "engine disconnected" : d?.engine && "engine " + d.engine,
       d &&
         d.asks.length +
           " asks  " +
@@ -426,7 +430,35 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     if (next === "Settings") settingRows = settings(cfg);
     select(0);
   }
+  // serve discovers efforts/*.json by filename, even when the configured name differs.
+  // Direct mode, plain sessions and files outside that registry retain the legacy lease handoff.
+  const registered = !!initial._path && initial._path.endsWith(".json") &&
+    dirname(resolve(initial._path)) === resolve(effortHome, "efforts");
+  const startup = new AbortController();
+  const managed = registered && process.env[DIRECT_ENGINE_ENV] !== "1";
+  const service = managed ? serveLink({
+    engine: "typescript",
+    async start() {
+      try {
+        const path = await ensureEngineSocket({ mode: "start-if-needed", target: "local", signal: startup.signal });
+        startup.signal.throwIfAborted();
+        if (!path) throw Error("Local engine unavailable");
+        return createConnection(path);
+      } catch (error) {
+        if (!closed) message(error instanceof Error ? error.message : error);
+        throw error;
+      }
+    },
+    onEvent() {},
+    onState(up) {
+      if (closed) return;
+      if (up) void refresh();
+      else draw();
+    },
+    retryMs: 1000,
+  }) : undefined;
   async function owner() {
+    if (managed) return false;
     lease = await holdEngine(cfg, "board", lease);
     return !!lease;
   }
@@ -808,12 +840,15 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     draw();
     screenTimer = setInterval(() => void previewTick(), 2000);
     portfolioTimer = setInterval(() => void portfolioTick(), 120000);
+    service?.start();
     void portfolioTick();
     void refresh();
     refreshTimer = setInterval(() => void refresh(), Math.max(1, cfg.interval) * 1000);
     await done;
   } finally {
     closed = true;
+    startup.abort();
+    service?.stop();
     clearInterval(screenTimer);
     clearInterval(portfolioTimer);
     clearTimeout(partial);

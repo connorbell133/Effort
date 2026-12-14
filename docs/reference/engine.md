@@ -6,6 +6,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 
 - Runtime
 - `rex-effort serve`: the engine, and one long-lived link to Rex
+  - Terminal Board lifecycle
   - Engine client protocol
 - Local work timing
 - Link requests
@@ -71,10 +72,9 @@ observer you started with `rex-effort live serve`.
 - **The engine.** What only the Board used to do, now from the model and on events: type each new signal (DONE /
   NEEDS YOU, see Signals) into the orchestrator once, nudge unfinished bursts, request proof recordings (recorder `auto`), and detach new
   agent / service / recorder blocks. Exactly one process acts per effort: whoever holds `<state>/engine.lock`
-  (`holdEngine` in `acting.ts`). Serve takes it when it can; a Board takes it only while no serve holds it, and is a viewer
-  otherwise, so a Board and serve never both act. A Board that took over while serve restarted gives the lock back as soon as
-  a serve runs again (serve holds `serve.lock`), so a Board left open on older code never acts in its place. `board --json` says who acts (`engine`: `serve`, `board` or null),
-  and `doctor` reports an effort nothing acts for.
+  (`holdEngine` in `acting.ts`). The service owns automation for a registered effort opened in the terminal Board.
+  Standalone Boards can acquire the lease while the service is absent and yield it when the service starts.
+  `board --json` reports the current owner (`engine`: `serve`, `board` or null), and `doctor` reports efforts with no owner.
 - **The one GitHub poller.** The open PRs every `pr_poll_seconds` (default 45), the full lean list every 10 minutes or
   at once when the set of open PRs changed, and at once after a burst says DONE, on new burst branches, and when asked
   (`poll`: the app asks on window focus, so a PR merged on GitHub shows as you come back). `board --json` carries the PR data's age (`prs_at`). Linear states and
@@ -96,6 +96,17 @@ observer you started with `rex-effort live serve`.
   archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
   that is gone with no blocks (`gone`), not a Lua error. While serve is down the app takes the process path, slowly and uncached.
+
+### Terminal Board lifecycle
+
+For a registered effort with a JSON config in the local Effort `efforts/` directory, `rex-effort tui` connects to the engine
+or starts a background daemon on demand. The daemon owns automatic actions, including nudges and notifications. The
+Board reconnects if the engine connection drops. Quitting the Board closes that connection and leaves the daemon running.
+
+Plain Rex sessions, config files outside the local effort registry, and `REX_EFFORT_DIRECT_ENGINE=1 rex-effort tui`
+use the standalone Board path. A standalone Board follows the automation lease described above. To stop automation
+owned by an on-demand daemon, send it `SIGTERM`. For a launchd-managed service, `rex-effort serve --uninstall` removes
+the launch agent. [Service installation](#rex-effort-serve-the-engine-and-one-long-lived-link-to-rex)
 
 ### Engine client protocol
 
@@ -331,7 +342,12 @@ The standalone CLI keeps its existing behavior and cannot recover a private requ
 
 The CLI resolves its effort and Rex block with the local engine. Its caller context includes an explicit checkout directory and actor when required. A waiting hold retries only an explicit busy response. A lost acknowledgement stops the request. The CLI builds its service JSON command field from the input it supplied. The engine projects the service result without shell text.
 
-
 ### Build the CLI artifact
 
 Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /absolute/client-sdk --output /absolute/cli-artifact` with the release's command inventory and built SDK package. The artifact contains the CLI scripts, command inventory, public SDK, and a `cli-artifact.json` manifest. Its help is rendered by the CLI shell. The installed service test targets an existing owner over the public SDK. CLI commands still in the dispatcher migration retain their compatibility paths in development and bundled installations.
+
+## CLI cleanup and reopen
+
+The CLI previews upkeep against the selected effort and sends the exact resource IDs and fingerprints when applying a change. An explicit `retire BLOCK` still retires that block without `--yes`. `archive` and `close` show the same plan when run without confirmation. If the engine connection is lost during apply, preview the effort again before trying another change.
+
+`reopen` resolves a saved agent name or block on the host. The engine follows that agent's recorded successor and returns an uncertainty receipt if it loses confirmation of the Rex replacement. Explicit offline administration still uses the invoking configuration and environment.

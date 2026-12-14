@@ -1,0 +1,51 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "pr.status",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:caller"
+        }
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": {
+          "status": "observed",
+          "pr": {
+            "n": 24,
+            "state": "OPEN",
+            "ci": "PENDING"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "pr.status",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:caller",
+          "other": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "observed",
+      "pr": {
+        "n": 24,
+        "ci": "PENDING"
+      }
+    }
+  ]
+}

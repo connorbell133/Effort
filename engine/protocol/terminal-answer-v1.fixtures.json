@@ -1,0 +1,49 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.answer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "requestId": "ui-reply",
+          "kind": "codex-hooks",
+          "label": "Review hooks"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "done",
+          "value": {
+            "applied": false
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "terminal.answer",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "requestId": "ui-reply",
+          "kind": "codex-hooks",
+          "label": "Review hooks",
+          "session": "thread-from-caller"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

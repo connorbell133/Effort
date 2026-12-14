@@ -15,7 +15,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
+    "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
     "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
@@ -83,8 +83,8 @@ export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-ch
   | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
-  | "terminal.key" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
+  | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -151,6 +151,7 @@ const checkoutTexts = (field: (value: unknown) => boolean) => (value: unknown) =
   Array.isArray(value) && value.length <= 1024 && value.every(field);
 const optional = (field: (value: unknown) => boolean) => (value: unknown) => value === undefined || field(value);
 const boolean = (value: unknown) => typeof value === "boolean";
+const finishFormat = (value: unknown) => value === undefined || value === "text" || value === "json";
 const finishCaller = { effort: validEffort, block: (value: unknown) => value === undefined || validBlock(value) };
 const finishText = (value: unknown) => typeof value === "string" && optionalText(value);
 const finishFlag = (value: unknown) => value === undefined || typeof value === "boolean";
@@ -293,10 +294,15 @@ const validators: Validators = {
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },
-  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText },
-  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false },
+  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText, format: finishFormat },
+  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false, format: finishFormat },
+  "pr.status": finishCaller,
   "proof.post": {
-    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
+    pr: value => value === undefined || validBytes(value),
+  },
+  "proof.scope": {
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
     pr: value => value === undefined || validBytes(value),
   },
   "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText },
@@ -346,7 +352,8 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
   const fields: Record<string, Field> = validators[value.op as EngineOperation];
   const params = value.params;
   const projectSelection = value.op === "project.inspect" || value.op === "project.provider" || value.op === "project.lead.open";
-  if (!matchesFields(params, fields) || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
+  const hasOneReopenTarget = value.op !== "terminal.reopen" || (params.block === undefined) !== (params.target === undefined);
+  if (!matchesFields(params, fields) || !hasOneReopenTarget || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;
 }

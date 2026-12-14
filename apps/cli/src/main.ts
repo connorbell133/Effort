@@ -4,13 +4,16 @@ import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
+import { runCleanup, usesCleanup } from "./cleanup.ts";
 import { withService } from "./shell/service.ts";
+import { runBurst, supportsBurst } from "./burst.ts";
 
+const finishCommands = new Set(["pr", "checks", "proof", "record", "recorded", "record-blocked"]);
 const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
 
-const legacy = async (invocation: ShellInvocation) => {
+const legacy = async (invocation: ShellInvocation, callerOwnedFinish = false) => {
   if (installed) throw Error("The " + invocation.command + " command requires the Effort compatibility installation.");
-  return (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand(invocation, {
+  return (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand({ ...invocation, callerOwnedFinish }, {
     live: async args => (await import("./read.ts")).readMain(args),
     serve: {
       entry: fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)),
@@ -20,18 +23,45 @@ const legacy = async (invocation: ShellInvocation) => {
   });
 };
 
+async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
+  const options = invocation.options();
+  if (!options) return;
+  const cwd = process.cwd();
+  const explicit = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json") ||
+    process.env.REX_EFFORT_DIRECT_ENGINE === "1";
+  const fileProof = invocation.command === "proof" && !/^https?:\/\//.test(String(options.target));
+  if (explicit || fileProof) return legacy(invocation, !cleanup);
+  const callerGitEnvironment = Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
+  if (callerGitEnvironment && (!cleanup || invocation.command === "sweep")) return legacy(invocation, !cleanup);
+
+  const engine = await import("./localEngine.ts");
+  return engine.withCliEngine(async (client, waitFor) => {
+    const caller = engine.terminalCaller(invocation.effort);
+    if (caller.block || (!caller.effort && caller.session)) await waitFor("checkout.run");
+    const selected = await client.requestEngine("caller.resolve", caller);
+    if (!selected) throw Error("Select a configured effort with -e before running this command.");
+    if (cleanup) return runCleanup(invocation, options, client, selected.effort, waitFor, selected.block || process.env.REX_EFFORT_BY);
+    const { runDelivery } = await import("./delivery.ts");
+    return runDelivery(invocation, options, client, selected, cwd, () => legacy(invocation, true), waitFor);
+  });
+}
+
 async function dispatch(invocation: ShellInvocation) {
   if (invocation.command === "live") {
     const options = invocation.options();
     if (options) await (await import("./read.ts")).readMain(options.args as string[]);
     return;
   }
+  const cleanup = usesCleanup(invocation.command);
+  if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
+  const burst = invocation.command === "burst";
   const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command);
-  if ((!read && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  if ((!read && !burst && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
+  if (burst && !supportsBurst(options)) return legacy(invocation);
   const snapshot = snapshotOperation(invocation.command, options);
   if (read && (!snapshot || process.env.REX_EFFORT_DIRECT_ENGINE === "1")) return legacy(invocation);
   let engine: typeof import("./localEngine.ts");
@@ -61,14 +91,19 @@ async function dispatch(invocation: ShellInvocation) {
   let enteredWorkflow = false;
   try {
     return await engine.withCliEngine(async (client, waitFor) => {
+      const operation = burst ? (options.check ? "burst.check" : "burst.create") : "checkout.run";
       // An ambient Rex block makes caller resolution consult the live session and its blocks.
-      await waitFor("checkout.run");
+      await waitFor(operation);
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
-      if (selected) await waitFor("checkout.run");
+      if (selected) await waitFor(operation);
       enteredWorkflow = true;
       if (!selected) {
         if (installed) throw Error("Select a configured effort with -e.");
         return legacy(invocation);
+      }
+      if (burst) {
+        if (!await runBurst(invocation, options, client, selected.effort)) return legacy(invocation);
+        return;
       }
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,

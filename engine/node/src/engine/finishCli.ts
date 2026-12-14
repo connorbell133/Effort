@@ -8,10 +8,11 @@ import { runCallerFinishOperation } from "./finishOperations.ts";
 type Command = "pr" | "checks" | "proof" | "record" | "recorded" | "record-blocked";
 type Operation = keyof FinishOperations;
 
-export async function finishCommand(cfg: Bag, cmd: Command, args: Bag, effortArgument: string) {
+export async function finishCommand(cfg: Bag, cmd: Command, args: Bag, effortArgument: string, callerOwned = false) {
   const block = process.env.REX_BLOCK || undefined;
   const caller = { effort: cfg.name, block };
-  const execution = callerExecutionContext(cfg, effortArgument);
+  const captured = callerExecutionContext(cfg, effortArgument);
+  const execution = callerOwned ? { ...captured, standalone: true } : captured;
   function call<K extends Operation>(op: K, params: FinishOperations[K][0], onWait?: (text: string) => void) {
     return runCallerFinishOperation(cfg, execution, op, params, { onWait });
   }

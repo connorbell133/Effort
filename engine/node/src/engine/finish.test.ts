@@ -131,6 +131,8 @@ function fixture(t: test.TestContext) {
 }
 
 const typedCaller = { effort: "e", block: "block:me" };
+const engineCommand = ["--input-type=module", "-e",
+  "import { main } from " + JSON.stringify(new URL("./cli.ts", import.meta.url).href) + "; await main(process.argv.slice(1));", "--"];
 const currentPr = { title: "DEV-42: fix login", branch: "dev-42", base: "main", state: "OPEN" };
 
 test("pr then done keeps a confirmed receipt only for the completed work", async t => {
@@ -201,6 +203,9 @@ test("typed finish calls distinguish missing, pending, created, merged and local
   assert.equal(pending.status === "checked" && pending.pr?.ci, "PENDING");
   assert.equal(pending.status === "checked" && pending.checks[0]?.bucket, "pending");
   assert.equal(pending.status === "checked" && pending.finish.find(check => check.name === "green")?.ok, false);
+  const formatted = await runFinishOperation(f.cfg, "pr.checks", { ...args, format: "json" });
+  assert.equal(formatted.status, "checked");
+  if (formatted.status === "checked") assert.equal(JSON.parse(formatted.display!).pr.ci, "PENDING");
   assert.equal((await runFinishOperation(f.cfg, "pr.open", args)).status, "updated");
 
   f.setWorld({ pr: { ...currentPr, state: "MERGED" } });
@@ -329,7 +334,6 @@ test("daemon and credential-scoped CLI delivery share exact PR identity and seri
   mkdirSync(join(f.root, "efforts"));
   writeFileSync(join(f.root, "efforts", "e.json"), JSON.stringify({ session: "S", state: f.cfg.state }));
   writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-  const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
   const env = { HOME: f.root, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root, PATH: process.env.PATH };
   const hooks = join(f.root, "hooks");
   const pushEnvironment = join(hooks, "push-environment");
@@ -351,7 +355,7 @@ fi
   f.git(f.dir, "config", "core.hooksPath", hooks);
   f.git(f.dir, "config", "core.fsmonitorHookVersion", "2");
   f.git(f.dir, "config", "core.fsmonitor", fsmonitor);
-  const daemon = spawn(process.execPath, [cli, "serve", "--daemon"], {
+  const daemon = spawn(process.execPath, [fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url)), "serve", "--daemon"], {
     env: { ...env, EFFORT_FIXTURE_ENV_ONLY_CANARY: "daemon-test-value" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
   });
   const exited = once(daemon, "exit");
@@ -364,7 +368,7 @@ fi
   const socket = join(f.root, "serve.sock");
   for (let i = 0; i < 100 && !existsSync(socket) && daemon.exitCode === null; i++) await delay(30);
   assert.ok(existsSync(socket), stderr);
-  const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [cli, "-e", "e", ...args], {
+  const run = (args: string[], local = false) => promisify(execFile)(process.execPath, [...engineCommand, "-e", "e", ...args], {
     env: {
       ...env, REX_BLOCK: "block:me",
       ...(local ? { GH_CONFIG_DIR: join(f.root, "gh"), EFFORT_FIXTURE_ENV_ONLY_CANARY: "cli-test-value" } : {}),
@@ -440,9 +444,8 @@ test("finish keeps explicit execution context local and does not repeat a lost h
   await once(server, "listening");
   stop = () => new Promise<void>(resolve => server.close(() => resolve()));
 
-  const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
   const run = (args: string[], options: { effort?: string; cwd?: string; environment?: NodeJS.ProcessEnv } = {}) =>
-    promisify(execFile)(process.execPath, [cli, "-e", options.effort ?? "e", ...args], {
+    promisify(execFile)(process.execPath, [...engineCommand, "-e", options.effort ?? "e", ...args], {
       env: { HOME: f.root, PATH: process.env.PATH, REX_EFFORT_HOME: f.root, REX_EFFORT_STATE: f.root,
         REX_BLOCK: "block:me", REX_EFFORT_TRACE_FILE: traces, ...options.environment },
       cwd: options.cwd ?? f.dir, timeout: 8000,
@@ -637,6 +640,30 @@ test("proof post refuses a closed PR and a missing target with the starter's tex
   await assert.rejects(postProof(f.cfg, { target: join(f.root, "nope.md") }, f.conf), /nope\.md is not a file or a URL/);
   f.setWorld({ pr: { title: "DEV-42", branch: "dev-42", base: "main", state: "CLOSED" } });
   await assert.rejects(postProof(f.cfg, { target: "https://github.com/user-attachments/assets/1" }, f.conf), /#7 is closed: proof goes on an open PR/);
+});
+
+test("status polling and proof scope use the caller's recorded Git checkout without running finish effects", async t => {
+  const f = fixture(t);
+  f.setWorld({ pr: currentPr, head: f.git(f.dir, "rev-parse", "HEAD"), ci: "PENDING" });
+  const before = readFileSync(f.cfg.state, "utf8");
+  const observed = await runFinishOperation(f.cfg, "pr.status", typedCaller);
+  assert.equal(observed.status, "observed");
+  if (observed.status === "observed") {
+    assert.deepEqual(observed.pr, { n: 7, state: "OPEN", ci: "PENDING" });
+    assert.match(observed.message ?? "", /pending/i);
+  }
+  assert.equal(readFileSync(f.cfg.state, "utf8"), before);
+  assert.ok(f.calls().some(args => args[1] === "graphql"));
+  assert.ok(!f.calls().some(args => args[0] === "pr" && args[1] === "checks"));
+
+  const url = { ...typedCaller, cwd: f.dir, target: "https://example.invalid/proof" };
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", url), { mode: "hosted" });
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, cwd: f.root }), { mode: "caller" });
+  assert.deepEqual(await runFinishOperation(f.cfg, "proof.scope", { ...url, target: "proof.md" }), { mode: "caller" });
+  const calls = f.calls().length;
+  const refused = await runFinishOperation(f.cfg, "proof.post", { ...url, cwd: f.root }, { hosted: true });
+  assert.equal(refused.status, "refused");
+  assert.equal(f.calls().length, calls);
 });
 
 test("checks --wait right after a push waits for CI to start, but not forever in a repository with none", async (t) => {

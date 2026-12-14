@@ -160,8 +160,9 @@ Hosted delivery inherits the home directory, executable search path, standard us
 the default configuration directory override, and Effort's home and state paths. Git and GitHub normally use their on-disk
 configuration. An explicit Git, GitHub or SSH environment override, an effort config file path, or
 `REX_EFFORT_DIRECT_ENGINE=1` keeps these finishing commands in the invoking process. They still use the same engine
-workflows, finish receipts and proof lock. The invocation's environment stays in that process. `checks --wait` also runs
-there to report progress.
+workflows, finish receipts and proof lock. The invocation's environment stays in that process.
+With a compatible host, `checks --wait` reads PR status and prints progress in the CLI. The host runs the final report and
+its configured checks after the PR settles.
 
 A proof URL can go through the host when the working directory is in the calling block's recorded Git checkout.
 A proof file is read by the invoking process relative to its working directory. The PR head and marker checks apply in
@@ -253,6 +254,8 @@ A working predecessor keeps the successor queued. Typing directly in Rex does no
 under those conditions the engine can only check whether the block is currently working.
 The host resumes an interrupted automatic start when it can verify Rex dispatch had yet to begin. When Rex may
 have received the request, use **Check request** in the dashboard and inspect the Board and Rex before retrying.
+
+The CLI uses the engine client for approved `--from-orchestrator` and `--after` preflight and launch modes. An interrupted launch reports its request ID on stderr. Keep the original request identity while checking the Board and Rex.
 An interrupted manual start records a failure in the queue. Retry a confirmed failure with `queue start NAME`.
 
 Bursts waiting for the same block start in order. Each subsequent burst waits for acceptance of the one that started

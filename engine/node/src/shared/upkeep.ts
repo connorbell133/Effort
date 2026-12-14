@@ -48,3 +48,5 @@ export const validUpkeepSelection = (value: unknown): value is UpkeepSelection[]
 export const validUpkeepSkip = (value: unknown): value is string[] | undefined =>
   value === undefined || (Array.isArray(value) && value.length <= 2000
     && value.every(item => typeof item === "string" && item.length <= 4096 && !item.includes("\0")));
+
+export const UPKEEP_TIMEOUT_MS = 150_000;
