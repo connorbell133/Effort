@@ -1,7 +1,8 @@
 import { isReviewOperation, type ReviewRequest } from "../shared/reviewActions.ts";
 import { loadConfig, type Bag } from "./core.ts";
-import { queueCommand, startStandaloneQueueWhenReady } from "./queue.ts";
-import { verdictCommand } from "./verdicts.ts";
+import type { EngineParams } from "../shared/engineProtocol.ts";
+import { queueCommand, selectDefer, startStandaloneQueueWhenReady } from "./queue.ts";
+import { selectVerdict, verdictCommand } from "./verdicts.ts";
 
 export async function executeReview(cfg: Bag, request: ReviewRequest, signal?: AbortSignal): Promise<string> {
   const { op, params } = request;
@@ -21,7 +22,19 @@ export async function executeReview(cfg: Bag, request: ReviewRequest, signal?: A
   }
 }
 
-export async function runWorkflowOperation(op: string, params: ReviewRequest["params"], signal: AbortSignal): Promise<string> {
+export async function runWorkflowOperation(op: string, params: ReviewRequest["params"] | EngineParams<"verdict.select" | "queue.defer.select" | "queue.list">, signal: AbortSignal) {
+  if (op === "verdict.select") {
+    const { effort, kind, target, text } = params as EngineParams<"verdict.select">;
+    return selectVerdict(loadConfig(effort, { allowPath: false }), kind, target, text);
+  }
+  if (op === "queue.defer.select") {
+    const { effort, target, after } = params as EngineParams<"queue.defer.select">;
+    return selectDefer(loadConfig(effort, { allowPath: false }), target, after);
+  }
+  if (op === "queue.list") {
+    const { effort, json } = params as EngineParams<"queue.list">;
+    return queueCommand(loadConfig(effort, { allowPath: false }), { json });
+  }
   if (!isReviewOperation(op)) throw Error("Unknown review or queue operation");
   const cfg = loadConfig(params.effort, { allowPath: false });
   return executeReview(cfg, { op, params } as ReviewRequest, signal);

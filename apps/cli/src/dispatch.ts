@@ -15,6 +15,7 @@ import { projectEditOperation, runProjectEdits } from "./projectEdits.ts";
 import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
 import { runBurst, supportsBurst } from "./burst.ts";
+import { reviewCommand, runReview } from "./review.ts";
 
 const hostedFinishCommands = new Set(["pr", "checks", "proof"]);
 const finishCommands = new Set([...hostedFinishCommands, "record", "recorded", "record-blocked"]);
@@ -113,22 +114,24 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup, legacy);
   const terminal = invocation.command === "capture" || invocation.command === "key";
   const queue = invocation.command === "queue";
+  const verdict = invocation.command === "accept" || invocation.command === "reject";
   const burst = invocation.command === "burst";
   const signal = signalOperation(invocation.command);
   const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command)
     || (installed && invocation.command === "checkouts");
-  if ((!read && !terminal && !queue && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  if ((!read && !terminal && !queue && !verdict && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) return legacy(invocation);
+  const review = reviewCommand(invocation.command, options);
   const queueEdit = queue ? manualQueueEdit(options) : undefined;
-  if (queue && !queueEdit && !manualQueueStartName(options)) return legacy(invocation);
+  if (queue && !review && !queueEdit && !manualQueueStartName(options)) return legacy(invocation);
   const terminalOp = terminalOperation(invocation.command, options);
   if (terminal && !terminalOp) return legacy(invocation);
-  const operation = queue ? queueEdit?.op ?? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options);
+  const operation = review?.op ?? (queue ? queueEdit?.op ?? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options));
   const snapshot = snapshotOperation(invocation.command, options);
   const env = process.env;
   if ((read && !snapshot) || (project && !operation) ||
@@ -161,6 +164,11 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
             abort.removeEventListener("abort", cancel);
           }
           if (!selected) return false;
+          if (review) {
+            enteredSelection = true;
+            await runReview(invocation, review, client, selected.effort, waitFor, abort, env);
+            return true;
+          }
           if (queueEdit && env.REX_BLOCK && selected.block !== env.REX_BLOCK) return false;
           await waitFor(operation);
           if (terminalOp) {

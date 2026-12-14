@@ -67,3 +67,23 @@ test("the rejection and follow-on texts are config, with the placeholders the en
   assert.match(starter.texts.follows, /\{after\}.*\{checkout\}.*\{branch\}/s);
   assert.match(starter.texts.orchestrator, /rex-effort accept/);
 });
+
+test("accept pins live selection but explicitly recorded work remains reviewable", async () => {
+  const { selectVerdict, verdictCommand } = await import("./verdicts.ts");
+  const { updateState, actions } = await import("./core.ts");
+  const cfg = { ...defaults, _path: join(scratch, "retire.json"), name: "retire",
+    session: "session:retire", state: join(scratch, "retire", "state.json") };
+  const id = "block:retire-abcdef";
+  updateState(cfg, st => { st.archived[id] = { name: "task", cwd: scratch }; });
+  const selected = selectVerdict(cfg, "accept", "task", "reviewed");
+  assert.equal(selected.block, id);
+  assert.equal(selected.expectedAvailability, "recorded");
+  const accept = (expectation = selected) => verdictCommand(cfg, "accept", id, "reviewed",
+    { callerBlock: "block:reviewer" }, expectation, () => []);
+  await assert.rejects(accept({ ...selected, expectedAvailability: "live" }), /availability changed/);
+  assert.equal(loadState(cfg).verdicts[id], undefined);
+  assert.equal(await accept(), "accepted task: reviewed");
+  assert.equal(await accept(), "accepted task: reviewed");
+  assert.equal(loadState(cfg).verdicts[id].by, "block:reviewer");
+  assert.equal(actions(cfg, null).filter(row => row.action === "accept").length, 1);
+});

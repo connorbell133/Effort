@@ -9,13 +9,16 @@ export interface QueueExpectation {
   expectedCheckout?: string | null;
 }
 
-export type VerdictExpectation = WorkExpectation & { expectedDone?: string };
+export type VerdictExpectation = WorkExpectation & { expectedDone?: string | null; expectedAvailability?: "live" | "recorded" };
+export type ReviewSelection = Required<Pick<VerdictExpectation, "expectedRound" | "expectedCheckout" | "expectedAvailability" | "expectedDone">> & { block: string };
+export type DeferExpectation = WorkExpectation & { expectedPredecessor?: string; expectedPredecessorQueueId?: string | null };
+export type DeferSelection = Required<DeferExpectation> & { block: string };
 type VerdictArgs = { block: string; text: string } & VerdictExpectation;
 type QueuedArgs = { name: string } & QueueExpectation;
 interface ReviewArguments {
   "verdict.accept": VerdictArgs;
   "verdict.reject": VerdictArgs;
-  "queue.defer": { block: string; after: string; preserve?: boolean } & WorkExpectation;
+  "queue.defer": { block: string; after: string; preserve?: boolean } & DeferExpectation;
   "queue.start": QueuedArgs;
   "queue.cancel": QueuedArgs;
   "queue.move": QueuedArgs & { position: number; json?: boolean };
