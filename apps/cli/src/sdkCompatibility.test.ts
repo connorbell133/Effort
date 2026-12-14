@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -62,5 +62,6 @@ test("only source commands can use compatibility when the client SDK is unavaila
     assert.equal(rejected.stdout, "");
     assert.match(rejected.stderr, /Cannot find package '@effort\/client-ts'/);
   }
-  assert.equal(existsSync(join(state, "serve.sock")), false);
+  assert.deepEqual(readdirSync(state).sort(), ["burst.json", "command-outcomes", "efforts"],
+    "compatibility commands leave only local configuration and command outcomes");
 });
