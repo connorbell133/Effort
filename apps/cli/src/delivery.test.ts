@@ -104,23 +104,22 @@ test("a lost PR operation is reported without repeating the push through the sta
   assert.equal(pr.local(), 0);
 });
 
-test("the public CLI carries the resolved caller into one hosted PR attempt", async t => {
+test("the installed CLI verifies the caller and attempts hosted PR delivery while the Rex link is down", async t => {
   const dir = mkdtempSync("/tmp/effort-cli-delivery-");
+  const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+  const artifact = join(dir, "installed");
+  execFileSync(process.execPath, [path("../scripts/build.mjs"), "--commands", path("../../../engine/node/src/engine/commands.json"),
+    "--sdk", path("../../../packages/client-ts"), "--output", artifact], { cwd: dir, stdio: "pipe" });
+  const resolvedCaller = { ...caller, block: "block:successor" };
   const calls: { op: string; params: unknown }[] = [];
   let drop = false;
   let fromTerminal = true;
+  let waitingForRex = false;
   const server = createServer(socket => {
     const callerNeedsRex = fromTerminal;
     let rexReady = false;
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
     write({ link: "down", engine: "typescript", version: 1 });
-    if (callerNeedsRex) {
-      const reconnect = setTimeout(() => {
-        rexReady = true;
-        write({ link: "up", engine: "typescript", version: 1 });
-      }, 100);
-      socket.once("close", () => clearTimeout(reconnect));
-    }
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
@@ -129,9 +128,17 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
       }
       calls.push({ op, params });
       if (op === "caller.resolve") {
-        assert.equal(rexReady, callerNeedsRex);
         assert.equal(params.block, callerNeedsRex ? caller.block : undefined);
-        write({ version: 1, id, result: callerNeedsRex ? caller : { effort: caller.effort } });
+        if (waitingForRex && !rexReady) {
+          write({ version: 1, id, code: "operation_failed", error: "Rex is still starting" });
+          const timer = setTimeout(() => {
+            rexReady = true;
+            write({ link: "up", engine: "typescript", version: 1 });
+          }, 75);
+          socket.once("close", () => clearTimeout(timer));
+          return;
+        }
+        write({ version: 1, id, result: callerNeedsRex ? resolvedCaller : { effort: caller.effort } });
         rexReady = false;
         write({ link: "down", engine: "typescript", version: 1 });
         return;
@@ -155,16 +162,24 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const entry = fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url));
+  const entry = join(artifact, "bin", "rex-effort");
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
   const cli = () => promisify(execFile)(process.execPath,
     [entry, "-e", "Fixture", "pr", "--title", "Fixture"], { cwd: dir, env: { ...env, ...(fromTerminal && { REX_BLOCK: caller.block }) }, timeout: 12_000 });
   const opened = await cli();
   assert.equal(opened.stdout, "pushed worker; opened https://example.invalid/3\n");
   assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
-  assert.deepEqual(calls[1]?.params, { ...caller, draft: false, force: false, title: "Fixture", format: "text" });
+  assert.deepEqual(calls[1]?.params, { ...resolvedCaller, draft: false, force: false, title: "Fixture", format: "text" });
 
   calls.splice(0);
+  waitingForRex = true;
+  assert.equal((await cli()).stdout, opened.stdout);
+  assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "caller.resolve", "pr.open"]);
+  assert.deepEqual(calls[0]?.params, calls[1]?.params);
+  assert.deepEqual(calls[2]?.params, { ...resolvedCaller, draft: false, force: false, title: "Fixture", format: "text" });
+
+  calls.splice(0);
+  waitingForRex = false;
   drop = true;
   await assert.rejects(cli(), error => {
     const result = error as Error & { code?: number; stderr?: string };

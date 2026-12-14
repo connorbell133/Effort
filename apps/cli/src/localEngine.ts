@@ -7,7 +7,7 @@ import { engineExecutable } from "./shell/engineExecutable.ts";
 import { createClient, EngineError, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
 
-export { canUseLegacyPath } from "@effort/client-ts";
+export { canUseLegacyPath, EngineError } from "@effort/client-ts";
 
 const CONNECT_MS = 10_000;
 const socketPath = () => {
