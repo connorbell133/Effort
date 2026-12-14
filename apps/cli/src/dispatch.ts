@@ -4,6 +4,7 @@ import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runTerminal, terminalOperation } from "./terminal.ts";
 import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
 import { runSignal, signalOperation } from "./signals.ts";
+import { manualQueueEdit, runQueueEdit } from "./queueEdits.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
@@ -95,10 +96,11 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
   const options = invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) return legacy(invocation);
-  if (queue && !manualQueueStartName(options)) return legacy(invocation);
+  const queueEdit = queue ? manualQueueEdit(options) : undefined;
+  if (queue && !queueEdit && !manualQueueStartName(options)) return legacy(invocation);
   const terminalOp = terminalOperation(invocation.command, options);
   if (terminal && !terminalOp) return legacy(invocation);
-  const operation = queue ? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options);
+  const operation = queue ? queueEdit?.op ?? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options);
   const snapshot = snapshotOperation(invocation.command, options);
   const env = process.env;
   if ((read && !snapshot) || (project && !operation) ||
@@ -114,6 +116,7 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
     try {
       handled = await invocation.withInterruption(abort =>
         engine.withCliEngine(async (client, waitFor) => {
+          if (queueEdit && !client.ready("board")) return false;
           // Caller discovery is read-only. Stop this private socket on interruption.
           const cancel = () => client.stop();
           abort.addEventListener("abort", cancel, { once: true });
@@ -130,18 +133,23 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
             abort.removeEventListener("abort", cancel);
           }
           if (!selected) return false;
+          if (queueEdit && env.REX_BLOCK && selected.block !== env.REX_BLOCK) return false;
           await waitFor(operation);
           if (terminalOp) {
             enteredSelection = true;
             return runTerminal(terminalOp, invocation, options, client, selected.effort, abort);
           }
-          if (operation === "queue.start") {
+          if (queueEdit) {
+            // An older owner can decline the write, but the compatibility path would reselect by name.
+            enteredSelection = true;
+            await runQueueEdit(invocation, queueEdit, client, selected.effort, abort, env);
+          } else if (operation === "queue.start") {
             enteredSelection = true;
             await runManualQueueStart(invocation, options, client, selected.effort, abort);
           } else if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
           else await runProjectEdits(invocation, options, client, selected.effort, { signal: abort });
           return true;
-        }, { startIfNeeded: installed && terminalOp !== "terminal.capture", operation, signal: abort }));
+        }, { startIfNeeded: installed && !queueEdit && terminalOp !== "terminal.capture", operation, signal: abort }));
     } catch (error) {
       if (enteredSelection) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
