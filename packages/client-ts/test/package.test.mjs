@@ -8,10 +8,11 @@ import { test } from "node:test";
 test("install only the tarball and use the public API over a real Unix socket", t => {
   const cwd = mkdtempSync(join(tmpdir(), "effort-sdk-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", cwd], { encoding: "utf8" }));
+  const archiveDirectory = process.env.EFFORT_SDK_ARTIFACT_DIR ? resolve(process.env.EFFORT_SDK_ARTIFACT_DIR) : cwd;
+  const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", archiveDirectory], { encoding: "utf8" }));
   assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|protocol|board|provisioning)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
-  execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "./" + archive.filename], { cwd });
+  execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(archiveDirectory, archive.filename)], { cwd });
   const packageRoot = join(cwd, "node_modules/@effort/client-ts");
   for (const file of ["index", "protocol", "board", "provisioning"]) {
     assert.doesNotMatch(readFileSync(join(packageRoot, "dist", file + ".js"), "utf8"), /node:|require\(|process\./);
