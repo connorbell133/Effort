@@ -85,7 +85,6 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
   let drop = false;
   const server = createServer(socket => {
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
-    let ready = false;
     write({ link: "down", engine: "typescript", version: 1 });
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
@@ -95,7 +94,6 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
         return;
       }
       requests.push({ op, params });
-      if (op !== "caller.resolve") assert.ok(ready, "cleanup must wait for Rex after host-only caller resolution");
       if (op === "upkeep.apply" && drop) {
         socket.destroy();
         return;
@@ -104,13 +102,6 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
         : op === "upkeep.preview" ? preview
         : { lines: ["retired Worker"], resources: [{ id: candidate.id, label: "Worker", status: "applied" }] };
       write({ version: 1, id, result });
-      if (op === "caller.resolve") {
-        const reconnect = setTimeout(() => {
-          ready = true;
-          write({ link: "up", engine: "typescript", version: 1 });
-        }, 100);
-        socket.once("close", () => clearTimeout(reconnect));
-      }
     });
   });
   server.listen(join(dir, "serve.sock"));

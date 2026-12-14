@@ -28,7 +28,8 @@ Testers install the prerelease DMG manually. After a partial upload, retry the o
 
 Use `rex-effort live sessions`, then `rex-effort live blocks SESSION_ID` and `rex-effort live capture BLOCK_ID`.
 The native conversation’s Terminal view scales the full Rex grid while observing. A focused terminal can resize an unowned grid. Choose full IDs from the lists. `rex-effort live watch` streams events without acting on efforts.
-The CLI and terminal Board use Node 24. The Mac app starts or reconnects to the standalone Effort Core service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
+The CLI and terminal Board use Node 24. For a registered effort, `rex-effort tui` starts or reconnects to the local engine. Quitting the Board leaves the daemon running, including nudges and automatic actions. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. A standalone Board can act while no service holds its automation lease.
+The Mac app starts or reconnects to the standalone Effort Core service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
 selecting a project opens its dedicated team lead conversation, and unowned sessions stay under Other sessions.
 Home never auto-selects the last project or starts a lead. New effort + and the sidebar + open the creation form at `/new`
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
@@ -222,6 +223,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   After an engine restart, its automatic starts resume when Rex dispatch had yet to begin.
 - If the dashboard cannot confirm a burst launch, use **Check request** before retrying. The Effort engine can read the
   saved launch result while Rex is disconnected. Live block evidence may be unavailable until Rex reconnects.
+- When desktop delivery, review, or cleanup asks for a compatible engine, start or update the selected engine. Check the original block after an uncertain delivery before sending again.
 - When a worker is blocked or evidence is incomplete, recover it with a focused instruction, reassign the work to a burst in
   an isolated checkout, or report the blocker and decision needed. Do not silently take over the worker's task.
 - New efforts, harness switches and regenerated handoffs carry this role from `burst.texts.orchestrator`; it is guidance,
@@ -252,7 +254,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
-  the engine (`rex-effort serve`; a Board only while no serve runs) nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
+  the engine nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
   A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). When the
   human takes a burst's local commit as the handoff ("no PR"), accept it. Effort records the effective checks and PR intent
   at launch and tracks verified outcomes per work round.

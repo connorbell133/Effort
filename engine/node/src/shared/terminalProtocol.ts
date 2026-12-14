@@ -1,4 +1,4 @@
-import type { TranscriptQuery, TranscriptSlice } from "./effort.ts";
+import type { BlockLive, TranscriptQuery, TranscriptSlice } from "./effort.ts";
 
 type Effort = { effort: string };
 type Block = Effort & { block: string };
@@ -12,9 +12,12 @@ export interface TerminalOperations {
   "terminal.capture": [Block & { lines: number }, { block: string; text: string }];
   "terminal.history": [Block & { query?: TranscriptQuery }, TranscriptSlice];
   "terminal.resolve": [Effort & { target: string }, { block: string; name: string }];
+  "terminal.live": [{ block: string }, BlockLive];
   "terminal.key": [Block & Mutation & { keys: string[] }, Receipt<{ block: string; name: string; keys: string[] }>];
   "terminal.place": [Mutation, Receipt<{ moved: string[] }>];
   "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];
+  "terminal.answer": [Block & Mutation & { kind: "codex-hooks"; label: string }, Receipt<{ applied: boolean }>];
+  "terminal.approve": [Block & Mutation & { approvalId: number | string; decision: string }, Receipt<{ applied: boolean }>];
   "terminal.reopen": [Mutation & ReopenTarget, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
   "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
@@ -52,7 +55,11 @@ export const terminalValidators = {
   "terminal.capture": { ...targeted, lines: value => integer(value, 1, 10_000) },
   "terminal.history": { ...targeted, query: optional(query) },
   "terminal.resolve": { effort, target: value => text(value) && !!value.trim() },
+  "terminal.live": { block },
   "terminal.key": { ...mutation, block, keys: words(32, 128) },
+  "terminal.answer": { ...mutation, block, kind: value => value === "codex-hooks", label: value => text(value, 256) && !!value.trim() },
+  "terminal.approve": { ...mutation, block, approvalId: value => text(value, 256) && !!value.trim() || integer(value, Number.MIN_SAFE_INTEGER),
+    decision: value => text(value, 128) && !!value.trim() },
   "terminal.place": mutation,
   "terminal.detach": mutation,
   "terminal.reopen": { ...mutation, block: optional(block), target: optional(value => text(value) && !!value.trim()) },

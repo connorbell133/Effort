@@ -15,8 +15,8 @@ const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url)
 const execute = promisify(execFile);
 const select = (preview: UpkeepPreview) => preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint }));
 
-for (const mode of ["engine", "compatibility"]) {
-  test(`confirmed upkeep revalidates files and Rex identities through the ${mode} adapter`, { timeout: 100_000 }, async (t) => {
+for (const mode of ["engine", "engine without Rex events"]) {
+  test(`confirmed upkeep revalidates files and Rex identities through the ${mode}`, { timeout: 100_000 }, async (t) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-upkeep-")));
     const repo = join(dir, "repo");
     const tree = (name: string) => join(dir, name);
@@ -95,7 +95,7 @@ for (const mode of ["engine", "compatibility"]) {
         process: { foreground: { cwd: b.dir, name: "fake-harness" } },
       })), view: { windows: [] } });
       if (args.includes("--all")) {
-        if (${mode === "compatibility"}) process.exit(1);
+        if (${mode === "engine without Rex events"}) process.exit(1);
         const { fifo } = JSON.parse(args.at(-1));
         require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
           const q = JSON.parse(line);
@@ -145,7 +145,7 @@ for (const mode of ["engine", "compatibility"]) {
 
     const preview = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "sweep");
     const caller = Number(readFileSync(inventory, "utf8").trim().split("\n").at(-1));
-    assert.equal(caller, mode === "compatibility" ? bridge.pid : daemon.pid, "the request ran in the intended host or fallback process");
+    assert.equal(caller, daemon.pid, "the request ran in the owning engine even without Rex events");
     assert.deepEqual(await cliLines("sweep"), preview.lines);
     assert.deepEqual(await ask("sweep", "Fixture", true), preview.lines);
     const explicit = await execute(process.execPath, [cli, "-e", "Fixture", "sweep", "--json"], {

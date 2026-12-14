@@ -4,7 +4,7 @@ export * from "./provisioning.js";
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
-  "terminal.capture", "terminal.history", "terminal.resolve", "terminal.key", "terminal.place",
+  "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start",
   "portfolio", "board", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
@@ -25,7 +25,7 @@ export const legacyOperations = [
 
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
-  "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
+  "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
@@ -126,13 +126,26 @@ type Receipt<T> =
   | { status: "done"; value: T }
   | { status: "in_progress" | "uncertain"; message: string };
 
+interface TerminalApproval {
+  id: number | string;
+  kind: "command" | "file";
+  command: string | null;
+  cwd: string | null;
+  reason: string | null;
+  files: string[];
+  at: string | null;
+}
+
 export interface TerminalOperations {
   "terminal.capture": [Block & { lines: number }, { block: string; text: string }];
   "terminal.history": [Block & { query?: TranscriptQuery }, TranscriptSlice];
   "terminal.resolve": [Effort & { target: string }, { block: string; name: string }];
+  "terminal.live": [{ block: string }, { approvals: TerminalApproval[]; text: string | null }];
   "terminal.key": [Block & Mutation & { keys: string[] }, Receipt<{ block: string; name: string; keys: string[] }>];
   "terminal.place": [Mutation, Receipt<{ moved: string[] }>];
   "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];
+  "terminal.answer": [Block & Mutation & { kind: "codex-hooks"; label: string }, Receipt<{ applied: boolean }>];
+  "terminal.approve": [Block & Mutation & { approvalId: number | string; decision: string }, Receipt<{ applied: boolean }>];
   "terminal.reopen": [Mutation & ReopenTarget, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
   "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },

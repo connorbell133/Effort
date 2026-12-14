@@ -2,8 +2,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { BridgeEvent, EffortSummary } from "../../../engine/node/src/shared/effort.ts";
-import type { HostStatus } from "../../../engine/node/src/shared/hostIds.ts";
+import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
 import { effortHome } from "./paths.ts";
@@ -64,18 +63,26 @@ const SILENT_MS = 70_000; // the stream pings every 25 s
 const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
 
 export interface ConnectionOptions {
-  emit: (event: BridgeEvent) => void;
+  emit: (event: RoutedEvent) => void;
   version: string;
   stateDir?: string; // where the last portfolio is kept; none: not kept
   fetch?: typeof fetch;
   retryMs?: readonly number[];
   fork?: { timeoutMs: number; dispatcher: object };
+  /** A public client can restrict transport rewriting to the method's known identities. */
+  forwardArgs?(method: string, args: readonly unknown[], host: string): unknown[];
+  /** Report a missing or incomplete reply after HTTP dispatch. */
+  preserveUncertainty?: boolean;
+  /** Strings such as a standalone terminal screen can be forwarded unmodified. */
+  forwardResult?(method: string, result: unknown, host: string): unknown;
   /** The host's bridge password, when one is saved for this connection. */
   password?: string;
 }
 
 /** The host refused the password, or asks for one this connection has not got. */
 class Locked extends Error {}
+
+export class PeerReplyUncertain extends Error {}
 
 export class HostConnection {
   readonly name: string;
@@ -84,7 +91,7 @@ export class HostConnection {
   private version: string | null = null;
   private error: string | null = null;
   private at: string | null = null;
-  private rows: EffortSummary[] | null = null; // named for this app
+  private rows: RoutedSummary[] | null = null; // named for this app
   private methods: Set<string> | null = null;
   private stopped = false;
   private attempt = 0;
@@ -112,7 +119,7 @@ export class HostConnection {
   }
 
   /** The host's portfolio as last read; while it is not reachable, the same rows with no session live. */
-  get summaries(): EffortSummary[] {
+  get summaries(): RoutedSummary[] {
     if (!this.rows) return [];
     return this.state === "up" || this.state === "outdated" ? this.rows : this.rows.map((row) => ({ ...row, live: false }));
   }
@@ -128,7 +135,7 @@ export class HostConnection {
     const file = this.snapshot;
     if (file) {
       try {
-        const saved = JSON.parse(await readFile(file, "utf8")) as { at?: string; summaries?: EffortSummary[] };
+        const saved = JSON.parse(await readFile(file, "utf8")) as { at?: string; summaries?: RoutedSummary[] };
         if (!this.rows && Array.isArray(saved.summaries)) {
           this.rows = saved.summaries.map((row) => summaryFromHost(row, this.name));
           this.at = saved.at ?? null;
@@ -221,7 +228,7 @@ export class HostConnection {
 
   private event(data: string) {
     if (this.stopped) return;
-    let event: BridgeEvent;
+    let event: RoutedEvent;
     try {
       event = JSON.parse(data);
     } catch {
@@ -255,7 +262,7 @@ export class HostConnection {
       do {
         this.again = false;
         try {
-          const raw = (await this.request("portfolio", [])) as EffortSummary[] | null;
+          const raw = (await this.request("portfolio", [])) as RoutedSummary[] | null;
           if (this.stopped) return;
           if (!Array.isArray(raw)) continue; // its engine is starting: its own change event follows
           this.rows = raw.map((row) => summaryFromHost(row, this.name));
@@ -291,7 +298,8 @@ export class HostConnection {
       });
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause;
-      throw new Error(`${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`);
+      const message = `${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`;
+      throw this.opts.preserveUncertainty ? new PeerReplyUncertain(message, { cause: e }) : Error(message);
     }
     if (res.status === 401) {
       // Its password changed under an open connection: say so now, and let the connection find out the rest.
@@ -299,7 +307,10 @@ export class HostConnection {
       throw new Error(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
     }
     if (res.status === 202) return null;
-    const out = (await res.json().catch(() => null)) as { error?: string } | null;
+    const out = (await res.json().catch(error => {
+      if (res.ok && this.opts.preserveUncertainty) throw new PeerReplyUncertain(`${this.name} did not return a complete ${method} reply.`, { cause: error });
+      return null;
+    })) as { error?: string } | null;
     if (!res.ok) throw new Error(out?.error ?? `${this.name}: ${method} answered HTTP ${res.status}`);
     return out;
   }
@@ -307,7 +318,9 @@ export class HostConnection {
   /** One bridge call on the host: `args` and the answer are named for this app. */
   async call(method: string, args: readonly unknown[]): Promise<unknown> {
     if (this.state === "down" || this.state === "locked") throw new Error(this.error ?? `${this.name} is not reachable`);
-    return resultFromHost(method, await this.request(method, argsToHost(method, args, this.name)), this.name);
+    const forwarded = (this.opts.forwardArgs ?? argsToHost)(method, args, this.name);
+    const result = await this.request(method, forwarded);
+    return (this.opts.forwardResult ?? resultFromHost)(method, result, this.name);
   }
 }
 

@@ -43,6 +43,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - See every checkout on the effort dashboard's checkout map: one line per checkout (a fork under the checkout it came from), its branch, uncommitted changes, PR and checks, the agents working there, and what is wrong (missing, two writers, orphan). Each block shows its checkout, branch, and whether it is the writer or a helper there.
 - Follow a running effort from an authorized browser on your private network.
 - When a burst launch is unconfirmed, **Check request** reads its saved result while the Effort engine is reachable, even during a Rex outage.
+- The desktop sends messages, terminal controls, reviews, and cleanup confirmations to the local engine. If an engine lacks a required operation, Effort asks you to start or update it before making the change.
 
 The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
 
@@ -161,6 +162,8 @@ Explicitly invoke `/re:setup-effort` in Claude Code or `$setup-effort` with dire
 ## How it works
 
 Effort Core runs as a persistent Node service. Its package under `engine/node/` can build, start, and test on its own. Desktop bundles that engine, and the existing `bin/rex-effort` entry point supports standalone commands and older hosts. Desktop, the CLI, and the browser live under `apps/desktop/`, `apps/cli/`, and `apps/web/`. Electron and the browser share the React renderer in `packages/ui/`. [Engine development](engine/node/README.md)
+
+Opening `rex-effort tui` for a registered effort starts or reconnects to the local engine. Quitting the Board leaves the engine running, including nudges and other automation. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. [Terminal Board lifecycle](docs/reference/engine.md#terminal-board-lifecycle)
 
 ![Effort connects its desktop and browser clients to a shared engine that coordinates Rex blocks and coding harnesses](docs/assets/architecture.svg)
 
