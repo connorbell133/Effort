@@ -1,0 +1,83 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.reopen",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "status": "uncertain",
+          "message": "Check the affected effort"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 8,
+        "op": "terminal.reopen",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-2",
+          "target": "Previous Worker"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 8,
+        "result": {
+          "status": "done",
+          "value": {
+            "effort": "Fixture",
+            "block": "block:new",
+            "session": "Fixture",
+            "agent": "block:original",
+            "reopened": true
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.reopen",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent",
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 9,
+        "op": "terminal.reopen",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-3",
+          "block": "block:agent",
+          "target": "Previous Worker"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

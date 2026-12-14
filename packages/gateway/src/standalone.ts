@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+import { createClient, EngineError, type Patch } from "@effort/client-ts";
+import packageInfo from "../package.json" with { type: "json" };
+import { socketTransport } from "@effort/client-ts/node";
+import { browserSdkHandlers } from "./browserOperations.ts";
+import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
+import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
+import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
+import { serveBridge } from "./http.ts";
+import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAgent.ts";
+import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
+import { effortHome, stateDir } from "./paths.ts";
+import { routeHosts, type RoutedEvent } from "./router.ts";
+
+interface Settings { hosts?: unknown; bridgeNames?: unknown }
+function config(): Settings {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(effortHome(), "burst.json"), "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Settings : {};
+  } catch { return {}; }
+}
+
+function password(action: string) {
+  if (!["show", "reset", "off"].includes(action)) throw Error("serve --password: show, reset or off");
+  const fromEnv = !!process.env.REX_EFFORT_BRIDGE_PASSWORD?.trim();
+  if (fromEnv && action !== "show")
+    throw Error("The password comes from REX_EFFORT_BRIDGE_PASSWORD: change it where that is set.");
+  const file = passwordFile();
+  if (action === "off") {
+    removePassword(file);
+    console.error("No bridge password now: anyone who can reach this host's bridge can act on it. Names in bridgeNames are no longer answered.");
+    return;
+  }
+  const existing = action === "show" ? readPassword(file) : null;
+  console.log(existing ?? createPassword(file));
+  console.error(existing ? (fromEnv ? "From REX_EFFORT_BRIDGE_PASSWORD." : `Kept in ${file}.`)
+    : `A new password is set now: browsers and connections sign in with it. Kept in ${file}.`);
+}
+
+const unavailable = () => { throw Error("This operation requires the desktop host"); };
+
+function knownBrowserMethod(name: string): BrowserMethod {
+  if (!isBrowserMethod(name)) throw Error("Unsupported browser operation.");
+  return name;
+}
+
+function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof browserSdkHandlers>["handlers"]>>, ready: () => boolean, forwarded: boolean): Handlers {
+  const all = forwarded ? router.own : router.handlers;
+  const methods = publicHandlers(all) as Handlers;
+  return Object.fromEntries(Object.entries(methods).flatMap(([name, handler]) => {
+    if (!isBrowserMethod(name) || forwarded && !canForwardBrowserCall(name)) return [];
+    const run = async (...raw: unknown[]) => {
+      browserCall(name, raw, forwarded ? [] : router.hostNames());
+      if (forwarded && isGlobalBrowserEdit(name, raw)) throw Error("Change global settings on the host you are using.");
+      if (!ready()) {
+        if (name === "portfolio") return forwarded ? PENDING : router.offlineReads.portfolio();
+        if (name === "board") return forwarded ? PENDING : router.offlineReads.board(raw[0] as string);
+      }
+      const burst = name === "burst" ? { ...(raw[1] as { requestId?: string }) } : undefined;
+      if (burst) {
+        burst.requestId ??= randomUUID();
+        raw[1] = burst;
+      }
+      try {
+        return await handler(...raw);
+      } catch (error) {
+        const unconfirmed = error instanceof PeerReplyUncertain || error instanceof EngineError
+          && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code);
+        if (!unconfirmed || !isBrowserWrite(name)) throw error;
+        const message = "The host did not confirm this operation. Check the Board before retrying.";
+        if (burst) return { phase: "uncertain", effort: raw[0], requestId: burst.requestId, message };
+        throw Error(message, { cause: error });
+      }
+    };
+    return [[name, run] as const];
+  }));
+}
+
+export async function main(args: string[], version: string) {
+  const { values } = parseArgs({ args, options: {
+    help: { type: "boolean", short: "h" }, password: { type: "string" },
+    port: { type: "string" }, socket: { type: "string" }, "web-root": { type: "string" },
+    install: { type: "boolean" }, uninstall: { type: "boolean" },
+  } });
+  if (values.help) {
+    console.log("rex-effort-gateway [--socket PATH] [--port PORT] [--web-root PATH] [--install|--uninstall]\nrex-effort-gateway --password show|reset|off");
+    return;
+  }
+  if (values.password !== undefined) return password(values.password);
+  if (values.uninstall) return console.log(removeGatewayLogin());
+  if (values.install) requireMac();
+  const port = Number(values.port ?? process.env.REX_EFFORT_HTTP_PORT ?? "5199");
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) throw Error("Port must be an integer from 0 to 65535.");
+  const assets = values["web-root"] ?? process.env.REX_EFFORT_WEB_ROOT;
+  if (assets !== undefined && !existsSync(join(resolve(assets), "index.html"))) throw Error("The web root must contain index.html.");
+  const socket = values.socket ?? process.env.REX_EFFORT_ENGINE_SOCKET ?? join(stateDir(), "serve.sock");
+  if (values.install) {
+    const args = ["--socket", resolve(socket), "--port", String(port)];
+    if (assets !== undefined) args.push("--web-root", resolve(assets));
+    return console.log(installGatewayLogin({
+      entry: fileURLToPath(new URL("../bin/rex-effort-gateway.mjs", import.meta.url)), args,
+      effortHome: resolve(effortHome()), state: resolve(stateDir()),
+    }));
+  }
+  const passwordNow = watchedPassword();
+  let namesAt = 0;
+  let names: string[] = [];
+  const allowedNames = () => {
+    if (Date.now() - namesAt > 2000) {
+      names = bridgeNames(config().bridgeNames);
+      namesAt = Date.now();
+    }
+    return names;
+  };
+  const subscribers = new Set<(event: RoutedEvent) => void>();
+  const emit = (event: RoutedEvent) => subscribers.forEach(listener => listener(event));
+  const subscribe = (listener: (event: RoutedEvent) => void) => {
+    subscribers.add(listener);
+    return () => { subscribers.delete(listener); };
+  };
+  let observePatch: (patch: Patch) => void = () => {};
+  const client = createClient({
+    connect: socketTransport(socket),
+    onPatch(patch) {
+      observePatch(patch);
+      emit({ patch } as unknown as RoutedEvent);
+    },
+    onState: () => emit({ host: "local", setup: true, portfolio: true }),
+    onEvent: event => {
+      if (event.block) emit({ block: event.block });
+      else emit({ host: "local" });
+    },
+  });
+  const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }));
+  observePatch = workflows.observePatch;
+  const router = routeHosts(workflows.handlers, {
+    subscribe, version,
+    hosts: () => config().hosts,
+    saveHosts: async () => unavailable(),
+    passwords: hostPasswords(),
+    addProject: async () => unavailable(),
+    dictate: async () => unavailable(),
+    checkPassword: (name, url, cleartext) => checkPassword(name, url, cleartext, fetch),
+    selectHost: (method, args, hosts) => isBrowserMethod(method) ? browserCall(method, args, hosts).host : "local",
+    connect: (host, peer) => new HostConnection(host, {
+      ...peer, version, preserveUncertainty: true,
+      forwardArgs: (method, args, name) => browserCall(knownBrowserMethod(method), args, [name]).args,
+      forwardResult: browserResult,
+    }),
+  });
+  client.start();
+  const server = serveBridge(httpSurface(router, client.up, false), router.subscribe, undefined, assets && resolve(assets), {
+    info: { version, artifactVersion: packageInfo.version, boardRevisions: true },
+    own: { handlers: httpSurface(router, client.up, true), subscribe },
+    auth: () => ({ password: passwordNow(), names: allowedNames() }),
+  });
+  const interrupted = () => { server.close(); server.closeAllConnections(); };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
+  try {
+    await new Promise<void>((done, reject) => {
+      server.once("error", reject);
+      server.once("close", done);
+      server.listen(port, "127.0.0.1", () => {
+        const address = server.address();
+        if (address && typeof address !== "string") console.error(`Effort bridge on http://127.0.0.1:${address.port}`);
+      });
+    });
+  } finally {
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
+    router.stop();
+    client.stop();
+  }
+}

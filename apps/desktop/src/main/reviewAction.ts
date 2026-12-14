@@ -1,12 +1,8 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { BURST_WORKER_TIMEOUT_MS, ENGINE_PROTOCOL_VERSION, engineRecord, validateEngineRequest } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { isReviewOperation, type ReviewRequest } from "../../../../engine/node/src/shared/reviewActions.ts";
-import { engineResources, loadConfig } from "../../../../engine/node/src/engine/core.ts";
-import { requestLocalOperation } from "../../../../engine/node/src/engine/operationClient.ts";
-import { runWorkflowInWorker } from "../../../../engine/node/src/engine/workflowWorker.ts";
 import { effortArg } from "../../../../engine/node/src/adapters/args.ts";
 import { changed, viaEngineMutation } from "./rexConnection.ts";
+import { engineRequired } from "./engineRequired.ts";
 
 function requiredIdentity(input: unknown): unknown {
   if (typeof input !== "string" || !input) throw Error("The queued burst changed. Refresh the Board and try again.");
@@ -29,7 +25,7 @@ function reviewRequest(effort: string, action: unknown): ReviewRequest {
       expectedAfter: action.expectedAfter, expectedCheckout: action.expectedCheckout };
     params = op === "queue.move" ? { ...base, ...queue, position: action.position, json: action.json } : { ...base, ...queue };
   }
-  // The fallback receives the same checked input. No caller identity, path-based effort, or other command is accepted.
+  // The host rechecks this exact selection using its own state.
   return validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op, params }) as ReviewRequest;
 }
 
@@ -39,14 +35,6 @@ export async function reviewAction(effort: string, action: unknown): Promise<str
   const timeoutMs = op === "queue.start" ? BURST_WORKER_TIMEOUT_MS : 25_000;
   try {
     const options = { timeoutMs: timeoutMs + 5000 };
-    return await viaEngineMutation(op, params, async () => {
-      // During a relay reconnect, use the daemon if its socket is already listening.
-      const local = await requestLocalOperation(loadConfig(target, { allowPath: false }), op, params, undefined, options);
-      if (local) return local.result;
-      const engineSource = join(engineResources, "src", "engine");
-      return runWorkflowInWorker(pathToFileURL(join(engineSource, "reviewCommands.ts")), op, params, {
-        timeoutMs, workerEntry: pathToFileURL(join(engineSource, "workflowWorker.ts")),
-      });
-    }, undefined, options);
+    return await viaEngineMutation(op, params, engineRequired, undefined, options);
   } finally { changed({ effort: target }); }
 }

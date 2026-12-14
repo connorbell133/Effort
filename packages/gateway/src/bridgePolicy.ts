@@ -1,5 +1,4 @@
-import { isBridgeMethod, type BridgeMethod } from "../../../engine/node/src/shared/bridgeMethods.ts";
-import type { Bridge } from "../../../engine/node/src/shared/effort.ts";
+import { isBridgeMethod, type BridgeMethod } from "./namedMethods.ts";
 
 /** The named handlers used by IPC, the host router and the HTTP adapter. */
 export type Handlers = Record<string, (...args: any[]) => Promise<unknown>>;
@@ -24,12 +23,12 @@ interface HttpHandlersOptions {
   offlineReads?: OfflineReads;
 }
 
-type PublicReads = Pick<Bridge, "setupStatus"> & Pick<Handlers, "portfolio" | "board">;
+type PublicReads = { setupStatus(...args: any[]): Promise<object> } & Pick<Handlers, "portfolio" | "board">;
 
 export function httpHandlers<T extends PublicReads>(all: T, { ready, offlineReads }: HttpHandlersOptions) {
   return {
     ...publicHandlers(all),
-    setupStatus: async (...args: Parameters<PublicReads["setupStatus"]>) =>
+    setupStatus: async (...args: Parameters<T["setupStatus"]>) =>
       ({ ...await all.setupStatus(...args), canManageLinearKey: false, canOpenSetupTerminal: false }),
     // A browser can use reachable hosts while the local engine is starting. Do not wait for a CLI run.
     portfolio: async () => ready() ? all.portfolio() : offlineReads?.portfolio() ?? PENDING,

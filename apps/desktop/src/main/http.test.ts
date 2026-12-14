@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { MAX_UPLOAD_BYTES } from "../../../../engine/node/src/shared/attachments.ts";
+import { bridgeMethods } from "../../../../engine/node/src/shared/bridgeMethods.ts";
 import { allowedHost, allowedOrigin, encoding, MAX_BODY_BYTES, PENDING, serveBridge, staticFile } from "./http.ts";
 
 test("only localhost and tailnet names may call the bridge", () => {
@@ -357,7 +358,11 @@ test("with a password, the bridge answers a request that carries it or a signed-
 
 test("remote callers cannot dispatch engine protocol requests or bypass bridge authentication", async (t) => {
   const { handlers } = await import("./handlers.ts");
-  const { httpHandlers } = await import("../../../../packages/gateway/index.ts");
+  const { httpHandlers, publicHandlers } = await import("../../../../packages/gateway/index.ts");
+  const rendererMethods = Object.keys(bridgeMethods(async () => undefined));
+  const desktopOnly = ["openSetupTerminal", "removeLinearKey", "saveLinearKey"];
+  assert.deepEqual(Object.keys(publicHandlers(Object.fromEntries(rendererMethods.map(name => [name, true])))),
+    rendererMethods.filter(name => !desktopOnly.includes(name)));
   let polls = 0;
   let privateCalls = 0;
   const denied = ["linear-credential-changed", "requestEngine", "saveLinearKey", "removeLinearKey", "openSetupTerminal"];

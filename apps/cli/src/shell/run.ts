@@ -3,6 +3,7 @@ import { help, parse, type CommandSchema } from "./arguments.ts";
 
 export type Output =
   | { kind: "text"; text: string }
+  | { kind: "progress"; text: string }
   | { kind: "json"; value: unknown; pretty?: boolean }
   | { kind: "raw"; text: string };
 
@@ -49,7 +50,8 @@ const node: ShellStreams = {
 export async function runShell(argv: string[], schema: CommandSchema, adapter: CommandAdapter, streams = node): Promise<void> {
   const jsonError = argv.includes("--json");
   const write = (output: Output) => {
-    if (output.kind === "raw") streams.stdout(output.text);
+    if (output.kind === "progress") streams.stderr(output.text + "\n");
+    else if (output.kind === "raw") streams.stdout(output.text);
     else if (output.kind === "json") streams.stdout(String(JSON.stringify(output.value, null, output.pretty ? 2 : undefined)) + "\n");
     else streams.stdout(output.text + "\n");
   };
@@ -68,16 +70,14 @@ export async function runShell(argv: string[], schema: CommandSchema, adapter: C
       return write({ kind: "text", text: help(schema) });
     if (!Object.hasOwn(schema, command)) throw Error("unknown command: " + command);
 
+    const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
+    if ((command !== "supervise" || raw.length === 1) && before.some(s => s === "--help" || s === "-h")) {
+      return write({ kind: "text", text: help(schema, command) });
+    }
+
     const status = await adapter({
       command, effort, raw, stdin: streams.stdin, write, withInterruption: streams.withInterruption,
-      options() {
-        const before = raw.includes("--") ? raw.slice(0, raw.indexOf("--")) : raw;
-        if ((command !== "supervise" || raw.length === 1) && before.some(s => s === "--help" || s === "-h")) {
-          write({ kind: "text", text: help(schema, command) });
-          return;
-        }
-        return parse(schema, command, raw);
-      },
+      options: () => parse(schema, command, raw),
     });
     if (status !== undefined) streams.exit(status);
   } catch (error) {

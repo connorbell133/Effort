@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { setupAction } from "./setupTerminal.ts";
 import { effortHome } from "../../../../engine/node/src/engine/core.ts";
 import { homedir } from "node:os";
+import type { SettingRow } from "@effort/client-ts";
 import type { SetupItem, SetupSnapshot } from "../../../../engine/node/src/shared/setup.ts";
 import { keychainStore, validateLinearKey } from "../../../../engine/node/src/node/linearCredential.ts";
-import { loadBurst } from "../../../../engine/node/src/engine/burst.ts";
 import { claudeCommands, codexCommands } from "../../../../engine/node/src/adapters/commands.ts";
 import { loginPath } from "./cli.ts";
 import { effortRoot } from "./appPath.ts";
@@ -39,8 +39,35 @@ export async function githubItems(run: RunProbe, host = process.env.GH_HOST || "
   }
   return [tool, auth];
 }
-export async function harnessItems(run: RunProbe, c = loadBurst({}), home = homedir()): Promise<SetupItem[]> {
-  const p = c.profiles?.[c.default] ?? {};
+interface HarnessSetup {
+  default?: string;
+  profiles?: Record<string, { agent?: string; plugin?: string }>;
+  agents?: Record<string, { kind?: string; cmd?: string }>;
+}
+
+export function setupHarnessConfig(rows: readonly SettingRow[]): HarnessSetup {
+  const values = new Map(rows.map(row => [row.key, row.value]));
+  const read = (key: string) => {
+    const value = values.get("burst." + key);
+    return typeof value === "string" ? value : undefined;
+  };
+  const profile = read("default") ?? "";
+  const agent = read("profiles." + profile + ".agent") || "claude";
+  return {
+    default: profile,
+    profiles: { [profile]: { agent, plugin: read("profiles." + profile + ".plugin") } },
+    agents: { [agent]: { kind: read("agents." + agent + ".kind"), cmd: read("agents." + agent + ".cmd") } },
+  };
+}
+
+export function setupHarnessKind(conf: HarnessSetup) {
+  const profile = conf.profiles?.[conf.default ?? ""] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
+  const kind = harness.kind || profile.agent || "claude";
+  return (kind === "claude" || kind === "codex") && new RegExp(`^${kind}(?:\\s|$)`).test(harness.cmd || "") ? kind : "custom";
+}
+
+export async function harnessItems(run: RunProbe, c: HarnessSetup, home = homedir()): Promise<SetupItem[]> {
+  const p = c.profiles?.[c.default ?? ""] ?? {};
   const name = p.agent || "claude", h = c.agents?.[name] ?? {};
   const kind = h.kind || name;
   // Only standard commands have known read-only status contracts. Never execute custom wrappers.
@@ -60,14 +87,17 @@ export async function harnessItems(run: RunProbe, c = loadBurst({}), home = home
   const available = kind === "claude" ? commands.some(c=>c.name === "re:effort-status") : commands.some(c=>c.name === "rex-effort");
   return [tool,auth,{id:"skills",label:kind === "claude" ? "Effort plugin" : "Effort skill",required:false,evidence:available ? "Effort commands discovered" : undefined,state:available?"ready":"missing",detail:available?"Effort commands discovered; hook execution was not tested.":kind === "claude"?"Install and enable re@rex-effort in Claude Code (see README).":"Link the rex-effort skill into ~/.agents/skills (see README)."}];
 }
-export async function collectSetup(link: boolean, pending: boolean, run: RunProbe = runProbe): Promise<SetupSnapshot> {
+export async function collectSetup(
+  link: boolean, pending: boolean, settings: () => Promise<SettingRow[]>, run: RunProbe = runProbe,
+): Promise<SetupSnapshot> {
   await loginPath();
+  const config = settings().then(setupHarnessConfig);
   const groups = await Promise.allSettled([
     toolItem("rex", "Rex installed", "rex", run).then(async tool => {
       const probe = !link && tool.state === "ready" ? await run("rex",["session","list","--json"]) : null;
       return [tool, { id:"rex-link",label:"Rex server / Effort link",required:true,state:link?"ready":"unknown",evidence:link?"Live Effort link verified":undefined,detail:link?"Effort link connected.":probe?.code===0?"Rex server reachable; Effort link disconnected.":"Cannot verify server connection. Open Rex and check the Effort service; no restart was attempted." } as SetupItem];
     }),
-    githubItems(run), harnessItems(run),
+    githubItems(run), config.then(value => harnessItems(run, value)),
   ]);
   const items = groups.flatMap((g,i) => g.status === "fulfilled" ? g.value : [{id:["rex","github","harness"][i]!,label:["Rex","GitHub","Default harness"][i]!,state:"unknown" as const,required:i !== 2,detail:"Status check unavailable. Check again."}]);
   const stored = await keychainStore().read();
@@ -80,9 +110,7 @@ export async function collectSetup(link: boolean, pending: boolean, run: RunProb
     catch {state="attention";detail="Linear identity check failed. Check the key and connection; previous saved key is unchanged.";}
   }
   items.push({id:"linear",label:"Linear",required:false,state,detail,evidence:state === "ready" ? "API identity verified" : undefined});
-  const conf = loadBurst({}), profile = conf.profiles?.[conf.default] ?? {}, harness = conf.agents?.[profile.agent || "claude"] ?? {};
-  const selected = harness.kind || profile.agent || "claude";
-    const kind = ["claude","codex"].includes(selected) && new RegExp(`^${selected}(?:\\s|$)`).test(harness.cmd || "") ? selected : "custom";
+  const kind = setupHarnessKind(await config.catch((): HarnessSetup => ({})));
   for (const item of items) item.action = setupAction(item.id,kind,effortRoot(),effortHome,process.env.GH_HOST || "github.com");
   return {checkedAt:new Date().toISOString(),items,linearSource:source,canManageLinearKey:process.platform === "darwin",canOpenSetupTerminal:process.platform === "darwin",engineRefreshPending:pending};
 }

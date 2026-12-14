@@ -1,7 +1,9 @@
 import { parse } from "./args.ts";
 
 const help = "Usage: rex-effort-engine serve [--daemon|--connect|--connect-only|--install|--uninstall]\n"
-  + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]";
+  + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]\n"
+  + "       rex-effort-engine doctor EFFORT\n"
+  + "       rex-effort-engine read-serve";
 
 export async function engineMain([command, ...args]: string[]) {
   switch (command) {
@@ -20,6 +22,15 @@ export async function engineMain([command, ...args]: string[]) {
       const result = await (await import("./harnessReads.ts")).discoverOffline(args);
       // A model query may have opened a live Codex connection. Only this one-shot process ends here.
       process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
+      return;
+    }
+    case "read-serve":
+      if (args.length) throw Error("Usage: rex-effort-engine read-serve");
+      return (await import("./readObserver.ts")).serveReadObserver();
+    case "doctor": {
+      if (args.length !== 1) throw Error("Usage: rex-effort-engine doctor EFFORT");
+      const { installedDiagnosis } = await import("./repairCommands.ts");
+      console.log(JSON.stringify(await installedDiagnosis(args[0]!)));
       return;
     }
     case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);

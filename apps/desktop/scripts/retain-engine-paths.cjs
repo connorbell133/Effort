@@ -1,11 +1,19 @@
 const { existsSync, mkdirSync, symlinkSync } = require("node:fs");
 const { dirname, join, relative } = require("node:path");
 
-module.exports = function retainEnginePaths({ appOutDir, electronPlatformName, packager }) {
+module.exports = async function retainEnginePaths({ appOutDir, electronPlatformName, packager }) {
   if (electronPlatformName !== "darwin" && electronPlatformName !== "linux") return;
   const resources = electronPlatformName === "darwin"
     ? join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources")
     : join(appOutDir, "resources");
+  const suppliedCli = process.env.EFFORT_DESKTOP_CLI_ARTIFACT;
+  if (suppliedCli) {
+    const { stageArtifact } = await import("./stage-artifact.mjs");
+    stageArtifact(suppliedCli, join(resources, "cli"), {
+      kind: "CLI", manifestFile: "cli-artifact.json",
+      executables: { executable: "bin/rex-effort", readExecutable: "bin/rex-effort-read" },
+    });
+  }
   const aliases = {
     // Raw headless bridge modules resolve bare imports from Resources, beside the app tree.
     "node_modules/undici": "app/node_modules/undici",
