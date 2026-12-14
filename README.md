@@ -47,6 +47,8 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
 
+The installed CLI reads live terminal screens with `capture` through a running owner. It sends `key` to the specific block the owner resolved. If confirmation is lost, inspect the dialog before pressing keys again.
+
 Use `rex-effort -e NAME queue start BURST` to start a queued burst manually through the local engine. The installed CLI checks the live selection before starting it. [Manual queue starts and compatibility](docs/reference/cli.md#manual-queue-starts)
 
 With the independently installed CLI, `rex-effort portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running local engine. These snapshot commands never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)

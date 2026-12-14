@@ -107,7 +107,25 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
   await assert.rejects(promisify(execFile)(process.execPath, [cli, ...args], {
     cwd: dir, env: { ...env, REX_EFFORT_QUEUE_CLAIM: "automatic" }, timeout: 12_000,
   }), { code: 1, stdout: "", stderr: /compatibility installation/ });
-  assert.deepEqual(requests, [], "a detached claim cannot become a manual start");
+  assert.equal(requests.length, 0, "a detached claim cannot become a manual start");
+
+  const observed = { block: "block:agent", name: "Agent" };
+  answers["terminal.resolve"] = observed;
+  answers["terminal.capture"] = { block: observed.block, text: "  before\nafter  " };
+  answers["terminal.key"] = { status: "done", value: { ...observed, keys: ["down", "enter"] } };
+  const read = await run(["-e", "Alias", "capture", "Agent", "-n", "2"]);
+  assert.deepEqual([read.stdout, read.stderr], ["  before\nafter  \n", ""]);
+  const press = await run(["-e", "Alias", "key", "Agent", "down", "enter"]);
+  assert.deepEqual([press.stdout, press.stderr], ["pressed down enter in Agent\n", ""]);
+  const requestId = (requests.at(-1)?.[1] as { requestId: string }).requestId;
+  assert.match(requestId, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(requests, [
+    ["caller.resolve", caller], ["terminal.resolve", { effort, target: "Agent" }],
+    ["terminal.capture", { effort, block: observed.block, lines: 2 }],
+    ["caller.resolve", caller], ["terminal.resolve", { effort, target: "Agent" }],
+    ["terminal.key", { effort, block: observed.block, keys: ["down", "enter"], requestId }],
+  ]);
+  cases.push({ args: ["-e", "Alias", "capture", "Agent"], output: "" });
 
   const missing = join(dir, "missing");
   mkdirSync(missing);
