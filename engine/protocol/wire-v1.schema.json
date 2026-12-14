@@ -121,6 +121,7 @@
             "harness.models",
             "harness.profileModels",
             "harness.catalog",
+            "block.diff",
             "archived.screen",
             "screen",
             "call",

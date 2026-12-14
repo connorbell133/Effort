@@ -157,6 +157,20 @@ test("a read retry retains cursor arguments and refuses a downgrade after dispat
   assert.equal(original(f, "board").length, 1);
 });
 
+test("block diff retries the original scope without a live Rex link", async t => {
+  const f = fixture(t);
+  const params = { effort, block: "block:selected", recorded: true };
+  const error = await lose(f, "block.diff", params, "down");
+  params.block = "block:other";
+  assert.equal(error.recoveryClass, "read");
+  const retry = error.recover();
+  await tick();
+  sent(f, "block.diff", { effort, block: "block:selected", recorded: true });
+  const result = { status: "ready", diff: { source: "jj", base: null, branch: null, files: [], note: null } };
+  f.peer.answer(result);
+  assert.deepEqual(await retry, { status: "recovered", result });
+});
+
 test("idempotent repeat needs confirmation of the original scope and field values", async t => {
   const f = fixture(t);
   const params = { scope: { kind: "effort", effort }, key: "burst.profiles.worker", fields: { agent: "codex" } };

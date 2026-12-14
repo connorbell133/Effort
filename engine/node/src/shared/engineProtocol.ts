@@ -8,6 +8,7 @@ import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPr
 
 import type { ArchivedInventory, BoardDetails, BoardPrDetails, PortfolioPrograms } from "./projectionProtocol.ts";
 import type { ProvisioningOperations } from "./provisioning.ts";
+import { validBlockDiffEffort, type BlockDiffParams, type BlockDiffResult } from "./blockDiffProtocol.ts";
 export { scopedSettingEditable, scopedSettingSetEditable } from "./settingsPolicy.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
@@ -18,7 +19,7 @@ export function engineOperationNeedsRex(operation: string): boolean {
   return ![
     "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
-    "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
+    "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
   ].includes(operation);
 }
 
@@ -100,6 +101,7 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "harness.models": [HarnessBlock, BlockModels | null];
   "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
   "harness.catalog": [{ kind: HarnessKind }, { models: HarnessModel[]; efforts: string[] }];
+  "block.diff": [BlockDiffParams, BlockDiffResult];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
@@ -397,6 +399,7 @@ const validators: Validators = {
   "harness.models": harnessBlock,
   "harness.profileModels": { kind: validHarnessKind },
   "harness.catalog": { kind: validHarnessKind },
+  "block.diff": { effort: validBlockDiffEffort, block: validBlock, recorded: optionalBoolean },
   "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },

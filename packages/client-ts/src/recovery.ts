@@ -17,6 +17,7 @@ const recoveryClasses = {
   "notes": "read",
   "call": "read",
   "block": "read",
+  "block.diff": "read",
   "harness.commands": "read",
   "harness.models": "read",
   "harness.profileModels": "read",

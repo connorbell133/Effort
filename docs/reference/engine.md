@@ -9,6 +9,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
+  - Checkout and pull request diffs
   - SDK request recovery
 - Local work timing
 - Link requests
@@ -183,6 +184,24 @@ The versioned `burst.create` command records intent in this host's state directo
 The request ID identifies one submission and its input fingerprint. A repeat can return the recorded result or
 an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
 receipt keeps its identity across an engine restart.
+
+### Checkout and pull request diffs
+
+`block.diff` is a version 1 read advertised by engines that compute diffs. Select the effort or exact live
+Rex session and a `block:…` ID. For a connected host, qualify both identities with the same connection name,
+for example `main@studio` and `block:ab12@studio`. The desktop bridge routes that pair to the connection
+and passes the owning engine its local IDs in `{ effort, block, recorded? }`. A direct SDK client selects the
+owner by connecting to its endpoint and sends local IDs. The owner resolves the checkout and any archived PR
+from its own live inventory and effort records.
+
+The host reads live Git changes, or the last recorded Jujutsu change when the project enables Jujutsu and the
+caller passes `recorded: true`. A configured effort's archived block can use its recorded PR when the
+checkout is gone, even while the Rex link is down. Diffs include binary summaries, truncation markers and
+an explanation when a result is unavailable. Archived PR reads use the recorded repository on the owning
+engine’s configured GitHub host. Set the owner’s `GH_HOST` for GitHub Enterprise. The SDK can retry a lost
+reply as a read on the same host.
+The desktop bridge applies its existing browser and peer authentication. The standalone browser gateway
+limits its API to its own route allowlist. [Diff wire contract](../../engine/protocol/diff-v1.schema.json)
 
 ### SDK request recovery
 

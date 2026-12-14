@@ -7,7 +7,7 @@ const hosts = ["studio", "laptop"];
 test("public browser routes exclude desktop controls, host administration, and raw engine channels", () => {
   for (const name of ["setupStatus", "saveLinearKey", "openSetupTerminal", "linear-credential-changed",
     "terminal.live", "live", "approve", "terminal.approve", "key", "answerPrompt", "service.start",
-    "checkout.touched", "call", "caller.resolve", "requestEngine", "hostSet", "dictate", "upload", "file", "readFile"]) {
+    "checkout.touched", "diff", "block.diff", "call", "caller.resolve", "requestEngine", "hostSet", "dictate", "upload", "file", "readFile"]) {
     assert.equal(isBrowserMethod(name), false, name);
   }
   for (const name of ["board", "burst", "burstCheck", "operationLookup", "capture", "transcriptSlice",

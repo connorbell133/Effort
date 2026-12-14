@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 checkout and archived pull request diff",
+  "$defs": {
+    "params": {
+      "type": "object",
+      "required": [
+        "effort",
+        "block"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^(?!block:)[^@/\\\\\\-\\u0000][^@/\\\\\\u0000]*$",
+          "description": "The effort or exact live Rex session on this endpoint. Clients route qualified identities to their owning host before sending."
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "recorded": {
+          "type": "boolean"
+        }
+      }
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "status",
+            "diff"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "ready"
+            },
+            "diff": {
+              "$ref": "#/$defs/diff"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "status",
+            "reason",
+            "diff"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "unavailable"
+            },
+            "reason": {
+              "enum": [
+                "invalid_target",
+                "wrong_host",
+                "effort_unavailable",
+                "block_unavailable",
+                "inventory_unavailable",
+                "checkout_unavailable",
+                "no_archived_pr",
+                "recorded_change_required",
+                "project_unavailable",
+                "jj_disabled",
+                "jj_ambiguous",
+                "tool_unavailable",
+                "timed_out",
+                "too_large",
+                "read_failed"
+              ]
+            },
+            "diff": {
+              "$ref": "#/$defs/diff"
+            }
+          }
+        }
+      ]
+    },
+    "diff": {
+      "type": "object",
+      "required": [
+        "source",
+        "base",
+        "branch",
+        "files",
+        "note"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "checkout",
+            "jj",
+            "pr",
+            null
+          ]
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comparison": {
+          "type": "string"
+        },
+        "jj": {
+          "$ref": "#/$defs/jj"
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "old_path",
+        "status",
+        "additions",
+        "deletions",
+        "binary",
+        "patch",
+        "truncated"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "old_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "added",
+            "deleted",
+            "modified",
+            "renamed"
+          ]
+        },
+        "additions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "jj": {
+      "type": "object",
+      "required": [
+        "projectKey",
+        "enabled",
+        "colocated"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "projectKey": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "colocated": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

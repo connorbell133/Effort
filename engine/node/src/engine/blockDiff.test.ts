@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { capBlockDiffFiles, MAX_FILE_LINES, parseBlockDiffPatch } from "./blockDiffPatch.ts";
 
 const patch = `diff --git a/z b/z
@@ -77,6 +80,7 @@ test("the owning host computes bounded live and archived diffs without editing s
   const env = {
     REX_EFFORT_HOME: home, REX_EFFORT_STATE: state, HOME: root,
     PATH: tools + ":" + process.env.PATH, GIT_CONFIG_NOSYSTEM: "1",
+    GH_CONFIG_DIR: join(root, "gh-config"), GH_TOKEN: "fixture-owner-token", GH_HOST: "github.com",
   };
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -93,6 +97,7 @@ test("the owning host computes bounded live and archived diffs without editing s
     "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-C", cwd, ...args,
   ], { encoding: "utf8", stdio: "pipe" }).trim();
   const inventory = join(root, "inventory.json");
+  const ghLog = join(root, "gh.jsonl");
   const liveRows: Record<string, { blocks: object[] }> = {};
   command("rex", `
 const { readFileSync } = require("node:fs");
@@ -109,8 +114,13 @@ if (args[0] === "session" && args[1] === "list") {
   command("gh", `
 const args = process.argv.slice(2);
 const assert = require("node:assert/strict");
-assert.deepEqual(args, ["pr", "diff", args[2], "--repo", "owner/repo", "--color=never"]);
+const host = args[2] === "84" ? "git.example.test" : "github.com";
+assert.deepEqual(args, ["pr", "diff", args[2], "--repo", host + "/owner/repo", "--color=never"]);
+assert.equal(process.env.GH_CONFIG_DIR, ${JSON.stringify(env.GH_CONFIG_DIR)});
+assert.equal(process.env.GH_TOKEN, "fixture-owner-token");
+require("node:fs").appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify(args) + "\\n");
 if (args[2] === "83") process.stdout.write("x".repeat(33 * 1024 * 1024));
+else if (args[2] === "85") { console.error("HTTP 401"); process.exit(1); }
 else process.stdout.write(${JSON.stringify(patch)});
 `);
   const row = (id: string, cwd: string) => ({
@@ -162,15 +172,20 @@ else process.stdout.write(${JSON.stringify(patch)});
   git(unborn, "add", "staged");
 
   const url = "https://github.com/owner/repo/pull/82";
-  const archive = (n: number) => ({
-    cwd: join(root, "gone"), prs: [{ n, repo: "owner/repo", url, state: "closed" }], branch: "closed",
+  const archive = (n: number, prUrl = "https://github.com/owner/repo/pull/" + n) => ({
+    cwd: join(root, "gone"), prs: [{ n, repo: "owner/repo", url: prUrl, state: "closed" }], branch: "closed",
   });
   effort("Demo", [row("block:shared", work), row("block:missing", join(root, "missing")), row("block:unborn", unborn)], {
     "block:old": archive(82), "block:oversized": archive(83), "block:no-pr": { cwd: join(root, "gone"), prs: [] },
     "block:shared": archive(82),
     "block:closed-worktree": { ...archive(82), cwd: work },
+    "block:enterprise": archive(84, "https://git.example.test/owner/repo/pull/84"),
+    "block:requires-auth": archive(85),
   });
   effort("Other", [row("block:shared", other)]);
+  effort("Named Effort", [row("block:shared", other)]);
+  liveRows["Plain Rex Session"] = { blocks: [row("block:shared", other)] };
+  put(inventory, liveRows);
   const savedState = join(state, "Demo", "state.json");
   const index = git(work, "rev-parse", "--path-format=absolute", "--git-path", "index");
   const before = [readFileSync(savedState), readFileSync(index), statSync(index).mtimeMs, git(work, "rev-parse", "HEAD")];
@@ -191,10 +206,16 @@ else process.stdout.write(${JSON.stringify(patch)});
     assert.equal(await reason({ effort: "Demo@studio", block: "block:shared@office" }, "studio"), "wrong_host");
     assert.equal(await reason({ effort: "Demo@studio", block: "block:shared@studio" }), "wrong_host");
     assert.equal(await reason({ effort: "Demo", block: "Worker" }), "invalid_target");
+    assert.equal(await reason({ effort: "block:shared", block: "block:shared" }), "invalid_target");
     assert.equal(await reason({ effort: work, block: "block:shared" }), "invalid_target");
     assert.equal(await reason({ effort: "Absent", block: "block:shared" }), "effort_unavailable");
     assert.equal(await reason({ effort: "Other", block: "block:missing" }), "block_unavailable");
     assert.equal(await reason({ effort: "Demo", block: "block:missing" }), "checkout_unavailable");
+    for (const effort of ["Named Effort", "Plain Rex Session"]) {
+      const plain = await readBlockDiff({ effort, block: "block:shared" });
+      assert.equal(plain.status, "ready");
+      assert.deepEqual(plain.diff.files.map(file => file.path), ["a-other-host"]);
+    }
     const unbornDiff = await readBlockDiff({ effort: "Demo", block: "block:unborn" });
     assert.equal(unbornDiff.diff.comparison, "empty tree");
     assert.deepEqual(unbornDiff.diff.files.map(f => [f.path, f.status]), [["staged", "added"]]);
@@ -209,8 +230,74 @@ else process.stdout.write(${JSON.stringify(patch)});
     assert.deepEqual([result.diff.source, result.diff.base, result.diff.branch], ["pr", url, "closed"]);
     assert.deepEqual(result.diff.files.map(f => f.path), ["deleted", "icon\té", "new name", "z"]);
     assert.equal(await reason({ effort: "Demo", block: "block:oversized" }), "too_large");
+    const failure = await readBlockDiff({ effort: "Demo", block: "block:requires-auth" });
+    assert.equal(failure.status === "unavailable" && failure.reason, "read_failed");
+    assert.equal(failure.diff.source, "pr");
+    assert.match(failure.diff.note!, /could not authenticate/);
+    process.env.GH_HOST = "git.example.test";
+    try {
+      const result = await readBlockDiff({ effort: "Demo", block: "block:enterprise" });
+      assert.equal(result.status, "ready");
+      assert.equal(result.diff.base, "https://git.example.test/owner/repo/pull/84");
+      assert.match(readFileSync(ghLog, "utf8"), /git\.example\.test\/owner\/repo/);
+    } finally {
+      process.env.GH_HOST = env.GH_HOST;
+    }
     assert.equal(await reason({ effort: "Demo", block: "block:no-pr" }), "no_archived_pr");
     assert.equal(await reason({ effort: "Demo", block: "block:missing" }), "inventory_unavailable");
+    put(inventory, liveRows);
+  });
+
+  await t.test("dispatches the v1 read through the owner and accepts archives with the Rex link down", { timeout: 15_000 }, async t => {
+    const entry = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
+    const child = spawn(process.execPath, [entry, "serve"], { stdio: ["pipe", "pipe", "pipe"] });
+    const closed = once(child, "close");
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    const stream = createInterface({ input: child.stdout });
+    const lines = stream[Symbol.asyncIterator]();
+    t.after(async () => {
+      child.kill();
+      await closed;
+      stream.close();
+    });
+    const next = async (accept: (message: any) => boolean) => {
+      for (;;) {
+        const row = await lines.next();
+        assert.equal(row.done, false, stderr);
+        const message = JSON.parse(row.value);
+        if (accept(message)) return message;
+      }
+    };
+    const request = async (id: number, fields: object) => {
+      child.stdin.write(JSON.stringify({ id, ...fields }) + "\n");
+      return next(message => message.id === id);
+    };
+    const ping = await request(1, { op: "ping" });
+    assert.equal(ping.result.protocol.version, 1);
+    assert.ok(ping.result.protocol.operations.includes("block.diff"));
+    const diff = (id: number, params: object) => request(id, { version: 1, op: "block.diff", params });
+    const live = await diff(2, { effort: "Plain Rex Session", block: "block:shared" });
+    assert.equal(live.result.status, "ready", stderr);
+    assert.deepEqual(live.result.diff.files.map((row: { path: string }) => row.path), ["a-other-host"]);
+    assert.equal((await diff(3, { effort: "Other", block: "block:missing" })).result.reason, "block_unavailable");
+    assert.equal((await diff(4, { effort: "Demo", block: "block:old", cwd: work })).code, "invalid_request");
+    assert.equal((await diff(5, { effort: "Demo@studio", block: "block:old@studio" })).code, "invalid_request");
+    rmSync(inventory);
+    writeFileSync(ghLog, "");
+    const archived = await diff(6, { effort: "Demo", block: "block:old" });
+    assert.equal(archived.result.status, "ready");
+    assert.equal(archived.result.diff.source, "pr");
+    assert.equal(archived.result.diff.base, url);
+    assert.deepEqual((await diff(7, { effort: "Demo", block: "block:old" })).result, archived.result);
+    assert.equal(readFileSync(ghLog, "utf8").trimEnd().split("\n").length, 1);
+    const enterprise = await diff(8, { effort: "Demo", block: "block:enterprise" });
+    assert.equal(enterprise.result.status, "unavailable");
+    assert.match(enterprise.result.diff.note, /different host from the configured GitHub CLI host/);
+    assert.equal(readFileSync(ghLog, "utf8").trimEnd().split("\n").length, 1);
+    put(savedState, { archived: {} });
+    assert.equal((await diff(9, { effort: "Demo", block: "block:old" })).result.reason, "inventory_unavailable");
+    writeFileSync(savedState, before[0] as Buffer);
     put(inventory, liveRows);
   });
 

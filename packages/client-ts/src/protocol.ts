@@ -2,6 +2,8 @@ import type { ProvisioningOperations } from "./provisioning.js";
 export * from "./provisioning.js";
 import type { ArchivedInventory, BoardDetails, BoardPrDetails, PortfolioPrograms } from "./projections.js";
 export * from "./projections.js";
+import type { BlockDiffParams, BlockDiffResult } from "./blockDiff.js";
+export * from "./blockDiff.js";
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
@@ -17,7 +19,7 @@ export const operations = [
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
   "recorder.answer", "recorder.lookup", "checkout.action", "checkout.run", "switch.check", "switch.harness",
   "harness.commands", "harness.models", "harness.profileModels", "harness.catalog",
-  "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
+  "block.diff", "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.select", "queue.defer.select", "queue.list", "kickoff.read", "kickoff.ack",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
@@ -32,7 +34,7 @@ const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup", "verdict.select", "verdict.accept", "queue.list", "kickoff.read", "queue.cancel", "queue.move",
-  "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
+  "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume", "block.diff",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
 
@@ -652,6 +654,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "harness.models": [HarnessBlock, BlockModels | null];
   "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
   "harness.catalog": [{ kind: HarnessKind }, HarnessCatalog];
+  "block.diff": [BlockDiffParams, BlockDiffResult];
   "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   poll: [{ effort?: string }, { ok: true }];

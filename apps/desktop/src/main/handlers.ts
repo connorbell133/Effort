@@ -240,12 +240,7 @@ function terminalResult<T>(receipt: { status: "done"; value: T } | { status: "in
   return receipt.value;
 }
 
-const blockDiff = createDiffAction({
-  effortBlock,
-  projectConfig: (effort): Promise<ProjectConfig> => handlers.projectConfig(effort),
-  inspectCheckout: (cwd) => inspectSetupProject(folderSelection(cwd)),
-  cli,
-});
+const blockDiff = createDiffAction(rex.viaServe);
 const { burstCheck, operationLookup, burst } = createBurstActions({
   viaServe: rex.viaServe,
   launchViaServe: rex.launchViaServe,

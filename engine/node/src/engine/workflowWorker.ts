@@ -11,6 +11,7 @@ type WorkflowModule = {
 // A workflow worker can load only shipped modules. Keep lazy loads so each pool starts only its own dependencies.
 const workflowModules = new Map<string, () => Promise<unknown>>([
   [new URL("./advancedOperations.ts", import.meta.url).href, () => import("./advancedOperations.ts")],
+  [new URL("./blockDiffOperation.ts", import.meta.url).href, () => import("./blockDiffOperation.ts")],
   [new URL("./burstCliScope.ts", import.meta.url).href, () => import("./burstCliScope.ts")],
   [new URL("./checkoutOperations.ts", import.meta.url).href, () => import("./checkoutOperations.ts")],
   [new URL("./configEdits.ts", import.meta.url).href, () => import("./configEdits.ts")],
@@ -34,12 +35,12 @@ const running = new Set<Running>();
 let stopping = false;
 
 /** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
-export function runWorkflowInWorker<K extends EngineOperation>(
+export function runWorkflowInWorker<K extends EngineOperation, Result = EngineResult<K>>(
   entry: URL, op: K, params: EngineParams<K>, options?: {
     timeoutMs?: number; signal?: AbortSignal; pool?: Pool; workerEntry?: URL;
-    onBusy?: () => EngineResult<K>; env?: NodeJS.ProcessEnv;
+    onBusy?: () => Result; env?: NodeJS.ProcessEnv;
   },
-): Promise<EngineResult<K>> {
+): Promise<Result> {
   const { timeoutMs = 25_000, signal, pool = "workflow", workerEntry = new URL(import.meta.url) } = options ?? {};
   if (!workflowModules.has(entry.href)) return Promise.reject(new EngineError("operation_failed", "Unknown workflow worker entry."));
   if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
@@ -61,7 +62,7 @@ export function runWorkflowInWorker<K extends EngineOperation>(
     running.add(work);
     worker.once("message", (reply: Reply) => {
       if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
-      else resolve(reply.result as EngineResult<K>);
+      else resolve(reply.result as Result);
     });
     worker.once("error", reject);
     worker.once("exit", () => {
