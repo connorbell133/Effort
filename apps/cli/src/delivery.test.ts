@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -53,9 +53,41 @@ test("checks wait polls PR status without rerunning merge commands and preserves
 });
 
 test("record waits for Rex readiness before one recording request", async () => {
-  const record = adapter("record", () => ({ recorder: "block:r", message: "Recording requested" }));
+  const record = adapter("record", () => ({ status: "requested", pr: "repo/fixture#3", recorder: "block:r", message: "Recording requested" }));
   await record.run({ pr: "3" });
   assert.deepEqual(record.sequence, ["ready:recorder.request", "recorder.request"]);
+  assert.deepEqual(record.output, [{ kind: "text", text: "Recording requested" }]);
+});
+
+test("recorder acknowledgement must confirm the requested action and PR", async () => {
+  const options = { pr: "repo/fixture#3", url: "https://example.invalid/proof" };
+  const valid = { status: "recorded", pr: options.pr, recorder: "worker", message: "recorded repo/fixture#3 by worker" };
+  const acknowledged = adapter("recorded", () => valid);
+  await acknowledged.run(options);
+  assert.deepEqual(acknowledged.output, [{ kind: "text", text: valid.message }]);
+  const blocked = adapter("record-blocked", () => ({ ...valid, status: "blocked", pr: "#3", message: "record-blocked recorded for #3 by worker" }));
+  await blocked.run({ pr: "3", text: ["no", "server"] });
+  assert.deepEqual(blocked.output, [{ kind: "text", text: "record-blocked recorded for #3 by worker" }]);
+
+  const refused = adapter("recorded", () => ({ status: "refused", message: "Recorder does not own this request." }));
+  await assert.rejects(refused.run(options), { message: "Recorder does not own this request." });
+  assert.deepEqual(refused.output, []);
+
+  for (const reply of [null, { ...valid, status: "blocked" }, { ...valid, pr: "repo/other#3" }, { ...valid, pr: "repo/fixture#30" },
+    { status: "uncertain", message: "Rex did not confirm." }, { status: "unavailable", message: "Recorder state could not be written." }]) {
+    const recorder = adapter("recorded", () => reply);
+    await assert.rejects(recorder.run(options), /did not confirm the recorder answer for PR "repo\/fixture#3" in effort "Fixture"/);
+    assert.deepEqual(recorder.calls.map(({ op }) => op), ["recorder.answer"]);
+    assert.deepEqual(recorder.output, []);
+    assert.equal(recorder.local(), 0);
+  }
+  const lost = adapter("record-blocked", () => {
+    throw new EngineError("operation_failed", "Worker stopped before confirming.", { afterDispatch: true });
+  });
+  await assert.rejects(lost.run({ pr: "#3", text: ["no", "server"] }), /Worker stopped before confirming\.\nThe host did not confirm/);
+  const timedOut = adapter("record", () => { throw new EngineError("timeout_after_dispatch", "reply timed out"); });
+  await assert.rejects(timedOut.run({ pr: "3" }), /did not confirm the recording request/);
+  assert.deepEqual(timedOut.calls.map(({ op }) => op), ["recorder.request"]);
 });
 
 test("a URL proof outside the caller's checkout uses explicitly scoped local administration before any write", async () => {
@@ -148,4 +180,48 @@ test("the public CLI carries the resolved caller into one hosted PR attempt", as
   await assert.rejects(cli(), /Run this command from the burst/);
   assert.deepEqual(calls.map(call => call.op), ["caller.resolve", "pr.open"]);
   assert.deepEqual(calls[0]?.params, { effort: caller.effort });
+});
+
+test("installed recorder commands never replay a mutation whose reply was lost", { timeout: 15_000 }, async t => {
+  const dir = mkdtempSync("/tmp/effort-cli-recorder-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+  const artifact = join(dir, "installed");
+  execFileSync(process.execPath, [path("../scripts/build.mjs"), "--commands", path("../../../engine/node/src/engine/commands.json"),
+    "--sdk", path("../../../packages/client-ts"), "--output", artifact], { cwd: dir, stdio: "pipe" });
+
+  const calls: { op: string; params: unknown }[] = [];
+  const operations = ["caller.resolve", "recorder.request", "recorder.answer"];
+  const server = createServer(socket => {
+    const write = (value: object) => socket.write(JSON.stringify(value) + "\n");
+    write({ link: "up", engine: "typescript", version: 1 });
+    createInterface({ input: socket }).on("line", line => {
+      const { id, op, params } = JSON.parse(line);
+      if (op === "ping") return write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
+      calls.push({ op, params });
+      if (op === "caller.resolve") return write({ version: 1, id, result: caller });
+      socket.destroy();
+    });
+  });
+  server.listen(join(dir, "serve.sock"));
+  await once(server, "listening");
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const entry = join(artifact, "bin", "rex-effort");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, REX_BLOCK: caller.block, PATH: dir };
+  const pr = "repo/fixture#3";
+  for (const [argv, op, params, kind] of [
+    [["record", pr], "recorder.request", {}, "recording request"],
+    [["recorded", pr, "https://example.invalid/proof"], "recorder.answer", { kind: "recorded", text: "https://example.invalid/proof" }, "recorder answer"],
+    [["record-blocked", pr, "no", "server"], "recorder.answer", { kind: "record_blocked", text: "no server" }, "recorder answer"],
+  ] as const) {
+    await assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", caller.effort, ...argv], { cwd: dir, env, timeout: 5000 }), error => {
+      const result = error as Error & { code?: number; stdout: string; stderr: string };
+      assert.equal(result.code, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, `The host did not confirm the ${kind} for PR "${pr}" in effort "Fixture".` +
+        " Check the Board and the recorder's terminal before trying again.\n");
+      return true;
+    });
+    assert.deepEqual(calls.splice(0), [{ op: "caller.resolve", params: caller }, { op, params: { ...caller, pr, ...params } }]);
+  }
 });
