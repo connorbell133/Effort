@@ -1,8 +1,8 @@
 # @effort/client-ts
 
-A client for an existing Effort v1 engine. The root ESM entry uses web APIs
-and has no dependencies. The Node subpath connects to a Unix socket supplied
-by the caller. Neither entry starts a daemon or reads local configuration.
+A client for an Effort v1 engine. The root ESM entry uses web APIs
+and has no dependencies. The Node subpath provides direct Unix socket
+attachment and optional executable startup.
 
 ```ts
 import { createClient } from "@effort/client-ts";
@@ -42,6 +42,54 @@ parameter checks against the portable examples. Board row contents remain
 opaque. Other operations without a typed contract use object parameters and
 unknown results. The peer validates operation semantics. The client checks
 response envelopes and trusts the peer's result payloads.
+
+## Starting and attaching to an engine from Node
+
+Call `ensureEngineReady({ executable: "/opt/effort/another engine" })` from
+`@effort/client-ts/node` before connecting a client that may start a local
+owner. Pass the owner's socket path separately to `socketTransport(path)`.
+Use `socketTransport(path)` on its own to connect without launching a
+process. The caller supplies the socket path and any installation-specific
+environment needed to put the executable and client on the same socket.
+
+The launcher uses the first applicable choice.
+
+1. An explicit `executable` is an absolute path or a command name on PATH.
+   The launcher invokes it directly, passing every argument separately.
+2. A caller with a bundled Node engine can pass `bundledNode: { entry }`.
+   This runs the absolute entry path using `process.execPath` or the supplied
+   `runtime`. An Electron host using its own runtime gets
+   `ELECTRON_RUN_AS_NODE=1`. A caller can set `electron` explicitly for a
+   different runtime.
+3. With neither option, the launcher invokes `rex-effort-engine` on PATH.
+
+Pass `env` to supply the child environment, or omit it to inherit the
+caller's environment. The launcher leaves installation layout and overrides
+to the caller. It selects one invocation and propagates its failure.
+`engineInvocation(args, options)` exposes the same selection as
+`{ file, args, env }` for callers that manage process execution themselves.
+
+An executable implements `serve --connect` as a UTF-8 JSON-lines relay over
+stdin and stdout. It attaches to the local owner or starts one through the
+owner lease, with concurrent starters converging on the same owner.
+`mode: "connect-only"` uses `serve --connect-only` and requires an existing
+owner. The owner must outlive the relay. Diagnostics go to stderr.
+
+`ensureEngineReady` waits up to `timeoutMs` (default 10 seconds) for the
+existing link greeting, with `engine: "typescript"` and `link: "up"` or
+`"down"`. The engine tag identifies the wire dialect. Either link state
+indicates an attached owner, and SDK request negotiation still checks
+operation availability. The probe rejects on spawn failure, early relay
+exit, timeout or abort via `signal`. It closes its own relay before
+returning in every case. An owner started during the probe can stay running.
+
+Use `startEngineRelay(options)` for a long-lived stdio connection. It
+returns the child with piped stdin and stdout and inherited stderr.
+Handle the child's error and close events, wait for the greeting and
+end stdin when detaching. To interrupt a stalled relay, terminate only
+that child. Closing the relay or a direct socket client leaves the owner
+running. Owner shutdown is handled by the engine or its service manager.
+TypeScript consumers of the Node subpath use `@types/node`.
 
 ## Development
 

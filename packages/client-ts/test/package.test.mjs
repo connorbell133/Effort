@@ -10,7 +10,7 @@ test("install only the tarball and use the public API over a real Unix socket", 
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const archiveDirectory = process.env.EFFORT_SDK_ARTIFACT_DIR ? resolve(process.env.EFFORT_SDK_ARTIFACT_DIR) : cwd;
   const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", archiveDirectory], { encoding: "utf8" }));
-  assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|protocol|board|provisioning|projections|projections)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
+  assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|launcher|protocol|board|provisioning|projections)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
   execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(archiveDirectory, archive.filename)], { cwd });
   const packageRoot = join(cwd, "node_modules/@effort/client-ts");
@@ -18,10 +18,9 @@ test("install only the tarball and use the public API over a real Unix socket", 
     assert.doesNotMatch(readFileSync(join(packageRoot, "dist", file + ".js"), "utf8"), /node:|require\(|process\./);
   }
 
-  writeFileSync(join(cwd, "consumer.ts"), `
+  writeFileSync(join(cwd, "browser.ts"), `
     import { createBoardCache, createClient, type Board, type OperationReceipt, type ProvisioningReceipt, type InspectedProject } from "@effort/client-ts";
-    import { socketTransport } from "@effort/client-ts/node";
-    const client = createClient({ connect: socketTransport("peer.sock") });
+    const client = createClient({ connect: () => ({ write() {}, close() {} }) });
     const cache = createBoardCache();
     const release = client.subscribe({ onPatch: patch => { cache.patch({ host: "local", effort: "Fixture" }, patch); } });
     release();
@@ -36,15 +35,28 @@ test("install only the tarball and use the public API over a real Unix socket", 
     // @ts-expect-error Only named operations are supported.
     client.requestEngine("future", {});
   `);
-  execFileSync(resolve("node_modules/.bin/tsc"), ["--noEmit", "--strict", "--target", "ES2022", "--module", "NodeNext", "consumer.ts"], { cwd, stdio: "inherit" });
+  writeFileSync(join(cwd, "consumer.ts"), `
+    import { createClient } from "@effort/client-ts";
+    import { ensureEngineReady, socketTransport, startEngineRelay } from "@effort/client-ts/node";
+    const client = createClient({ connect: socketTransport("peer.sock") });
+    const readyOwner: Promise<void> = ensureEngineReady({ executable: "/opt/effort/independent", mode: "connect-only" });
+    startEngineRelay({ bundledNode: { entry: "/opt/effort/bundled" } }).stdin.end();
+  `);
+  const compiler = resolve("node_modules/.bin/tsc");
+  const options = ["--noEmit", "--strict", "--target", "ES2022", "--module", "NodeNext"];
+  execFileSync(compiler, [...options, "browser.ts"], { cwd, stdio: "inherit" });
+  execFileSync(compiler, [...options, "--types", "node", "--typeRoots", resolve("node_modules/@types"), "consumer.ts"], { cwd, stdio: "inherit" });
 
+  writeFileSync(join(cwd, "independent engine"), '#!/bin/sh\n[ "$1" = serve ] && [ "$2" = --connect ] || exit 9\nprintf \'%s\\n\' \'{"version":1,"engine":"typescript","link":"down"}\'\nread -r unused || :\n', { mode: 0o700 });
   writeFileSync(join(cwd, "probe.mjs"), `
     import assert from "node:assert/strict";
     import { createServer } from "node:net";
     import { createInterface } from "node:readline";
     import { once } from "node:events";
+    import { resolve } from "node:path";
     import { createClient } from "@effort/client-ts";
-    import { socketTransport } from "@effort/client-ts/node";
+    import { ensureEngineReady, socketTransport } from "@effort/client-ts/node";
+    await ensureEngineReady({ executable: resolve("independent engine"), timeoutMs: 3000 });
     const server = createServer(socket => {
       socket.write('{"version":1,"engine":"type');
       socket.write('script","link":"up"}\\n');
