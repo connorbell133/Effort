@@ -38,8 +38,9 @@ async function loadCliEngine() {
   }
 }
 
-function canRunOffline(engine: NonNullable<Awaited<ReturnType<typeof loadCliEngine>>>, error: unknown) {
-  return engine.canUseLegacyPath(error) && (error as NodeJS.ErrnoException).code !== "unsupported_version";
+function canRunOffline(engine: NonNullable<Awaited<ReturnType<typeof loadCliEngine>>>, error: unknown, requireOwnerCapability = false) {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return engine.canUseLegacyPath(error) && code !== "unsupported_version" && !(requireOwnerCapability && code === "unsupported_operation");
 }
 
 async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
@@ -186,7 +187,7 @@ async function dispatch(invocation: ShellInvocation) {
         { operation: "burst.cli.resolve", signal, startIfNeeded: installed },
       ));
     } catch (error) {
-      if (!consumedInput && canRunOffline(engine, error)) return fallback();
+      if (!consumedInput && canRunOffline(engine, error, true)) return fallback();
       throw error;
     }
   }
@@ -278,7 +279,7 @@ async function dispatch(invocation: ShellInvocation) {
         return !!effort && runSnapshot(invocation, options, client, effort);
       }, { startIfNeeded: false, operation: snapshot });
     } catch (error) {
-      if (canRunOffline(engine, error)) return fallback();
+      if (canRunOffline(engine, error, snapshot !== "portfolio" && snapshot !== "portfolio.programs")) return fallback();
       throw error;
     }
     if (!handled) return fallback();
@@ -309,8 +310,8 @@ async function dispatch(invocation: ShellInvocation) {
     const code = (error as NodeJS.ErrnoException).code;
     if (!enteredWorkflow && installed && code === "ENOENT")
       throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-    if ((checkout || burst) && canRunOffline(engine, error)) return fallback();
-    if (!enteredWorkflow && !installed && (canRunOffline(engine, error) || code === "ENOENT")) return fallback();
+    if ((checkout || burst) && canRunOffline(engine, error, burst)) return fallback();
+    if (!enteredWorkflow && !installed && (canRunOffline(engine, error, burst) || code === "ENOENT")) return fallback();
     throw error;
   }
 }

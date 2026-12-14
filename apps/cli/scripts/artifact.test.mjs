@@ -272,26 +272,32 @@ createServer(socket => {
   assert.equal(missingOwner.stdout, "");
   assert.match(missingOwner.stderr, /Install rex-effort-engine on PATH or start the Effort engine/);
 
-  await t.test("a future protocol cannot fall through to a private mutation", async () => {
+  await t.test("a recognized owner must advertise the version and caller capability before a managed workflow", async () => {
     const state = join(dir, "future-state");
     mkdirSync(state);
     const attempted = [];
+    let protocol = { version: 999, operations: [] };
     const owner = createServer(socket => {
       socket.write('{"link":"up","engine":"typescript"}\n');
       createInterface({ input: socket }).on("line", line => {
         const { id, op } = JSON.parse(line);
         attempted.push(op);
-        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol: { version: 999, operations: [] } } }) + "\n");
+        socket.write(JSON.stringify({ id, result: { runtime: "typescript", protocol } }) + "\n");
       });
     });
     owner.listen(join(state, "serve.sock"));
     await once(owner, "listening");
     try {
       // The installed helper fixture would print its arguments and exit 0 if invoked.
-      await assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", "hold", "port:3000"], {
-        cwd: workspace, env: { ...env, REX_EFFORT_STATE: state }, timeout: 5_000,
-      }), { code: 1, stdout: "", stderr: "Unsupported engine capabilities\n" });
-      assert.deepEqual(attempted, ["ping"]);
+      const refuse = (args, message) => assert.rejects(promisify(execFile)(process.execPath, [entry, "-e", "Fixture", ...args], {
+        cwd: workspace, env: { ...env, REX_EFFORT_STATE: state }, timeout: 8_000,
+      }), { code: 1, stdout: "", stderr: message + "\n" });
+      await refuse(["hold", "port:3000"], "Unsupported engine capabilities");
+      protocol = { version: 1, operations: ["board", "burst.check", "burst.create"] };
+      await refuse(["board", "--json"], "Unsupported engine operation");
+      await refuse(["burst", "--check", "--approved", "--dir", workspace], "Unsupported engine operation");
+      await refuse(["burst", "--approved", "Fixture task"], "Unsupported engine operation");
+      assert.deepEqual(attempted, ["ping", "ping", "ping", "ping"]);
     } finally {
       await new Promise(resolve => owner.close(resolve));
     }

@@ -40,7 +40,6 @@ export function supportsBurst(args: Record<string, unknown>): boolean {
 export async function runBurst(
   shell: ShellInvocation, args: Record<string, unknown>, client: Client, effort: string,
 ): Promise<boolean> {
-  const { canUseLegacyPath } = await import("@effort/client-ts");
   const { profile, name, dir, repo, base, parent, after, skill, without_skill, prompt } = args;
   const placement = callerPlacement(args);
   if (args.check && !placement && (args.in || (!after && !args.from_orchestrator))) return false;
@@ -48,14 +47,9 @@ export async function runBurst(
     skills: skill, without: without_skill, ...placement } as EngineParams<"burst.check">;
 
   if (args.check) {
-    try {
-      const result = await shell.withInterruption(signal => client.requestEngine("burst.check", params, signal));
-      shell.write({ kind: "json", value: result });
-      return true;
-    } catch (error) {
-      if (canUseLegacyPath(error)) return false;
-      throw error;
-    }
+    const result = await shell.withInterruption(signal => client.requestEngine("burst.check", params, signal));
+    shell.write({ kind: "json", value: result });
+    return true;
   }
 
   const requestId = randomUUID();
@@ -64,7 +58,7 @@ export async function runBurst(
   try {
     result = await shell.withInterruption(signal => client.requestEngine("burst.create", { ...params, task, requestId }, signal));
   } catch (error) {
-    if (canUseLegacyPath(error)) return false;
+    if (!(error as { afterDispatch?: boolean })?.afterDispatch) throw error;
     throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
   }
   renderBurst(shell, result, effort, requestId);
