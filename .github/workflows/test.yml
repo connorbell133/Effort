@@ -106,6 +106,7 @@ jobs:
         run: node --test packages/gateway/test/source-build.test.mjs
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir engine/node build
+      - run: node --test apps/web/scripts/build-isolated.test.mjs
       - name: Build web assets from only the web, UI and SDK sources
         run: |
           staged_web="$(mktemp -d "$RUNNER_TEMP/effort-web.XXXXXX")"
