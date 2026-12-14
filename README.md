@@ -301,7 +301,7 @@ Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway 
 
 On macOS, keep the configured gateway running at login with `rex-effort serve --http --install`. Run `rex-effort serve --http --uninstall` before removing the gateway. The engine's login service is controlled separately by `rex-effort serve --install`.
 
-This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
+The standalone gateway supports the Board, burst submission and recovery, sending messages, recorded chats, and saved scrollback. Open a block link directly after a gateway restart. The gateway resolves the block on the host named in its ID. If Rex is unavailable and the gateway needs the archive inventory to resolve a block, the read needs an explicit effort. The desktop-hosted bridge also provides review actions, attachments, dictation and desktop setup. [Browser and API reads](docs/reference/app.md#http-bridge-phone-and-attachments)
 
 ## Remote hosts
 

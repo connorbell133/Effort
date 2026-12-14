@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   canUseLegacyPath, EngineError, type BurstParams, type Client, type EngineParams,
-  type Patch, type ProvisioningReceipt, type TranscriptQuery, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
+  type ProvisioningReceipt, type TranscriptQuery, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
 } from "@effort/client-ts";
-import { browserCall, isBrowserMethod, type BrowserMethod } from "./browserRoutes.ts";
+import { browserCall, isBrowserMethod, type BlockReadTarget, type BrowserMethod } from "./browserRoutes.ts";
 
 interface EffortProposal {
   name: string;
@@ -37,38 +37,57 @@ function isUnknown(error: unknown) {
 }
 
 export function browserSdkHandlers(client: Client, changed: () => void) {
-  const active = new Map<string, Set<string>>();
-  const history = new Map<string, Set<string>>();
-  const served = new Set<string>();
-  function observeOwner(effort: string, engine: unknown) {
-    if (engine === "serve") served.add(effort);
-    else served.delete(effort);
-  }
-  const remember = (effort: string, rows: unknown, index: Map<string, Set<string>>) => {
-    if (!Array.isArray(rows)) return;
-    const ids = rows.flatMap(row => typeof row?.id === "string" ? [row.id] : []);
-    index.set(effort, new Set(ids));
-  };
-  function observePatch(patch: Patch) {
-    if (!("effort" in patch)) return;
-    const { effort } = patch;
-    if ("home" in patch) {
-      observeOwner(effort, patch.home.engine);
-      remember(effort, patch.home.blocks, active);
-    } else if ("block" in patch) {
-      const known = active.get(effort) ?? new Set<string>();
-      known.add(patch.block);
-      active.set(effort, known);
-    } else if ("fields" in patch) {
-      if ("engine" in patch.fields) observeOwner(effort, patch.fields.engine);
-      remember(effort, patch.fields.blocks, active);
+  type Inventory = { effort: string; archived: Set<string>; live: Set<string> };
+  const scanning = new Map<boolean, Promise<Inventory[]>>();
+  async function readInventory(includeLive: boolean) {
+    const portfolio = await client.requestEngine("portfolio", {});
+    const efforts = new Map(portfolio.flatMap(row =>
+      row.effort === true && typeof row.name === "string" ? [[row.name, row.live === true] as const] : []));
+    const result: Inventory[] = [];
+    const entries = [...efforts];
+    // Bound reads and share overlapping scans without keeping an ownership decision across requests.
+    for (let from = 0; from < entries.length; from += 4) {
+      const batch = await Promise.all(entries.slice(from, from + 4).map(async ([effort, live]) => {
+        const rows = await client.requestEngine("archived", { effort });
+        const board = includeLive && live ? await client.requestEngine("board", { effort }) : null;
+        return {
+          effort,
+          archived: new Set(rows.flatMap(row => typeof row.predecessor === "string" ? [row.id, row.predecessor] : [row.id])),
+          live: new Set(board?.blocks.flatMap(row => [row.id, row.predecessor, ...(Array.isArray(row.previous) ? row.previous : [])]
+            .filter((id): id is string => typeof id === "string"))),
+        };
+      }));
+      result.push(...batch);
     }
+    return result;
   }
 
-  const ownerOf = (block: string) => {
-    const efforts = new Set([...active, ...history].filter(([, blocks]) => blocks.has(block)).map(([effort]) => effort));
-    return efforts.size === 1 ? efforts.values().next().value : undefined;
-  };
+  async function ownerOf(block: string) {
+    let callerError: EngineError | undefined;
+    let legacy = false;
+    const unavailable = () => Error("The host's block inventory is unavailable. Specify the effort to read this block.");
+    if (!client.ready("caller.resolve")) throw unavailable();
+    try {
+      const owner = await client.requestEngine("caller.resolve", { block });
+      if (owner?.block) return { effort: owner.effort, archived: false };
+    } catch (error) {
+      if (!(error instanceof EngineError)) throw error;
+      if (error.code === "operation_failed") callerError = error;
+      else if (error.code === "unsupported_operation") legacy = true;
+      else throw error;
+    }
+    // A closed block has no live caller. Older owners can resolve live blocks through current Boards.
+    if (!client.ready("portfolio")) throw unavailable();
+    let scan = scanning.get(legacy);
+    if (!scan) {
+      scan = readInventory(legacy).finally(() => scanning.delete(legacy));
+      scanning.set(legacy, scan);
+    }
+    const matches = (await scan).filter(row => row.live.has(block) || row.archived.has(block));
+    if (matches.length > 1) throw Error("Block " + block + " belongs to more than one effort on this host.");
+    if (matches.length === 1) return { effort: matches[0].effort, archived: !matches[0].live.has(block) };
+    if (callerError) throw callerError;
+  }
 
   const read = (operation: "handoff" | "profiles" | "notes") => (effort: string) =>
     client.requestEngine(operation, { effort });
@@ -87,6 +106,15 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     const live = await client.requestEngine("screen", { block });
     return live.split("\n").slice(-400).join("\n");
   };
+  const archivedScreen = async (block: string) => {
+    if (!client.ready("archived.screen")) return null;
+    try {
+      return await client.requestEngine("archived.screen", { block });
+    } catch (error) {
+      if (!canUseLegacyPath(error)) throw error;
+      return null;
+    }
+  };
   const previewUpkeep = (effort: string, action: UpkeepAction, skip?: string[]) =>
     client.requestEngine("upkeep.preview", { effort, action, ...(skip?.length ? { skip } : {}) }, undefined, upkeepTimeout);
   async function applyUpkeep(params: UpkeepRequest, expected?: UpkeepSelection[]) {
@@ -97,17 +125,8 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
 
   const handlers = {
     portfolio: () => client.requestEngine("portfolio", {}),
-    board: async (effort: string) => {
-      const board = await client.requestEngine("board", { effort });
-      observeOwner(effort, board?.engine);
-      remember(effort, board?.blocks, active);
-      return board;
-    },
-    archived: async (effort: string) => {
-      const archived = await client.requestEngine("archived", { effort });
-      remember(effort, archived, history);
-      return archived;
-    },
+    board: (effort: string) => client.requestEngine("board", { effort }),
+    archived: (effort: string) => client.requestEngine("archived", { effort }),
     handoff: read("handoff"),
     profiles: read("profiles"),
     notes: read("notes"),
@@ -130,37 +149,30 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     prompt: (effort: string, name: string) => client.requestEngine("prompt.read", { effort, name }),
     promptSet: (effort: string, name: string, text: string | null) =>
       update(client.requestEngine("prompt.write", { effort, name, text })),
-    capture: async (block: string) => {
-      const effort = ownerOf(block);
-      if (effort && client.ready("terminal.capture")) {
-        // Only configured efforts have a serve lease. A missing lease alone does not
-        // establish that the session is plain, so check the owner's registration bit.
-        if (active.get(effort)?.has(block) && !served.has(effort) && client.ready("portfolio")) {
-          const matches = (await client.requestEngine("portfolio", {})).filter(row => row.name === effort);
-          if (matches.length === 1 && matches[0]?.effort === false && matches[0].live === true)
-            return liveScreen(block);
-        }
+    capture: async (target: BlockReadTarget) => {
+      if (typeof target !== "string") return (await client.requestEngine("terminal.capture", { ...target, lines: 400 })).text;
+      const block = target;
+      const owner = await ownerOf(block);
+      if (owner && client.ready("terminal.capture")) {
         try {
-          const screen = await client.requestEngine("terminal.capture", { effort, block, lines: 400 });
+          const screen = await client.requestEngine("terminal.capture", { effort: owner.effort, block, lines: 400 });
           return screen.text;
         } catch (error) {
           if (!canUseLegacyPath(error)) throw error;
         }
       }
-      if (client.ready("archived.screen")) {
-        try {
-          const saved = await client.requestEngine("archived.screen", { block });
-          if (saved !== null) return saved;
-        } catch (error) {
-          if (!canUseLegacyPath(error)) throw error;
-        }
+      if (owner?.archived) {
+        const saved = await archivedScreen(block);
+        if (saved !== null) return saved;
+        throw Error("This host cannot read the selected effort's saved screen.");
       }
       return liveScreen(block);
     },
-    transcriptSlice: (block: string, query?: TranscriptQuery) => {
-      const effort = ownerOf(block);
-      if (!effort) throw Error("Open the block in its effort's Board or archive before reading its history.");
-      return client.requestEngine("terminal.history", { effort, block, query });
+    transcriptSlice: async (target: BlockReadTarget, query?: TranscriptQuery) => {
+      if (typeof target !== "string") return client.requestEngine("terminal.history", { ...target, query });
+      const owner = await ownerOf(target);
+      if (!owner) throw Error("No configured effort owns block " + target + " on this host.");
+      return client.requestEngine("terminal.history", { effort: owner.effort, block: target, query });
     },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
     operationLookup: (effort: string, requestId: string) => client.requestEngine("operation.lookup", { effort, requestId }),
@@ -230,5 +242,5 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     const { args } = browserCall(method, raw, []);
     return (handler as (...values: unknown[]) => Promise<unknown>)(...args);
   }]));
-  return { handlers: strict as typeof handlers, observePatch };
+  return { handlers: strict as typeof handlers };
 }

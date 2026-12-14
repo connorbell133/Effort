@@ -1,6 +1,7 @@
 import { hostOf, projectKey, qualify, resultFromHost, validHostName } from "./hostIds.ts";
 
 type HostArgument = "effort" | "block";
+export type BlockReadTarget = string | { block: string; effort: string };
 type Route = {
   min: number;
   max: number;
@@ -153,7 +154,12 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
   const legacyGlobal = method === "settings" && args[1] === true
     || (method === "configSet" || method === "configPatch") && args[3] === true
     || method === "configUnset" && args[2] === true;
-  if (route.first && args[0] !== undefined && !(legacyGlobal && args[0] === ""))
+  if ((method === "capture" || method === "transcriptSlice") && typeof args[0] !== "string") {
+    const target = record(args[0], method, ["block", "effort"]);
+    const block = identity(target.block, "block");
+    scopeEstablished = true;
+    args[0] = { block, effort: identity(target.effort, "effort") };
+  } else if (route.first && args[0] !== undefined && !(legacyGlobal && args[0] === ""))
     args[0] = identity(args[0], route.first);
   scopeEstablished = true;
   if (host !== "local" && !canForwardBrowserCall(method)) throw Error("This operation is available on the local host.");

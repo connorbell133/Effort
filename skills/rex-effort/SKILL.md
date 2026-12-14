@@ -174,9 +174,12 @@ desktop. Stopping the gateway leaves the engine running.
 On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
 `rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
 
-The standalone gateway serves the Board, burst receipt lookup, message sending and terminal output, including
-saved scrollback. Ask `GET /bridge/info` which named routes are available after sign-in. Use the desktop bridge
-for chat history, review actions, file and attachment access, dictation and native setup.
+The standalone gateway serves the Board, burst receipt lookup, message sending, recorded chats and saved scrollback.
+A block link opens directly on its named host after a gateway restart. When Rex's archive inventory is unavailable,
+pass both the effort and block as the first argument to the standalone gateway's `transcriptSlice` or `capture` route.
+Use the same host suffix on both IDs, for example `{"effort":"main@studio","block":"block:agent@studio"}`.
+Ask `GET /bridge/info` which named routes are available after sign-in. The desktop bridge provides review actions,
+file and attachment access, dictation and native setup.
 
 ## Switching harnesses
 
