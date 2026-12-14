@@ -411,6 +411,8 @@ Check the target block before repeating a terminal or service action after a dis
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |
 
+If cleanup loses its reply, run the command without `--yes` to preview the remaining resources. Check the original block in Rex before retrying an explicit `retire BLOCK` or `reopen`.
+
 After a partial sweep, inspect the kept resources, then run a new preview before retrying. Sweep checks again for
 checkout identity, active work, and changes to tracked, untracked, and ignored files before it removes anything.
 

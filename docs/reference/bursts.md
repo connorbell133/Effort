@@ -160,8 +160,9 @@ Hosted delivery inherits the home directory, executable search path, standard us
 the default configuration directory override, and Effort's home and state paths. Git and GitHub normally use their on-disk
 configuration. An explicit Git, GitHub or SSH environment override, an effort config file path, or
 `REX_EFFORT_DIRECT_ENGINE=1` keeps these finishing commands in the invoking process. They still use the same engine
-workflows, finish receipts and proof lock. The invocation's environment stays in that process. `checks --wait` also runs
-there to report progress.
+workflows, finish receipts and proof lock. The invocation's environment stays in that process.
+With a compatible host, `checks --wait` reads PR status and prints progress in the CLI. The host runs the final report and
+its configured checks after the PR settles.
 
 A proof URL can go through the host when the working directory is in the calling block's recorded Git checkout.
 A proof file is read by the invoking process relative to its working directory. The PR head and marker checks apply in

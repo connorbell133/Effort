@@ -1035,7 +1035,9 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
               });
             case "pr.open":
             case "pr.checks":
+            case "pr.status":
             case "proof.post":
+            case "proof.scope":
             case "recorder.request":
             case "recorder.answer":
               return runWorkflowInWorker(new URL("./finishOperations.ts", import.meta.url), request.op, request.params, {

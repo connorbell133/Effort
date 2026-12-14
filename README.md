@@ -228,7 +228,7 @@ Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`.
 
 If Rex could have created a block but its reply was lost, Effort keeps the launch checkout. **Check request** shows the recorded checkout when the host has one. Inspect it and the Board before starting another burst.
 
-Effort Core provides scoped terminal reads and service operations over its local client protocol. The [engine reference](docs/reference/engine.md#terminal-and-service-operations) describes capture and recovery behavior.
+Effort Core provides scoped terminal reads and service operations over its local client protocol. The [engine reference](docs/reference/engine.md#terminal-and-service-operations) describes capture and recovery behavior. CLI cleanup previews exact resources before applying a change. [CLI cleanup and reopen](docs/reference/engine.md#cli-cleanup-and-reopen)
 
 ## Use it from your phone
 

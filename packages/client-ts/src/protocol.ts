@@ -11,7 +11,7 @@ export const operations = [
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
-  "burst.create", "pr.open", "pr.checks", "proof.post", "recorder.request",
+  "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
   "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
@@ -26,7 +26,7 @@ export const legacyOperations = [
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
-  "pr.open", "pr.checks", "proof.post", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
+  "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -121,6 +121,7 @@ export interface TranscriptSlice {
 type Effort = { effort: string };
 type Block = Effort & { block: string };
 type Mutation = Effort & { requestId: string };
+type ReopenTarget = { block: string; target?: never } | { target: string; block?: never };
 type Receipt<T> =
   | { status: "done"; value: T }
   | { status: "in_progress" | "uncertain"; message: string };
@@ -145,7 +146,7 @@ export interface TerminalOperations {
   "terminal.detach": [Mutation, Receipt<{ moved: string[] }>];
   "terminal.answer": [Block & Mutation & { kind: "codex-hooks"; label: string }, Receipt<{ applied: boolean }>];
   "terminal.approve": [Block & Mutation & { approvalId: number | string; decision: string }, Receipt<{ applied: boolean }>];
-  "terminal.reopen": [Block & Mutation, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
+  "terminal.reopen": [Mutation & ReopenTarget, Receipt<{ effort: string; block: string; session: string; agent: string; reopened: boolean }>];
   "port.lease": [Block & Mutation, Receipt<{ block: string; name: string; port: number }>];
   "service.start": [Mutation & { name: string; words: string[]; cwd: string; callerBlock?: string },
     Receipt<{ block: string; name: string; port: number; label: string; cwd: string }>];
@@ -170,6 +171,43 @@ export type ProjectConfig = {
   jj_enabled?: boolean;
   bootstrap?: { copy?: string[]; setup?: string };
 };
+
+export type UpkeepAction = "retire" | "sweep" | "close";
+
+export interface UpkeepRequest {
+  effort: string;
+  action: UpkeepAction;
+  block?: string;
+  exactBlock?: boolean;
+  skip?: string[];
+}
+
+export interface UpkeepSelection {
+  id: string;
+  fingerprint: string;
+}
+
+export interface UpkeepResource extends UpkeepSelection {
+  label: string;
+  skipKey?: string;
+}
+
+export interface UpkeepPreview {
+  lines: string[];
+  resources: UpkeepResource[];
+}
+
+export interface UpkeepOutcome {
+  id: string;
+  label: string;
+  status: "applied" | "kept" | "stale" | "failed";
+  reason?: string;
+}
+
+export interface UpkeepResult {
+  lines: string[];
+  resources: UpkeepOutcome[];
+}
 
 // Keep opaque results unknown until the corresponding contract is published.
 export interface CheckoutCaller {
@@ -216,7 +254,73 @@ export interface SwitchResult {
 type CheckoutChange = { path: string; how: string[]; committed: boolean };
 type CheckoutHold = { block: string; items: string[] };
 type CheckoutHoldParams = Effort & { items: string[]; forBlock?: string; caller?: string };
-type Contracts = TerminalOperations & ProvisioningOperations & {
+export type ArchivedRow = WireObject & {
+  id: string; closed_at: string; name: string; role: string; transcript: string | null; screen: string | null;
+};
+
+type BurstCaller = Effort & { block?: string };
+type FinishFormat = { format?: "text" | "json" };
+
+// Each GitHub subprocess has a two-minute limit. Allow those calls around the 15-minute push budget.
+export const PR_OPEN_TIMEOUT_MS = 25 * 60_000 + 10_000;
+export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
+
+export type PrOpenParams = BurstCaller & FinishFormat & { draft?: boolean; force?: boolean; title?: string; body?: string };
+export type PrChecksParams = BurstCaller & FinishFormat & { wait?: boolean };
+export type ProofPostParams = BurstCaller & FinishFormat & { cwd: string; target: string; pr?: number };
+export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string };
+export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string };
+
+export type FinishFailure = {
+  status: "refused" | "unavailable" | "uncertain";
+  message: string;
+  pr?: PullRequestIdentity;
+  push?: { branch: string; status: "confirmed" };
+};
+export type PullRequestIdentity = { n: number; url: string };
+export type PrOpenResult = FinishFailure | { status: "created" | "updated" | "reconciled"; branch: string; pr: PullRequestIdentity; uncommitted: number; display?: string };
+export type ProofPostResult = FinishFailure | { status: "posted" | "already_posted"; pr: PullRequestIdentity; head: string; display?: string };
+export type RecordingSuccess = { status: "requested" | "recorded" | "blocked"; pr: string; recorder: string; message: string };
+export type RecordingResult = FinishFailure | RecordingSuccess;
+
+export type CheckedPullRequest = PullRequestIdentity & {
+  state: string;
+  draft: boolean;
+  ci: string;
+  head: string;
+  proof: { sha: string; url: string } | null;
+  proof_ok: boolean;
+};
+export type CheckRow = { name: string; bucket: string; link?: string; workflow?: string; log?: string };
+export type PrChecksReport = {
+  status: "checked";
+  availability: "pr" | "local_only" | "no_branch" | "missing";
+  name: string;
+  dir: string;
+  pr: CheckedPullRequest | null;
+  checks: CheckRow[];
+  finish: { name: string; ok: boolean; left: string | null }[];
+  merge_gates: { name: string; ok: boolean; output: string }[];
+  left: string[];
+  display?: string;
+};
+export type PrChecksResult = FinishFailure | PrChecksReport;
+export type PrStatusResult = FinishFailure | { status: "observed"; pr: { n: number; state: string; ci: string } | null; message?: string };
+
+export type FinishOperations = {
+  "pr.open": [PrOpenParams, PrOpenResult];
+  "pr.checks": [PrChecksParams, PrChecksResult];
+  "pr.status": [BurstCaller, PrStatusResult];
+  "proof.post": [ProofPostParams, ProofPostResult];
+  "proof.scope": [ProofPostParams, FinishFailure | { mode: "hosted" | "caller" }];
+  "recorder.request": [RecordingRequestParams, RecordingResult];
+  "recorder.answer": [RecordingAnswerParams, RecordingResult];
+};
+
+type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations & {
+  archived: [BoardParams, ArchivedRow[]];
+  "upkeep.preview": [UpkeepRequest, UpkeepPreview];
+  "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   settings: [BoardParams, SettingRow[]];
   "settings.global": [Record<string, never>, SettingRow[]];
   "project.config": [BoardParams, ProjectConfig];
@@ -247,8 +351,11 @@ type Contracts = TerminalOperations & ProvisioningOperations & {
   poll: [{ effort?: string }, { ok: true }];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
 };
-export type EngineParams<K extends EngineOperation> = K extends keyof Contracts ? Contracts[K][0] : WireObject;
-export type EngineResult<K extends EngineOperation> = K extends keyof Contracts ? Contracts[K][1] : unknown;
+type OperationContracts = {
+  [K in EngineOperation]: K extends keyof Contracts ? Contracts[K] : [WireObject, unknown];
+};
+export type EngineParams<K extends EngineOperation> = OperationContracts[K][0];
+export type EngineResult<K extends EngineOperation> = OperationContracts[K][1];
 
 export const rejections = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
 export type EngineErrorCode = typeof rejections[number] | "unavailable_before_dispatch" | "cancelled_before_dispatch"

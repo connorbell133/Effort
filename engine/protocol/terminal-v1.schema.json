@@ -452,27 +452,56 @@
       ]
     },
     "terminal-reopenParams": {
-      "type": "object",
-      "properties": {
-        "effort": {
-          "type": "string",
-          "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
-          "x-effort-maxUtf16CodeUnits": 8192
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "effort": {
+              "type": "string",
+              "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 8192
+            },
+            "requestId": {
+              "$ref": "operations-v1.schema.json#/$defs/requestId"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            }
+          },
+          "required": [
+            "effort",
+            "requestId",
+            "block"
+          ],
+          "additionalProperties": false
         },
-        "requestId": {
-          "$ref": "operations-v1.schema.json#/$defs/requestId"
-        },
-        "block": {
-          "type": "string",
-          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        {
+          "type": "object",
+          "properties": {
+            "effort": {
+              "type": "string",
+              "pattern": "^[^/\\\\\\u0000-][^/\\\\\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 8192
+            },
+            "requestId": {
+              "$ref": "operations-v1.schema.json#/$defs/requestId"
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\u0000]*\\S[^\\u0000]*$",
+              "x-effort-maxUtf16CodeUnits": 8192
+            }
+          },
+          "required": [
+            "effort",
+            "requestId",
+            "target"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "effort",
-        "requestId",
-        "block"
-      ],
-      "additionalProperties": false
+      ]
     },
     "terminal-reopenResult": {
       "oneOf": [

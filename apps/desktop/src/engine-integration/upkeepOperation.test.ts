@@ -138,7 +138,9 @@ for (const mode of ["engine", "engine without Rex events"]) {
       if (!response.ok) throw Error(value.error || "Bridge request failed");
       return value as T;
     };
-    const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args], { env, cwd: dir });
+    const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args], {
+      env: mode === "compatibility" ? { ...env, REX_EFFORT_DIRECT_ENGINE: "1" } : env, cwd: dir,
+    });
     const cliLines = async (...args: string[]) => JSON.parse((await run(...args, "--json")).stdout);
 
     const preview = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "sweep");
@@ -242,7 +244,9 @@ test("sweep fences ignored main-checkout files and the standalone CLI refuses a 
     "--input-type=module", "-e", `import { runWorkflowOperation as run } from ${JSON.stringify(operation)};
     console.log(JSON.stringify(await ${call}));`,
   ], { env, cwd: dir })).stdout);
-  const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args, "--json"], { env, cwd: dir });
+  const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args, "--json"], {
+    env: { ...env, REX_EFFORT_DIRECT_ENGINE: "1" }, cwd: dir,
+  });
   const request = { effort: "Fixture", action: "sweep" };
   const preview = await executeLocal<UpkeepPreview>(`run("upkeep.preview", ${JSON.stringify(request)})`);
   assert.deepEqual(JSON.parse((await run("sweep")).stdout), preview.lines);
