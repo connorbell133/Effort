@@ -19,7 +19,7 @@ import {
 import { fill, loadBurst } from "./burst.ts";
 import { roles } from "./model.ts";
 import { startStandaloneQueueWhenReady, type QueueScheduler } from "./queue.ts";
-import type { ReviewCaller, VerdictExpectation } from "../shared/reviewActions.ts";
+import type { ReviewCaller, ReviewSelection, VerdictExpectation } from "../shared/reviewActions.ts";
 import { validateWorkExpectation, workCheckout } from "./workExpectation.ts";
 import { rememberWorkVerdict } from "./workOutcomeEvidence.ts";
 
@@ -91,11 +91,22 @@ export function localReviewCaller(): ReviewCaller {
 export function verdictExpectation(cfg: Bag, cmd: "accept" | "reject", spec: string, text: string) {
   if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   if (cmd === "reject" && !text.trim()) throw Error('say what is missing: rex-effort reject BLOCK "what is missing"');
+  const { block, expectedRound, expectedCheckout } = selectVerdict(cfg, cmd, spec, text);
+  return { block, expectedRound, expectedCheckout };
+}
+
+export function selectVerdict(cfg: Bag, cmd: "accept" | "reject", spec: string, text: string): ReviewSelection {
+  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
   const st = loadState(cfg);
   const b = target(cfg, st, spec, cmd === "reject");
+  const round = workRound(st, b.id);
+  const done = round.number ? round.done : lastDone(actions(cfg, null), b.id);
+  const retry = retryableRejection(st, b.id, cmd === "reject" ? "rejected" : "accepted", text.trim(), {});
   return {
     block: b.id as string,
-    expectedRound: workRound(st, b.id).number,
+    expectedRound: round.number,
+    expectedDone: retry ? retry.done : done?.at ?? null,
+    expectedAvailability: b.gone ? "recorded" : "live",
     expectedCheckout: workCheckout(b.cwd || st.spawned[b.id]?.dir || st.archived[b.id]?.cwd),
   };
 }
@@ -160,6 +171,8 @@ export async function verdictCommand(
     const current = loadState(cfg);
     const active = target(cfg, current, b.id, cmd === "reject");
     if (b.id !== active.id) throw Error(b.name + " was replaced. Check the Board and try again.");
+    if (expected.expectedAvailability && expected.expectedAvailability !== (active.gone ? "recorded" : "live"))
+      throw Error(active.name + "'s availability changed. Check the Board and try again.");
     if (["orchestrator", "cockpit"].includes(active.role))
       throw Error(active.name + " is the " + active.role + ": only an agent block's work is accepted or rejected");
     if (caller.callerBlock && successor(current, caller.callerBlock) === active.id)
@@ -180,7 +193,7 @@ export async function verdictCommand(
         return retry;
       }
       const done = round.number ? round.done ?? null : lastDone(actions(cfg, null), id);
-      if (expected.expectedDone !== undefined && expected.expectedDone !== done?.at)
+      if (expected.expectedDone !== undefined && expected.expectedDone !== (done?.at ?? null))
         throw Error(b.name + "'s report changed. Review the current report first.");
       const previous = s.verdicts?.[id] as Verdict | undefined;
       if (previous && previous.round === round.number && !previous.stale_at) {
