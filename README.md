@@ -264,6 +264,8 @@ This setup uses a macOS host and the desktop-hosted bridge.
 
 Install the gateway and SDK packages, start the engine, and supply a web build with `index.html`. In a checkout, install dependencies in `packages/ui` and `apps/web` before running `pnpm --dir apps/web build`. The gateway connects to the running engine and serves the assets on loopback. Use the same Effort home for its configuration and bridge password.
 
+For a build using only the web, UI, and SDK source packages, follow the [isolated gateway verification](packages/gateway/README.md#verify-an-isolated-build).
+
 ```sh
 rex-effort-engine serve --daemon    # keep the engine running in a separate terminal
 export REX_EFFORT_GATEWAY_ENTRY=/path/to/gateway/node_modules/@effort/gateway/bin/rex-effort-gateway.mjs

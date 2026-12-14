@@ -90,10 +90,11 @@ jobs:
         run: node --test packages/gateway/test/source-build.test.mjs
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir engine/node build
-      - run: pnpm --dir packages/client-ts install --frozen-lockfile
-      - run: pnpm --dir packages/ui install --frozen-lockfile
-      - run: pnpm --dir apps/web install --frozen-lockfile
-      - run: pnpm --dir apps/web build
+      - name: Build web assets from only the web, UI and SDK sources
+        run: |
+          staged_web="$(mktemp -d "$RUNNER_TEMP/effort-web.XXXXXX")"
+          node apps/web/scripts/build-isolated.mjs "$staged_web"
+          printf 'EFFORT_TEST_WEB_STAGE_ROOT=%s\n' "$staged_web" >> "$GITHUB_ENV"
       - run: node --test packages/gateway/test/browser-routes.test.mjs
       - name: Verify separate gateway, engine, and browser installations
         run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs

@@ -28,4 +28,15 @@ The independent gateway advertises named browser operations for Board and effort
 
 The desktop bridge provides native controls, terminal approvals and keys, review actions, host administration, attachments, and dictation. Unknown gateway routes return HTTP 404. The gateway reads its configured host connections, routing credentials, and browser sign-in password. Engine-owned data goes through SDK operations.
 
-To verify with genuinely separate installation directories, build `engine/node` and `apps/web`, install the SDK build dependencies, then run `CHROMIUM_PATH=/path/to/chromium node --test packages/gateway/test/installed.test.mjs`. The fixture exercises the real engine binary, scripted Rex replies, and the built browser renderer.
+## Verify an isolated build
+
+To reproduce the isolated web build and gateway verification after installing and building the engine, run:
+
+```sh
+staged_web="$(mktemp -d)"
+node apps/web/scripts/build-isolated.mjs "$staged_web"
+EFFORT_TEST_WEB_STAGE_ROOT="$staged_web" CHROMIUM_PATH=/path/to/chromium \
+  node --test packages/gateway/test/installed.test.mjs
+```
+
+The fixture installs gateway and SDK tarballs apart from the engine, then serves the staged assets to Chromium. It exercises browser sign-in, the built Board, a burst and its event updates, remote recovery, and engine lookup after gateway exit. Rex replies are scripted.
