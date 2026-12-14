@@ -769,5 +769,32 @@
     "params": "terminal-v1.schema.json#/$defs/terminal-liveParams",
     "result": "terminal-v1.schema.json#/$defs/terminal-liveResult",
     "fixtures": "terminal-live-v1.fixtures.json"
+  },
+  "verdict.select": {
+    "version": 1,
+    "advertise": "verdict.select",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/verdict-select-params",
+    "result": "workflow-v1.schema.json#/$defs/verdict-select-result",
+    "fixtures": "workflow-verdict-select-v1.fixtures.json"
+  },
+  "queue.defer.select": {
+    "version": 1,
+    "advertise": "queue.defer.select",
+    "legacy": false,
+    "needsRex": true,
+    "params": "workflow-v1.schema.json#/$defs/queue-defer-select-params",
+    "result": "workflow-v1.schema.json#/$defs/queue-defer-select-result",
+    "fixtures": "workflow-queue-defer-select-v1.fixtures.json"
+  },
+  "queue.list": {
+    "version": 1,
+    "advertise": "queue.list",
+    "legacy": false,
+    "needsRex": false,
+    "params": "workflow-v1.schema.json#/$defs/queue-list-params",
+    "result": "workflow-v1.schema.json#/$defs/text",
+    "fixtures": "workflow-queue-list-v1.fixtures.json"
   }
 }

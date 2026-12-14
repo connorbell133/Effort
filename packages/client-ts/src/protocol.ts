@@ -15,6 +15,7 @@ export const operations = [
   "recorder.answer", "checkout.action", "checkout.run", "switch.check", "switch.harness",
   "harness.commands", "harness.models", "harness.profileModels",
   "archived.screen", "screen", "call", "block", "poll", "linear-credential-changed",
+  "verdict.select", "queue.defer.select", "queue.list",
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
@@ -27,7 +28,7 @@ export const legacyOperations = [
 const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   "harness.profileModels", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
-  "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.accept", "queue.cancel", "queue.move",
+  "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
@@ -336,6 +337,13 @@ export type FinishOperations = {
   "recorder.answer": [RecordingAnswerParams, RecordingResult];
 };
 
+type ReviewCaller = { callerBlock?: string; by?: string };
+type WorkSelection = { block: string; expectedRound: number; expectedCheckout: string | null };
+export type ReviewSelection = WorkSelection & { expectedAvailability: "live" | "recorded"; expectedDone: string | null };
+export type DeferSelection = WorkSelection & { expectedPredecessor: string; expectedPredecessorQueueId: string | null };
+type VerdictParams = Effort & ReviewCaller & { block: string; text: string } & Partial<ReviewSelection>;
+type QueueSelection = Effort & ReviewCaller & { name: string; expectedQueueId?: string; expectedAfter?: string; expectedCheckout?: string | null };
+
 type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations & {
   archived: [BoardParams, ArchivedRow[]];
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
@@ -372,6 +380,15 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "operation.lookup": [LookupParams, OperationReceipt | null];
   "burst.check": [Omit<BurstParams, "task" | "requestId">, WireObject];
   "burst.create": [BurstParams, BurstCreateReceipt];
+  "verdict.select": [Effort & { kind: "accept" | "reject"; target: string; text: string }, ReviewSelection];
+  "verdict.accept": [VerdictParams, string];
+  "verdict.reject": [VerdictParams, string];
+  "queue.defer.select": [Effort & { target: string; after: string }, DeferSelection];
+  "queue.defer": [Effort & ReviewCaller & { block: string; after: string; preserve?: boolean } & Partial<DeferSelection>, string];
+  "queue.list": [Effort & { json?: boolean }, string];
+  "queue.start": [QueueSelection, string];
+  "queue.cancel": [QueueSelection, string];
+  "queue.move": [QueueSelection & { position: number; json?: boolean }, string];
   portfolio: [Record<string, never>, WireObject[]];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
