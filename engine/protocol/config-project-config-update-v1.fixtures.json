@@ -1,0 +1,47 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "project.config.update",
+        "params": {"effort":"Fixture","changes":{"name":"Project","jj_enabled":null}}
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": {
+          "key": "local/demo",
+          "host": "local",
+          "root": "/work/demo",
+          "name": "Project",
+          "folders": [{"path":"/work/demo"}],
+          "linear_projects": [],
+          "burst": {},
+          "conflicts": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "project.config.update",
+        "params": {"effort":"Fixture","changes":{"name":7}}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "project.config.update",
+        "params": {"effort":"Fixture","changes":{"name":"Project","jj_enabled":null},"remote":true}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{}]
+}

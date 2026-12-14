@@ -1,0 +1,13 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@effort/client-ts':
+        specifier: link:../../packages/client-ts
+        version: link:../../packages/client-ts

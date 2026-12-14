@@ -15,8 +15,8 @@ const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url)
 const execute = promisify(execFile);
 const select = (preview: UpkeepPreview) => preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint }));
 
-for (const mode of ["engine", "compatibility"]) {
-  test(`confirmed upkeep revalidates files and Rex identities through the ${mode} adapter`, { timeout: 100_000 }, async (t) => {
+for (const mode of ["engine", "engine without Rex events"]) {
+  test(`confirmed upkeep revalidates files and Rex identities through the ${mode}`, { timeout: 100_000 }, async (t) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-upkeep-")));
     const repo = join(dir, "repo");
     const tree = (name: string) => join(dir, name);
@@ -95,7 +95,7 @@ for (const mode of ["engine", "compatibility"]) {
         process: { foreground: { cwd: b.dir, name: "fake-harness" } },
       })), view: { windows: [] } });
       if (args.includes("--all")) {
-        if (${mode === "compatibility"}) process.exit(1);
+        if (${mode === "engine without Rex events"}) process.exit(1);
         const { fifo } = JSON.parse(args.at(-1));
         require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
           const q = JSON.parse(line);
@@ -138,12 +138,14 @@ for (const mode of ["engine", "compatibility"]) {
       if (!response.ok) throw Error(value.error || "Bridge request failed");
       return value as T;
     };
-    const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args], { env, cwd: dir });
+    const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args], {
+      env: mode === "compatibility" ? { ...env, REX_EFFORT_DIRECT_ENGINE: "1" } : env, cwd: dir,
+    });
     const cliLines = async (...args: string[]) => JSON.parse((await run(...args, "--json")).stdout);
 
     const preview = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "sweep");
     const caller = Number(readFileSync(inventory, "utf8").trim().split("\n").at(-1));
-    assert.equal(caller, mode === "compatibility" ? bridge.pid : daemon.pid, "the request ran in the intended host or fallback process");
+    assert.equal(caller, daemon.pid, "the request ran in the owning engine even without Rex events");
     assert.deepEqual(await cliLines("sweep"), preview.lines);
     assert.deepEqual(await ask("sweep", "Fixture", true), preview.lines);
     const explicit = await execute(process.execPath, [cli, "-e", "Fixture", "sweep", "--json"], {
@@ -242,7 +244,9 @@ test("sweep fences ignored main-checkout files and the standalone CLI refuses a 
     "--input-type=module", "-e", `import { runWorkflowOperation as run } from ${JSON.stringify(operation)};
     console.log(JSON.stringify(await ${call}));`,
   ], { env, cwd: dir })).stdout);
-  const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args, "--json"], { env, cwd: dir });
+  const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args, "--json"], {
+    env: { ...env, REX_EFFORT_DIRECT_ENGINE: "1" }, cwd: dir,
+  });
   const request = { effort: "Fixture", action: "sweep" };
   const preview = await executeLocal<UpkeepPreview>(`run("upkeep.preview", ${JSON.stringify(request)})`);
   assert.deepEqual(JSON.parse((await run("sweep")).stdout), preview.lines);

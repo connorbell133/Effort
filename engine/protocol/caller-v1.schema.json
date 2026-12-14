@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort local caller resolution",
+  "$defs": {
+    "params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^[^/\\\\\u0000]+$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^session:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effort": {
+              "type": "string",
+              "pattern": "^[^/\\\\\u0000]+$",
+              "x-effort-maxUtf16CodeUnits": 8192
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            }
+          },
+          "required": [
+            "effort"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

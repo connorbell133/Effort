@@ -1,9 +1,13 @@
-import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
+import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
+import type { ArchivedBlock, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 import type { ReviewOperation, ReviewParams } from "./reviewActions.ts";
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
 import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
+
+import type { ProvisioningOperations } from "./provisioning.ts";
+export { scopedSettingEditable, scopedSettingSetEditable } from "./settingsPolicy.ts";
 
 export const DIRECT_BURST_ENV = "REX_EFFORT_DIRECT_BURST";
 export const DIRECT_ENGINE_ENV = "REX_EFFORT_DIRECT_ENGINE";
@@ -11,8 +15,9 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "operation.lookup", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "proof.post", "recorder.answer",
-    "verdict.accept", "queue.cancel", "queue.move",
+    "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer",
+    "verdict.accept", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
+    "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
   ].includes(operation);
 }
 
@@ -28,7 +33,10 @@ export type CheckoutChange = { path: string; how: string[]; committed: boolean }
 export type CheckoutChanges = { block: string; checkout: string; rows: CheckoutChange[] };
 export type CheckoutTouch = { files: string[]; block?: string; session?: string; tool: string; check: boolean; failed: boolean; by?: string };
 export type CheckoutTouchResult = { status: "done"; output: string; warnings: string[] } | { status: "use-local" };
-type Operations = FinishOperations & SignalOperations & {
+type SettingTarget = { scope: SettingsScope; key: string };
+type PromptTarget = { effort: string; name: string };
+export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
+type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   archived: [Effort, ArchivedBlock[]];
@@ -38,6 +46,13 @@ type Operations = FinishOperations & SignalOperations & {
   "settings.global": [Empty, SettingRow[]];
   "project.config": [Effort, ProjectConfig];
   notes: [Effort, Note[]];
+  "settings.set": [SettingTarget & { value: string }, SettingRow[]];
+  "settings.patch": [SettingTarget & { fields: Record<string, string> }, SettingRow[]];
+  "settings.unset": [SettingTarget, SettingRow[]];
+  "project.config.update": [{ effort: string; changes: Record<string, string | null> }, ProjectConfig];
+  "prompt.read": [PromptTarget, PromptFile];
+  "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
+  "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
   "burst.check": [BurstCheckParams, SkillCheck];
   "burst.create": [BurstCreateParams, BurstCreateReceipt];
   "checkout.action": [Effort & { action: CheckoutActionName; path: string; name?: string; expected?: CheckoutIdentity }, CheckoutResult];
@@ -47,13 +62,16 @@ type Operations = FinishOperations & SignalOperations & {
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
   "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   "operation.lookup": [Effort & { requestId: string }, OperationReceipt | null];
+  "caller.resolve": [{ effort?: string; block?: string; session?: string }, (Effort & { block?: string }) | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
+  "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
   "checkout.release": [CheckoutHoldParams, CheckoutHold];
   "checkout.holds": [Effort, CheckoutHold[]];
   "checkout.writer": [Effort & { name: string; checkout: string; path?: string; owns?: string[]; by?: string }, { message: string; warnings: string[] }];
   "checkout.changed": [Effort & { block: string }, CheckoutChanges];
   "checkout.list": [Effort, Checkout[]];
   "checkout.touched": [CheckoutTouch, CheckoutTouchResult];
+  "archived.screen": [{ block: string }, string | null];
   screen: [{ block: string; bytes?: number }, string];
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
   block: [{ block: string; method: "process" }, { foreground?: RexProcess; child?: RexProcess }];
@@ -62,8 +80,11 @@ type Operations = FinishOperations & SignalOperations & {
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "checkout.hold" | "checkout.release" | "checkout.writer" | "checkout.touched"
-  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply">;
+  | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
+  | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
+  | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
+  | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
+  | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start">;
 export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
@@ -130,6 +151,7 @@ const checkoutTexts = (field: (value: unknown) => boolean) => (value: unknown) =
   Array.isArray(value) && value.length <= 1024 && value.every(field);
 const optional = (field: (value: unknown) => boolean) => (value: unknown) => value === undefined || field(value);
 const boolean = (value: unknown) => typeof value === "boolean";
+const finishFormat = (value: unknown) => value === undefined || value === "text" || value === "json";
 const finishCaller = { effort: validEffort, block: (value: unknown) => value === undefined || validBlock(value) };
 const finishText = (value: unknown) => typeof value === "string" && optionalText(value);
 const finishFlag = (value: unknown) => value === undefined || typeof value === "boolean";
@@ -199,8 +221,21 @@ const upkeepFields = {
   exactBlock: (value: unknown) => value === undefined || typeof value === "boolean",
   block: (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 1024 && optionalText(value)),
 };
+const settingTarget = {
+  scope: (v: unknown) => engineRecord(v) && (v.kind === "global" ? matchesFields(v, { kind: k => k === "global" })
+    : matchesFields(v, { kind: k => k === "effort", effort: validEffort })),
+  key: (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(v),
+};
+const promptTarget = {
+  effort: validEffort,
+  name: (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.md$/.test(v),
+};
+const editFields = (v: unknown, unset: boolean) => engineRecord(v) && Object.keys(v).length > 0
+  && Object.values(v).every(value => (unset && value === null) || finishText(value));
+
 const validators: Validators = {
   ...signalValidators,
+  ...terminalValidators,
   portfolio: {},
   board: { effort: validEffort },
   archived: { effort: validEffort },
@@ -210,6 +245,25 @@ const validators: Validators = {
   "settings.global": {},
   "project.config": { effort: validEffort },
   notes: { effort: validEffort },
+  "effort.create": {
+    host: value => value === "local", requestId: validOperationId, checkout: exactPath,
+    name: value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(value) && value === value.trim(),
+    expectedProject: nonempty, agent: optional(nonempty), model: optional(nonempty), level: optional(nonempty),
+  },
+  "effort.init": {
+    host: value => value === "local", requestId: validOperationId,
+    session: value => typeof value === "string" && /^session:[A-Za-z0-9_-]{1,128}$/.test(value),
+  },
+  "project.inspect": { host: value => value === "local", checkout: optional(exactPath), effort: optional(validEffort) },
+  "project.lead.open": {
+    host: value => value === "local", requestId: validOperationId, expectedProject: nonempty,
+    checkout: optional(exactPath), effort: optional(validEffort), agent: optional(nonempty),
+  },
+  "project.provider": { host: value => value === "local", checkout: optional(exactPath), effort: optional(validEffort) },
+  "project.git": { host: value => value === "local", effort: validEffort, expectedProject: optional(nonempty) },
+  "project.lead.binding": { host: value => value === "local", effort: validEffort, block: validBlock, project: nonempty },
+  "provisioning.lookup": { requestId: validOperationId },
+  "provisioning.resume": { requestId: validOperationId },
   "burst.check": burstFields,
   "upkeep.preview": upkeepFields,
   "upkeep.apply": {
@@ -217,7 +271,14 @@ const validators: Validators = {
     actor: value => value === null || (optionalText(value) && (typeof value !== "string" || value.length <= 128)),
   },
   "operation.lookup": { effort: validEffort, requestId: validOperationId },
+  "caller.resolve": {
+    effort: value => value === undefined || (typeof value === "string" && value.length <= 8192 && !!value
+      && !value.includes("/") && !value.includes("\\") && !value.includes("\0")),
+    block: value => value === undefined || (typeof value === "string" && /^block:[\w-]{1,64}$/.test(value)),
+    session: value => value === undefined || (typeof value === "string" && /^session:[\w-]{1,64}$/.test(value)),
+  },
   "checkout.hold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
+  "checkout.tryHold": { ...holdFields, items: value => holdFields.items(value) && (value as unknown[]).length > 0 },
   "checkout.release": holdFields,
   "checkout.holds": { effort: validEffort },
   "checkout.writer": {
@@ -233,10 +294,15 @@ const validators: Validators = {
   "burst.create": {
     ...burstFields, requestId: validOperationId, task: value => typeof value === "string" && optionalText(value),
   },
-  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText },
-  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false },
+  "pr.open": { ...finishCaller, draft: finishFlag, force: finishFlag, title: optionalText, body: optionalText, format: finishFormat },
+  "pr.checks": { ...finishCaller, wait: value => value === undefined || value === false, format: finishFormat },
+  "pr.status": finishCaller,
   "proof.post": {
-    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText,
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
+    pr: value => value === undefined || validBytes(value),
+  },
+  "proof.scope": {
+    ...finishCaller, cwd: value => finishText(value) && (value as string).startsWith("/"), target: finishText, format: finishFormat,
     pr: value => value === undefined || validBytes(value),
   },
   "recorder.request": { ...finishCaller, pr: finishText, recorder: optionalText },
@@ -245,6 +311,7 @@ const validators: Validators = {
   "checkout.run": { effort: validEffort, request: validCheckoutCommand, caller: validCheckoutCaller },
   "switch.check": switchFields,
   "switch.harness": switchFields,
+  "archived.screen": { block: validBlock },
   screen: { block: validBlock, bytes: value => value === undefined || validBytes(value) },
   call: { method: value => value === "session.list" },
   block: { block: validBlock, method: value => value === "process" },
@@ -256,6 +323,13 @@ const validators: Validators = {
   "queue.start": queueFields,
   "queue.cancel": queueFields,
   "queue.move": { ...queueFields, position: validBytes, json: optionalBoolean },
+  "settings.set": { ...settingTarget, value: finishText },
+  "settings.patch": { ...settingTarget, fields: value => editFields(value, false) },
+  "settings.unset": settingTarget,
+  "project.config.update": { effort: validEffort, changes: value => editFields(value, true) },
+  "prompt.read": promptTarget,
+  "prompt.write": { ...promptTarget, text: value => value === null || finishText(value) },
+  "notes.append": { effort: validEffort, requestId: validOperationId, text: value => finishText(value) && value !== "" },
 };
 
 export const engineCapabilities = {
@@ -277,7 +351,9 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
     throw new EngineError("unsupported_operation", "Unsupported engine operation");
   const fields: Record<string, Field> = validators[value.op as EngineOperation];
   const params = value.params;
-  if (!matchesFields(params, fields))
+  const projectSelection = value.op === "project.inspect" || value.op === "project.provider" || value.op === "project.lead.open";
+  const hasOneReopenTarget = value.op !== "terminal.reopen" || (params.block === undefined) !== (params.target === undefined);
+  if (!matchesFields(params, fields) || !hasOneReopenTarget || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;
 }

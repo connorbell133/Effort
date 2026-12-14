@@ -1,4 +1,9 @@
 // Exercise the CLI, browser and packaged desktop against disposable Git, Rex and supervisor fixtures.
+// Installed runs take staged archive manifests. Use Linux with Node 24, Git, Chromium, and an X display.
+// CHROMIUM_PATH=/path/to/chromium xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs \
+//   --installed-artifacts=/path/to/current.json --installed-baseline=/path/to/m8.json --installed-skew-only
+// Use --installed-recovery without a baseline for the recovery checks, or --samples=10 for matched timing.
+// Collect --trace in a separate run. The Linux runtime proof uses scripted Rex and does not attest to a release assembly or signing.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -18,6 +23,8 @@ import { burstArgs, burstCheckArgs } from "../../../engine/node/src/adapters/arg
 import { burstRequestKey } from "@effort/ui/burst-recovery";
 import { INCIDENT_STORAGE_KEY } from "../../../engine/node/src/shared/incidents.ts";
 import { BURST_CONFIRMATION_PREFIX } from "@effort/ui/burst-metrics";
+import { readInstalledArtifacts } from "./installed-artifact-manifest.mjs";
+import { installedClientProof, installedVersionRefusal } from "./installed-client-proof.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const entry = process.env.EFFORT_BURST_ENGINE_ENTRY
@@ -39,16 +46,33 @@ const fileRecoveryFrom = process.argv.find(arg => arg.startsWith(fileRecoveryFla
 const livePackageUpgrade = process.argv.includes("--live-package-upgrade");
 const cliOnly = livePackageUpgrade || recovery || mixedVersion || fileRecoveryFrom !== undefined || process.argv.includes("--cli-only");
 const trace = process.argv.includes("--trace");
+const desktopRecovery = process.argv.includes("--desktop-client-recovery");
 const desktopFlag = "--desktop-executable=";
 const desktop = process.argv.find(arg => arg.startsWith(desktopFlag))?.slice(desktopFlag.length);
 if (desktop !== undefined) {
   assert.ok(desktop && existsSync(resolve(desktop)), "Pass the executable from a packaged Effort desktop build");
   assert.ok(trace && platform() === "linux", "The packaged desktop proof requires --trace and Linux strace");
 }
+if (desktopRecovery) assert.ok(desktop, "Pass --desktop-executable for packaged desktop recovery");
+const valueFlag = flag => process.argv.find(arg => arg.startsWith(flag + "="))?.slice(flag.length + 1);
+const installedArtifacts = valueFlag("--installed-artifacts");
+const installedBaseline = valueFlag("--installed-baseline");
+const installedRecovery = process.argv.includes("--installed-recovery");
+const installedSkewOnly = process.argv.includes("--installed-skew-only");
+const installedSkew = installedSkewOnly || process.argv.includes("--installed-skew");
 const countArg = process.argv.find(arg => arg.startsWith("--samples="));
 const samples = Number(countArg?.split("=")[1] ?? "1");
 assert.ok(Number.isSafeInteger(samples) && samples > 0, "--samples must be a positive integer");
-if (!cliOnly && desktop === undefined) {
+if (installedArtifacts !== undefined) {
+  assert.ok(installedArtifacts, "Supply the path to the candidate artifact manifest");
+  assert.ok(platform() === "linux" && process.env.CHROMIUM_PATH && process.env.DISPLAY,
+    "The installed proof needs Linux, Chromium, and an X display for packaged Electron");
+  assert.ok(!installedSkew || installedBaseline, "Version skew requires the Milestone 8 artifact manifest");
+  assert.ok(!installedSkewOnly || !installedRecovery, "Recovery is a same-version run");
+} else {
+  assert.ok(!installedBaseline && !installedRecovery && !installedSkew, "Use installed options with --installed-artifacts");
+}
+if (!cliOnly && desktop === undefined && !installedArtifacts) {
   assert.ok(process.env.CHROMIUM_PATH, "Set CHROMIUM_PATH to an installed Chromium or Chrome");
   assert.ok(existsSync(join(root, "apps/desktop/out/renderer/index.html")), "Run pnpm --dir apps/desktop build first");
 }
@@ -89,11 +113,11 @@ async function withFixture(run) {
   };
   const launchers = [];
   const supervisors = [];
-  function start(args, ipc = false, tracePrefix = ipc ? "trace-bridge" : undefined) {
+  function start(args, ipc = false, tracePrefix = ipc ? "trace-bridge" : undefined, settings = {}) {
     const [cmd, ...argv] = trace && tracePrefix
       ? traceCommand(join(dir, tracePrefix), args, true)
       : [process.execPath, ...args];
-    const child = spawn(cmd, argv, { cwd: repo, env, stdio: ["ignore", "ignore", "pipe", ...(ipc ? ["ipc"] : [])] });
+    const child = spawn(cmd, argv, { cwd: repo, env: { ...env, ...settings }, stdio: ["ignore", "ignore", "pipe", ...(ipc ? ["ipc"] : [])] });
     let stderr = "";
     child.stderr.on("data", data => { stderr += data; });
     const processHandle = { child, done: once(child, "close"), stderr: () => stderr };
@@ -134,6 +158,7 @@ async function withFixture(run) {
       supervisors.push(server);
     }
     return await run({ dir, repo, env, ids, trees, start, state: () => readJson(stateFile),
+      stateBytes: () => readFileSync(stateFile), worktrees: () => git(env, repo, "worktree", "list", "--porcelain"),
       blocks: () => readJson(join(dir, "blocks.json")),
       actions: () => {
         const path = join(state, "actions.jsonl");
@@ -729,11 +754,55 @@ async function browserTests(browser) {
   });
 }
 
+async function verifyDesktopRecovery(page, dialog, f, socket, connectedCounts) {
+  await page.getByRole("button", { name: "Burst", exact: true }).click();
+  await dialog.getByLabel("Task", { exact: true }).fill(task);
+  await dialog.getByLabel("Name", { exact: true }).fill("Lost");
+  await dialog.getByRole("button", { name: "Start burst", exact: true }).click();
+  const saved = () => page.evaluate(key => localStorage.getItem(key), burstRequestKey(effort));
+  const requestId = await eventual(saved, "the renderer saves the first request");
+  await eventual(() => f.blocks()[f.ids.Lost], "Rex creates the block before losing its acknowledgement");
+  await dialog.getByRole("status").filter({ hasText: requestId }).waitFor();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.reload();
+  const pending = page.getByRole("region", { name: "Pending burst request" });
+  await pending.getByRole("status").filter({ hasText: requestId }).waitFor();
+  assert.equal(await saved(), requestId);
+
+  // Verify the owner stays identified when the fixture drops only its Rex link.
+  const owner = serveLink({ start: () => createConnection(socket), engine: "typescript", onState() {}, onEvent() {} });
+  owner.start();
+  try {
+    await eventual(owner.up, "connected Rex fixture");
+    await eventual(async () => (await owner.requestEngine("operation.lookup", { effort, requestId }))?.result.phase === "uncertain",
+      "the original request records uncertainty");
+    const linkPidFile = join(f.dir, "rex-link.pid");
+    const pid = await eventual(() => existsSync(linkPidFile) && Number(readFileSync(linkPidFile, "utf8")), "the fixture's Rex link process");
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    // Prevent reconnects before ending this exact fixture process.
+    writeFileSync(join(f.dir, "rex-link-offline"), "");
+    process.kill(pid, "SIGTERM");
+    await eventual(() => owner.ready("operation.lookup") && !owner.up(), "live engine with Rex disconnected");
+    const receipt = await page.evaluate(([name, id]) => window.rexEffort.operationLookup(name, id), [effort, requestId]);
+    assert.equal(receipt?.result.requestId, requestId);
+    assert.equal(receipt?.result.phase, "uncertain");
+    assert.equal(receipt.resources?.checkout, join(f.trees, "repo-lost"));
+    await pending.getByRole("button", { name: "Check request" }).click();
+    await pending.getByText("Checkout to inspect", { exact: false }).waitFor();
+    assert.equal(await saved(), requestId, "uncertainty keeps the original request available");
+    const events = readFileSync(join(f.dir, "events.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(events.filter(e => e.event === "block_created" && e.block === f.ids.Lost).length, 1);
+    assert.equal(tracedCli(f.dir, "trace-desktop").filter(args => args[0] === "burst" || args[2] === "burst").length, 0);
+    return { ...connectedCounts, rendererReloadPreservedRequest: true, lookupWithRexDown: true, uncertainRexCreations: 1 };
+  } finally { owner.stop(); }
+}
+
 async function desktopTests(executable) {
   const resources = join(dirname(executable), "resources");
   const packagedEntry = join(resources, "bin/rex-effort");
   assert.ok(existsSync(packagedEntry), "The packaged resources must include bin/rex-effort");
   return withFixture(async f => {
+    if (desktopRecovery) writeFileSync(join(f.dir, "rex-link-control"), "");
     const daemon = f.start([packagedEntry, "serve", "--daemon"], false, "trace-daemon");
     const socket = join(f.env.REX_EFFORT_STATE, "serve.sock");
     await eventual(() => existsSync(socket), "owned serve daemon socket");
@@ -752,7 +821,7 @@ async function desktopTests(executable) {
       ...f.env, DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "",
       REX_EFFORT_USER_DATA: join(f.dir, "app-data"), REX_EFFORT_HTTP_PORT: String(httpPort),
     } });
-    let electron;
+    let electron, recoveryEvidence, ownerSurvivedQuit;
     try {
       electron = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, version: process.versions.electron }));
       assert.equal(electron.packaged, true, "The runner requires a packaged desktop, not Electron pointed at a checkout");
@@ -783,16 +852,20 @@ async function desktopTests(executable) {
       assert.equal(launched.task, task);
       assert.equal(launched.dir, join(f.trees, "repo-cold"));
       assert.deepEqual(f.actions().filter(row => row.action === "burst").map(row => row.block), [f.ids.Cold]);
+      if (desktopRecovery) recoveryEvidence = await verifyDesktopRecovery(page, dialog, f, socket, bridgeProcesses(f.dir, tracePrefix));
       assert.deepEqual(browserBridge, []);
       assert.deepEqual(errors, []);
     } finally {
       await app.close();
+      ownerSurvivedQuit = daemon.child.exitCode === null && daemon.child.signalCode === null && existsSync(socket);
       await stop(daemon);
     }
+    assert.equal(ownerSurvivedQuit, true, "closing the desktop leaves the owned engine running");
     const engineCommands = tracedCli(f.dir, "trace-daemon");
     assert.deepEqual(engineCommands, [["serve", "--daemon"]], "The owned daemon must not invoke another CLI during the burst");
     return { transport: "electron-preload-ipc", ...electron, launches: 1, visibleConfirmation: true,
-      daemonBootstrap: engineCommands.length, ...bridgeProcesses(f.dir, tracePrefix) };
+      daemonBootstrap: engineCommands.length, ownerSurvivedQuit,
+      ...(recoveryEvidence ?? bridgeProcesses(f.dir, tracePrefix)) };
   });
 }
 
@@ -1136,7 +1209,31 @@ async function fileRecoveryTests(previousRoot) {
   });
 }
 
-if (livePackageUpgrade) {
+if (installedArtifacts) {
+  const current = await readInstalledArtifacts(installedArtifacts, root);
+  assert.equal(current.mode, "isolated", "The candidate uses separately installed artifacts");
+  const previous = installedBaseline ? await readInstalledArtifacts(installedBaseline, root) : null;
+  if (previous) assert.equal(previous.mode, "milestone-8");
+  const kit = { withFixture, effort, task, eventual, request, burstArgs, post, observeSubmit,
+    traceCommand, tracedCli, tracedExecutables, stop, waitForFixtureBoard, burstRequestKey };
+  const baseline = previous && !installedSkewOnly ? await installedClientProof(previous, kit, { samples, trace, recovery: false }) : null;
+  const candidate = installedSkewOnly ? null : await installedClientProof(current, kit, { samples, trace, recovery: installedRecovery });
+  let skew = null;
+  if (installedSkew) {
+    const cross = (clients, engine) => ({ ...clients, artifacts: { ...clients.artifacts, engine: engine.artifacts.engine } });
+    const once = { samples: 1, trace, recovery: false };
+    skew = {
+      currentClientsPreviousOwner: await installedClientProof(cross(current, previous), kit, { ...once, legacyEngine: true }),
+      previousClientsCurrentOwner: await installedClientProof(cross(previous, current), kit, once),
+      unsupportedVersion: await installedVersionRefusal(current, kit),
+    };
+  }
+  console.log(JSON.stringify({
+    host: { os: platform(), kernel: release(), arch: arch(), node: process.version, cpu: cpus()[0]?.model },
+    scope: { harness: "scripted Rex", desktop: "packaged Linux runtime", verifiesDesktopAssembly: false, verifiesSigning: false },
+    candidate, baseline, skew,
+  }, null, 2));
+} else if (livePackageUpgrade) {
   console.log(JSON.stringify(await livePackageUpgradeTests(), null, 2));
 } else if (fileRecoveryFrom !== undefined) {
   console.log(JSON.stringify(await fileRecoveryTests(fileRecoveryFrom), null, 2));

@@ -1,0 +1,49 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.tryHold",
+        "params": {
+          "effort": "Fixture",
+          "items": [
+            "port:3000"
+          ],
+          "forBlock": "block:worker"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "busy",
+          "taken": [
+            "port:3000 (held by worker)"
+          ]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "checkout.tryHold",
+        "params": {
+          "effort": "Fixture",
+          "items": [
+            "port:3000"
+          ],
+          "forBlock": "block:worker",
+          "fromAnotherHost": "invalid"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

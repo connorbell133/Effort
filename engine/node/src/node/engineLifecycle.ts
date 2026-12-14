@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
+import { closeSync, lstatSync, openSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { acquireLock, engineExecutable, serveLockPath, serveSocketPath, stateDir, type Bag } from "../engine/core.ts";
+import { acquireLock, serveLockPath, serveSocketPath, stateDir, type Bag } from "../engine/core.ts";
+import { installedEngineExecutable } from "./installedEngine.ts";
 
 export type EngineConnectionMode = "connect-only" | "start-if-needed" | "offline";
 type ConnectionOptions = {
@@ -106,16 +107,11 @@ async function identify(socket: Socket, signal: AbortSignal) {
   return answer.buffered;
 }
 
-function binaryAvailable() {
-  if (!existsSync(engineExecutable))
-    throw Error("The Effort engine executable is missing at " + engineExecutable + ". Reinstall Effort or rebuild its engine artifact.");
-}
-
 async function startDaemon() {
-  binaryAvailable();
+  const executable = installedEngineExecutable();
   const fd = openSync(join(stateDir, "serve.log"), "a", 0o600);
   try {
-    const child = spawn(process.execPath, [engineExecutable, "serve", "--daemon"], {
+    const child = spawn(process.execPath, [executable, "serve", "--daemon"], {
       detached: true,
       stdio: ["ignore", fd, fd],
       env: { ...process.env, REX_EFFORT_CONNECT_DAEMON: "1" },
