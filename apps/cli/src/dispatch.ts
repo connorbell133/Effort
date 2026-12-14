@@ -15,7 +15,8 @@ import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
 import { runBurst, supportsBurst } from "./burst.ts";
 
-const finishCommands = new Set(["pr", "checks", "proof", "record", "recorded", "record-blocked"]);
+const hostedFinishCommands = new Set(["pr", "checks", "proof"]);
+const finishCommands = new Set([...hostedFinishCommands, "record", "recorded", "record-blocked"]);
 const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
 
 async function loadCliEngine() {
@@ -54,8 +55,17 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean, le
   if (!engine) return legacy(invocation, !cleanup);
   return engine.withCliEngine(async (client, waitFor) => {
     const caller = engine.terminalCaller(invocation.effort);
-    if (caller.block || (!caller.effort && caller.session)) await waitFor("checkout.run");
-    const selected = await client.requestEngine("caller.resolve", caller);
+    const needsLiveCaller = caller.block || (!caller.effort && caller.session);
+    const hostedFinish = hostedFinishCommands.has(invocation.command);
+    if (needsLiveCaller && !hostedFinish) await waitFor("checkout.run");
+    // The owner can verify live membership through Rex even while its background link is down.
+    const canAwaitCaller = needsLiveCaller && hostedFinish && client.connectionState() === "rex-down";
+    const selected = await client.requestEngine("caller.resolve", caller).catch(async error => {
+      if (!canAwaitCaller || !(error instanceof engine.EngineError) || error.code !== "operation_failed") throw error;
+      // Give a starting Rex instance the existing connection budget, then retry only the caller read.
+      try { await waitFor("checkout.run"); } catch { throw error; }
+      return client.requestEngine("caller.resolve", caller);
+    });
     if (!selected) throw Error("Select a configured effort with -e before running this command.");
     if (cleanup) return runCleanup(invocation, options, client, selected.effort, waitFor, selected.block || process.env.REX_EFFORT_BY);
     const { runDelivery } = await import("./delivery.ts");
