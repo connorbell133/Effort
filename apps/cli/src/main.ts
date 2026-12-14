@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
+import { runTerminal, terminalOperation } from "./terminal.ts";
 import { runSignal, signalOperation } from "./signals.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
@@ -74,19 +75,22 @@ async function dispatch(invocation: ShellInvocation) {
   }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
+  const terminal = invocation.command === "capture" || invocation.command === "key";
   const queue = invocation.command === "queue";
   const burst = invocation.command === "burst";
   const signal = signalOperation(invocation.command);
   const project = invocation.command === "note" || invocation.command === "project-config";
   const read = ["board", "inbox", "portfolio", "handoff"].includes(invocation.command);
-  if ((!read && !queue && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
+  if ((!read && !terminal && !queue && !burst && !signal && !project && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
   }
   const options = invocation.options();
   if (!options) return;
   if (burst && !supportsBurst(options)) return legacy(invocation);
   if (queue && !manualQueueStartName(options)) return legacy(invocation);
-  const operation = queue ? "queue.start" : signal ?? projectEditOperation(invocation.command, options);
+  const terminalOp = terminalOperation(invocation.command, options);
+  if (terminal && !terminalOp) return legacy(invocation);
+  const operation = queue ? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options);
   const snapshot = snapshotOperation(invocation.command, options);
   const env = process.env;
   if ((read && !snapshot) || (project && !operation) ||
@@ -98,7 +102,7 @@ async function dispatch(invocation: ShellInvocation) {
   if (!engine) return legacy(invocation);
   if (operation) {
     let handled: boolean;
-    let selectingQueueEntry = false;
+    let enteredSelection = false;
     try {
       handled = await invocation.withInterruption(abort =>
         engine.withCliEngine(async (client, waitFor) => {
@@ -107,6 +111,7 @@ async function dispatch(invocation: ShellInvocation) {
           abort.addEventListener("abort", cancel, { once: true });
           let selected;
           try {
+            if (terminalOp) await waitFor("terminal.resolve");
             if (project && !invocation.effort) await waitFor("checkout.run");
             const caller = project && invocation.effort ? { effort: invocation.effort } : engine.terminalCaller(invocation.effort);
             selected = await client.requestEngine("caller.resolve", caller, abort);
@@ -118,15 +123,19 @@ async function dispatch(invocation: ShellInvocation) {
           }
           if (!selected) return false;
           await waitFor(operation);
+          if (terminalOp) {
+            enteredSelection = true;
+            return runTerminal(terminalOp, invocation, options, client, selected.effort, abort);
+          }
           if (operation === "queue.start") {
-            selectingQueueEntry = true;
+            enteredSelection = true;
             await runManualQueueStart(invocation, options, client, selected.effort, abort);
           } else if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
           else await runProjectEdits(invocation, options, client, selected.effort, { signal: abort });
           return true;
-        }, { startIfNeeded: installed, operation, signal: abort }));
+        }, { startIfNeeded: installed && terminalOp !== "terminal.capture", operation, signal: abort }));
     } catch (error) {
-      if (selectingQueueEntry) throw error;
+      if (enteredSelection) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
         throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
       if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);

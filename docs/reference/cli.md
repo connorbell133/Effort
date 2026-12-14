@@ -5,6 +5,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 ## Contents
 
 - For the human
+  - [Terminal reads and keys](#terminal-reads-and-keys)
   - [Manual queue starts](#manual-queue-starts)
   - [Snapshot commands](#snapshot-commands)
 - For agents and bursts
@@ -93,6 +94,18 @@ project configuration before repeating it. The CLI does not retry the edit.
 
 Clearing notes, selecting an explicit config file for project edits, and direct mode still use the
 compatibility installation. The source CLI retains its existing offline edits when no owner is available.
+
+### Terminal reads and keys
+
+For a configured effort, `capture BLOCK [-n N]` reads from a running owner without starting one.
+The installed client supports 1 through 10,000 lines. The owner limits a screen to 65,536 characters.
+When the response fills that buffer, the CLI cannot tell whether any text was lost. Request fewer lines
+or use the compatibility installation for a complete capture. The source CLI retains its direct read in this case.
+
+`key BLOCK KEY…` can start an installed owner. The owner resolves the name, ID or suffix and checks that the
+same block is live before pressing keys. Requests carry a single ID. If the reply is lost, check that block's
+dialog before repeating the command. More than 32 keys, key names longer than 128 characters, explicit
+configuration paths and direct mode require the compatibility installation.
 
 ### Manual queue starts
 

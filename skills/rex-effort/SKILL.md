@@ -325,6 +325,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   When Effort cannot confirm delivery, check the target conversation before sending again.
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
   Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
+  If a key press is unconfirmed, inspect the dialog before repeating it. The installed CLI needs a running engine to read a screen.
   `<block>` = a block name (unique substring works), the full block id the user copies from the Board, or its last 6+ characters (the Board's `block id` column). Raw `rex` needs the full label (`demo/sample-task`) or block id.
 - To answer "how does X work in block Y": capture the block and read its brief/report first. Send it a focused question if
   more investigation is needed, or start a researcher burst; do not take over substantive investigation inline.
