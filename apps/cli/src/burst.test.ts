@@ -301,10 +301,17 @@ test("approved rich preflights match the original CLI through a real owner in an
   assert.match(scoped.stdout, /Scoped block:/);
   const scopedState = JSON.parse(readFileSync(join(dir, "effort-state.json"), "utf8"));
   assert.equal(scopedState.spawned[scopedBlock].skills[0].path, join(customConfig, "opencode", "skills", "caller-only"));
-
-  // This approved queue form could otherwise re-enter the legacy owner bridge from inside the private engine.
-  const scopedQueue = await launch(["Scoped queue", "--after", "Prior", "--name", "ScopedQueued", "--approved"], "", xdg);
-  assert.equal(scopedQueue.code, 0, scopedQueue.stderr);
-  assert.match(scopedQueue.stdout, /^queued ScopedQueued after Prior:/);
   assert.deepEqual(seen.slice(firstScopedRequest), []);
+
+  const managedQueue = await launch(["Deferred launch", "--after", "Prior", "--name", "ManagedQueued", "--approved"], "", xdg);
+  assert.equal(managedQueue.code, 0, managedQueue.stderr);
+  assert.match(managedQueue.stdout, /^queued ManagedQueued after Prior:/);
+  assert.deepEqual(seen.slice(firstScopedRequest).filter(row => row.op !== "ping").map(row => row.op), ["caller.resolve", "burst.create"]);
+
+  const firstDirectRequest = seen.length;
+  const directQueue = await launch(["Direct queue", "--after", "Prior", "--name", "DirectQueued", "--approved"], "",
+    { ...xdg, REX_EFFORT_DIRECT_BURST: "1" });
+  assert.equal(directQueue.code, 0, directQueue.stderr);
+  assert.match(directQueue.stdout, /^queued DirectQueued after Prior:/);
+  assert.deepEqual(seen.slice(firstDirectRequest), []);
 });

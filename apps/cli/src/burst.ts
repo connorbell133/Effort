@@ -15,9 +15,14 @@ const callerEnvironment = [
   "GIT_SSH", "GIT_SSH_COMMAND",
 ];
 
-export function usesCallerBurst(env = process.env): boolean {
-  return env.REX_EFFORT_DIRECT_BURST === "1" || env.REX_EFFORT_DIRECT_ENGINE === "1"
-    || callerEnvironment.some(key => env[key] !== undefined);
+export function usesCallerBurst(args: Record<string, unknown>, env = process.env): boolean {
+  if (env.REX_EFFORT_DIRECT_BURST === "1" || env.REX_EFFORT_DIRECT_ENGINE === "1") return true;
+  // Deferred creation records a queue entry. The owner resolves its checkout and skills when it starts.
+  if (args.after && !args.check) return false;
+  // Use the orchestrator's environment unless the caller explicitly selects a harness or skills.
+  if (args.from_orchestrator && !args.agent && !(Array.isArray(args.skill) && args.skill.length)
+    && !(Array.isArray(args.without_skill) && args.without_skill.length)) return false;
+  return callerEnvironment.some(key => env[key] !== undefined);
 }
 
 function callerPlacement(args: Record<string, unknown>): { dir?: string; repo?: string } | undefined {
