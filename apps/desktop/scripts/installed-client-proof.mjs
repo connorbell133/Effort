@@ -105,6 +105,7 @@ async function runCycle(layout, fixture, kit, options) {
     app = await _electron.launch({ executablePath, args: ["--disable-gpu"], cwd: fixture.repo, env: {
       ...paths, DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "",
       REX_EFFORT_USER_DATA: join(fixture.dir, "desktop-profile"), REX_EFFORT_HTTP_PORT: String(desktopPort),
+      ...(layout.desktopAssembly === "isolated" ? { REX_EFFORT_ENGINE_ENTRY: artifacts.engine.entry } : {}),
     } });
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
     const page = await app.firstWindow();
@@ -255,6 +256,10 @@ async function runCycle(layout, fixture, kit, options) {
       const gatewayCli = tracedCli(fixture.dir, "installed-gateway");
       const startsBurst = args => args[0] === "burst" || args[2] === "burst";
       assert.equal([...desktopCli, ...gatewayCli].filter(startsBurst).length, 0);
+      if (layout.desktopAssembly === "isolated") {
+        assert.equal(desktopCli.length, 0, "installed desktop does not dispatch through the public CLI");
+        assert.equal(gatewayCli.length, 0, "installed gateway does not dispatch through the public CLI");
+      }
       const relays = tracedCli(fixture.dir, "installed-desktop", "rex-effort-engine");
       assert.equal([...relays, ...desktopCli].filter(args => args[0] === "serve" && args.includes("--connect")).length, 1);
       const tracedProcesses = prefix => tracedExecutables(fixture.dir, prefix, true).length;
@@ -431,6 +436,9 @@ export async function installedVersionRefusal(layout, kit) {
     const snapshot = () => ({ state: fixture.stateBytes(), audit: fixture.actions(), worktrees: fixture.worktrees(),
       rex: readFileSync(join(fixture.dir, "events.jsonl"), "utf8") });
     const before = snapshot();
+    const unexpectedHelper = join(fixture.dir, "unexpected-private-engine");
+    writeFileSync(join(fixture.dir, "bin", "rex-effort-engine"),
+      `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(unexpectedHelper)}, "called");\nprocess.exit(2);\n`, { mode: 0o700 });
     let gateway;
     server.listen(socket);
     await once(server, "listening");
@@ -439,6 +447,7 @@ export async function installedVersionRefusal(layout, kit) {
       const cli = await invoke(artifacts.cli.entry, burstArgs(effort, burst), fixture, { prefix: "unsupported-version-cli" });
       assert.deepEqual([cli.code, cli.stdout], [1, ""]);
       assert.match(cli.stderr, /Unsupported engine capabilities/i);
+      assert.ok(!existsSync(unexpectedHelper), "incompatible discovery cannot invoke a local engine helper");
       const cliProbes = commands.length;
       assert.ok(cliProbes && commands.every(op => op === "ping"), "the installed CLI sends only discovery");
       assert.deepEqual(snapshot(), before);
