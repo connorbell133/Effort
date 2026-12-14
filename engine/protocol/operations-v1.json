@@ -709,7 +709,7 @@
     "version": 1,
     "advertise": "terminal.approve",
     "legacy": false,
-    "needsRex": true,
+    "needsRex": false,
     "params": "terminal-v1.schema.json#/$defs/terminal-approveParams",
     "result": "terminal-v1.schema.json#/$defs/terminal-approveResult",
     "fixtures": "terminal-approve-v1.fixtures.json"

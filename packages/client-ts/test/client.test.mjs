@@ -151,6 +151,20 @@ test("Rex loss fails Board and leaves host receipt lookup available", async t =>
   await assert.rejects(client.requestEngine("board", params), failure("unavailable_before_dispatch", false, true));
 });
 
+test("terminal approvals reach the owner while the Rex event link is down", async t => {
+  const { client, sent, ping, receive, link } = fixture(t);
+  const { request, reply } = json(manifest["terminal.approve"].fixtures).accepted[0];
+  link("down");
+  assert.equal(client.ready("board"), false);
+  assert.equal(client.ready("terminal.approve"), true);
+  const pending = client.requestEngine("terminal.approve", request.params);
+  await ping({ ...current, protocol: { ...current.protocol, operations: ["terminal.live", "terminal.approve"] } });
+  const { id } = sent[1];
+  assert.deepEqual(sent, [wire.discovery[0], { ...request, id }]);
+  receive({ ...reply, id });
+  assert.deepEqual(await pending, reply.result);
+});
+
 test("post-dispatch abort and disconnect never replay a launch across reconnect", async t => {
   const { client, sent, ping, peers, link, receive } = fixture(t);
   const controller = new AbortController();
