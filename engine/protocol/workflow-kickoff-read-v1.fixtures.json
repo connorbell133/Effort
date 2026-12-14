@@ -1,0 +1,37 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "kickoff.read",
+        "params": {
+          "effort": "Fixture",
+          "json": true
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "null"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "kickoff.read",
+        "params": {
+          "effort": "Fixture",
+          "json": "yes"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

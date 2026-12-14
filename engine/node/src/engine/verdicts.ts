@@ -54,7 +54,7 @@ export function putVerdict(st: Bag, id: string, kind: VerdictKind, text: string,
 
 /** What the block list shows for a verdict: ACC / REJ while it is the latest word, else nothing (a DONE after a
  * rejection is new work to judge). */
-export function verdictMark(b: Bag): string {
+export function verdictMark(b: Bag): "" | "ACC" | "REJ" {
   const v: Verdict | null = b.verdict ?? null;
   if (!v || v.stale_at) return "";
   if (b.signal?.action === "done" && Date.parse(b.signal.at) > Date.parse(v.at)) return "";

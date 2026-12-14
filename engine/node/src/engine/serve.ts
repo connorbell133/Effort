@@ -1,3 +1,5 @@
+import type { BoardDetails } from "../shared/projectionProtocol.ts";
+import { blockInventory, boardDetails, portfolioPrograms, sessionInventory } from "./readProjections.ts";
 import type { BoardPatch, BoardRevision, EffortHome, EffortSummary } from "../shared/effort.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -296,7 +298,8 @@ class Live {
   cfg: Bag;
   sid: string;
   d: Bag | null = null;
-  page: Bag | null = null;
+  page: (EffortHome & { revision: BoardRevision }) | null = null;
+  details: BoardDetails | null = null;
   info: Bag | null = null;
   problems: string[] = [];
   view: Bag = {};
@@ -526,6 +529,7 @@ class Live {
     const info = await summary(cfg, true, d, this.problems);
     if (this.retired) return;
     this.page = this.model.publishBoard(next as EffortHome);
+    this.details = boardDetails(d, this.page);
     if (!equal(info, this.info)) {
       this.info = info;
       this.model.push({ patch: { summary: info as EffortSummary } });
@@ -547,14 +551,14 @@ export class ServiceModel {
   private again = false;
   private readonly boardEpoch = randomUUID();
   private readonly boards = new Map<string, EffortHome>();
-  private readonly readingPlainBoards = new Map<string, Promise<EffortHome>>();
+  private readonly readingPlainBoards = new Map<string, Promise<{ home: EffortHome; details: BoardDetails | null }>>();
   readonly scheduleQueue: QueueScheduler;
   constructor(link: Link, push: (update: EngineUpdate) => void, scheduleQueue: QueueScheduler = startStandaloneQueue) {
     this.link = link;
     this.push = push;
     this.scheduleQueue = scheduleQueue;
   }
-  publishBoard(next: EffortHome): EffortHome {
+  publishBoard(next: EffortHome): EffortHome & { revision: BoardRevision } {
     const previous = this.boards.get(next.name) ?? null;
     const updates = patches(next.name, previous, next);
     // Even on a quiet Board, its next observation carries a watermark for a lost final patch.
@@ -705,21 +709,21 @@ export class ServiceModel {
   private find(name: string) {
     return [...this.lives.values()].find((lv) => [lv.cfg.name, lv.cfg.session, lv.sid].includes(name));
   }
-  private async configuredBoard(effort: string): Promise<EffortHome | undefined> {
+  private async configuredBoard(effort: string): Promise<{ home: EffortHome; details: BoardDetails | null } | undefined> {
     let live = this.find(effort);
     while (live) {
       if (!live.page) await live.running;
       const current = this.find(effort);
       if (current === live) {
         if (!live.page) throw new Error(effort + ": no board yet");
-        return live.page as EffortHome;
+        return { home: live.page, details: live.details };
       }
       live = current;
     }
     const closed = this.offline.find((cfg) => [cfg.name, cfg.session].includes(effort));
-    if (closed) return this.publishBoard(closedHome(closed) as EffortHome);
+    if (closed) return { home: this.publishBoard(closedHome(closed) as EffortHome), details: null };
   }
-  private plainBoard(cfg: Bag): Promise<EffortHome> {
+  private plainBoard(cfg: Bag): Promise<{ home: EffortHome; details: BoardDetails | null }> {
     const existing = this.readingPlainBoards.get(cfg.name);
     if (existing) return existing;
     // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision.
@@ -727,9 +731,13 @@ export class ServiceModel {
       const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
       if (!sid) throw Error("no Rex session named " + cfg.session);
       const raw = await this.link.request("snap", { args: { sid } });
-      const snapshot = await home(cfg, await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) }));
+      const data = await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) });
+      const snapshot = await home(cfg, data);
       // Configured ownership may have changed while the asynchronous plain observation was in flight.
-      return (await this.configuredBoard(cfg.name)) ?? this.publishBoard(snapshot as EffortHome);
+      const configured = await this.configuredBoard(cfg.name);
+      if (configured) return configured;
+      const published = this.publishBoard(snapshot as EffortHome);
+      return { home: published, details: boardDetails(data, published) };
     })().finally(() => this.readingPlainBoards.delete(cfg.name));
     this.readingPlainBoards.set(cfg.name, read);
     return read;
@@ -772,12 +780,20 @@ export class ServiceModel {
           }
         this.wake();
         return { ok: true };
+      case "portfolio.programs": return portfolioPrograms(this.link.request.bind(this.link));
       case "portfolio":
-      case "board": {
+      case "board":
+      case "board.details": {
         const deadline = Date.now() + 15000;
         while (!this.ready && !this.closed && Date.now() < deadline) await delay(30);
         if (!this.ready) throw new Error("Rex sessions unavailable");
-        if (q.op === "board") return (await this.configuredBoard(q.effort)) ?? this.plainBoard(loadConfig(q.effort));
+        if (q.op !== "portfolio") {
+          const configured = await this.configuredBoard(q.effort);
+          const snapshot = configured ?? await this.plainBoard(loadConfig(q.effort, { allowPath: q.op === "board" }));
+          if (q.op === "board") return snapshot.home;
+          if (snapshot.details) return snapshot.details;
+          throw Error("no Rex session named " + snapshot.home.session);
+        }
         const out: [string, Bag][] = [];
         for (const lv of this.lives.values()) {
           if (!lv.info) await lv.running;
@@ -803,6 +819,13 @@ export class ServiceModel {
         const raw = await this.link.request("snap", { args: { sid } });
         const data = await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) });
         return handoff(cfg, true, data);
+      }
+      case "archived.inventory": {
+        const cfg = loadConfig(q.effort, { allowPath: false });
+        const read = this.link.request.bind(this.link);
+        const session = (await sessionInventory(read)).find(s => s.session_id === cfg.session || s.label === cfg.session)?.session_id ?? null;
+        const blocks = session ? await blockInventory(read, session) : [];
+        return { session, observedAt: new Date().toISOString(), rows: archived(cfg, new Set(blocks.map(b => b.block_id))) };
       }
       case "archived": {
         const cfg = loadConfig(q.effort),
@@ -1045,6 +1068,7 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "proof.scope":
             case "recorder.request":
             case "recorder.answer":
+            case "recorder.lookup":
               return runWorkflowInWorker(new URL("./finishOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "delivery", timeoutMs: request.op === "pr.open" ? PR_OPEN_TIMEOUT_MS : FINISH_OPERATION_TIMEOUT_MS,
                 env: finishWorkerEnvironment(),
@@ -1060,6 +1084,10 @@ export async function serveCommand(args: string[], bridge?: ServeBridge) {
             case "signal.done":
               return runWorkflowInWorker(signalEntry, request.op, request.params, { signal: disconnected.signal, timeoutMs: 120_000 });
             case "queue.start": return bursts.manualQueue(request.params);
+            case "kickoff.read":
+            case "kickoff.ack":
+              return runWorkflowInWorker(new URL("./kickoffOperations.ts", import.meta.url), request.op, request.params,
+                { signal: request.op === "kickoff.read" ? disconnected.signal : undefined });
             case "verdict.select":
             case "queue.defer.select":
             case "queue.list":

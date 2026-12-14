@@ -9,8 +9,9 @@ export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
 export type PrOpenParams = BurstCaller & FinishFormat & { draft?: boolean; force?: boolean; title?: string; body?: string };
 export type PrChecksParams = BurstCaller & FinishFormat & { wait?: boolean };
 export type ProofPostParams = BurstCaller & FinishFormat & { cwd: string; target: string; pr?: number };
-export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string };
-export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string };
+export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string };
+export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string; requestId?: string };
+export type RecordingLookupParams = BurstCaller & { operation: "recorder.request" | "recorder.answer"; requestId: string };
 
 export type FinishFailure = {
   status: "refused" | "unavailable" | "uncertain";
@@ -23,6 +24,7 @@ export type PrOpenResult = FinishFailure | { status: "created" | "updated" | "re
 export type ProofPostResult = FinishFailure | { status: "posted" | "already_posted"; pr: PullRequestIdentity; head: string; display?: string };
 export type RecordingSuccess = { status: "requested" | "recorded" | "blocked"; pr: string; recorder: string; message: string };
 export type RecordingResult = FinishFailure | RecordingSuccess;
+export type RecordingReceipt = { operation: RecordingLookupParams["operation"]; requestId: string; result: RecordingResult };
 
 export type CheckedPullRequest = PullRequestIdentity & {
   state: string;
@@ -56,4 +58,5 @@ export type FinishOperations = {
   "proof.scope": [ProofPostParams, FinishFailure | { mode: "hosted" | "caller" }];
   "recorder.request": [RecordingRequestParams, RecordingResult];
   "recorder.answer": [RecordingAnswerParams, RecordingResult];
+  "recorder.lookup": [RecordingLookupParams, RecordingReceipt | null];
 };

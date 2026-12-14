@@ -24,9 +24,9 @@ export function operationFingerprint(input: object): string {
   return createHash("sha256").update(JSON.stringify(Object.fromEntries(fields))).digest("hex");
 }
 
-export function operationJournal<Kind extends string, Outcome>(operation: Kind, folder: string) {
+export function operationJournal<Kind extends string, Outcome>(operation: Kind, folder: string, baseDirectory = stateDir) {
   type Record = OperationRecord<Kind, Outcome>;
-  const directory = join(stateDir, folder);
+  const directory = join(baseDirectory, folder);
   const pathOf = (id: string) => {
     if (!validOperationId(id)) throw new EngineError("invalid_request", "Invalid operation request ID.");
     return join(directory, id + ".json");

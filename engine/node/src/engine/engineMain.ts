@@ -1,9 +1,10 @@
-import { parse } from "./args.ts";
+import { parse, splitLocalScope } from "./args.ts";
 
 const help = "Usage: rex-effort-engine serve [--daemon|--connect|--connect-only|--install|--uninstall]\n"
   + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]\n"
   + "       rex-effort-engine doctor EFFORT\n"
-  + "       rex-effort-engine read-serve";
+  + "       rex-effort-engine read-serve\n"
+  + "       rex-effort-engine {config|init|new|note|open|profiles|project-config|project-lead|prompt|recorder-add|scorecard|settings|tui} [--effort EFFORT] [options]";
 
 export async function engineMain([command, ...args]: string[]) {
   switch (command) {
@@ -16,7 +17,10 @@ export async function engineMain([command, ...args]: string[]) {
       if (args.length === 1 && (args[0] === "-h" || args[0] === "--help")) return console.log(help);
       if (args.length > 1 || args.some(arg => !["--daemon", "--connect", "--connect-only", "--install", "--uninstall"].includes(arg)))
         throw Error("Unknown engine service arguments. Run rex-effort-engine --help.");
-      return (await import("./serve.ts")).serveCommand(args);
+      const { flushTelemetry } = await import("../node/telemetry.ts");
+      try { await (await import("./serve.ts")).serveCommand(args); }
+      finally { await flushTelemetry(); }
+      return;
     }
     case "harness-read": {
       const result = await (await import("./harnessReads.ts")).discoverOffline(args);
@@ -34,14 +38,26 @@ export async function engineMain([command, ...args]: string[]) {
       return;
     }
     case "supervise": return (await import("./supervisor.ts")).supervisorMain(args);
-    case "transcript":
-      parse(command, args);
-      return (await import("./hookCommands.ts")).transcriptHook();
+    case "transcript": {
+      const { effort, raw } = splitLocalScope(args);
+      parse(command, raw);
+      return (await import("./hookCommands.ts")).transcriptHook(effort);
+    }
     case "touched": {
-      const options = parse(command, args);
-      return (await import("./hookCommands.ts")).touchHook(options);
+      const { effort, raw } = splitLocalScope(args);
+      const options = parse(command, raw);
+      return (await import("./hookCommands.ts")).touchHook(options, effort);
     }
     case "guard": return (await import("./guard.ts")).guardMain(args);
+    case "abandon": case "capture": case "catch-up": case "changed": case "checkpoint": case "detach": case "fork":
+    case "hold": case "holds": case "key": case "merge-back": case "place": case "port": case "release": case "service":
+    case "switch": case "writer":
+      return (await import("./localCheckoutCommands.ts")).localCheckoutCommand(command, args);
+    case "send": case "ask": case "done": case "wait":
+      return (await import("./localCheckoutCommands.ts")).localSignalCommand(command, args);
+    case "config": case "init": case "new": case "note": case "open": case "profiles": case "project-config":
+    case "project-lead": case "prompt": case "recorder-add": case "scorecard": case "settings": case "tui":
+      return (await import("./administration.ts")).administrationCommand(command, args);
     default: throw Error("Unknown engine command: " + command);
   }
 }

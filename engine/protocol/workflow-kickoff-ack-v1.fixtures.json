@@ -1,0 +1,39 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "kickoff.ack",
+        "params": {
+          "effort": "Fixture",
+          "text": "Read the issue and run the tests",
+          "callerBlock": "block:child"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": "sent to Lead"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "kickoff.ack",
+        "params": {
+          "effort": "Fixture",
+          "text": "Read the issue and run the tests",
+          "callerBlock": "bad"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

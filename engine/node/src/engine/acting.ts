@@ -178,7 +178,8 @@ export async function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true, s
     d.queued = [];
     updateState(cfg, (st: Bag) => {
       for (const p of d.todo) {
-        if (st.requested[p.repo + "#" + p.n]?.sha === p.head) continue;
+        const pending = st.requested[p.repo + "#" + p.n];
+        if (pending?.sha === p.head || (pending?.dispatch === "pending" && !pending.answered)) continue;
         const r = free.shift();
         if (!r) {
           d.queued.push(p.n);

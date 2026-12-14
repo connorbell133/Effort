@@ -1,5 +1,5 @@
-import type { RecordingSuccess } from "../shared/finishOperations.ts";
-import { actions, loadState, record, sendText, updateState, type Bag } from "./core.ts";
+import type { RecordingResult, RecordingSuccess } from "../shared/finishOperations.ts";
+import { actions, loadState, record, sendText, updateState, writeJson, type Bag } from "./core.ts";
 import { fill, starter } from "./burst.ts";
 
 export function recorderConf(cfg: Bag, texts = starter.texts): Bag | null {
@@ -95,13 +95,21 @@ export function requestProof(
   texts: Bag = starter.texts,
   cfg: Bag | null = null,
   by?: string | null,
+  requestId?: string,
 ): string {
   let msg = requestLine(rc, pr);
   if (pr.rec) msg += fill(texts.record_retake, { since: pr.rec.sha.slice(0, 10), head: pr.head.slice(0, 10) });
   if (!dry) {
+    const request = { sha: pr.head, at: new Date().toISOString(), recorder: r.name, block: r.id, dispatchId: requestId, dispatch: "pending" };
+    st.requested[prKey(pr)] = request;
+    // Callers hold the effort state lock. Commit the decision before typing anything into Rex.
+    if (cfg?.state) writeJson(cfg.state, st);
     sendText(r.id, msg, r.app);
-    st.requested[prKey(pr)] = { sha: pr.head, at: new Date().toISOString(), recorder: r.name, block: r.id };
-    if (cfg?._path) record(cfg, "record", { block: r.id, name: r.name, pr: prKey(pr), head: pr.head, text: msg, ...(by !== undefined ? { by } : {}) });
+    if (cfg?._path) record(cfg, "record", {
+      block: r.id, name: r.name, pr: prKey(pr), head: pr.head, text: msg, request_id: requestId,
+      ...(by !== undefined ? { by } : {}),
+    });
+    request.dispatch = "sent";
   }
   return msg;
 }
@@ -122,7 +130,7 @@ export function findPr(prs: Bag[], spec: string): Bag {
  * then run `rex-effort record`, which comes back here direct. A direct request on a shared dev server holds the
  * recorder (`proof:owner/repo#n`) until it answers, and refuses one that already holds another PR's proof.
  */
-export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean; by?: string | null }): RecordingSuccess {
+export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean; by?: string | null; requestId?: string }): RecordingResult {
   const rc = d.recorder;
   if (!rc) throw new RecordingRefusal("No recorder configured for this effort (config recorder)");
   if (!covers(rc, p)) throw new RecordingRefusal(prKey(p) + " is not in recorder.repos");
@@ -152,6 +160,9 @@ export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { record
   }
   const r = target;
   return updateState(cfg, (st) => {
+    const prior = st.requested[prKey(p)];
+    if (prior?.dispatch === "pending" && !prior.answered)
+      return { status: "uncertain", message: "A previous request for " + prKey(p) + " may still be in the recorder's terminal." };
     if (rc.setup === "orchestrator") {
       const mine: string[] = st.holds[r.id] ?? [];
       const other = otherProof(r, mine);
@@ -160,7 +171,7 @@ export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { record
       const answered = (h: string) => h.startsWith("proof:") && printedAnswer(rc, r, h);
       st.holds[r.id] = [...new Set([...mine.filter((h) => !answered(h)), proofHold(prKey(p))])];
     }
-    const line = requestProof(rc, p, r, st, false, texts, cfg, opts.by);
+    const line = requestProof(rc, p, r, st, false, texts, cfg, opts.by, opts.requestId);
     return { status: "requested", pr: prKey(p), recorder: r.name, message: "sent to " + r.name + ": " + line };
   });
 }
@@ -171,7 +182,7 @@ export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { record
  * the recorder's proof hold. PR is N, #N or owner/repo#N; N alone is matched against this recorder's requests,
  * and refused when it is pending in two repos. Requests still pending come before answered ones, which stay in state.
  */
-export function recorderAnswerOutcome(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag): RecordingSuccess {
+export function recorderAnswerOutcome(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag, requestId?: string): RecordingSuccess {
   const m = PR_SPEC.exec(spec.trim());
   if (!m) throw new RecordingRefusal(spec + ": expected a PR number or owner/repo#N");
   if (!text.trim()) throw new RecordingRefusal(kind === "recorded" ? "recorded: give the proof URL" : "record-blocked: say why");
@@ -188,6 +199,7 @@ export function recorderAnswerOutcome(cfg: Bag, kind: "recorded" | "record_block
       Object.assign(req, {
         result: kind === "recorded" ? "recorded" : "blocked",
         answered: new Date().toISOString(),
+        answeredBy: by.id,
         detail: text.trim(),
       });
     if (st.holds[by.id]) {
@@ -196,7 +208,7 @@ export function recorderAnswerOutcome(cfg: Bag, kind: "recorded" | "record_block
     }
     return key;
   });
-  const fields: Bag = { by: by.id, block: by.id, name: by.name, pr: key };
+  const fields: Bag = { by: by.id, block: by.id, name: by.name, pr: key, request_id: requestId };
   if (kind === "recorded") fields.url = text.trim();
   else fields.text = text.trim();
   record(cfg, kind, fields);
@@ -209,7 +221,9 @@ export function recorderAnswerOutcome(cfg: Bag, kind: "recorded" | "record_block
 }
 
 export function requestRecording(cfg: Bag, d: Bag, p: Bag, opts: { recorder?: string; direct: boolean }): string {
-  return requestRecordingOutcome(cfg, d, p, opts).message;
+  const result = requestRecordingOutcome(cfg, d, p, opts);
+  if (result.status !== "requested") throw new RecordingRefusal(result.message);
+  return result.message;
 }
 
 export function recorderAnswer(cfg: Bag, kind: "recorded" | "record_blocked", spec: string, text: string, by: Bag): string {

@@ -30,11 +30,9 @@ test("global portfolio snapshots preserve all rows and never resolve a caller", 
   assert.deepEqual(await transcript(["portfolio", "--json"], rows), {
     calls: [["portfolio", {}]], out: JSON.stringify(rows) + "\n", err: "", status: 0, handled: true,
   });
-  for (const args of [["portfolio"], ["board"], ["board", "--dry-run"], ["blocks"], ["tickets", "--json"]]) {
-    const result = await transcript(args, null, "Demo");
-    assert.deepEqual(result.calls, []);
-    assert.equal(result.handled, false);
-  }
+  assert.deepEqual(await transcript(["portfolio"], [{ session: "Other", counts: { working: 2, blocked: 1 } }]), {
+    calls: [["portfolio.programs", {}]], out: "Other: blocked 1 working 2\n", err: "", status: 0, handled: true,
+  });
 });
 
 test("live Board output retains the standalone payload and hotkey subtitle rules", async () => {
@@ -78,4 +76,30 @@ test("handoff preserves exact bytes, keeps final JSON and leaves text regenerati
   assert.deepEqual(await transcript(["handoff"], Error("lost reply"), "Demo"), {
     calls, out: "", err: "lost reply\n", status: 1, handled: undefined,
   });
+});
+
+test("blocks and tickets project text and JSON from the same observed Board", async () => {
+  const b = {
+    id: "block:worker", name: "Worker", role: "agent", state: "working", task: "", tickets: ["EFT-193"],
+    prs: [{ repo: "example/effort", n: 170 }], holds: ["src"], ports: [4000], shared: [], now: "Reading",
+    verdict: null, decision: "", unfinished: "", done: "",
+  };
+  const child = { id: "EFT-193", title: "Read Board", state: "Building", parent: "EFT-165",
+    prs: ["https://example.test/pull/170"], burst: "Worker" };
+  const reply = { asks: [], done: [], blocks: [b, { ...b, role: "cockpit" }], tickets: [child] };
+  const blocks = await transcript(["blocks"], reply, "Demo");
+  assert.deepEqual(blocks.calls, [["board.details", { effort: "Demo" }]]);
+  assert.equal(blocks.out, "Worker                 agent        working  -     EFT-193                      effort#170     :4000 src                      Reading\n");
+  const tickets = await transcript(["tickets", "eft-165", "--json"], reply, "Demo");
+  assert.deepEqual(tickets.calls, blocks.calls);
+  assert.equal(tickets.out, JSON.stringify([child]) + "\n");
+  assert.equal((await transcript(["tickets", "Other"], reply, "Demo")).out, "no subtickets of Other\n");
+});
+
+test("archive display consumes a verified inventory without exposing transport metadata", async () => {
+  const result = await transcript(["archived"], { session: null, observedAt: "now", rows: [] }, "Demo");
+  assert.deepEqual(result.calls, [["archived.inventory", { effort: "Demo" }]]);
+  assert.equal(result.out, "nothing archived\n");
+  assert.equal((await transcript(["archived", "--json"], { session: null, observedAt: "now", rows: [] }, "Demo")).out, "[]\n");
+  assert.equal((await transcript(["archived"], Error("Rex link down"), "Demo")).err, "Rex link down\n");
 });

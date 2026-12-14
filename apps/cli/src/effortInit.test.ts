@@ -109,7 +109,7 @@ test("the installed CLI registers only the exact live session and recovers witho
   }
   await assert.rejects(cli(["-e", "exact label", "init"]), { code: 1, stdout: "", stderr: "no Rex session named exact label\n" });
   assert.deepEqual(calls.splice(0), [call]);
-  await assert.rejects(cli(["-e", "session:gone", "init"]), { code: 1, stdout: "", stderr: /compatibility installation/ });
+  await assert.rejects(cli(["-e", "session:gone", "init"]), { code: 1, stdout: "", stderr: /Install rex-effort-engine/ });
   assert.deepEqual(calls.splice(0), [call]);
   sessions = [first, { ...next, label: first.label }];
   for (const selector of [first.label, first.session_id]) {
@@ -118,7 +118,7 @@ test("the installed CLI registers only the exact live session and recovers witho
   }
   sessions = [first, next];
   await assert.rejects(cli(["init"], { REX_SESSION: first.session_id, REX_BLOCK: "block:other" }),
-    { code: 1, stdout: "", stderr: /compatibility installation/ });
+    { code: 1, stdout: "", stderr: /Install rex-effort-engine/ });
   assert.deepEqual(calls, []);
 
   for (const invalid of ["rename", "wrong-request", "wrong-path"] as const) {

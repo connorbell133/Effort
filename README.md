@@ -51,7 +51,7 @@ The installed CLI reads live terminal screens with `capture` through a running o
 
 Use `rex-effort -e NAME queue start BURST` to start a queued burst manually. With a live Board you can also use `queue move BURST POSITION` or `queue cancel BURST`. The engine checks the entry and its predecessor before acting. [Manual queue actions and compatibility](docs/reference/cli.md#manual-queue-starts)
 
-With the independently installed CLI, `rex-effort portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running local engine. These snapshot commands never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)
+With the independently installed CLI, `rex-effort portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` require a running local engine. These snapshot commands never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)
 
 The independently installed CLI can start the local engine for `send`, `ask`, `done` and `wait` on a configured effort. If a send ends without confirmation, check the target block before sending again. `doctor` runs the private engine executable directly and works with the daemon stopped. The same installation reads and appends notes and reads and updates `project-config` by effort name. `note --clear` still needs the compatibility installation.
 
@@ -202,6 +202,8 @@ Use **Accept work** or **Reject work** on a completion report in the dashboard. 
 The connected dashboard reads launch settings and profiles, checks the burst, and submits it through the running engine. When the dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI. The `rex-effort` commands remain available from a terminal.
 
 One effort can start another with its kickoff already in place: `rex-effort new CHILD --repo CHECKOUT --kickoff FILE` writes the kickoff into the child's state before its orchestrator starts and records the block it came from. The child reads it with `rex-effort kickoff` and replies with `rex-effort kickoff --ack "goal; first action"`. Proof recordings work the same way: `rex-effort record PR` asks a recorder (as the Board's `R` does), and the recorder answers with `rex-effort recorded PR URL` or `rex-effort record-blocked PR "why"`, recorded in the effort’s action log. [Kickoff](docs/reference/bursts.md#kickoff), [Recorders](docs/reference/board.md#panes-and-keys)
+
+If a recorder command reports an unconfirmed result and prints a request ID, rerun the same command with `--request-id ID` to recover that operation. If its effect is still uncertain, check the recorder’s terminal before starting another request.
 
 | Settings scope | Where it lives |
 | --- | --- |

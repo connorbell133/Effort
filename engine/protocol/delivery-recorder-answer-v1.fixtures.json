@@ -8,7 +8,8 @@
         "params": {
           "effort": "Fixture",
           "block": "block:worker",
-          "pr": "https://example.invalid/demo/pull/7",
+          "requestId": "record-7",
+          "pr": "demo/repo#7",
           "kind": "recorded",
           "text": "Proof added"
         }
@@ -18,7 +19,7 @@
         "id": 1,
         "result": {
           "status": "recorded",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "recorder": "recorder",
           "message": "Proof added"
         }
@@ -32,7 +33,7 @@
         "params": {
           "effort": "Fixture",
           "block": "block:worker",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "kind": "record_blocked",
           "text": "No preview"
         }
@@ -42,7 +43,7 @@
         "id": 2,
         "result": {
           "status": "blocked",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "recorder": "recorder",
           "message": "No preview"
         }
@@ -58,7 +59,7 @@
         "params": {
           "effort": "Fixture",
           "block": "block:worker",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "kind": "recorded",
           "text": "Proof added",
           "extra": true
@@ -74,7 +75,7 @@
         "params": {
           "effort": "Fixture",
           "block": "block:worker",
-          "pr": "https://example.invalid/demo/pull/7",
+          "pr": "demo/repo#7",
           "kind": "cancelled",
           "text": "Proof added"
         }
@@ -85,7 +86,7 @@
   "invalidResults": [
     {
       "status": "requested",
-      "pr": {"n":7,"url":"https://example.invalid/demo/pull/7"},
+      "pr": {"n":7,"url":"demo/repo#7"},
       "recorder": "recorder",
       "message": "Requested recording"
     }

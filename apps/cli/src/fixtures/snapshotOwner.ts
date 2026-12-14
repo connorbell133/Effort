@@ -12,8 +12,10 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
   // A short path leaves room for the Unix socket name on macOS.
   const dir = mkdtempSync("/tmp/effort-cli-snapshots-");
   const bootstrap = join(dir, "bootstrap");
+  const local = join(dir, "local-setup");
   writeFileSync(join(dir, "rex-effort-engine"),
-    '#!/bin/sh\nprintf "%s\\n" "$*" > "$EFFORT_SNAPSHOT_BOOTSTRAP"\n', { mode: 0o755 });
+    '#!/bin/sh\nif [ "$1" = serve ]; then printf "%s\\n" "$*" > "$EFFORT_SNAPSHOT_BOOTSTRAP";\n' +
+    'else printf "%s\\n" "$*" >> "$EFFORT_TEST_LOCAL_SETUP"; fi\n', { mode: 0o755 });
 
   const effort = "Fixture";
   const requests: [op: string, params: unknown][] = [];
@@ -28,9 +30,14 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
   };
   const board = { ...home, revision: { host: "local", epoch: "fixture-epoch", sequence: 3 } };
   const handoff = { text: "# Handoff\n\nKeep exact whitespace.\n\n", at: "2026-01-01T00:00:00Z", final: false };
+  const revision = { ...board.revision, observedAt: "2026-01-01T00:00:00Z" };
+  const details = { session: effort, revision, blocks: [], agents: [], asks: [], done: [], merge: [], progress: [],
+    tickets: [], checkouts: [], checkoutTree: [] };
   const answers: Record<string, unknown> = {
     "caller.resolve": { effort, block: "block:caller" },
-    portfolio, board, handoff,
+    portfolio, board, handoff, "board.details": details,
+    "portfolio.programs": [{ session: effort, counts: { blocked: 1, working: 2 } }],
+    "archived.inventory": { session: null, observedAt: revision.observedAt, rows: [] },
   };
   const server = createServer(socket => {
     sockets.add(socket);
@@ -68,12 +75,19 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
   );
   const cases = [
     { args: ["portfolio", "--json"], output: JSON.stringify(portfolio) + "\n" },
+    { args: ["portfolio"], output: "Fixture: blocked 1 working 2\n" },
     { args: ["-e", "Alias", "inbox"], output: JSON.stringify([
       { id: "pr:fixture", title: "Merge", subtitle: "Review ready" },
       { id: "block:agent", title: "Done", subtitle: "Ready (reject before: -)" },
     ]) + "\n" },
     { args: ["-e", "Alias", "board", "--json"], output: JSON.stringify(home) + "\n" },
     { args: ["-e", "Alias", "handoff"], output: handoff.text },
+    { args: ["-e", "Alias", "board", "--dry-run"], output: "\x1b[1;97;45m Fixture \x1b[0m \x1b[2m" +
+      new Date(revision.observedAt).toTimeString().slice(0, 8) + "\x1b[0m\n\n\x1b[1;93m▌ INBOX (0)\x1b[0m" +
+      "\n\n\x1b[1;94m▌ PROGRESS\x1b[0m\n\n\x1b[1;96m▌ BLOCKS\x1b[0m\n" },
+    { args: ["-e", "Alias", "blocks"], output: "" },
+    { args: ["-e", "Alias", "tickets", "EFT-193", "--json"], output: "[]\n" },
+    { args: ["-e", "Alias", "archived"], output: "nothing archived\n" },
   ];
 
   for (const { args, output } of cases) {
@@ -83,10 +97,14 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
   }
   const caller = { effort: "Alias", block: "block:caller" };
   assert.deepEqual(requests, [
-    ["portfolio", {}],
+    ["portfolio", {}], ["portfolio.programs", {}],
     ["caller.resolve", caller], ["board", { effort }],
     ["caller.resolve", caller], ["board", { effort }],
     ["caller.resolve", caller], ["handoff", { effort }],
+    ["caller.resolve", caller], ["board.details", { effort }],
+    ["caller.resolve", caller], ["board.details", { effort }],
+    ["caller.resolve", caller], ["board.details", { effort }],
+    ["caller.resolve", caller], ["archived.inventory", { effort }],
   ]);
 
   // The installed CLI must bind a manual start to what this owner just showed.
@@ -125,11 +143,11 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     ["caller.resolve", caller], ["terminal.resolve", { effort, target: "Agent" }],
     ["terminal.key", { effort, block: observed.block, keys: ["down", "enter"], requestId }],
   ]);
-  cases.push({ args: ["-e", "Alias", "capture", "Agent"], output: "" });
 
   const missing = join(dir, "missing");
   mkdirSync(missing);
-  const outsideRex = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir, EFFORT_SNAPSHOT_BOOTSTRAP: bootstrap };
+  const outsideRex = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir,
+    EFFORT_SNAPSHOT_BOOTSTRAP: bootstrap, EFFORT_TEST_LOCAL_SETUP: local };
   const checks = [
     ["--inspect", "project.inspect", { root: "/example", known: null }],
     ["--provider", "project.provider", { agent: "codex", existing: false }],
@@ -143,13 +161,13 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     assert.equal(result.stdout, JSON.stringify(response) + "\n");
     assert.equal(result.stderr, "");
     assert.deepEqual(requests.splice(0), [[op, { host: "local", effort }]]);
-    await assert.rejects(promisify(execFile)(process.execPath, argv, {
+    assert.deepEqual(await promisify(execFile)(process.execPath, argv, {
       cwd: dir, env: { ...outsideRex, REX_EFFORT_STATE: missing }, timeout: 12_000,
-    }), { code: 1, stdout: "", stderr: /start (?:or update )?(?:the )?Effort engine/i });
+    }), { stdout: "", stderr: "" });
   }
-  await assert.rejects(promisify(execFile)(process.execPath, [cli, "-e", effort, "project-lead", "--initialize-git", "--project-key", "test"], {
+  assert.deepEqual(await promisify(execFile)(process.execPath, [cli, "-e", effort, "project-lead", "--initialize-git", "--project-key", "test"], {
     cwd: dir, env: outsideRex, timeout: 12_000,
-  }), { code: 1, stdout: "", stderr: /compatibility installation/ });
+  }), { stdout: "", stderr: "" });
   assert.equal(requests.length, 0);
   for (const { args } of cases) {
     await assert.rejects(run(args, missing), {

@@ -16,6 +16,12 @@ type Arg = {
 };
 export const schema: Record<string, { description: string; args: Arg[] }> = commands;
 
+export function splitLocalScope(args: string[]) {
+  if (args[0] !== "--effort") return { effort: "", raw: args };
+  if (!args[1]) throw Error("--effort needs an effort name or config path");
+  return { effort: args[1], raw: args.slice(2) };
+}
+
 export function help(cmd?: string) {
   if (!cmd)
     return (

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FinishOperations } from "../shared/finishOperations.ts";
 import { callerExecutionContext } from "./callerExecution.ts";
 import { loadBurst } from "./burst.ts";
@@ -35,12 +36,13 @@ export async function finishCommand(cfg: Bag, cmd: Command, args: Bag, effortArg
     if (report.left) process.exitCode = 1;
     return console.log(report.text);
   }
+  const requestId = args.request_id || randomUUID();
   const result = cmd === "record"
-    ? await call("recorder.request", { ...caller, pr: args.pr, recorder: args.recorder })
+    ? await call("recorder.request", { ...caller, pr: args.pr, recorder: args.recorder, requestId })
     : await call("recorder.answer", {
-      ...caller, pr: args.pr, kind: cmd === "recorded" ? "recorded" : "record_blocked",
+      ...caller, pr: args.pr, requestId, kind: cmd === "recorded" ? "recorded" : "record_blocked",
       text: cmd === "recorded" ? args.url : args.text.join(" "),
     });
-  if (!("recorder" in result)) throw Error(result.message);
+  if (!("recorder" in result)) throw Error(result.message + (result.status === "uncertain" ? " Request " + requestId + "." : ""));
   return console.log(result.message);
 }

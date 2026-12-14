@@ -183,9 +183,8 @@ test(suppliedArtifact ? "exercise the exact extracted CLI artifact" : "assemble 
       assert.equal(invalid.stdout, "");
       assert.equal(invalid.stderr, "unknown option: --unknown\n");
       const selected = call(["-e", "Fixture", command], { env: context, input });
-      assert.equal(selected.status, 1);
-      assert.equal(selected.stdout, "");
-      assert.match(selected.stderr, /requires the Effort compatibility installation/);
+      assert.equal(selected.status, 37, selected.stderr);
+      assert.deepEqual(JSON.parse(selected.stdout).args, [command, "--effort", "Fixture"]);
     }
     const guard = call(["guard", "git-command", "status"]);
     assert.equal(guard.status, 1);
