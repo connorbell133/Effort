@@ -187,6 +187,8 @@ Opening `rex-effort tui` for a registered effort starts or reconnects to the loc
 
 For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. Build the public CLI separately from the command catalog and the compiled TypeScript SDK.
 
+After an SDK request loses its reply, call `recover()` on the `EngineRecoveryError` to retry a read, check the original receipt or identify what to inspect. Keep the client on the original host and retain the same durable request ID and inputs. For Board reads, supply the current host, effort and revision. Confirm the original scope before a write-shaped repeat. [SDK request recovery](docs/reference/engine.md#sdk-request-recovery)
+
 Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
 
 The independently assembled CLI uses `rex-effort-engine` on PATH for local `serve` and its daemon controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.

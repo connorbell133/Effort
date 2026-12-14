@@ -37,8 +37,13 @@ Burst, signals, transcript hooks and other effort commands use the same CLI as b
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
 When using the private SDK, choose global or effort scope explicitly and use the project operation for project overrides.
-If a note append loses its reply, recover on the same host with the same effort, request ID and exact text.
-Without that identity, inspect the notes first. A fresh CLI append can duplicate the note.
+If an SDK request loses its reply, call `recover()` on the `EngineRecoveryError`. Keep the client on the original
+host and retain the durable request ID and exact inputs. For Board reads, pass
+`{ board: { host, effort, revision, retiredEpochs } }` with the current observation.
+Return `true` from `confirmRepeat` only after inspecting the original scope and intervening work. A same-ID
+repeat of a terminal, service, lease or note request can perform the write if the host has no recorded intent.
+Check pending or missing receipts before starting a new mutation. For uncertain external effects or long-running
+work, inspect the original target or status. Work can continue after a disconnect.
 The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
 In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 

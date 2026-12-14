@@ -9,6 +9,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
+  - SDK request recovery
 - Local work timing
 - Link requests
 - Closed blocks and archive
@@ -171,8 +172,8 @@ their existing fields.
 
 Cancellation during capability discovery reports `cancelled_before_dispatch`. A timeout or disconnect after
 the client writes the request reports `timeout_after_dispatch` or `disconnected_after_dispatch`, respectively.
-The operation may already have run. The client negotiates compatibility before sending the operation and never
-replays it on a timeout, a rejection or a new connection. Callers can still use the existing read fallback.
+The operation may already have run. Reconnecting negotiates compatibility again and leaves recovery to the caller.
+Use the original error for [SDK request recovery](#sdk-request-recovery).
 
 Desktop and browser preflight use the `burst.check` query when the selected host advertises it. The host runs
 the read-only check in a worker, leaving the service free to answer other requests. Hosts without support use
@@ -182,6 +183,45 @@ The versioned `burst.create` command records intent in this host's state directo
 The request ID identifies one submission and its input fingerprint. A repeat can return the recorded result or
 an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
 receipt keeps its identity across an engine restart.
+
+### SDK request recovery
+
+The public TypeScript SDK reports a lost reply as an `EngineRecoveryError`, an `EngineError` with the original
+code and `afterDispatch` set. Catch it and call `error.recover(options)` for one recovery attempt.
+`client.start()` keeps the transport reconnecting. Configure `createClient({ connect })` so every connection for
+that client goes to the same owning host, including after an owner restart. Use a separate client for each host.
+
+`recover()` uses the original operation and a snapshot of its inputs. Keep any durable `params.requestId` unique
+to that submission and preserve its exact inputs across client restarts. The transport generates its own reply
+correlation IDs. V1 lookup responses omit the input fingerprint, so the caller must keep the durable ID tied to
+its original inputs. Use `error.requestId` and `error.originalParams` to identify the request when inspecting it.
+
+| Manifest recovery class | What `recover()` does |
+| --- | --- |
+| `read` | Reads on the same host with the original selectors and cursor. A recovered result is a fresh observation. |
+| `idempotent-write` | Sends identical inputs only if `confirmRepeat` returns `true` after checking the original target, scope and intervening work. |
+| `receipted-write` | Checks the original ID with `operation.lookup`, `provisioning.lookup` or `recorder.lookup` where supported. Terminal and service mutations, port leases and note appends use a same-ID repeat when `confirmRepeat` returns `true`. A repeat can perform the write if the original intent never reached the journal. |
+| `external-effect-uncertain` | Returns `inspect-target`. Inspect the original recipient, checkout or other resource and the available evidence before any new action. |
+| `long-running` | Returns `inspect-status` and the latest progress if available. Pass `onProgress` with the original request and inspect its status or resources after a disconnect. Work can continue after the connection closes. |
+
+For `board` and `board.details`, pass `{ board: { host, effort, revision, retiredEpochs } }` with the
+original selection and current observation. Supply the last observed revision and retired daemon epochs when
+available. Recovery returns `refresh-board` for a different scope, older revision or retired epoch.
+A snapshot from a new daemon epoch can establish a new observation. Apply it through the usual Board
+reconciliation because the view can advance while recovery is in flight.
+
+For an eligible repeat, `recover({ confirmRepeat: ({ operation, params }) => verifyScope(operation, params) })`
+calls the application's scope check before dispatch. Return `true` only if the original target and inputs still apply
+and the repeat preserves intervening changes. A missing or declined confirmation returns `confirm-scope`.
+
+`recovered` supplies a result and, when available, its receipt. Check the result for the operation's own outcome,
+such as a recorded failure. `pending` and `missing` call for another receipt check or inspection. An
+`uncertain` outcome gives an action and any available evidence. Retain the original identity while investigating.
+The recovery `timeoutMs` defaults to 10 seconds and includes waiting for the host, negotiating capabilities,
+confirming a repeat and waiting for the reply. If the budget expires before dispatch, the SDK sends no operation
+request. If a dispatched repeat loses its reply, its outcome remains uncertain and work may continue.
+Use `signal` to stop waiting before dispatch.
+See the scope and status checks for individual operations in the [v1 recovery contract](../../engine/protocol/README.md).
 
 ### Terminal and service operations
 
@@ -377,7 +417,8 @@ Send project-owned changes through `project.config.update`. A null change remove
 A null write restores a built-in prompt. These operations add no HTTP methods or credential access.
 
 For `notes.append`, keep the host, effort, request ID and exact text before dispatch.
-If the reply is lost, use those same inputs on the original host to recover the current list.
+If the reply is lost, inspect the original notes and confirm a same-ID repeat through
+[`recover({ confirmRepeat })`](#sdk-request-recovery) to read the current list.
 The effort state stores request and text hashes atomically with the note. Clearing a note keeps
 its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
 original state or ID is unavailable, inspect the notes before deciding whether to append again.
