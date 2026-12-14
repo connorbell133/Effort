@@ -293,7 +293,7 @@ function fakeRex(dir: string) {
         'else if(q.method==="emit_reopen") {fs.unlinkSync(dir+"/session-closed");send({event:"session_created",session:"session:1"});result={ok:true};}',
         "else result={};send({id:q.id,result});});}",
         'else if(a[0]==="do") {const args=JSON.parse(a.at(-1));send(args.sid?{view:{windows:[]},blocks}:{sid:"session:1",here:"session:1"});}',
-        'else if(a[0]==="session"&&a[1]==="list")send([{session_id:"session:1",label:"Fixture"}]);',
+        'else if(a[0]==="session"&&a[1]==="list")send({sessions:fs.existsSync(dir+"/session-closed")?[]:[{session_id:"session:1",label:"Fixture"}]});',
         'else if(a[0]==="window"&&a[1]==="new"&&fs.existsSync(dir+"/hold-create"))setTimeout(()=>send({block_ids:["block:created"]}),800);',
       ].join("\n"),
     { mode: 0o700 },
@@ -412,12 +412,13 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   async function readyBoard(): Promise<Bag> {
     for (let attempts = 0; attempts < 100; attempts++) {
       const response = await call("board", "Fixture");
-      if (response.status === 200) return response.result;
+      if (response.status === 200 && response.result.revision) return response.result;
       await delay(25);
     }
     throw Error("The HTTP bridge did not reconnect: " + stderr);
   }
-  assert.equal((await readyBoard()).blocks.find((block: Bag) => block.id === "block:b")?.work_round, 0, stderr);
+  const initial = await readyBoard();
+  assert.equal(initial.blocks.find((block: Bag) => block.id === "block:b")?.work_round, 0, stderr);
   const stale = await call("reviewAction", "Fixture", {
     op: "verdict.accept", block: "block:b", expectedRound: 0, expectedCheckout: join(dir, "older-checkout"), text: "",
   });
@@ -495,6 +496,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   daemon = runner(env, "--daemon");
   await until(() => loadState(state).queue[0].status === "failed", daemon.errors);
   assert.match((await cli("queue", "--json")).out, /Launch outcome unknown/);
+  assert.notEqual((await readyBoard()).revision.epoch, initial.revision.epoch);
   const retry = await submit();
   assert.notEqual(retry.status, 200);
   assert.match(JSON.stringify(retry.result), /may have started in Rex/);
@@ -751,6 +753,9 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   }));
   mkdirSync(join(dir, "forks"));
   writeFileSync(join(dir, "checkout-root"), repo);
+  updateState({ state: join(dir, "fixture", "state.json") }, st => {
+    st.predecessors = { "block:b": "block:previous" };
+  });
   fakeRex(dir);
   const daemon = runner(env, "--daemon");
   t.after(async () => {
@@ -768,6 +773,10 @@ test("desktop checkout commands and the CLI preserve the exact fork and parent t
   });
   desktop.start();
   await until(desktop.up, daemon.errors);
+  assert.deepEqual(await desktop.requestEngine("caller.resolve", { effort: "fixture", block: "block:previous" }),
+    { effort: "fixture", block: "block:b" });
+  assert.deepEqual(await desktop.requestEngine("caller.resolve", { effort: "fixture", block: "block:unrelated" }),
+    { effort: "fixture" });
 
   const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
   const cli = async (cwd: string, ...args: string[]) => {
@@ -862,6 +871,17 @@ test("a writer can checkpoint while the hosted fork pool is full", { timeout: 20
   writeFileSync(join(path, "shared.txt"), "writer draft\n");
   writeFileSync(join(dir, "checkout-root"), path);
   writeFileSync(join(dir, "writer-working"), "");
+  // Stretch the metadata window and fail on overlap so the concurrency assertion does not depend on Git timing.
+  writeFileSync(join(dir, "git"), `#!/bin/sh
+if [ "$3" != worktree ] || [ "$4" != add ]; then
+  exec /usr/bin/git "$@"
+fi
+busy="$REX_EFFORT_HOME/worktree-add-active"
+mkdir "$busy" || exit 1
+trap 'rmdir "$busy"' EXIT
+sleep 1
+/usr/bin/git "$@"
+`, { mode: 0o700 });
   fakeRex(dir);
   const daemon = runner(env, "--daemon");
   const socket = join(dir, "serve.sock");
@@ -975,7 +995,7 @@ test("the terminal Board runs in a PTY, applies the theme, handles keyboard and 
         ].join("\n"),
       ]
     : ["-q", "-e", "-c", launch, "/dev/null"];
-  const p = spawn(mac ? "expect" : "script", argv, { env, cwd: dir });
+  const p = spawn(mac ? "expect" : "script", argv, { env: { ...env, REX_EFFORT_DIRECT_ENGINE: "1" }, cwd: dir });
   let out = "";
   p.stdout.on("data", (b) => {
     out += b.toString();

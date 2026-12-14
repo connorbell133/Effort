@@ -1,0 +1,43 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.set",
+        "params": {"scope":{"kind":"effort","effort":"Fixture"},"key":"theme","value":"light"}
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": [{"area":"Effort","key":"theme","source":"effort","problem":"","value":"light"}]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.set",
+        "params": {"scope":{"kind":"global","effort":"Fixture"},"key":"theme","value":"light"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "settings.set",
+        "params": {
+          "scope": {"kind":"effort","effort":"Fixture"},
+          "key": "theme",
+          "value": "light",
+          "remote": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{}]
+}

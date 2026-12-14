@@ -32,6 +32,13 @@ function change(event, id, update) {
 }
 
 if (op === "do" && args[0] === "--all") {
+  const offline = join(dir, "rex-link-offline");
+  if (fs.existsSync(offline)) process.exit(1);
+  if (fs.existsSync(join(dir, "rex-link-control"))) {
+    const file = join(dir, "rex-link.pid");
+    fs.writeFileSync(file + ".next", String(process.pid));
+    fs.renameSync(file + ".next", file);
+  }
   // The real serve still creates and writes to its FIFO, reads replies, and processes layout events.
   let sent = 0;
   const flushEvents = () => {
@@ -48,6 +55,12 @@ if (op === "do" && args[0] === "--all") {
       const result = snapshot(args.only);
       if (!result.blocks.length) result.blocks = {};
       reply({ id, result });
+      const targetFile = join(dir, "clientless-snapshot-target");
+      if (Array.isArray(result.blocks) && fs.existsSync(targetFile)) {
+        const target = fs.readFileSync(targetFile, "utf8");
+        if (result.blocks.some(row => row.block.block_id === target && row.status.records[0].state === "idle"))
+          fs.writeFileSync(join(dir, "clientless-snapshot-observed"), "");
+      }
     }
     else if (op === "call" && method === "session.list") reply({ id, result: sessions });
     else reply({ id, error: "Unexpected fixture link request: " + line });

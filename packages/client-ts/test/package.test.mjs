@@ -8,17 +8,18 @@ import { test } from "node:test";
 test("install only the tarball and use the public API over a real Unix socket", t => {
   const cwd = mkdtempSync(join(tmpdir(), "effort-sdk-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", cwd], { encoding: "utf8" }));
-  assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|protocol|board)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
+  const archiveDirectory = process.env.EFFORT_SDK_ARTIFACT_DIR ? resolve(process.env.EFFORT_SDK_ARTIFACT_DIR) : cwd;
+  const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", archiveDirectory], { encoding: "utf8" }));
+  assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|protocol|board|provisioning)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
-  execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "./" + archive.filename], { cwd });
+  execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(archiveDirectory, archive.filename)], { cwd });
   const packageRoot = join(cwd, "node_modules/@effort/client-ts");
-  for (const file of ["index", "protocol", "board"]) {
+  for (const file of ["index", "protocol", "board", "provisioning"]) {
     assert.doesNotMatch(readFileSync(join(packageRoot, "dist", file + ".js"), "utf8"), /node:|require\(|process\./);
   }
 
   writeFileSync(join(cwd, "consumer.ts"), `
-    import { createBoardCache, createClient, type Board, type OperationReceipt } from "@effort/client-ts";
+    import { createBoardCache, createClient, type Board, type OperationReceipt, type ProvisioningReceipt, type InspectedProject } from "@effort/client-ts";
     import { socketTransport } from "@effort/client-ts/node";
     const client = createClient({ connect: socketTransport("peer.sock") });
     const cache = createBoardCache();
@@ -26,6 +27,10 @@ test("install only the tarball and use the public API over a real Unix socket", 
     release();
     const board: Promise<Board> = client.requestEngine("board", { effort: "Fixture" });
     const receipt: Promise<OperationReceipt | null> = client.requestEngine("operation.lookup", { effort: "Fixture", requestId: "launch-1" });
+    const project: Promise<InspectedProject> = client.inspectProject({ host: "local", checkout: "/tmp/fixture" });
+    const provisioning: Promise<ProvisioningReceipt | null> = client.lookupProvisioning({ requestId: "provision-1" });
+    // @ts-expect-error A remote host cannot provision a local directory.
+    client.inspectProject({ host: "remote", checkout: "/tmp/fixture" });
     // @ts-expect-error Missing durable identity.
     client.requestEngine("operation.lookup", { effort: "Fixture" });
     // @ts-expect-error Only named operations are supported.

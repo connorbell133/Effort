@@ -6,6 +6,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 
 - Runtime
 - `rex-effort serve`: the engine, and one long-lived link to Rex
+  - Terminal Board lifecycle
   - Engine client protocol
 - Local work timing
 - Link requests
@@ -32,6 +33,23 @@ A standalone installation runs `bin/rex-effort-engine serve --daemon` from the e
 manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
+Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The standard build also contains the compatibility shell.
+
+Run `rex-effort -e EFFORT doctor` or `rex-effort -e EFFORT doctor --json` with the daemon stopped.
+Diagnosis uses the installed engine executable and reads local state and Rex. It
+does not take the service lease. Text mode exits 1 when it reports problems. JSON mode returns the same
+findings with exit 0. Settings, profiles, configuration repair, scorecards and stdin hooks continue to
+work without an Effort owner. The installed engine smoke test checks these paths and concurrent config
+edits with a private state directory.
+
+A launchd install validates the replacement engine before unloading the current service. Uninstall
+remains available if that executable is missing. Unit tests cover bootstrap and uninstall with an
+isolated home and a fake launchd runner.
+
+The separately assembled CLI delegates local `serve` controls to `rex-effort-engine` on PATH and keeps the relay on standard input and output. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway executable for HTTP and password commands. The desktop installation provides its built-in bridge and HTTP login service.
+
+The independent CLI artifact currently verifies checkout, service controls and relay streaming. Use the compatibility package for commands still being migrated to the public SDK.
+
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
@@ -54,10 +72,9 @@ observer you started with `rex-effort live serve`.
 - **The engine.** What only the Board used to do, now from the model and on events: type each new signal (DONE /
   NEEDS YOU, see Signals) into the orchestrator once, nudge unfinished bursts, request proof recordings (recorder `auto`), and detach new
   agent / service / recorder blocks. Exactly one process acts per effort: whoever holds `<state>/engine.lock`
-  (`holdEngine` in `acting.ts`). Serve takes it when it can; a Board takes it only while no serve holds it, and is a viewer
-  otherwise, so a Board and serve never both act. A Board that took over while serve restarted gives the lock back as soon as
-  a serve runs again (serve holds `serve.lock`), so a Board left open on older code never acts in its place. `board --json` says who acts (`engine`: `serve`, `board` or null),
-  and `doctor` reports an effort nothing acts for.
+  (`holdEngine` in `acting.ts`). The service owns automation for a registered effort opened in the terminal Board.
+  Standalone Boards can acquire the lease while the service is absent and yield it when the service starts.
+  `board --json` reports the current owner (`engine`: `serve`, `board` or null), and `doctor` reports efforts with no owner.
 - **The one GitHub poller.** The open PRs every `pr_poll_seconds` (default 45), the full lean list every 10 minutes or
   at once when the set of open PRs changed, and at once after a burst says DONE, on new burst branches, and when asked
   (`poll`: the app asks on window focus, so a PR merged on GitHub shows as you come back). `board --json` carries the PR data's age (`prs_at`). Linear states and
@@ -80,6 +97,17 @@ observer you started with `rex-effort live serve`.
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
   that is gone with no blocks (`gone`), not a Lua error. While serve is down the app takes the process path, slowly and uncached.
 
+### Terminal Board lifecycle
+
+For a registered effort with a JSON config in the local Effort `efforts/` directory, `rex-effort tui` connects to the engine
+or starts a background daemon on demand. The daemon owns automatic actions, including nudges and notifications. The
+Board reconnects if the engine connection drops. Quitting the Board closes that connection and leaves the daemon running.
+
+Plain Rex sessions, config files outside the local effort registry, and `REX_EFFORT_DIRECT_ENGINE=1 rex-effort tui`
+use the standalone Board path. A standalone Board follows the automation lease described above. To stop automation
+owned by an on-demand daemon, send it `SIGTERM`. For a launchd-managed service, `rex-effort serve --uninstall` removes
+the launch agent. [Service installation](#rex-effort-serve-the-engine-and-one-long-lived-link-to-rex)
+
 ### Engine client protocol
 
 The bridge uses a typed client on the private, owner-only `serve.sock` connection. It discovers the protocol
@@ -87,6 +115,8 @@ version and supported operation names through the existing `ping` and caches the
 TypeScript service that returns the original ping result receives the original request format for its existing
 operations. An older client can still send that format to a current service. Direct HTTP and Electron callers
 continue to use the named bridge methods and their existing caller and host checks.
+
+**[Private edits and note recovery](#private-edits-and-note-recovery)** are available only when the engine advertises them.
 
 Version 1 requests carry `version`, a positive integer `id`, `op` and a `params` object. The service validates
 the envelope and parameters before dispatch. The Rex adapters exposed in version 1 cover session listing,
@@ -107,6 +137,12 @@ The versioned `burst.create` command records intent in this host's state directo
 The request ID identifies one submission and its input fingerprint. A repeat can return the recorded result or
 an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
 receipt keeps its identity across an engine restart.
+
+### Terminal and service operations
+
+Authorized local clients can ask the engine for a block's live capture, saved scrollback, or conversation history. Use the exact Rex block ID and configured effort. Capture is bounded to 64 Ki characters. Archived capture and conversation history can work while Rex is down. History cursors are scoped to a reader instance so a restarted reader returns a fresh page. Client code renders the terminal or history view.
+
+Key presses, placement, reopen, service startup and lease requests carry a durable request ID. Repeating an ID with identical input reads its outcome. If the host was interrupted before recording an outcome, the receipt remains uncertain. Inspect the same effort and resource before intervening. The private protocol does not grant browser callers access to new methods.
 
 #### Local command traces
 
@@ -287,7 +323,37 @@ The dashboard shows completion reports under **Unread reports**. The notificatio
 
 The dashboard nests bursts under whoever started them. The orchestrator receives their DONE and NEEDS YOU notices, and you can open a burst directly to inspect its work or reply.
 
+### Private edits and note recovery
 
-### Use a prebuilt engine in desktop packaging
+On the private socket, the SDK's `configuration(client)` selects global or effort scope for
+`settings.set`, `settings.patch` and `settings.unset`. Removing an override reveals the inherited value.
+Send project-owned changes through `project.config.update`. A null change removes an override.
+`prompt.read` and `prompt.write` resolve named Markdown files in the user's global prompts directory.
+A null write restores a built-in prompt. These operations add no HTTP methods or credential access.
 
-Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of the built engine directory for `pnpm --dir apps/desktop build:engine` or `package:mac`. The desktop stages the artifact at the normal bundle input path. It validates the executable and all declared resources, preserves the artifact manifest and relative links, and refuses links that escape the artifact. Local builds use the existing source build when the variable is unset. Signed distribution and compatibility verification still use the release procedure. [macOS release](../macos-release.md)
+For `notes.append`, keep the host, effort, request ID and exact text before dispatch.
+If the reply is lost, use those same inputs on the original host to recover the current list.
+The effort state stores request and text hashes atomically with the note. Clearing a note keeps
+its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
+original state or ID is unavailable, inspect the notes before deciding whether to append again.
+The standalone CLI keeps its existing behavior and cannot recover a private request by ID.
+
+### CLI checkout and terminal routing
+
+The CLI resolves its effort and Rex block with the local engine. Its caller context includes an explicit checkout directory and actor when required. A waiting hold retries only an explicit busy response. A lost acknowledgement stops the request. The CLI builds its service JSON command field from the input it supplied. The engine projects the service result without shell text.
+
+### Build the CLI artifact
+
+Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /absolute/client-sdk --output /absolute/cli-artifact` with the release's command inventory and built SDK package. The artifact contains the CLI scripts, command inventory, public SDK, and a `cli-artifact.json` manifest. Its help is rendered by the CLI shell. The installed service test targets an existing owner over the public SDK. CLI commands still in the dispatcher migration retain their compatibility paths in development and bundled installations.
+
+## CLI cleanup and reopen
+
+The CLI previews upkeep against the selected effort and sends the exact resource IDs and fingerprints when applying a change. An explicit `retire BLOCK` still retires that block without `--yes`. `archive` and `close` show the same plan when run without confirmation. If the engine connection is lost during apply, preview the effort again before trying another change.
+
+`reopen` resolves a saved agent name or block on the host. The engine follows that agent's recorded successor and returns an uncertainty receipt if it loses confirmation of the Rex replacement. Explicit offline administration still uses the invoking configuration and environment.
+
+### Supply engine and CLI packages to the desktop
+
+Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of a built engine directory before running `pnpm --dir apps/desktop package:mac`. This stages the artifact at `engine/node/dist` and packages it at `Contents/Resources/engine/node`. Packaging checks the declared resources and executable and preserves relative links and the manifest. With no supplied engine, the packaging command builds the engine from the checkout.
+
+Set `EFFORT_DESKTOP_CLI_ARTIFACT` to a built CLI directory to include its public dispatcher at `Contents/Resources/cli/bin/rex-effort` and `rex-effort-read` in the same directory. The bundled CLI can start the adjacent engine. A separate CLI installation finds `rex-effort-engine` on `PATH` and can connect to the running owner. The desktop retains `Contents/Resources/bin/rex-effort` for workflows that still use the compatibility dispatcher and keeps the previous-layout engine worker aliases. [macOS release](../macos-release.md)

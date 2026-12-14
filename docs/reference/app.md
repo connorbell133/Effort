@@ -52,22 +52,54 @@ picked is Claude Code on its default model. The new effort's dashboard opens.
 The app runs every command without `$REX_BLOCK`, so a burst it starts records the parent it passes (`--parent`), none
 by default.
 
+Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. A launch uses the compatibility CLI only if capability discovery fails before dispatch.
+
 ## HTTP bridge, phone and attachments
 
-The app's main process also serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199), and
-`rex-effort serve --http` serves the same bridge with no app (`apps/web/server/headless.ts`; both share
-`bridgeServer.ts` and `handlers.ts`, which load no Electron). Only one of them holds the port: the app carries on over
-IPC when it is taken, the command says so and exits. `rex-effort serve --http --install` writes a second launchd agent
-(`com.rex-effort.bridge`, log in `bridge.log`) beside the engine's; `--http --uninstall` removes it.
-`GET /bridge` lists the methods, `GET /bridge/info` adds the Effort version (`{"version", "methods"}`), `POST /bridge/NAME` takes the arguments as a JSON array, `GET /bridge/events` streams
-changes (Server-Sent Events). Only a localhost or `*.ts.net` Host is answered (DNS rebinding), a browser's Origin
-must be the app's own page (`http://localhost`, `http://127.0.0.1` or `https://*.ts.net`), and a POST must be
-`application/json`, which another site's page cannot send without a CORS preflight that fails (CSRF). No other auth. The dev server
-proxies `/bridge` to it, so a browser on another device (through `tailscale serve`) shows real data, and writes work.
+The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
+On a desktop installation `rex-effort serve --http` uses the built-in headless bridge through
+`apps/web/server/headless.ts`, `bridgeServer.ts` and `handlers.ts` by default. The listening bridge owns the port
+while the desktop can still use IPC. The desktop install and uninstall flags manage its launchd agent
+(`com.rex-effort.bridge`, log in `bridge.log`).
+
+For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
+The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
+that executable. Start `rex-effort-engine serve --daemon` first. The gateway connects to
+`REX_EFFORT_ENGINE_SOCKET` or `serve.sock` in Effort's state directory. Set `REX_EFFORT_WEB_ROOT` to the
+web build directory containing `index.html`. The executable also accepts `--socket`, `--web-root` and
+`--port`. Omit the web root to serve the API and event stream on their own. Gateway shutdown closes its
+connections and leaves the engine running. The gateway reads the configured host connections and their stored
+passwords. Edit these through the desktop bridge or the host configuration.
+
+Run `node apps/web/scripts/build-isolated.mjs /path/to/empty-directory` from a checkout to build the renderer
+from the web, UI, and SDK packages. Set `REX_EFFORT_WEB_ROOT` to that directory's `apps/web/dist`. The
+installed-browser fixture uses this build to exercise sign-in, burst submission, and event recovery.
+[Reproduce the isolated installation](../../packages/gateway/README.md#verify-an-isolated-build)
+
+The same selection applies to `serve --http --install` and `serve --http --uninstall` on macOS.
+The gateway login job stores the installed entry, socket, port and web path in the existing bridge plist.
+The engine has a separate login job. [Gateway login configuration](../../packages/gateway/README.md)
+
+The independent gateway serves the Board, archive and terminal output, scoped recorded history,
+handoff, settings and notes, poll, burst preflight and submission, receipt lookup, and message sending.
+Project edits and provisioning use the host selected directly in the browser. Terminal approvals and keys,
+review actions, file and attachment access, dictation, host administration, and native setup use the desktop
+bridge. Gateway discovery lists the methods available at each bridge, and a named peer can refuse a method
+it lacks. Remote calls route by their effort and block IDs. A missing acknowledgement keeps the original
+burst request ID for receipt lookup on that host. The gateway does not replay it.
+
+`GET /bridge` lists the signed-in methods, `GET /bridge/info` reports the Effort version, password requirement
+and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET /bridge/events` streams changes
+as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
+Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
+password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
+session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
+bridge. [Gateway package](../../packages/gateway/README.md)
+
 A browser with no bridge shows fixtures, badged "Sample data". Over HTTP the bridge leaves out what needs the
 desktop: Keychain writes for the Linear key and setup commands in Terminal.
 
-The same server also serves the built renderer (`apps/desktop/out/renderer`, from `pnpm build`; its own page's Origin
+The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
 `/local/<Effort>/<block>`; `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
 revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
@@ -110,6 +142,8 @@ window grants the microphone to its own page only, and no camera or screen captu
 dictation still works in every box.
 
 ## Chat
+
+Desktop message delivery, terminal keys, prompt choices, approvals, reopen, reviews, and confirmed cleanup run through the local engine. The engine checks the exact block and current prompt or harness question before acting. The engine can preview and revalidate cleanup using its own Rex commands when the Rex event link is down. A lost delivery acknowledgement remains uncertain. Check the block before sending again. Older engines can use the pre-dispatch CLI compatibility path for supported checkout and harness changes. Operations requiring exact confirmation or delivery binding ask for a compatible engine when the current host lacks them.
 
 A file an agent names in its chat (an absolute, `~/` or cwd-relative path, in text, `inline code` or a markdown link)
 is a link when it is there: the bridge's `findFiles` checks a chat's paths in one batch. A click opens it in the right
@@ -323,3 +357,9 @@ The default model can be downloaded explicitly through the microphone button and
 For Ollama, run version 0.40 or later on `127.0.0.1:11434`. **Refresh models** checks installed models for audio input.
 Effort sends audio to the chosen local model, and reports when that model or its server is unavailable. Use Settings → Voice
 to switch back to Whisper. Ollama model downloads are managed separately in Ollama.
+
+## Desktop setup and project recovery
+
+Desktop setup uses the existing public engine SDK connection for project inspection, effort creation, lead recovery, prompt edits, notes and scoped preferences. The native picker still grants one exact folder, and Git initialization still requires the native confirmation for that project. Connection trust settings and custom harness command templates use their existing compatibility paths.
+
+The desktop keeps the original request ID when a setup or note reply is lost. Retry the same selection to resume its receipt. The desktop journal holds only request IDs and fingerprints in the app's data directory. It retains those IDs across an app restart and clears them after confirmation. The engine checks project ownership and the original inputs before committing changes.

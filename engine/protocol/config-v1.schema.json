@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Effort v1 scoped edits",
+  "$defs": {
+    "set": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {"kind":{"const":"global"}},
+              "required": ["kind"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const":"effort"},
+                "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"}
+              },
+              "required": ["kind","effort"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "key": {"type":"string","pattern":"^[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*$"},
+        "value": {"type":"string","pattern":"^[^\\u0000]*$"}
+      },
+      "required": ["scope","key","value"],
+      "additionalProperties": false
+    },
+    "patch": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {"kind":{"const":"global"}},
+              "required": ["kind"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const":"effort"},
+                "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"}
+              },
+              "required": ["kind","effort"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "key": {"type":"string","pattern":"^[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*$"},
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type":"string","pattern":"^[^\\u0000]*$"}
+        }
+      },
+      "required": ["scope","key","fields"],
+      "additionalProperties": false
+    },
+    "unset": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {"kind":{"const":"global"}},
+              "required": ["kind"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const":"effort"},
+                "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"}
+              },
+              "required": ["kind","effort"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "key": {"type":"string","pattern":"^[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*$"}
+      },
+      "required": ["scope","key"],
+      "additionalProperties": false
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "changes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"oneOf":[{"type":"string","pattern":"^[^\\u0000]*$"},{"type":"null"}]}
+        }
+      },
+      "required": ["effort","changes"],
+      "additionalProperties": false
+    },
+    "promptRead": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "name": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\\.md$"}
+      },
+      "required": ["effort","name"],
+      "additionalProperties": false
+    },
+    "promptWrite": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "name": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\\.md$"},
+        "text": {"oneOf":[{"type":"string","pattern":"^[^\\u0000]*$"},{"type":"null"}]}
+      },
+      "required": ["effort","name","text"],
+      "additionalProperties": false
+    },
+    "append": {
+      "type": "object",
+      "properties": {
+        "effort": {"$ref":"operations-v1.schema.json#/$defs/effort"},
+        "requestId": {"$ref":"operations-v1.schema.json#/$defs/requestId"},
+        "text": {"type":"string","pattern":"^[^\\u0000]*$","minLength":1}
+      },
+      "required": ["effort","requestId","text"],
+      "additionalProperties": false
+    },
+    "prompt": {
+      "type": "object",
+      "properties": {
+        "name": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\\.md$"},
+        "path": {"type":"string"},
+        "text": {"type":"string"},
+        "source": {"enum":["global","built-in"]},
+        "builtin": {"type":"boolean"}
+      },
+      "required": ["name","path","text","source","builtin"],
+      "additionalProperties": false
+    }
+  }
+}
