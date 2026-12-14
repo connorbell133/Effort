@@ -64,11 +64,14 @@ jobs:
       - run: pnpm --dir engine/node test
       - run: pnpm --dir engine/node build
       - run: pnpm --dir engine/node smoke
-      - name: Build and exercise only the engine and its declared integrations
+      - name: Package and exercise only the engine and its declared integrations
         run: |
           isolated="$(mktemp -d)"
           trap 'rm -rf "$isolated"' EXIT
-          mkdir -p "$isolated/engine/node" "$isolated/bin"
+          installed="$isolated/installed"
+          artifact="$RUNNER_TEMP/effort-engine-artifact"
+          archive="$artifact/effort-engine.tar.gz"
+          mkdir -p "$isolated/engine/node" "$isolated/bin" "$installed" "$artifact"
           cp -a engine/node/{bin,src,starter,rex_effort,scripts,package.json,pnpm-lock.yaml,tsconfig.json} "$isolated/engine/node/"
           cp -a LICENSE rex skills .claude-plugin hooks "$isolated/"
           cp -a bin/rex-effort-guard "$isolated/bin/"
@@ -76,7 +79,20 @@ jobs:
           pnpm --dir "$isolated/engine/node" install --frozen-lockfile --offline
           pnpm --dir "$isolated/engine/node" typecheck
           pnpm --dir "$isolated/engine/node" build --engine-only
-          pnpm --dir "$isolated/engine/node" smoke
+          tar -czf "$archive" -C "$isolated/engine/node/dist" .
+          tar -xzf "$archive" -C "$installed"
+          entry="$(node -p 'require(process.argv[1]).executable' "$installed/engine-artifact.json")"
+          test "$entry" = bin/rex-effort-engine
+          test -x "$installed/$entry"
+          pnpm --dir "$isolated/engine/node" smoke --engine-only-artifact="$installed"
+          node .github/scripts/package-artifact-metadata.mjs engine "$(git rev-parse HEAD)" "$archive" "$entry" > "$artifact/artifact.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: effort-engine-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/effort-engine-artifact/effort-engine.tar.gz
+            ${{ runner.temp }}/effort-engine-artifact/artifact.json
+          if-no-files-found: error
   standalone-gateway:
     runs-on: ubuntu-latest
     steps:
