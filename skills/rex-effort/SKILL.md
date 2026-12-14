@@ -361,6 +361,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 
 An engine-only installation starts the owner with `rex-effort-engine serve --daemon`. Install the public `rex-effort` CLI separately if you use its workflow commands.
 
+For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
+
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|
@@ -422,3 +424,6 @@ Hotkeys: ⌥⌘A what needs me, ⌥⌘S Board (reopens it if closed; or `rex-eff
 
 
 For a configured effort, the SDK-backed CLI uses the local engine for holds, checkout actions, service startup, port leases, harness switches, and terminal placement. After an unconfirmed hold or service request, check the Board or run `rex-effort holds` before retrying.
+
+
+The CLI artifact build uses an explicit command inventory and built SDK. When testing an installed CLI, verify the help and the typed workflow against that artifact's `bin/rex-effort` and a separate engine socket.

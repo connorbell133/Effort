@@ -1,13 +1,17 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
-import { withGateway } from "./shell/gateway.ts";
 import { runCleanup, usesCleanup } from "./cleanup.ts";
+import { withService } from "./shell/service.ts";
 
 const finishCommands = new Set(["pr", "checks", "proof", "record", "recorded", "record-blocked"]);
-const legacy = async (invocation: ShellInvocation, callerOwnedFinish = false) =>
-  (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand({ ...invocation, callerOwnedFinish }, {
+const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
+
+const legacy = async (invocation: ShellInvocation, callerOwnedFinish = false) => {
+  if (installed) throw Error("The " + invocation.command + " command requires the Effort compatibility installation.");
+  return (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand({ ...invocation, callerOwnedFinish }, {
     live: async args => (await import("./read.ts")).readMain(args),
     serve: {
       entry: fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)),
@@ -15,6 +19,7 @@ const legacy = async (invocation: ShellInvocation, callerOwnedFinish = false) =>
       password: async action => (await import("../../web/server/headless.ts")).passwordCommand(action),
     },
   });
+};
 
 async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
   const options = invocation.options();
@@ -40,6 +45,11 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
 }
 
 async function dispatch(invocation: ShellInvocation) {
+  if (invocation.command === "live") {
+    const options = invocation.options();
+    if (options) await (await import("./read.ts")).readMain(options.args as string[]);
+    return;
+  }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
   if (!usesCheckout(invocation.command) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
@@ -64,7 +74,10 @@ async function dispatch(invocation: ShellInvocation) {
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
       if (selected) await waitFor("checkout.run");
       enteredWorkflow = true;
-      if (!selected) return legacy(invocation);
+      if (!selected) {
+        if (installed) throw Error("Select a configured effort with -e.");
+        return legacy(invocation);
+      }
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,
       });
@@ -72,11 +85,13 @@ async function dispatch(invocation: ShellInvocation) {
   } catch (error) {
     // Only capability discovery and local startup can precede a compatible dispatch.
     const code = (error as NodeJS.ErrnoException).code;
-    if (!enteredWorkflow && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
+    if (!enteredWorkflow && installed && code === "ENOENT")
+      throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
+    if (!enteredWorkflow && !installed && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
       return legacy(invocation);
     }
     throw error;
   }
 }
 
-export const main = (args: string[]) => runShell(args, commandMetadata, request => withGateway(request, dispatch));
+export const main = (args: string[]) => runShell(args, commandMetadata, request => withService(request, dispatch));

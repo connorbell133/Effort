@@ -46,6 +46,8 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
 
+The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
+
 ## Quickstart
 
 ### 1. Prepare your Mac
@@ -165,6 +167,8 @@ Effort Core runs as a persistent Node service. Its package under `engine/node/` 
 For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. The standard build also packages the compatibility shell for older desktop and CLI installations.
 
 Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
+
+The independently assembled CLI uses `rex-effort-engine` on PATH for local `serve` and its daemon controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
