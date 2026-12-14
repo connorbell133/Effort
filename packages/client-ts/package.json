@@ -6,7 +6,8 @@
   "files": ["dist"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./node": { "types": "./dist/node.d.ts", "default": "./dist/node.js" }
+    "./node": { "types": "./dist/node.d.ts", "default": "./dist/node.js" },
+    "./node/launcher": { "types": "./dist/launcher.d.ts", "default": "./dist/launcher.js" }
   },
   "scripts": {
     "build": "tsc",
