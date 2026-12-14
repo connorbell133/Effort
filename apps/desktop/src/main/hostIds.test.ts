@@ -102,6 +102,27 @@ test("events are named for their host: changes, patches, a whole board", () => {
   assert.equal(whole.patch.home.host, "studio");
 });
 
+test("diff requires both IDs on the same known host and leaves diff text intact", () => {
+  assert.equal(callHost("diff", ["main", "block:worker"], hosts), "local");
+  const target = ["main@studio", "block:worker@studio", true];
+  assert.equal(callHost("diff", target, hosts), "studio");
+  assert.deepEqual(argsToHost("diff", target, "studio"), ["main", "block:worker", true]);
+  for (const mixed of [["main", "block:worker@studio"], ["main@studio", "block:worker"], ["main@studio", "block:worker@mini"]]) {
+    assert.throws(() => callHost("diff", mixed, hosts), /more than one host/);
+  }
+  assert.throws(() => callHost("diff", ["main@missing", "block:worker@missing"], hosts), /No connection named missing/);
+  assert.throws(() => callHost("diff", target, []), /No connection named studio/);
+  const diff = {
+    source: "checkout", base: "block:branch", branch: "block:worker",
+    jj: { projectKey: '["local","/work"]', enabled: true, colocated: true },
+    files: [{ path: "block:notes", old_path: "block:old", patch: "@@ -1 +1 @@\n-block:old\n+block:notes\n" }],
+    note: "block:message",
+  };
+  assert.deepEqual(resultFromHost("diff", diff, "studio"), {
+    ...diff, jj: { ...diff.jj, projectKey: '["studio","/work"]' },
+  });
+});
+
 test("a call goes to the host its ids name, and to this one otherwise", () => {
   assert.equal(callHost("board", ["main@studio"], hosts), "studio");
   assert.equal(callHost("board", ["main"], hosts), "local");

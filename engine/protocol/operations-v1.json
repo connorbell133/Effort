@@ -953,6 +953,16 @@
     "recovery": "read",
     "fixtures": "archived-inventory-v1.fixtures.json"
   },
+  "block.diff": {
+    "version": 1,
+    "advertise": "block.diff",
+    "legacy": false,
+    "needsRex": false,
+    "params": "diff-v1.schema.json#/$defs/params",
+    "result": "diff-v1.schema.json#/$defs/result",
+    "recovery": "read",
+    "fixtures": "diff-block-v1.fixtures.json"
+  },
   "board.prDetails": {
     "version": 1,
     "advertise": "board.prDetails",

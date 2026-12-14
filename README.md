@@ -256,6 +256,8 @@ If Rex could have created a block but its reply was lost, Effort keeps the launc
 
 Effort Core provides scoped terminal reads and service operations over its local client protocol. The [engine reference](docs/reference/engine.md#terminal-and-service-operations) describes capture and recovery behavior. CLI cleanup previews exact resources before applying a change. [CLI cleanup and reopen](docs/reference/engine.md#cli-cleanup-and-reopen)
 
+The desktop **Changes** tab reads live checkout diffs and archived pull request diffs from the engine on the block’s host. Connected desktops use that host’s Git, Jujutsu and GitHub CLI. [Checkout and pull request diffs](docs/reference/engine.md#checkout-and-pull-request-diffs)
+
 ## Use it from your phone
 
 Run Effort on an always-on Mac and connect your devices to the same tailnet. Start the bridge on the host, then expose it using [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve):

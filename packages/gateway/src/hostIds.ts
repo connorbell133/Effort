@@ -88,6 +88,17 @@ const HOST_ARG: Record<string, number> = {
 
 /** The host a call is for: the one its host argument, first argument or any block id names; "local" otherwise. */
 export function callHost(method: string, args: readonly unknown[], hosts: readonly string[]): string {
+  if (method === "diff") {
+    const targetHost = (id: unknown) => {
+      if (typeof id !== "string" || !id.includes("@")) return "local";
+      const host = hostOf(id, hosts);
+      if (!host) throw Error("No connection named " + id.slice(id.lastIndexOf("@") + 1) + ".");
+      return host;
+    };
+    const host = targetHost(args[0]);
+    if (host !== targetHost(args[1])) throw Error("The diff names more than one host.");
+    return host;
+  }
   if (!hosts.length) return "local";
   const at = HOST_ARG[method];
   if (at !== undefined && typeof args[at] === "string" && hosts.includes(args[at])) return args[at];
@@ -128,6 +139,13 @@ export function resultFromHost(method: string, value: unknown, host: string): un
     case "upkeepPreview":
     case "upkeepApply":
       return value;
+    case "diff": {
+      // A filename, branch or patch can resemble an identifier. Qualify only the project key.
+      const diff = value as { jj?: { projectKey: string } };
+      return typeof diff.jj?.projectKey === "string"
+        ? { ...diff, jj: { ...diff.jj, projectKey: projectKey(diff.jj.projectKey, "local", host) } }
+        : value;
+    }
     case "portfolio":
       return (value as RoutedSummary[]).map((row) => summaryFromHost(row, host));
     case "board":

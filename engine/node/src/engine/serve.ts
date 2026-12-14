@@ -11,6 +11,8 @@ import { archivedScreen } from "../adapters/transcriptHistory.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
+import { createBlockDiffOperation } from "./blockDiffOperation.ts";
+import type { PreparedBlockDiff } from "./blockDiff.ts";
 import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { createTerminalLive } from "./terminalLive.ts";
@@ -1002,6 +1004,9 @@ export async function serveCommand(args: string[]) {
   model = new ServiceModel(link, broadcast, bursts.schedule);
   const delivery = hostDelivery(link);
   const history = createTerminalHistoryReader();
+  const diffWorker = new URL("./blockDiffOperation.ts", import.meta.url);
+  const blockDiff = createBlockDiffOperation((params, signal) =>
+    runWorkflowInWorker<"block.diff", PreparedBlockDiff>(diffWorker, "block.diff", params, { signal }));
   const terminalLive = createTerminalLive(block => broadcast({ event: { event: "effort.terminal_live_changed", block } }));
   const signalEntry = new URL("./signalWorkflow.ts", import.meta.url);
   let finish!: () => void;
@@ -1118,6 +1123,7 @@ export async function serveCommand(args: string[]) {
             case "harness.catalog":
               return import("./harnessReads.ts").then(({ discoverHarness }) =>
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
+            case "block.diff": return blockDiff(request.params, disconnected.signal);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "settings.set":
             case "settings.patch":

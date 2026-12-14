@@ -3,6 +3,7 @@ import { lstat, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { BlockDiff, DiffFile } from "../shared/effort.ts";
+import { validBlockDiffEffort, type BlockDiffParams, type BlockDiffReason, type BlockDiffResult } from "../shared/blockDiffProtocol.ts";
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig, rawBlocks, sessions, type Bag } from "./core.ts";
 import { checkoutOf } from "./gitinfo.ts";
@@ -10,36 +11,32 @@ import { roles } from "./model.ts";
 import { jjDiffProject } from "./projectConfig.ts";
 import { archived } from "./upkeep.ts";
 import { capBlockDiffFiles, parseBlockDiffPatch } from "./blockDiffPatch.ts";
-
-type Target = { effort: string; block: string; recorded?: boolean };
-type Reason = "invalid_target" | "wrong_host" | "effort_unavailable" | "block_unavailable" | "inventory_unavailable"
-  | "checkout_unavailable" | "no_archived_pr" | "recorded_change_required" | "project_unavailable" | "jj_disabled"
-  | "jj_ambiguous" | "tool_unavailable" | "timed_out" | "too_large" | "read_failed";
-export type HostBlockDiff = { status: "ready"; diff: BlockDiff }
-  | { status: "unavailable"; reason: Reason; diff: BlockDiff };
+import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 
 const execute = promisify(execFile);
 const MAX_UNTRACKED = 100;
 const MAX_UNTRACKED_BYTES = 1 << 20;
-const DIFF_TIMEOUT = 25_000;
+export const BLOCK_DIFF_TIMEOUT = 25_000;
 const PATCH_BUFFER = 32 << 20;
 const gitLocationVars = [
   "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
   "GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_QUARANTINE_PATH", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
 ] as const;
 
-const ready = (diff: BlockDiff): HostBlockDiff => ({ status: "ready", diff });
-const unavailable = (reason: Reason, note: string, context?: Partial<BlockDiff>): HostBlockDiff => ({
+const ready = (diff: BlockDiff): BlockDiffResult => ({ status: "ready", diff });
+const unavailable = (reason: BlockDiffReason, note: string, context?: Partial<BlockDiff>): BlockDiffResult => ({
   status: "unavailable", reason, diff: { source: null, base: null, branch: null, files: [], ...context, note },
 });
 
-function failed(error: unknown, operation: string, context?: Partial<BlockDiff>): HostBlockDiff {
+function failed(error: unknown, operation: string, context?: Partial<BlockDiff>): BlockDiffResult {
   const { code, killed } = error as NodeJS.ErrnoException & { killed?: boolean };
   if (code === "ENOENT") return unavailable("tool_unavailable", `Install ${operation} to read this diff.`, context);
   if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" || code === "ENOBUFS")
     return unavailable("too_large", "The diff is too large to show.", context);
   if (killed || code === "ETIMEDOUT" || (error instanceof Error && error.message === "The engine's preflight deadline expired."))
     return unavailable("timed_out", "Reading the diff timed out.", context);
+  if (operation === "gh" && /auth login|not logged in|HTTP 40[13]/i.test(String((error as { stderr?: string }).stderr ?? "")))
+    return unavailable("read_failed", "GitHub CLI could not authenticate on this host.", context);
   return unavailable("read_failed", "Could not read the diff on this host.", context);
 }
 
@@ -53,29 +50,31 @@ function hostTarget(id: string) {
  * supply its trusted local alias and use identically qualified IDs. No checkout path or PR
  * can come from the request.
  */
-export async function readBlockDiff(target: Target, ownerHost = "local"): Promise<HostBlockDiff> {
+export async function prepareBlockDiff(target: BlockDiffParams, ownerHost = "local"): Promise<PreparedBlockDiff> {
   const effort = hostTarget(typeof target.effort === "string" ? target.effort : "");
   const block = hostTarget(typeof target.block === "string" ? target.block : "");
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(effort.id) || !/^block:[\w-]{1,64}$/.test(block.id)
+  if (!validBlockDiffEffort(effort.id) || !/^block:[\w-]{1,64}$/.test(block.id)
     || (target.recorded !== undefined && typeof target.recorded !== "boolean"))
-    return unavailable("invalid_target", "Select a configured effort and an exact block ID.");
+    return unavailable("invalid_target", "Select an effort or live Rex session and an exact block ID.");
   if (effort.host !== ownerHost || block.host !== ownerHost)
     return unavailable("wrong_host", "This block belongs to another host.");
 
   try {
-    const budget = commandTimeout(DIFF_TIMEOUT).timeout!;
+    const budget = commandTimeout(BLOCK_DIFF_TIMEOUT).timeout!;
     return await withCommandDeadline(Date.now() + budget, async () => {
       const cfg = loadConfig(effort.id, { allowPath: false });
-      if (!cfg._path) return unavailable("effort_unavailable", "The selected effort is not configured on this host.");
       let blocks: Bag[] | undefined;
       try {
         const session = sessions().find(row => row.label === cfg.session || row.session_id === cfg.session);
+        if (!cfg._path && !session)
+          return unavailable("effort_unavailable", "The selected effort or Rex session is absent from this host.");
         blocks = session ? rawBlocks(session.session_id, cfg) : [];
       } catch {
         // Persisted archives remain readable when Rex is unavailable. Never infer closure from a failed inventory.
       }
       const live = blocks?.find(row => row.id === block.id);
-      const closed = live ? undefined : archived(cfg, blocks && new Set(blocks.map(row => row.id))).find(row => row.id === block.id);
+      const closed = live || !cfg._path ? undefined
+        : archived(cfg, blocks && new Set(blocks.map(row => row.id))).find(row => row.id === block.id);
       const row = live ?? closed;
       if (!row) return blocks
         ? unavailable("block_unavailable", "This block is absent from the selected effort.")
@@ -87,23 +86,55 @@ export async function readBlockDiff(target: Target, ownerHost = "local"): Promis
         });
         if (result) return result;
       }
-      return closed ? archivedDiff(closed) : unavailable("checkout_unavailable", "Outside a Git or Jujutsu workspace.");
+      return closed ? archivedSelection(closed) : unavailable("checkout_unavailable", "Outside a Git or Jujutsu workspace.");
     });
   } catch (error) {
     return failed(error, "Git");
   }
 }
 
-async function archivedDiff(block: Bag): Promise<HostBlockDiff> {
+export type ArchivedDiffSelection = {
+  n: number;
+  repo: string;
+  host: string | null;
+  state: string;
+  base: string | null;
+  branch: string | null;
+};
+export type PreparedBlockDiff = BlockDiffResult | { archivedPr: ArchivedDiffSelection };
+
+function archivedSelection(block: Bag): PreparedBlockDiff {
   const pr = block.prs?.[0];
-  if (!pr || !Number.isSafeInteger(pr.n) || pr.n <= 0 || typeof pr.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(pr.repo))
+  if (!pr || !Number.isSafeInteger(pr.n) || pr.n <= 0 || typeof pr.repo !== "string"
+    || !/^[A-Za-z0-9_][\w.-]*\/[A-Za-z0-9_.-]+$/.test(pr.repo))
     return unavailable("no_archived_pr", "Its worktree is gone and it has no recorded PR.");
-  const context: Pick<BlockDiff, "source" | "base" | "branch"> = {
-    source: "pr", base: typeof pr.url === "string" ? pr.url : null, branch: typeof block.branch === "string" ? block.branch : null,
+  const base = typeof pr.url === "string" ? pr.url : null;
+  const url = base ? URL.parse(base) : null;
+  return { archivedPr: {
+    n: pr.n,
+    repo: pr.repo,
+    host: url && (url.protocol === "https:" || url.protocol === "http:") ? url.host : null,
+    state: typeof pr.state === "string" ? pr.state.toLowerCase() : "open",
+    base,
+    branch: typeof block.branch === "string" ? block.branch : null,
+  } };
+}
+
+export async function readArchivedBlockDiff(pr: ArchivedDiffSelection, signal?: AbortSignal): Promise<BlockDiffResult> {
+  const context = { source: "pr", base: pr.base, branch: pr.branch } as const;
+  const host = process.env.GH_HOST?.trim().toLowerCase() || "github.com";
+  if (pr.host && pr.host !== host)
+    return unavailable("read_failed", "The recorded PR is on a different host from the configured GitHub CLI host.", context);
+  // Only gh receives the owner's GitHub configuration. Git, jj and Rex workers use the standard environment.
+  const env = {
+    ...finishWorkerEnvironment(), GH_PROMPT_DISABLED: "1", GH_PAGER: "",
+    GH_CONFIG_DIR: process.env.GH_CONFIG_DIR, GH_HOST: process.env.GH_HOST,
+    GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GH_ENTERPRISE_TOKEN: process.env.GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN: process.env.GITHUB_ENTERPRISE_TOKEN,
   };
   try {
-    const { stdout } = await execute("gh", ["pr", "diff", String(pr.n), "--repo", pr.repo, "--color=never"], {
-      env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_PAGER: "" }, maxBuffer: PATCH_BUFFER, ...commandTimeout(),
+    const { stdout } = await execute("gh", ["pr", "diff", String(pr.n), "--repo", host + "/" + pr.repo, "--color=never"], {
+      env, maxBuffer: PATCH_BUFFER, signal, ...commandTimeout(BLOCK_DIFF_TIMEOUT), killSignal: "SIGKILL",
     });
     return ready({ ...context, ...capBlockDiffFiles(parseBlockDiffPatch(stdout)) });
   } catch (error) {
@@ -111,9 +142,17 @@ async function archivedDiff(block: Bag): Promise<HostBlockDiff> {
   }
 }
 
+/** Read both live and archived outcomes in one process when the caller already isolates execution. */
+export function readBlockDiff(target: BlockDiffParams, ownerHost = "local") {
+  return withCommandDeadline(Date.now() + BLOCK_DIFF_TIMEOUT, async () => {
+    const result = await prepareBlockDiff(target, ownerHost);
+    return "archivedPr" in result ? readArchivedBlockDiff(result.archivedPr) : result;
+  });
+}
+
 type JjProject = { projectKey: string; enabled: boolean } | null;
 
-async function recordedDiff(workspace: string, jj: NonNullable<BlockDiff["jj"]>): Promise<HostBlockDiff> {
+async function recordedDiff(workspace: string, jj: NonNullable<BlockDiff["jj"]>): Promise<BlockDiffResult> {
   const context = { jj, source: "jj", branch: null, base: null } as const;
   try {
     // An explicit operation and --ignore-working-copy prevent reconciliation and snapshots during a read.
@@ -133,7 +172,7 @@ async function recordedDiff(workspace: string, jj: NonNullable<BlockDiff["jj"]>)
   }
 }
 
-async function checkoutDiff(cwd: string, recorded: boolean, project: () => JjProject): Promise<HostBlockDiff | null> {
+async function checkoutDiff(cwd: string, recorded: boolean, project: () => JjProject): Promise<BlockDiffResult | null> {
   const [workspace, gitDir] = checkoutOf(cwd);
   if (!workspace) return null;
   const hasJj = !gitDir || await stat(join(workspace, ".jj")).then(info => info.isDirectory(), () => false);
@@ -149,7 +188,7 @@ async function checkoutDiff(cwd: string, recorded: boolean, project: () => JjPro
   return gitDiff(workspace, jj);
 }
 
-async function gitDiff(workspace: string, jj: BlockDiff["jj"]): Promise<HostBlockDiff | null> {
+async function gitDiff(workspace: string, jj: BlockDiff["jj"]): Promise<BlockDiffResult | null> {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
   // A service started from a shell can inherit Git's current repository or index.
   for (const variable of gitLocationVars) delete env[variable];

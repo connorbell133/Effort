@@ -1,0 +1,363 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:worker"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "ready",
+          "diff": {
+            "source": "checkout",
+            "base": "origin/main",
+            "branch": "worker",
+            "comparison": "merge-base with origin/main",
+            "files": [
+              {
+                "path": "block:notes",
+                "old_path": null,
+                "status": "added",
+                "additions": 1,
+                "deletions": 0,
+                "binary": false,
+                "patch": "diff --git a/block:notes b/block:notes\nnew file mode 100644\n--- /dev/null\n+++ b/block:notes\n@@ -0,0 +1 @@\n+notes\n",
+                "truncated": false
+              }
+            ],
+            "note": null
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:worker",
+          "recorded": true
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "status": "ready",
+          "diff": {
+            "source": "jj",
+            "base": null,
+            "branch": null,
+            "files": [],
+            "jj": {
+              "projectKey": "[\"local\",\"/work/example\"]",
+              "enabled": true,
+              "colocated": true
+            },
+            "note": "No changes in the last jj snapshot. Edits appear after jj snapshots them."
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:old"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 3,
+        "result": {
+          "status": "ready",
+          "diff": {
+            "source": "pr",
+            "base": "https://github.com/example/project/pull/42",
+            "branch": "worker",
+            "files": [
+              {
+                "path": "block:notes",
+                "old_path": null,
+                "status": "added",
+                "additions": 1,
+                "deletions": 0,
+                "binary": false,
+                "patch": "diff --git a/block:notes b/block:notes\nnew file mode 100644\n--- /dev/null\n+++ b/block:notes\n@@ -0,0 +1 @@\n+notes\n",
+                "truncated": false
+              }
+            ],
+            "note": null
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:old"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 4,
+        "result": {
+          "status": "unavailable",
+          "reason": "no_archived_pr",
+          "diff": {
+            "source": null,
+            "base": null,
+            "branch": null,
+            "files": [],
+            "note": "Its worktree is gone and it has no recorded PR."
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 13,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:old"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 13,
+        "result": {
+          "status": "unavailable",
+          "reason": "read_failed",
+          "diff": {
+            "source": "pr",
+            "base": "https://github.com/example/project/pull/42",
+            "branch": "worker",
+            "files": [],
+            "note": "GitHub CLI could not authenticate on this host."
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "block.diff",
+        "params": {
+          "effort": "/tmp/effort.json",
+          "block": "block:worker"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 6,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example@studio",
+          "block": "block:worker@studio"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "Worker"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 8,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:worker",
+          "recorded": "true"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 9,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:worker",
+          "cwd": "/tmp/private"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 10,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:worker",
+          "pr": 42
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 11,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board",
+          "block": "block:worker",
+          "repo": "elsewhere/project"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 12,
+        "op": "block.diff",
+        "params": {
+          "effort": "Example Board"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 14,
+        "op": "block.diff",
+        "params": {
+          "effort": "block:selector",
+          "block": "block:worker"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "unavailable",
+      "diff": {
+        "source": null,
+        "base": null,
+        "branch": null,
+        "files": [],
+        "note": "Its worktree is gone and it has no recorded PR."
+      }
+    },
+    {
+      "status": "unavailable",
+      "reason": "unknown",
+      "diff": {
+        "source": null,
+        "base": null,
+        "branch": null,
+        "files": [],
+        "note": "Its worktree is gone and it has no recorded PR."
+      }
+    },
+    {
+      "status": "ready",
+      "reason": "read_failed",
+      "diff": {
+        "source": "checkout",
+        "base": "origin/main",
+        "branch": "worker",
+        "comparison": "merge-base with origin/main",
+        "files": [
+          {
+            "path": "block:notes",
+            "old_path": null,
+            "status": "added",
+            "additions": 1,
+            "deletions": 0,
+            "binary": false,
+            "patch": "diff --git a/block:notes b/block:notes\nnew file mode 100644\n--- /dev/null\n+++ b/block:notes\n@@ -0,0 +1 @@\n+notes\n",
+            "truncated": false
+          }
+        ],
+        "note": null
+      }
+    },
+    {
+      "status": "ready",
+      "diff": {
+        "source": "checkout",
+        "base": "origin/main",
+        "branch": "worker",
+        "comparison": "merge-base with origin/main",
+        "files": [
+          {
+            "path": "block:notes",
+            "old_path": null,
+            "status": "added",
+            "additions": -1,
+            "deletions": 0,
+            "binary": false,
+            "patch": "diff --git a/block:notes b/block:notes\nnew file mode 100644\n--- /dev/null\n+++ b/block:notes\n@@ -0,0 +1 @@\n+notes\n",
+            "truncated": false
+          }
+        ],
+        "note": null
+      }
+    },
+    {
+      "status": "ready",
+      "diff": {
+        "source": "checkout",
+        "base": "origin/main",
+        "branch": "worker",
+        "comparison": "merge-base with origin/main",
+        "files": [
+          {
+            "path": "block:notes",
+            "old_path": null,
+            "status": "added",
+            "additions": 1,
+            "deletions": 0,
+            "binary": false,
+            "patch": "diff --git a/block:notes b/block:notes\nnew file mode 100644\n--- /dev/null\n+++ b/block:notes\n@@ -0,0 +1 @@\n+notes\n",
+            "truncated": "true"
+          }
+        ],
+        "note": null
+      }
+    }
+  ]
+}

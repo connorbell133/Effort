@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +10,10 @@ import type { BridgeEvent, BurstCreateReceipt, EffortSummary, Patch } from "@eff
 import { bridgeMethods } from "@effort/ui/bridge-methods";
 import type { SdkRelay } from "./rexConnection.ts";
 
-const patchText = "diff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-before\n+after\n";
+const fileChange = {
+  path: "block:notes", old_path: null, status: "modified", additions: 1, deletions: 1,
+  binary: false, patch: "@@ -1 +1 @@\n-before\n+after\n", truncated: false,
+};
 const effort = "Fixture";
 const summary: EffortSummary = {
   name: effort, session: effort, host: "local", effort: true, live: true, problems: [],
@@ -33,7 +37,7 @@ test("the composed bridge preserves desktop diff, Run, and burst actions", { tim
   // Keep the native environment object so macOS child processes inherit the fixture PATH.
   const fixtureEnv = {
     HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: shell,
-    REX_EFFORT_ENGINE_ENTRY: entry, PATH: dir,
+    REX_EFFORT_ENGINE_ENTRY: entry, PATH: dir, REX_EFFORT_BRIDGE_PASSWORD: "fixture-password",
   };
   const previous = Object.keys(fixtureEnv).map(key => [key, process.env[key]] as const);
   let stopBridge = () => {};
@@ -48,6 +52,7 @@ test("the composed bridge preserves desktop diff, Run, and burst actions", { tim
   Object.assign(process.env, fixtureEnv);
   writeFileSync(shell, `#!${process.execPath}\nprocess.stdout.write("\\0__PATH__" + process.env.PATH + "\\0");\n`, { mode: 0o700 });
 
+  writeFileSync(log, "");
   writeFileSync(entry, `#!${process.execPath}
 const { appendFileSync } = require("node:fs");
 const { basename } = require("node:path");
@@ -56,17 +61,9 @@ const args = process.argv.slice(2);
 const reply = value => console.log(JSON.stringify(value));
 appendFileSync(${JSON.stringify(log)}, JSON.stringify([cmd, ...args]) + "\\n");
 switch (cmd) {
-  case "git": {
-    if (process.cwd() !== ${JSON.stringify(cwd)} || process.env.GIT_OPTIONAL_LOCKS !== "0") process.exit(1);
-    const op = args[4];
-    if (op === "rev-parse") console.log(args[5] === "--show-toplevel" ? process.cwd() : "fixture-head");
-    else if (op === "symbolic-ref") console.log("worker");
-    else if (op === "diff") process.stdout.write(${JSON.stringify(patchText)});
-    else if (op !== "remote" && op !== "ls-files") process.exit(1);
-    break;
-  }
+  case "git":
   case "jj":
-  case "gh": process.stdout.write(${JSON.stringify(patchText)}); break;
+  case "gh": process.exit(1); break;
   case "rex":
     if (args[4] === "run fail") { console.error("fixture Rex failed"); process.exit(1); }
     reply({ block_ids: ["block:run", "block:other"] });
@@ -82,7 +79,16 @@ switch (cmd) {
   const requests: unknown[] = [];
   const changes: BridgeEvent[] = [];
   const pr = { n: 42, repo: "fixture/project", url: "https://example.invalid/pr/42", state: "merged" };
+  const diffResult = {
+    source: "checkout", base: "origin/main", branch: "worker", files: [fileChange], note: null,
+  };
+  const jjProject = { projectKey: '["local","/fixture/project"]', enabled: true, colocated: true };
+  const recordedFailure = {
+    source: "jj", base: null, branch: null, files: [], jj: jjProject,
+    note: "This repository has multiple operation heads. The recorded jj change is ambiguous.",
+  };
   let fallback = false;
+  let olderDiffOwner = false;
   const sdk: SdkRelay = {
     trace: (_method, run) => run({}),
     connect: ({ onState, onPatch }) => {
@@ -97,15 +103,30 @@ switch (cmd) {
               const { id, op, params } = JSON.parse(line);
               const result = (value: unknown) => send({ id, version: 1, result: value });
               if (op === "ping") {
-                return result({ runtime: "typescript", protocol: { version: 1, operations: ["board", "archived", "project.config", "project.inspect", "burst.check", "burst.create"] } });
+                return result({ runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "burst.check", "burst.create"] } });
               }
               requests.push([op, params]);
-              if (op === "board") return result({ host: "local", blocks: [
-                { id: "block:local", host: "local", cwd }, { id: "block:remote", host: "other", cwd },
-              ] });
-              if (op === "archived") return result([{ id: "block:closed", cwd: "", prs: [pr], branch: "closed" }]);
-              if (op === "project.config") return result({ host: "local", key: "fixture-project", jj_enabled: true });
-              if (op === "project.inspect") return result({ key: "fixture-project" });
+              if (op === "block.diff") {
+                if (params.block === "block:missing") return result({
+                  status: "unavailable", reason: "block_unavailable",
+                  diff: { source: null, base: null, branch: null, files: [], note: "Block missing." },
+                });
+                if (params.block === "block:closed") return result({
+                  status: "ready", diff: { ...diffResult, source: "pr", base: pr.url },
+                });
+                if (params.block === "block:no-pr") return result({
+                  status: "unavailable", reason: "no_archived_pr",
+                  diff: { source: null, base: null, branch: null, files: [], note: "Its worktree is gone and it has no recorded PR." },
+                });
+                if (params.block === "block:pr-error") return result({
+                  status: "unavailable", reason: "read_failed",
+                  diff: { source: "pr", base: pr.url, branch: "closed", files: [], note: "GitHub CLI could not authenticate on this host." },
+                });
+                if (params.block === "block:jj-error") return result(params.recorded
+                  ? { status: "unavailable", reason: "jj_ambiguous", diff: recordedFailure }
+                  : { status: "ready", diff: { ...diffResult, jj: jjProject } });
+                return result({ status: "ready", diff: params.recorded ? { ...diffResult, source: "jj" } : diffResult });
+              }
               if (op === "burst.check") return result({ skills: [] });
               if (op === "burst.create") {
                 if (params.requestId === "rejected") {
@@ -122,6 +143,8 @@ switch (cmd) {
       return {
         ...client,
         requestEngine(op, params, signal, options) {
+          if (op === "block.diff" && olderDiffOwner)
+            return Promise.reject(new EngineError("unsupported_operation", "Fixture owner predates block.diff"));
           if (op === "burst.create" && fallback) {
             return Promise.reject(new EngineError("unsupported_operation", "Fixture owner predates burst.create"));
           }
@@ -140,36 +163,62 @@ switch (cmd) {
   stopBridge = () => { off(); bridge.stop(); };
   assert.deepEqual(Object.keys(api).sort(), Object.keys(bridgeMethods(async () => undefined)).sort());
 
-  const callLog = () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
-  await t.test("diff uses Board ownership, passes exact Git flags, and caches an archived PR", async () => {
-    await assert.rejects(() => api.diff(effort, ""), /diff: effort and block id/);
-    const local = await api.diff(effort, "block:local");
-    assert.equal(local.source, "checkout");
-    assert.deepEqual(local.files.map(file => file.path), ["file.txt"]);
-    assert.equal((await api.diff(effort, "block:remote")).note, "This block runs on another host.");
+  const callLog = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+  await t.test("diff renders host changes and unavailable outcomes with no desktop tool fallback", async () => {
+    await assert.rejects(() => api.diff(effort, ""), /diff: an effort and exact block id/);
+    await assert.rejects(() => api.diff(cwd, "block:local"), /diff: an effort and exact block id/);
+    assert.deepEqual(await api.diff(effort, "block:local"), diffResult);
     assert.equal((await api.diff(effort, "block:closed")).base, pr.url);
     assert.equal((await api.diff(effort, "block:closed")).source, "pr");
+    assert.equal((await api.diff(effort, "block:no-pr")).note, "Its worktree is gone and it has no recorded PR.");
+    assert.deepEqual(await api.diff(effort, "block:pr-error"), {
+      source: null, base: pr.url, branch: "closed", files: [], note: "GitHub CLI could not authenticate on this host.",
+    });
     await assert.rejects(() => api.diff(effort, "block:missing"), /no block block:missing in Fixture/);
-    assert.deepEqual(requests, ["board", "board", "board", "archived", "board", "archived", "board", "archived"]
-      .map(op => [op, { effort }]));
-    const git = ["git", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false"];
-    const paths = ["--", ".", ":(exclude,icase,glob)**/.jj", ":(exclude,icase,glob)**/.jj/**"];
-    assert.deepEqual(callLog(), [
-      [...git, "rev-parse", "--show-toplevel"], [...git, "symbolic-ref", "--quiet", "--short", "HEAD"],
-      [...git, "remote"], [...git, "rev-parse", "--verify", "HEAD"],
-      [...git, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", ...paths],
-      [...git, "ls-files", "--others", "--exclude-standard", "-z", ...paths],
-      ["gh", "pr", "diff", "42", "--repo", pr.repo, "--color=never"],
-    ]);
-    mkdirSync(join(cwd, ".jj"));
     assert.equal((await api.diff(effort, "block:local", true)).source, "jj");
-    assert.deepEqual(requests.slice(-3), [
-      ["board", { effort }], ["project.config", { effort }], ["project.inspect", { host: "local", checkout: cwd }],
+    assert.deepEqual(await api.diff(effort, "block:jj-error", true), recordedFailure);
+    assert.deepEqual(await api.diff(effort, "block:jj-error", false), { ...diffResult, jj: jjProject });
+    assert.deepEqual(requests, [
+      ["block.diff", { effort, block: "block:local" }],
+      ["block.diff", { effort, block: "block:closed" }],
+      ["block.diff", { effort, block: "block:closed" }],
+      ["block.diff", { effort, block: "block:no-pr" }],
+      ["block.diff", { effort, block: "block:pr-error" }],
+      ["block.diff", { effort, block: "block:missing" }],
+      ["block.diff", { effort, block: "block:local", recorded: true }],
+      ["block.diff", { effort, block: "block:jj-error", recorded: true }],
+      ["block.diff", { effort, block: "block:jj-error", recorded: false }],
     ]);
-    assert.deepEqual(callLog().at(-1), [
-      "jj", "--at-op=@", "--ignore-working-copy", "--no-pager", "--color=never", "diff", "--git", "-r", "@",
-    ]);
+    olderDiffOwner = true;
+    await assert.rejects(() => api.diff(effort, "block:local"), /Start or update the engine/);
+    olderDiffOwner = false;
+    assert.deepEqual(callLog(), []);
     assert.deepEqual(changes, []);
+  });
+
+  await t.test("the desktop HTTP bridge requires authentication and keeps peer requests on this host", async t => {
+    const server = bridge.listen(0);
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    await new Promise<void>(resolve => server.listening ? resolve() : server.once("listening", resolve));
+    const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/bridge/diff";
+    const call = (args: unknown[], headers: Record<string, string> = {}) => fetch(url, {
+      method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(args),
+    });
+    const peer = { authorization: "Bearer fixture-password", "x-effort-via": "studio" };
+    const { sessionToken } = await import("./bridgeAuth.ts");
+    const browser = { cookie: "effort_session=" + sessionToken("fixture-password") };
+    const target = [effort, "block:local"];
+    const start = requests.length;
+    assert.equal((await call(target)).status, 401);
+    assert.equal((await call(target, { "x-effort-via": "studio" })).status, 401);
+    assert.equal((await call([effort + "@studio", "block:local@studio"], peer)).status, 500);
+    assert.equal((await call([cwd, "block:local"], browser)).status, 500);
+    assert.equal(requests.length, start);
+    for (const headers of [browser, peer]) {
+      const reply = await call(target, headers);
+      assert.equal(reply.status, 200);
+      assert.deepEqual(await reply.json(), diffResult);
+    }
   });
 
   await t.test("Run keeps the Rex argv, first block result, error, and Board notification", async () => {

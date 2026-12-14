@@ -19,7 +19,7 @@ export type EngineResult<K extends EngineOperation> =
   K extends keyof Results ? Results[K] : SdkResult<K>;
 
 export type EngineRead =
-  | "archived" | "archived.screen" | "board" | "burst.check" | "call" | "handoff"
+  | "archived" | "archived.screen" | "block.diff" | "board" | "burst.check" | "call" | "handoff"
   | "harness.commands" | "harness.models" | "harness.profileModels" | "harness.catalog"
   | "operation.lookup" | "portfolio" | "profiles" | "project.config" | "project.inspect" | "project.lead.binding"
   | "project.provider" | "prompt.read" | "screen" | "settings" | "settings.global" | "notes";
