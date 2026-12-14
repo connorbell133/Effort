@@ -130,14 +130,29 @@ for (const mode of ["engine", "engine without Rex events"]) {
       await delay(25);
     }
     const url = `http://127.0.0.1:${port}/bridge/`;
-    const ask = async <T,>(method: string, ...args: unknown[]): Promise<T> => {
+    const call = async <T,>(method: string, args: unknown[], signal?: AbortSignal): Promise<T> => {
       const response = await fetch(url + method, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args), signal,
       });
       const value = await response.json();
       if (!response.ok) throw Error(value.error || "Bridge request failed");
       return value as T;
     };
+    const ask = <T,>(method: string, ...args: unknown[]) => call<T>(method, args);
+
+    // The HTTP listener can be ready before the gateway has received the engine greeting.
+    const ownerReady = AbortSignal.timeout(5_000);
+    for (;;) {
+      try {
+        await call("notes", ["Fixture"], ownerReady);
+        break;
+      } catch (error) {
+        if (ownerReady.aborted) throw Error("The gateway did not connect to the upkeep fixture engine", { cause: error });
+        if (!(error instanceof Error) || error.message !== "Engine unavailable") throw error;
+        await delay(25);
+      }
+    }
+
     const run = (...args: string[]) => execute(process.execPath, [cli, "-e", "Fixture", ...args], {
       env: mode === "compatibility" ? { ...env, REX_EFFORT_DIRECT_ENGINE: "1" } : env, cwd: dir,
     });
