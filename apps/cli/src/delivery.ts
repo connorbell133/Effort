@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type Client, type EngineParams, type EngineResult } from "@effort/client-ts";
+import { EngineError, FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS, type Client, type EngineParams, type EngineResult } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
 const waiting = new Set(["PENDING", "EXPECTED"]);
@@ -16,6 +16,7 @@ function display(result: { display?: string }) {
 
 async function durableWrite<K extends WriteOp>(
   shell: ShellInvocation, client: DeliveryClient, op: K, params: EngineParams<K>,
+  unconfirmed?: (cause: unknown, detail?: string) => Error,
 ): Promise<EngineResult<K>> {
   try {
     return await shell.withInterruption(signal => client.requestEngine(op, params, signal, {
@@ -24,9 +25,18 @@ async function durableWrite<K extends WriteOp>(
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;
     if (code === "disconnected_after_dispatch" || code === "timeout_after_dispatch")
-      throw Error("The host did not confirm the delivery. Inspect the original branch, pull request or recorder before trying again.");
+      throw unconfirmed?.(error) ?? Error("The host did not confirm the delivery. Inspect the original branch, pull request or recorder before trying again.");
+    if (unconfirmed && error instanceof EngineError && error.code === "operation_failed" && error.afterDispatch)
+      throw unconfirmed(error, error.message);
     throw error;
   }
+}
+
+function matchesRecordingPr(spec: string, pr: unknown): boolean {
+  if (typeof pr !== "string") return false;
+  const requested = /^(?:([\w.-]+\/[\w.-]+))?#?(\d+)$/.exec(spec.trim());
+  const confirmed = /^(?:([\w.-]+\/[\w.-]+))?#(\d+)$/.exec(pr);
+  return !!requested && !!confirmed && requested[2] === confirmed[2] && (!requested[1] || requested[1] === confirmed[1]);
 }
 
 async function waitForChecks(
@@ -80,13 +90,24 @@ export async function runDelivery(
     });
   }
   const pr = str(options.pr) ?? "";
-  if (command === "record") await waitFor("recorder.request");
-  const result = command === "record"
-    ? await durableWrite(shell, client, "recorder.request", { ...caller, pr, recorder: str(options.recorder) })
+  const request = command === "record";
+  const recorded = command === "recorded";
+  const unconfirmed = (cause?: unknown, detail?: string) => {
+    const action = request ? "recording request" : "recorder answer";
+    const guidance = `The host did not confirm the ${action} for PR ${JSON.stringify(pr)} in effort ${JSON.stringify(caller.effort)}.` +
+      " Check the Board and the recorder's terminal before trying again.";
+    return Error(detail ? detail + "\n" + guidance : guidance, { cause });
+  };
+  if (request) await waitFor("recorder.request");
+  const result = request
+    ? await durableWrite(shell, client, "recorder.request", { ...caller, pr, recorder: str(options.recorder) }, unconfirmed)
     : await durableWrite(shell, client, "recorder.answer", {
-      ...caller, pr, kind: command === "recorded" ? "recorded" : "record_blocked",
-      text: command === "recorded" ? (str(options.url) ?? "") : (Array.isArray(options.text) ? options.text.join(" ") : ""),
-    });
-  if (!("recorder" in result)) throw Error(result.message);
+      ...caller, pr, kind: recorded ? "recorded" : "record_blocked",
+      text: recorded ? (str(options.url) ?? "") : (Array.isArray(options.text) ? options.text.join(" ") : ""),
+    }, unconfirmed);
+  if (result?.status === "refused" && str(result.message)?.trim()) throw Error(result.message);
+  if (result?.status === "unavailable" || result?.status === "uncertain") throw unconfirmed(undefined, str(result.message));
+  if (result?.status !== (request ? "requested" : recorded ? "recorded" : "blocked") ||
+      !matchesRecordingPr(pr, result.pr) || !str(result.recorder)?.trim() || !str(result.message)?.trim()) throw unconfirmed();
   text(result.message);
 }
