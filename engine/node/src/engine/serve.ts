@@ -68,12 +68,16 @@ import {
   serveLockPath,
   serveSocketPath,
   stateDir,
+  successor,
+  workLockPath,
   type Bag,
 } from "./core.ts";
 import {
   archived,
+  boardQuestionKey,
   closedHome,
   collect,
+  currentBoardItem,
   doctor,
   handoff,
   home,
@@ -778,11 +782,31 @@ export class ServiceModel {
     } else {
       if (params.reply !== undefined && params.kind !== "ask") throw Error("Only a question can receive a reply.");
       const rows = params.kind === "ask" ? live.d.asks : live.d.done;
-      const block = rows.find((b: Bag) => b.id === params.block);
-      const current = block && (block.signal?.at || (params.kind === "ask" ? block.question : block.done));
-      if (params.expected !== current) throw Error("The inbox item changed. Select the current item and try again.");
-      itemAction(live.cfg, block, params.kind, params.reply);
-      void live.mark(false, false, undefined, true);
+      const prior = rows.find((b: Bag) => b.id === params.block);
+      const text = (b: Bag) => params.kind === "ask" ? b.question : b.done;
+      const matchesSelection = (b: Bag) => {
+        if (params.kind === "ask" && params.expected === boardQuestionKey(b)) return true;
+        // Existing clients identify recorded signals by timestamp and terminal-only questions by text.
+        const legacy = b.signal?.action === params.kind ? b.signal.at : text(b);
+        return params.expected === legacy;
+      };
+      const changed = () => Error("The inbox item changed. Select the current item and try again.");
+      if (!prior || !matchesSelection(prior)) throw changed();
+      const cfg = live.cfg;
+      const release = (await acquireLock(workLockPath(cfg, params.block)))!;
+      try {
+        const raw = await this.link.request("snap", { args: { sid: live.sid, only: params.block } });
+        if (live.retired || !this.link.up || live.cfg !== cfg || this.find(params.effort) !== live) throw changed();
+        const block = projectBlocks({ ...raw, view: live.view }, cfg).find(b => b.id === params.block);
+        const st = loadState(cfg);
+        if (!block || successor(st, params.block) !== params.block) throw changed();
+        const current = currentBoardItem(cfg, block, prior, st, params.kind, live.lease ? "recorded" : "observe");
+        if (!current || !matchesSelection(current) || text(current) !== text(prior)) throw changed();
+        itemAction(cfg, current, params.kind, params.reply);
+      } finally {
+        release();
+      }
+      void live.mark(false, false, params.block, true);
     }
     return { ok: true } as const;
   }

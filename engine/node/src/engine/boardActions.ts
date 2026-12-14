@@ -1,5 +1,5 @@
 import { fill } from "./burst.ts";
-import { api, rex, sendText, sendWork, updateState, type Bag } from "./core.ts";
+import { api, rex, sendText, staleAcceptance, updateState, type Bag } from "./core.ts";
 
 export function jump(sid: string, b: Bag) {
   if (b.placed) {
@@ -19,8 +19,12 @@ export function jump(sid: string, b: Bag) {
   api(sid, "session.focus_window", { window_id: win.window_id });
 }
 
+/** The caller holds the block's work lock from validation through delivery and acknowledgement. */
 export function itemAction(cfg: Bag, block: Bag, kind: "ask" | "done", reply?: string) {
-  if (reply !== undefined) sendWork(cfg, block.id, reply, block.app);
+  if (reply !== undefined) {
+    staleAcceptance(cfg, block.id);
+    sendText(block.id, reply, block.app);
+  }
   const value = block.signal?.at || (kind === "ask" ? block.question : block.done);
   updateState(cfg, st => {
     st[kind === "ask" ? "answered" : "done_seen"][block.id] = value;

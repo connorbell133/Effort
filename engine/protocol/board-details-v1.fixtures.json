@@ -45,7 +45,7 @@
                 4000
               ],
               "shared": [],
-              "question": "",
+              "question": "Continue?",
               "done": "",
               "unfinished": "",
               "now": "Reading",
@@ -54,13 +54,16 @@
               "placed": true,
               "app": "codex",
               "cwd": "/fixture",
-              "signalAt": null
+              "signalAt": null,
+              "questionKey": "6666666666666666666666666666666666666666666666666666666666666666"
             }
           ],
           "agents": [
             "block:helper"
           ],
-          "asks": [],
+          "asks": [
+            "block:helper"
+          ],
           "done": [],
           "merge": [],
           "progress": [

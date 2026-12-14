@@ -1,5 +1,6 @@
 name: UI package
 on:
+  workflow_dispatch:
   pull_request:
     paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs']
   push:

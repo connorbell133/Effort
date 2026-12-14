@@ -10,7 +10,7 @@ import { schema } from "./args.ts";
 import { mapLanes, mapRows, type Lane } from "../shared/checkoutMap.ts";
 import { ticketTable } from "./blockControl.ts";
 import type { Bag } from "./core.ts";
-import { mapSource } from "./model.ts";
+import { boardQuestionKey, mapSource } from "./model.ts";
 import { verdictMark } from "./verdicts.ts";
 
 function blockDetails(block: Bag): ProjectionBlock {
@@ -25,6 +25,7 @@ function blockDetails(block: Bag): ProjectionBlock {
       ...(verdict.stale_at && { stale_at: verdict.stale_at }) } || null,
     decision: verdictMark(block),
     placed: !!block.placed, app: block.app ?? null, cwd: block.cwd || "", signalAt: block.signal?.at ?? null,
+    ...(block.question && { questionKey: boardQuestionKey(block) }),
   };
 }
 

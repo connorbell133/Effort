@@ -156,6 +156,10 @@
               "cwd": {
                 "type": "string"
               },
+              "questionKey": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
               "signalAt": {
                 "type": [
                   "null",

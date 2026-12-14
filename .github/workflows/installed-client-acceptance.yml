@@ -1,0 +1,180 @@
+name: Installed client acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full source revision shared by all candidate artifacts
+        required: true
+      runtime_run:
+        description: Test workflow run containing engine, gateway and web artifacts
+        required: true
+      runtime_attempt:
+        description: Test workflow run attempt
+        required: true
+        default: '1'
+      client_run:
+        description: Client SDK workflow run containing SDK and CLI artifacts
+        required: true
+      client_attempt:
+        description: Client SDK workflow run attempt
+        required: true
+        default: '1'
+      ui_run:
+        description: UI package workflow run containing the tested UI artifact
+        required: true
+      ui_attempt:
+        description: UI package workflow run attempt
+        required: true
+        default: '1'
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      runtime_run:
+        required: true
+        type: string
+      runtime_attempt:
+        default: '1'
+        type: string
+      client_run:
+        required: true
+        type: string
+      client_attempt:
+        default: '1'
+        type: string
+      ui_run:
+        required: true
+        type: string
+      ui_attempt:
+        default: '1'
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  three-clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.runtime_run }}
+          pattern: effort-{engine,gateway,web}-${{ inputs.runtime_attempt }}
+          path: ${{ runner.temp }}/eft-199-downloads
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.client_run }}
+          pattern: effort-{sdk,cli}-${{ inputs.client_attempt }}
+          path: ${{ runner.temp }}/eft-199-downloads
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.ui_run }}
+          name: effort-ui-${{ inputs.ui_attempt }}
+          path: ${{ runner.temp }}/eft-199-downloads/ui
+      - name: Build and install the independent Linux desktop
+        env:
+          RUNTIME_ATTEMPT: ${{ inputs.runtime_attempt }}
+          CLIENT_ATTEMPT: ${{ inputs.client_attempt }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          downloads="$RUNNER_TEMP/eft-199-downloads"
+          for component in engine gateway web; do mv "$downloads/effort-$component-$RUNTIME_ATTEMPT" "$downloads/$component"; done
+          for component in sdk cli; do mv "$downloads/effort-$component-$CLIENT_ATTEMPT" "$downloads/$component"; done
+          inputs="$RUNNER_TEMP/eft-199-desktop-inputs"
+          stage="$RUNNER_TEMP/eft-199-desktop-stage"
+          node --test .github/scripts/installed-client-inputs.test.mjs
+          node .github/scripts/installed-client-inputs.mjs desktop-inputs "$REVISION" "$downloads" "$inputs"
+          node apps/desktop/scripts/build-isolated.mjs "$stage" --ui "$inputs/ui" --sdk "$inputs/sdk" \
+            --gateway "$inputs/gateway" --engine "$inputs/engine" --cli "$inputs/cli"
+          mkdir -p "$downloads/desktop"
+          archive="$downloads/desktop/effort-desktop-linux.tar.gz"
+          tar -czf "$archive" -C "$stage/apps/desktop/dist/linux-unpacked" .
+          node .github/scripts/package-artifact-metadata.mjs desktop "$REVISION" "$archive" rex-effort-mac > "$downloads/desktop/artifact.json"
+          node .github/scripts/installed-client-inputs.mjs install "$REVISION" "$downloads" "$RUNNER_TEMP/eft-199-candidate"
+      - name: Build and stage the pinned Milestone 8 fixture
+        run: |
+          revision=a994ca5bb717c9481df67f7d15ec6cd0f13cd87c
+          source="$RUNNER_TEMP/eft-199-m8-source"
+          stage="$RUNNER_TEMP/eft-199-m8"
+          git worktree add --detach "$source" "$revision"
+          pnpm --dir "$source/engine/node" install --frozen-lockfile
+          pnpm --dir "$source/apps/web" install --frozen-lockfile
+          pnpm --dir "$source/apps/desktop" install --frozen-lockfile
+          pnpm --dir "$source/apps/desktop" build:engine
+          pnpm --dir "$source/apps/desktop" build
+          pnpm --dir "$source/apps/desktop" exec electron-builder --linux dir --publish never
+          mkdir -p "$stage/install"
+          cp -a "$source/apps/desktop/dist/linux-unpacked/." "$stage/install/"
+          resources="$stage/install/resources"
+          mkdir -p "$resources/node_modules"
+          ln -s ../app/node_modules/undici "$resources/node_modules/undici"
+          ln -s ../app/node_modules/transcribe-cpp "$resources/node_modules/transcribe-cpp"
+          tar -czf "$stage/desktop.tgz" -C "$stage/install" .
+          node --input-type=module - "$stage" "$revision" <<'MANIFEST'
+          import { writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { packageArtifactMetadata } from "./.github/scripts/package-artifact-metadata.mjs";
+          const [directory, revision] = process.argv.slice(2);
+          const entries = {
+            desktop: "rex-effort-mac", engine: "resources/engine/node/bin/rex-effort", cli: "resources/bin/rex-effort",
+            gateway: "resources/bin/rex-effort", web: "resources/app/out/renderer/index.html",
+          };
+          const { archive, sha256 } = await packageArtifactMetadata("desktop", revision, join(directory, "desktop.tgz"), entries.desktop);
+          const artifacts = Object.fromEntries(Object.entries(entries).map(([name, entry]) =>
+            [name, { root: "install", entry, revision, archive, sha256 }]));
+          writeFileSync(join(directory, "artifacts.json"), JSON.stringify({ version: 1, mode: "milestone-8", artifacts }, null, 2));
+          MANIFEST
+      - name: Run recovery, both version directions and paired confirmation measurements
+        env:
+          RUNTIME_RUN: ${{ inputs.runtime_run }}
+          RUNTIME_ATTEMPT: ${{ inputs.runtime_attempt }}
+          CLIENT_RUN: ${{ inputs.client_run }}
+          CLIENT_ATTEMPT: ${{ inputs.client_attempt }}
+          UI_RUN: ${{ inputs.ui_run }}
+          UI_ATTEMPT: ${{ inputs.ui_attempt }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y strace xvfb xauth
+          pnpm --dir apps/desktop install --frozen-lockfile
+          pnpm --dir engine/node install --frozen-lockfile
+          pnpm --dir apps/desktop build:client
+          node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          proof="$RUNNER_TEMP/eft-199-proof"
+          mkdir -p "$proof"
+          node --input-type=module - "$RUNNER_TEMP/eft-199-downloads" > "$proof/provenance.json" <<'PROVENANCE'
+          import { readFileSync } from "node:fs";
+          import { join } from "node:path";
+          const [directory] = process.argv.slice(2);
+          const artifacts = Object.fromEntries(["engine", "cli", "desktop", "gateway", "web", "sdk", "ui"].map(component =>
+            [component, JSON.parse(readFileSync(join(directory, component, "artifact.json"), "utf8"))]));
+          const producer = name => ({ run: process.env[name + "_RUN"], attempt: process.env[name + "_ATTEMPT"] });
+          console.log(JSON.stringify({ artifacts, runtime: producer("RUNTIME"), client: producer("CLIENT"), ui: producer("UI") }, null, 2));
+          PROVENANCE
+          runner=apps/desktop/scripts/burst-launch.test.mjs
+          candidate="--installed-artifacts=$RUNNER_TEMP/eft-199-candidate/artifacts.json"
+          baseline="--installed-baseline=$RUNNER_TEMP/eft-199-m8/artifacts.json"
+          xvfb-run -a node "$runner" "$candidate" --installed-recovery > "$proof/recovery.json"
+          xvfb-run -a node "$runner" "$candidate" "$baseline" --installed-skew-only > "$proof/version-skew.json"
+          xvfb-run -a node "$runner" "$candidate" "$baseline" --samples=10 > "$proof/timing.json"
+          xvfb-run -a node "$runner" "$candidate" "$baseline" --samples=1 --trace > "$proof/process-counts.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: always()
+        with:
+          name: effort-installed-client-proof-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eft-199-proof/
+          if-no-files-found: ignore

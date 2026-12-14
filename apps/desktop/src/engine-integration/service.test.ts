@@ -267,6 +267,21 @@ test("stdio and app relays reject a legacy socket without replacing or launching
   }
 });
 
+function parseCompleteCallLog(log: string) {
+  const lines = log.split("\n");
+  // A poll can see a writer's trailing fragment before the newline arrives.
+  lines.pop();
+  return lines.map(line => JSON.parse(line));
+}
+
+test("Rex call-log polling waits for an unfinished row and rejects malformed complete rows", () => {
+  const first = '["session","list"]\n';
+  const pending = '["window","new"';
+  assert.deepEqual(parseCompleteCallLog(first + pending), [["session", "list"]]);
+  assert.deepEqual(parseCompleteCallLog(first + pending + "]\n"), [["session", "list"], ["window", "new"]]);
+  assert.throws(() => parseCompleteCallLog(first + pending + "\n"), SyntaxError);
+});
+
 function fakeRex(dir: string) {
   writeFileSync(
     join(dir, "rex"),
@@ -332,7 +347,7 @@ test("connected dashboard reads match CLI output and burst preflight shares the 
   const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [entry, ...args], { env, encoding: "utf8" }));
   const paramsForEffort = { effort: "Fixture" };
   const params = { ...paramsForEffort, dir: checkout };
-  const calls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const calls = () => parseCompleteCallLog(readFileSync(join(dir, "calls"), "utf8"));
   const before = calls().length;
   const hosted = await relay.requestEngine("burst.check", params);
   const preflight = calls().slice(before);
@@ -425,7 +440,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
   assert.notEqual(stale.status, 200);
   assert.match(JSON.stringify(stale.result), /checkout changed/);
   assert.deepEqual(loadState(state).verdicts, {});
-  const calls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const calls = () => parseCompleteCallLog(readFileSync(join(dir, "calls"), "utf8"));
   const reads = () => calls().filter(call => Array.isArray(call) && call[0] === "do" && call[1] === "-s").length;
   const before = reads();
   const unlock = tryAcquireLock(workLockPath(state, "block:b"));

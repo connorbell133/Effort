@@ -304,5 +304,18 @@ createServer(socket => {
   });
 
   await assertServiceThroughOwner(t, entry);
-  await assertSnapshotsThroughOwner(t, entry);
+  let desktopEntry;
+  const stableLauncher = new URL("../../../bin/rex-effort", import.meta.url);
+  if (existsSync(stableLauncher)) {
+    const resources = join(workspace, "Resources");
+    const embeddedCli = join(resources, "apps", "cli");
+    mkdirSync(embeddedCli, { recursive: true });
+    mkdirSync(join(resources, "bin"));
+    for (const path of ["src", "package.json"]) cpSync(join(output, path), join(embeddedCli, path), { recursive: true });
+    cpSync(join(output, "node_modules"), join(resources, "node_modules"), { recursive: true });
+    desktopEntry = join(resources, "bin", "rex-effort");
+    cpSync(stableLauncher, desktopEntry);
+    assert.equal(existsSync(join(embeddedCli, "bin", "rex-effort")), false);
+  }
+  await assertSnapshotsThroughOwner(t, entry, desktopEntry);
 });
