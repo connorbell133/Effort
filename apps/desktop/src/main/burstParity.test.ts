@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createClient, type ClientOptions, type Receiver } from "@effort/client-ts";
-import { browserSdkHandlers } from "../../../../packages/gateway/src/browserOperations.ts";
+import { createClient, type Client, type Receiver } from "@effort/client-ts";
 import { burstCases, dependentErrors, dependentOverrides, effort, followUp, lostReplyErrors, parent, provisioning, started, task }
   from "./fixtures/burst-parity/cases.ts";
 
 type Call = { op: string; params: Record<string, unknown> };
 type Reply = { result: unknown } | { code: string; error: string } | "rex-link-down" | "withhold";
+type BurstHandlers = Pick<typeof import("./handlers.ts").handlers, "burst" | "burstCheck" | "newEffort" | "operationLookup">;
 const capabilities = ["burst.check", "burst.create", "operation.lookup", "project.inspect", "effort.create", "provisioning.resume"];
 
 function scriptedPeer() {
@@ -72,14 +72,18 @@ test("desktop and gateway characterize the same burst and provisioning cases", {
   t.after(() => { process.env = env; });
 
   const [{ handlers: desktop, setSetupJournal }, rex] = await Promise.all([import("./handlers.ts"), import("./rexConnection.ts")]);
+  const gatewayModule = new URL("browserOperations.js", import.meta.resolve("@effort/gateway"));
+  const { browserSdkHandlers } = await import(gatewayModule.href) as {
+    browserSdkHandlers(client: Client, changed: () => void): { handlers: BurstHandlers };
+  };
   setSetupJournal(dir);
   const peers = { desktop: scriptedPeer(), gateway: scriptedPeer() };
   const local = createClient({ connect: peers.gateway.connect });
   const gateway = browserSdkHandlers(local, () => {}).handlers;
   local.start();
   rex.start({
-    connect(options) {
-      return createClient({ ...options, connect: peers.desktop.connect } satisfies ClientOptions);
+    connect({ onEvent, onState }) {
+      return createClient({ onEvent, onState, connect: peers.desktop.connect });
     },
     trace: (_op, run) => run({}),
   });
