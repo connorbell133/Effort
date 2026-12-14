@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -62,5 +62,6 @@ test("installed doctor talks to the private executable without a daemon", t => {
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /Install rex-effort-engine on PATH/);
   assert.deepEqual(cli(["scorecard"]), { status: 0, stdout: "delegated scorecard\n", stderr: "" });
-  assert.equal(existsSync(join(state, "serve.sock")), false);
+  assert.deepEqual(readdirSync(root).sort(), ["installed", "private-bin"],
+    "offline diagnosis never creates a state directory or other owner artifacts");
 });
