@@ -97,6 +97,10 @@ certify live transport behavior or replace mixed-version and recovery tests.
 
 [Stream fixtures](board-stream-v1.fixtures.json) show snapshots without revisions for old hosts, two independent hosts with the same effort name, dropped and replayed patches, epoch changes, replacement snapshots and the Rex link going down and up. Revision ordering is scoped to host, effort and daemon epoch. A patch for the last applied sequence can be ignored. A later partial patch with a gap or changed epoch requires a scoped snapshot. A fresh Board response can establish a new epoch and retire its previous epoch. Every streamed patch, including one containing a full Board, still uses the ordinary patch ordering rules. Preserve the latest available view for unrelated hosts.
 
+## Read-only Rex observer
+
+The `rex-effort live` and `rex-effort-read` clients use a separate owner-only socket. Its JSON-lines frames keep the original unversioned envelope. `ping` reports the observer process and remains available during Rex outages. `sessions`, `blocks` and `screen` require a live Rex link. Block and session requests identify the exact Rex resource. `watch` listens to link and event frames on that connection. The observer never starts Rex, acquires an automation lease, or accepts mutation operations. [Observer schema](observer-v1.schema.json) · [Observer fixtures](observer-v1.fixtures.json)
+
 Observation times represent when the host saw the data. A stale GitHub result cannot prove a PR is absent, and a disconnected Rex link does not imply that recovery lookups are unavailable. Preserve the independent capability and time information instead of converting missing data into empty evidence.
 
 ## Burst, delivery and review contracts

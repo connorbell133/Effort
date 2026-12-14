@@ -10,6 +10,13 @@ import { proofEngineClient as serveLink } from "./proof-engine-client.mjs";
 import { artifactEvidence } from "./installed-artifact-manifest.mjs";
 import { assertInstalledBurstAvailable, installedTranscriptEntry, openProofProbe } from "./installed-proof-support.mjs";
 
+function trackUnexpectedHelper(fixture) {
+  const marker = join(fixture.dir, "unexpected-private-engine");
+  writeFileSync(join(fixture.dir, "bin", "rex-effort-engine"),
+    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(marker)}, "called");\nprocess.exit(2);\n`, { mode: 0o700 });
+  return marker;
+}
+
 async function openPort() {
   const server = createServer().listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -201,6 +208,7 @@ async function runCycle(layout, fixture, kit, options) {
     const queueRequest = request("Queued", { after: fixtureIds.Predecessor });
     if (options.legacyEngine && protocol?.version === 1 && protocol.operations.includes("burst.create")
       && !protocol.operations.includes("caller.resolve") && existsSync(join(artifacts.cli.root, "cli-artifact.json"))) {
+      const unexpectedHelper = trackUnexpectedHelper(fixture);
       const before = fixture.state();
       const audit = fixture.actions();
       const events = readFileSync(join(fixture.dir, "events.jsonl"), "utf8");
@@ -208,6 +216,7 @@ async function runCycle(layout, fixture, kit, options) {
       assert.deepEqual([refusal.code, refusal.stdout, refusal.stderr], [1, "", "Unsupported engine operation\n"]);
       const board = await publicCli(["-e", effort, "board", "--json"], "unsupported-cli-board");
       assert.deepEqual([board.code, board.stdout, board.stderr], [1, "", refusal.stderr]);
+      assert.ok(!existsSync(unexpectedHelper), "the missing caller resolution cannot invoke a local engine helper");
       const portfolio = await publicCli(["portfolio", "--json"], "installed-cli-portfolio");
       assert.deepEqual([portfolio.code, portfolio.stderr], [0, ""]);
       assert.ok(JSON.parse(portfolio.stdout).some(row => row.name === effort));
@@ -436,9 +445,7 @@ export async function installedVersionRefusal(layout, kit) {
     const snapshot = () => ({ state: fixture.stateBytes(), audit: fixture.actions(), worktrees: fixture.worktrees(),
       rex: readFileSync(join(fixture.dir, "events.jsonl"), "utf8") });
     const before = snapshot();
-    const unexpectedHelper = join(fixture.dir, "unexpected-private-engine");
-    writeFileSync(join(fixture.dir, "bin", "rex-effort-engine"),
-      `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(unexpectedHelper)}, "called");\nprocess.exit(2);\n`, { mode: 0o700 });
+    const unexpectedHelper = trackUnexpectedHelper(fixture);
     let gateway;
     server.listen(socket);
     await once(server, "listening");

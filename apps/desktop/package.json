@@ -7,7 +7,7 @@
   "main": "out/main/index.js",
   "scripts": {
     "build:client": "tsc -p ../../packages/client-ts/tsconfig.json --typeRoots \"$PWD/node_modules/@types\"",
-    "build:gateway": "node ../../packages/gateway/scripts/build.mjs",
+    "build:gateway": "node scripts/build-gateway.mjs",
     "dev": "pnpm build:client && pnpm build:gateway && electron-vite dev",
     "build": "pnpm build:client && pnpm build:gateway && electron-vite build",
     "build:watch": "pnpm build:client && pnpm build:gateway && node scripts/build-watch.mjs",

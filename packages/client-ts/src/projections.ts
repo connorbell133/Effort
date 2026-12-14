@@ -115,3 +115,26 @@ export interface ArchivedInventory {
   session: string | null;
   rows: ArchivedRow[];
 }
+
+/** The independent observer socket has a fixed, read-only operation set and legacy JSONL framing. */
+export type ObserverSession = { session_id: string; label: string };
+export type ObserverBlock = {
+  id: string;
+  name: string;
+  folder: string;
+  placed: boolean;
+  state: string;
+  cwd: string;
+  ports: number[];
+};
+export type ObserverPing = { engine: "typescript-read"; pid: number };
+export type ObserverOperation = "ping" | "sessions" | "blocks" | "screen";
+export type ObserverRequest = { id: number } & (
+  | { op: "ping" | "sessions" }
+  | { op: "blocks"; session: string }
+  | { op: "screen"; block: string }
+);
+export type ObserverResult = ObserverPing | ObserverSession[] | ObserverBlock[] | string;
+export type ObserverPush = { engine: "typescript-read"; link: "up" | "down" }
+  | { event: { event: string; session?: string; block?: string } };
+export type ObserverMessage = ObserverPush | { id: number; result: ObserverResult } | { id?: number; error: string };

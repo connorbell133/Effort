@@ -4,6 +4,26 @@ import { withCommandDeadline } from "./commandDeadline.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 import { workflowEnvironment } from "./workflowEnvironment.ts";
 
+type WorkflowModule = {
+  runWorkflowOperation(op: EngineOperation, params: object, signal: AbortSignal): unknown;
+};
+
+// A workflow worker can load only shipped modules. Keep lazy loads so each pool starts only its own dependencies.
+const workflowModules = new Map<string, () => Promise<unknown>>([
+  [new URL("./advancedOperations.ts", import.meta.url).href, () => import("./advancedOperations.ts")],
+  [new URL("./burstCliScope.ts", import.meta.url).href, () => import("./burstCliScope.ts")],
+  [new URL("./checkoutOperations.ts", import.meta.url).href, () => import("./checkoutOperations.ts")],
+  [new URL("./configEdits.ts", import.meta.url).href, () => import("./configEdits.ts")],
+  [new URL("./configReads.ts", import.meta.url).href, () => import("./configReads.ts")],
+  [new URL("./finishOperations.ts", import.meta.url).href, () => import("./finishOperations.ts")],
+  [new URL("./kickoffOperations.ts", import.meta.url).href, () => import("./kickoffOperations.ts")],
+  [new URL("./provisioningOperations.ts", import.meta.url).href, () => import("./provisioningOperations.ts")],
+  [new URL("./reviewCommands.ts", import.meta.url).href, () => import("./reviewCommands.ts")],
+  [new URL("./signalWorkflow.ts", import.meta.url).href, () => import("./signalWorkflow.ts")],
+  [new URL("./terminalOperations.ts", import.meta.url).href, () => import("./terminalOperations.ts")],
+  [new URL("./upkeepOperation.ts", import.meta.url).href, () => import("./upkeepOperation.ts")],
+]);
+
 const kind = "effort-workflow";
 const capacity = { workflow: 4, fork: 4, delivery: 2, wait: 8, hook: 8, configuration: 4, provisioning: 2 };
 type Pool = keyof typeof capacity;
@@ -21,6 +41,7 @@ export function runWorkflowInWorker<K extends EngineOperation>(
   },
 ): Promise<EngineResult<K>> {
   const { timeoutMs = 25_000, signal, pool = "workflow", workerEntry = new URL(import.meta.url) } = options ?? {};
+  if (!workflowModules.has(entry.href)) return Promise.reject(new EngineError("operation_failed", "Unknown workflow worker entry."));
   if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
   if ([...running].filter(work => work.pool === pool).length >= capacity[pool]) {
     if (options?.onBusy) return Promise.resolve(options.onBusy());
@@ -75,7 +96,9 @@ if (!isMainThread && workerData?.kind === kind) {
   const stop = () => abort.abort();
   parentPort!.once("message", stop);
   try {
-    const { runWorkflowOperation } = await import(job.entry);
+    const load = workflowModules.get(job.entry);
+    if (!load) throw Error("Unknown workflow worker entry.");
+    const { runWorkflowOperation } = await load() as WorkflowModule;
     const result = await withCommandDeadline(job.deadline, () => withProjectResolution(() =>
       runWorkflowOperation(job.op, job.params, abort.signal)));
     parentPort!.postMessage({ result } satisfies Reply);

@@ -47,6 +47,5 @@ watch("src", { recursive: true }, () => queueBuild(true));
 watch("../../packages/ui/src", { recursive: true }, () => queueBuild(false));
 watch("../../packages/ui/public", { recursive: true }, () => queueBuild(false));
 watch("renderer", { recursive: true }, () => queueBuild(false));
-watch("../../engine/node/src", { recursive: true }, () => queueBuild(true));
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => stop().then(() => process.exit(0)));
 build();

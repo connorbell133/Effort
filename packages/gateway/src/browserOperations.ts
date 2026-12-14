@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   canUseLegacyPath, EngineError, type BurstParams, type Client, type EngineParams,
-  type Patch, type ProvisioningReceipt, type TranscriptQuery,
+  type Patch, type ProvisioningReceipt, type TranscriptQuery, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
 } from "@effort/client-ts";
 import { browserCall, isBrowserMethod, type BrowserMethod } from "./browserRoutes.ts";
 
@@ -15,6 +15,7 @@ interface EffortProposal {
 }
 
 const provisioningTimeout = { timeoutMs: 660_000 };
+const upkeepTimeout = { timeoutMs: 152_000 };
 type BurstOptions = Omit<BurstParams, "effort" | "requestId" | "task"> & { requestId?: string; task?: string };
 
 function burstOptions(effort: string, options: BurstOptions = {}) {
@@ -86,6 +87,14 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     const live = await client.requestEngine("screen", { block });
     return live.split("\n").slice(-400).join("\n");
   };
+  const previewUpkeep = (effort: string, action: UpkeepAction, skip?: string[]) =>
+    client.requestEngine("upkeep.preview", { effort, action, ...(skip?.length ? { skip } : {}) }, undefined, upkeepTimeout);
+  async function applyUpkeep(params: UpkeepRequest, expected?: UpkeepSelection[]) {
+    const result = await client.requestEngine("upkeep.apply", { ...params, expected }, undefined, upkeepTimeout);
+    changed();
+    return result;
+  }
+
   const handlers = {
     portfolio: () => client.requestEngine("portfolio", {}),
     board: async (effort: string) => {
@@ -178,6 +187,18 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
         status: string; message?: string;
       };
       if (result.status !== "delivered") throw Error(result.message ?? "The engine did not confirm delivery. Check the block before retrying.");
+    },
+    upkeepPreview: previewUpkeep,
+    upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]) =>
+      applyUpkeep({ effort, action, ...(skip?.length ? { skip } : {}) }, expected),
+    sweep: async (effort: string, _dry: true, skip?: string[]) => (await previewUpkeep(effort, "sweep", skip)).lines,
+    retire: async (effort: string) => (await previewUpkeep(effort, "retire")).lines,
+    closeEffort: async (effort: string) => (await previewUpkeep(effort, "close")).lines,
+    closeBlock: async (effort: string, block: string) => {
+      const result = await applyUpkeep({ effort, action: "retire", block, exactBlock: true });
+      const trouble = result.resources.find(item => item.status !== "applied");
+      if (trouble) throw Error(trouble.reason || "Rex did not close the block.");
+      return result.lines;
     },
     inspectProject: (effort: string) => client.requestEngine("project.inspect", { host: "local", effort }),
     init: async (name: string) => {

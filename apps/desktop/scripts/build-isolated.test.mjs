@@ -35,7 +35,7 @@ test("stage the desktop shell from extracted public packages and use the stable 
 
   const stage = join(dir, "staged shell");
   assert.equal(stageDesktopInputs(source, stage, { ui, sdk, gateway }), join(stage, "apps/desktop"));
-  for (const path of ["engine", "apps/web", "apps/cli", "packages/client-ts/src", "packages/gateway/node_modules", "apps/desktop/scripts/headlessEntry.mjs"]) {
+  for (const path of ["engine", "apps/web", "apps/cli", "packages/client-ts/src", "packages/gateway/node_modules"]) {
     assert.equal(existsSync(join(stage, path)), false, path);
   }
   assert.equal(readFileSync(join(stage, "packages/ui/src/bootstrap.ts"), "utf8"), "export {};\n");
@@ -43,6 +43,7 @@ test("stage the desktop shell from extracted public packages and use the stable 
   assert.throws(() => stageDesktopInputs(source, stage, { ui, sdk, gateway }), /must be empty/);
   assert.throws(() => stageDesktopInputs(source, join(dir, "invalid"), { ui: sdk, sdk, gateway }), /Expected an extracted @effort\/ui/);
 
+  write(stage, "node_modules/@effort/gateway/bin/rex-effort-gateway.mjs", "export {};\n");
   write(stage, "cli/src/main.ts", 'export function main() { console.log(process.env.REX_EFFORT_GATEWAY_ENTRY); }\n');
   write(stage, "cli/src/read.ts", 'export function readMain() { console.log("independent read"); }\n');
   const env = { ...process.env };

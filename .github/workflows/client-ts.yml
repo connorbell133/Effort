@@ -1,11 +1,17 @@
 name: Client SDK
 on:
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      sdk-artifact-id:
+        value: ${{ jobs.client.outputs.sdk-artifact-id }}
+      cli-artifact-id:
+        value: ${{ jobs.installed-cli.outputs.cli-artifact-id }}
   pull_request:
-    paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs']
+    paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs', '.github/scripts/verify-package-resources*.mjs']
   push:
     branches: [main]
-    paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs']
+    paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs', '.github/scripts/verify-package-resources*.mjs']
 permissions:
   contents: read
 jobs:
@@ -20,7 +26,7 @@ jobs:
         with: { node-version: 24 }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with: { version: '10.26.2' }
-      - run: node --test .github/scripts/package-artifact-metadata.test.mjs
+      - run: node --test .github/scripts/package-artifact-metadata.test.mjs .github/scripts/verify-package-resources.test.mjs
       - name: Build and test the SDK alone
         run: |
           sdk="$RUNNER_TEMP/effort-sdk-source"
@@ -33,7 +39,12 @@ jobs:
           EFFORT_SDK_ARTIFACT_DIR="$artifact" pnpm --dir "$sdk/packages/client-ts" test
           archives=("$artifact"/*.tgz)
           test "${#archives[@]}" -eq 1
-          node .github/scripts/package-artifact-metadata.mjs sdk "$(git rev-parse HEAD)" "${archives[0]}" dist/index.js > "$artifact/artifact.json"
+          revision="$(git rev-parse HEAD)"
+          node .github/scripts/package-artifact-metadata.mjs sdk "$revision" "${archives[0]}" dist/index.js > "$artifact/artifact.json"
+          installed="$RUNNER_TEMP/effort-sdk-installed-evidence"
+          mkdir "$installed"
+          tar -xzf "${archives[0]}" --strip-components=1 -C "$installed"
+          node .github/scripts/verify-package-resources.mjs sdk "$revision" "$installed" > "$artifact/resources.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: sdk-artifact
         with:
@@ -41,6 +52,8 @@ jobs:
           path: ${{ runner.temp }}/effort-sdk-artifact/
           if-no-files-found: error
   installed-cli:
+    outputs:
+      cli-artifact-id: ${{ steps.cli-artifact.outputs.artifact-id }}
     needs: client
     runs-on: ubuntu-latest
     steps:
@@ -92,8 +105,11 @@ jobs:
           tar -xzf "$artifact/effort-cli.tgz" -C "$installed"
           EFFORT_CLI_ARTIFACT_ROOT="$installed" EFFORT_CLI_COMMANDS_INPUT="$RUNNER_TEMP/effort-cli-commands.json" \
             node --test "$source/apps/cli/scripts/artifact.test.mjs"
-          node .github/scripts/package-artifact-metadata.mjs cli "$(git rev-parse HEAD)" "$artifact/effort-cli.tgz" bin/rex-effort > "$artifact/artifact.json"
+          revision="$(git rev-parse HEAD)"
+          node .github/scripts/package-artifact-metadata.mjs cli "$revision" "$artifact/effort-cli.tgz" bin/rex-effort > "$artifact/artifact.json"
+          node .github/scripts/verify-package-resources.mjs cli "$revision" "$installed" > "$artifact/resources.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: cli-artifact
         with:
           name: effort-cli-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-cli-artifact/

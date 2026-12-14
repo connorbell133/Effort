@@ -13,6 +13,9 @@ assert.ok(runtime && resourcePath, "Supply the runtime executable and the instal
 const exe = resolve(runtime);
 const resources = realpathSync(resourcePath);
 const entry = join(resources, "bin/rex-effort");
+for (const path of ["apps/web", "apps/desktop/src", "apps/desktop/scripts/headlessEntry.mjs"]) {
+  assert.ok(!existsSync(join(resources, path)), "The installed gateway cannot depend on " + path);
+}
 const home = mkdtempSync(join(tmpdir(), "effort-headless-"));
 const state = join(home, "state");
 const env = {
@@ -47,7 +50,9 @@ try {
   const help = execFileSync(exe, [entry, "--help"], { cwd: home, env, encoding: "utf8", timeout: 10_000 });
   assert.match(help, /^usage: rex-effort /mi, "The packaged CLI must load its command inventory");
   if (process.platform !== "darwin") {
-    assert.throws(() => execFileSync(exe, [entry, "serve", "--http", "--install"], { cwd: home, env, stdio: "pipe" }), /macOS/);
+    for (const mode of ["--install", "--uninstall"]) {
+      assert.throws(() => execFileSync(exe, [entry, "serve", "--http", mode], { cwd: home, env, stdio: "pipe" }), /macOS/);
+    }
   }
   const password = execFileSync(exe, [entry, "serve", "--password", "show"], {
     cwd: home, env, encoding: "utf8", timeout: 10_000,
@@ -79,6 +84,7 @@ try {
   assert.equal(response.status, 200);
   const info = await response.json();
   assert.equal(info.auth, true);
+  assert.match(info.artifactVersion, /^\d+\.\d+\.\d+/, "The CLI must serve through the installed gateway package");
   assert.ok(info.methods.includes("board"), "The packaged bridge must honor the generated password");
   console.log("Packaged CLI showed its password and served authenticated bridge info on loopback.");
 } finally {

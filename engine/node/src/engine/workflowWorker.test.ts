@@ -14,22 +14,20 @@ test("a workflow keeps daemon credentials private and the host drains work befor
     if (claudeConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   });
-  const entry = new URL("data:text/javascript," + encodeURIComponent(`
-    import { isMainThread } from "node:worker_threads";
-    export async function runWorkflowOperation(op, params, signal) {
-      if (isMainThread || op !== "poll") throw Error("expected a worker");
-      if (process.env[${JSON.stringify(canary)}]) throw Error("daemon environment reached the worker");
-      if (!process.env.HOME) throw Error("worker lost the user's tool configuration path");
-      if (process.env.CLAUDE_CONFIG_DIR !== "fixture-claude-config") throw Error("worker lost the configured Claude skill directory");
-      if (params.effort === "wait" && !signal.aborted) {
-        await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
-      }
-      return { ok: true };
-    }
+  const entry = new URL("./configReads.ts", import.meta.url);
+  const workerEntry = new URL("data:text/javascript," + encodeURIComponent(`
+    import { parentPort, workerData } from "node:worker_threads";
+    if (!parentPort || workerData.op !== "poll") throw Error("expected a worker");
+    if (process.env[${JSON.stringify(canary)}]) throw Error("daemon environment reached the worker");
+    if (!process.env.HOME) throw Error("worker lost the user's tool configuration path");
+    if (process.env.CLAUDE_CONFIG_DIR !== "fixture-claude-config") throw Error("worker lost the configured Claude skill directory");
+    if (workerData.params.effort === "wait") await new Promise(resolve => parentPort.once("message", resolve));
+    parentPort.postMessage({ result: { ok: true } });
   `));
-  assert.deepEqual(await runWorkflowInWorker(entry, "poll", {}), { ok: true });
-  const waiting = runWorkflowInWorker(entry, "poll", { effort: "wait" }, { pool: "wait" });
+  await assert.rejects(runWorkflowInWorker(workerEntry, "poll", {}), /Unknown workflow worker entry/);
+  assert.deepEqual(await runWorkflowInWorker(entry, "poll", {}, { workerEntry }), { ok: true });
+  const waiting = runWorkflowInWorker(entry, "poll", { effort: "wait" }, { pool: "wait", workerEntry });
   assert.equal(await stopWorkflowWorkers(), true);
   assert.deepEqual(await waiting, { ok: true });
-  await assert.rejects(runWorkflowInWorker(entry, "poll", {}), /stopped before starting/);
+  await assert.rejects(runWorkflowInWorker(entry, "poll", {}, { workerEntry }), /stopped before starting/);
 });

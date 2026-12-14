@@ -5,6 +5,8 @@ import { createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import type { ObserverBlock, ObserverPush, ObserverRequest, ObserverResult, ObserverSession } from "../shared/projectionProtocol.ts";
+import { parseObserverRequest } from "../shared/observerProtocol.ts";
 import { serveLink } from "../node/engineClient.ts";
 import { engineResources, projectBlocks, stateDir, type Bag } from "./core.ts";
 
@@ -18,7 +20,7 @@ function rows<T>(value: T[] | undefined): T[] {
 }
 
 /** The public observer omits screen contents and effort state from terminal lists. */
-export function liveBlocks(snapshot: Bag) {
+export function liveBlocks(snapshot: Bag): ObserverBlock[] {
   return projectBlocks(snapshot).map(({ id, name, folder, placed, state, cwd, ports }) => ({
     id,
     name,
@@ -28,12 +30,6 @@ export function liveBlocks(snapshot: Bag) {
     cwd,
     ports,
   }));
-}
-
-function target(kind: "session" | "block", value: unknown) {
-  if (typeof value !== "string" || !value.startsWith(kind + ":") || !/^[\w-]{1,64}$/.test(value.slice(kind.length + 1)))
-    throw new Error(`expected a full Rex ${kind} ID`);
-  return value;
 }
 
 export function readEngine(path: string) {
@@ -58,7 +54,7 @@ export function readEngine(path: string) {
       ).stdout,
     );
   const clients = new Set<Socket>();
-  const broadcast = (msg: object) => {
+  const broadcast = (msg: ObserverPush) => {
     const line = JSON.stringify(msg) + "\n";
     for (const socket of clients) {
       if (socket.writableLength > 1 << 20) socket.destroy();
@@ -72,16 +68,15 @@ export function readEngine(path: string) {
     onEvent: (event) => broadcast({ event }),
     onState: (up) => broadcast({ engine: "typescript-read", link: up ? "up" : "down" }),
   });
-  async function answer(q: Record<string, unknown>) {
-    if (q.op === "ping") return { engine: "typescript-read", pid: process.pid };
-    if (!events.up()) throw new Error("Rex link down");
+  async function answer(q: ObserverRequest): Promise<ObserverResult> {
     switch (q.op) {
+      case "ping": return { engine: "typescript-read", pid: process.pid };
       case "sessions":
-        return rows<{ session_id: string; label: string }>((await rex("session", "list", "--json")).sessions).map(
+        return rows<ObserverSession>((await rex("session", "list", "--json")).sessions).map(
           ({ session_id, label }) => ({ session_id, label }),
         );
       case "blocks": {
-        const sid = target("session", q.session);
+        const sid = q.session;
         return liveBlocks(
           await rex(
             "do",
@@ -95,7 +90,7 @@ export function readEngine(path: string) {
         );
       }
       case "screen": {
-        const block = target("block", q.block);
+        const block = q.block;
         const result = await rex(
           "do",
           "-b",
@@ -108,8 +103,6 @@ export function readEngine(path: string) {
         if (typeof result.text !== "string") throw new Error("expected a Rex screen");
         return result.text;
       }
-      default:
-        throw new Error("unsupported read operation");
     }
   }
   const server = createServer((socket) => {
@@ -125,7 +118,8 @@ export function readEngine(path: string) {
         const q = JSON.parse(line);
         id = q?.id;
         if (!Number.isSafeInteger(id)) throw new Error("expected a request ID");
-        const result = await answer(q);
+        if (q.op !== "ping" && !events.up()) throw Error("Rex link down");
+        const result = await answer(parseObserverRequest(q));
         if (!socket.destroyed) socket.write(JSON.stringify({ id, result }) + "\n");
       } catch (error) {
         if (!socket.destroyed) socket.write(JSON.stringify({ id, error: (error as Error).message }) + "\n");
