@@ -180,8 +180,9 @@ test("the browser bridge uses CLI preflight when an older host lacks burst.check
 
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
   const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
+  // Match the desktop's direct fallback. A synchronous SDK probe would block this test's own fake server.
   const expected = execFileSync(process.execPath, [entry, "-e", "Fixture", "burst", "--check", "--approved", "--dir", dir],
-    { env, encoding: "utf8", stdio: "pipe" });
+    { env: { ...env, REX_EFFORT_DIRECT_BURST: "1", REX_EFFORT_DIRECT_ENGINE: "1" }, encoding: "utf8", stdio: "pipe" });
   const script = `
     import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
     import { once } from "node:events";
