@@ -5,6 +5,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 ## Contents
 
 - Runtime
+- Engine launcher
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
@@ -24,7 +25,7 @@ and mouse-navigable list. POSIX job control and advisory locking use the system 
 Python and uv are needed only to run the release-script tests.
 After building the Mac app, `node apps/desktop/scripts/check-runtime.mjs` checks the app and CLI against a private Rex server.
 
-The app connects with `rex-effort serve --connect`. The first connection starts a detached service and
+The app connects through the [engine launcher](#engine-launcher). The first connection starts a detached service and
 later connections reuse it, including after the app quits. Existing effort configs, state, action logs,
 transcripts and locks keep their paths and formats. If the previous service owns the socket, restart it
 using the new CLI. For a launchd installation run `rex-effort serve --install` from the new checkout.
@@ -54,6 +55,48 @@ For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live bl
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
 observer you started with `rex-effort live serve`.
+
+## Engine launcher
+
+Desktop and the gateway use `@effort/client-ts/node/launcher` to start or attach to an engine.
+An engine executable accepts `serve --connect` and relays UTF-8 JSON lines between standard input,
+standard output and its local owner. It attaches to a running owner or starts one. The engine
+arbitrates startup using its ownership lease so concurrent clients share one owner. Its
+`serve --connect-only` form requires a running owner. Either form reports diagnostics on standard error.
+
+The SDK's `startEngineRelay` returns a child with piped input and output. Desktop exchanges
+operations through that relay. When configured to start an engine, the gateway keeps a startup
+relay and negotiates with the owner over the specified Unix socket. Clients can also use the SDK's
+disposable `ensureEngineReady` probe to wait for the greeting with `engine: "typescript"` and
+`link: "up"` or `"down"`. The engine tag identifies the wire dialect. Closing a relay or socket
+detaches its client and leaves the owner running. Stop the owner through its service manager, or send
+`SIGTERM` to an on-demand Node owner.
+
+Desktop selects an engine in this order.
+
+1. `REX_EFFORT_ENGINE_EXECUTABLE` names an absolute executable or a command on PATH. Desktop runs it directly.
+2. `REX_EFFORT_ENGINE_ENTRY` names an absolute Node script for existing installations.
+3. The checkout or desktop bundle supplies `bin/rex-effort-engine` at its resource root.
+4. With no configured or bundled entry, the launcher finds `rex-effort-engine` on PATH.
+
+For a Node entry, the SDK invokes the host runtime. When the runtime is Electron, it sets
+`ELECTRON_RUN_AS_NODE=1` for that child. The direct executable inherits the caller's environment.
+Desktop's existing offline helpers continue to use their corresponding private commands through the same
+invocation. These helpers have capabilities beyond the startup relay.
+
+A standalone gateway attaches via `--socket PATH` or `REX_EFFORT_ENGINE_SOCKET`, defaulting to
+`serve.sock` in the Effort state directory. To start an engine as well, pass
+`--engine-executable /absolute/engine`. With the default socket selection, setting
+`REX_EFFORT_ENGINE_EXECUTABLE` also enables startup. If the socket is explicitly configured, the
+gateway attaches unless a launch option is passed. The gateway passes the selected socket path to
+a launched engine through `REX_EFFORT_ENGINE_SOCKET`. Match that path to the owner's socket.
+The supplied Node engine uses `serve.sock` in the directory configured by
+`REX_EFFORT_STATE`. The legacy `--engine /absolute/node-entry` still runs a Node script and
+requires that local socket. Bridge login jobs retain the startup option they were installed with.
+In a checkout or desktop bundle, `rex-effort serve --http` supplies the bundled Node entry by
+default when no socket or executable override is set.
+
+[SDK launcher API](../../packages/client-ts/README.md#starting-and-attaching-to-an-engine-from-node)
 
 ## `rex-effort serve`: the engine, and one long-lived link to Rex
 
@@ -360,7 +403,7 @@ Set `EFFORT_DESKTOP_ENGINE_ARTIFACT` to the absolute path of a built engine dire
 
 Set `EFFORT_DESKTOP_CLI_ARTIFACT` to a built CLI directory to include its public dispatcher at `Contents/Resources/cli/bin/rex-effort` and `rex-effort-read` in the same directory. The bundled CLI can start the adjacent engine. A separate CLI installation finds `rex-effort-engine` on `PATH` and can connect to the running owner. The desktop retains `Contents/Resources/bin/rex-effort` for workflows that still use the compatibility dispatcher and keeps the previous-layout engine worker aliases. [macOS release](../macos-release.md)
 
-To use a supported engine installation with the desktop, set `REX_EFFORT_ENGINE_ENTRY` to the absolute path of its `bin/rex-effort-engine`. The relay connects through the usual state location and leaves the owner running when the desktop closes.
+To use a separate engine installation with desktop, set `REX_EFFORT_ENGINE_EXECUTABLE` to its executable path. See [Engine launcher](#engine-launcher) for Node entry compatibility and socket requirements.
 
 For an isolated assembly, prepare extracted `@effort/ui`, `@effort/client-ts`, and `@effort/gateway` packages and built engine and CLI directories. The assembler builds the shell in an empty directory and packages it with the supplied engine and CLI:
 

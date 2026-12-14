@@ -13,6 +13,12 @@ export function effortRoot(directory = appPath()) {
   return existsSync(join(adjacent, "bin/rex-effort")) ? adjacent : dirname(adjacent);
 }
 
+/** The stable Node entry lives beside a packaged app or at the checkout root. */
+export function bundledEngineEntry(directory = appPath()) {
+  const adjacent = dirname(directory);
+  return [adjacent, dirname(adjacent)].map(root => join(root, "bin/rex-effort-engine")).find(entry => existsSync(entry));
+}
+
 /** The app's version advertised to other hosts. */
 export function appVersion(): string {
   try {

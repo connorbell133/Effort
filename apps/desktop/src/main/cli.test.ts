@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cli, connectedAppIds, legacyDesktopConfig, legacyWorkflow, which } from "./cli.ts";
+import { promisify } from "node:util";
+import { setAppPath } from "./appPath.ts";
+import { cli, connectedAppIds, engineRelay, installedEngineInvocation, legacyDesktopConfig, legacyWorkflow, which } from "./cli.ts";
 
 test("Open in Rex finds a connected app after an unidentified peer", () => {
   assert.deepEqual(connectedAppIds([
@@ -78,4 +82,84 @@ test("an unreadable installed mutation reply is uncertain while explicit validat
     { code: "disconnected_after_dispatch", afterDispatch: true });
   await assert.rejects(legacyDesktopConfig("prompt.write", { effort: "Fixture", name: "prompt.md", text: "Prompt" }),
     { code: "invalid_request", afterDispatch: false });
+});
+
+test("the desktop launcher selects packaged and checkout Node, a legacy entry, and a separate executable", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "effort desktop launcher "));
+  t.after(() => { setAppPath(undefined); return rm(dir, { recursive: true, force: true }); });
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  const bundled = join(bin, "rex-effort-engine");
+  const legacy = join(dir, "old engine.cjs");
+  const independent = join(bin, "separate engine");
+  const nodeScript = 'console.log(JSON.stringify([...process.argv.slice(2), process.env.ELECTRON_RUN_AS_NODE]));';
+  await writeFile(bundled, nodeScript);
+  await writeFile(legacy, nodeScript);
+  await writeFile(independent, '#!/bin/sh\nprintf "%s\\n" "$@" "${ELECTRON_RUN_AS_NODE-unset}"\n', { mode: 0o700 });
+  t.mock.property(process, "env", { PATH: bin });
+  t.mock.property(process, "versions", { ...process.versions, electron: "45.0.0" });
+
+  async function runRelay() {
+    const child = engineRelay();
+    const closed = once(child, "close", { signal: AbortSignal.timeout(5000) });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stdin.end();
+    try {
+      assert.deepEqual(await closed, [0, null]);
+      return stdout.trim();
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
+  }
+
+  for (const app of [join(dir, "app"), join(dir, "apps/desktop")]) {
+    setAppPath(app);
+    assert.deepEqual(JSON.parse(await runRelay()), ["serve", "--connect", "1"]);
+    assert.equal(installedEngineInvocation(["desktop-diagnostics", "test build"]).args[0], bundled);
+  }
+  process.env.REX_EFFORT_ENGINE_ENTRY = legacy;
+  assert.deepEqual(JSON.parse(await runRelay()), ["serve", "--connect", "1"]);
+  assert.equal(installedEngineInvocation(["desktop-transcript"]).args[0], legacy);
+
+  process.env.REX_EFFORT_ENGINE_EXECUTABLE = independent;
+  assert.equal(await runRelay(), "serve\n--connect\nunset");
+  assert.deepEqual(installedEngineInvocation(["desktop-transcript"]), {
+    file: independent, args: ["desktop-transcript"], env: process.env,
+  });
+
+  delete process.env.REX_EFFORT_ENGINE_EXECUTABLE;
+  delete process.env.REX_EFFORT_ENGINE_ENTRY;
+  setAppPath(join(dir, "standalone", "resources", "app"));
+  const pathEngine = installedEngineInvocation(["desktop-transcript"]);
+  assert.equal(pathEngine.file, "rex-effort-engine");
+  assert.deepEqual(pathEngine.args, ["desktop-transcript"]);
+  assert.equal(pathEngine.env.ELECTRON_RUN_AS_NODE, undefined);
+});
+
+test("early desktop diagnostics finds the selected executable on login PATH within the request budget", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "effort diagnostics "));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shell = join(dir, "shell");
+  await writeFile(shell, '#!/bin/sh\nsleep 0.3\nPATH="$TEST_LOGIN_PATH" /bin/sh -c "$2"\n', { mode: 0o700 });
+  await writeFile(join(dir, "login-engine"), "#!" + process.execPath + "\n" + `
+    const { createInterface } = require("node:readline");
+    createInterface({ input: process.stdin }).on("line", line => {
+      const { id, op } = JSON.parse(line);
+      console.log(JSON.stringify({ id, result: [op, ...process.argv.slice(2)] }));
+    });
+  `, { mode: 0o700 });
+  const diagnostics = new URL("./desktopDiagnostics.ts", import.meta.url);
+  const script = `
+    import assert from "node:assert/strict";
+    import { desktopDiagnostics } from ${JSON.stringify(diagnostics.href)};
+    const worker = desktopDiagnostics("fixture");
+    try {
+      await assert.rejects(worker.request("incident.read", undefined, 20), /timed out/);
+      assert.deepEqual(await worker.request("incident.read"), ["incident.read", "desktop-diagnostics", "fixture"]);
+    } finally { await worker.stop(); }
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { timeout: 12_000, env: {
+    HOME: dir, PATH: "/usr/bin:/bin", SHELL: shell, TEST_LOGIN_PATH: dir, REX_EFFORT_ENGINE_EXECUTABLE: "login-engine",
+  } });
 });

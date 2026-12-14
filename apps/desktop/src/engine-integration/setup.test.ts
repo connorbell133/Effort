@@ -19,8 +19,7 @@ test("the desktop public SDK provisions a project and persists setup edits witho
   const sdk = new URL("../main/sdkRelay.ts", import.meta.url);
   mkdirSync(repo);
   mkdirSync(join(install, "bin"), { recursive: true });
-  mkdirSync(join(install, "engine/node/bin"), { recursive: true });
-  symlinkSync(fileURLToPath(executable), join(install, "engine/node/bin/rex-effort-engine"));
+  symlinkSync(fileURLToPath(executable), join(install, "bin/rex-effort-engine"));
   writeFileSync(join(install, "bin/rex-effort"), 'require("node:fs").appendFileSync(' + JSON.stringify(unwelcome) + ', JSON.stringify(process.argv.slice(2))); process.exit(86);');
   writeFileSync(join(root, "rex"), "#!" + process.execPath + "\n" + readFileSync(fake, "utf8"), { mode: 0o700 });
   writeFileSync(join(root, "sessions.json"), "[]");

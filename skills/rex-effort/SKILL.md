@@ -29,7 +29,7 @@ Testers install the prerelease DMG manually. After a partial upload, retry the o
 Use `rex-effort live sessions`, then `rex-effort live blocks SESSION_ID` and `rex-effort live capture BLOCK_ID`.
 The native conversation’s Terminal view scales the full Rex grid while observing. A focused terminal can resize an unowned grid. Choose full IDs from the lists. `rex-effort live watch` streams events without acting on efforts.
 The CLI and terminal Board use Node 24. For a registered effort, `rex-effort tui` starts or reconnects to the local engine. Quitting the Board leaves the daemon running, including nudges and automatic actions. Plain Rex sessions, external effort config files, and `REX_EFFORT_DIRECT_ENGINE=1` use the standalone Board path. A standalone Board can act while no service holds its automation lease.
-The Mac app starts or reconnects to the standalone Effort Core service automatically. Its default page (`/`) is a compact project picker from the real portfolio;
+The Mac app starts or reconnects to Effort Core automatically. Set `REX_EFFORT_ENGINE_EXECUTABLE` to select a separate engine executable. `REX_EFFORT_ENGINE_ENTRY` still accepts an absolute Node script. Its default page (`/`) is a compact project picker from the real portfolio;
 selecting a project opens its dedicated team lead conversation, and unowned sessions stay under Other sessions.
 Home never auto-selects the last project or starts a lead. New effort + and the sidebar + open the creation form at `/new`
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
@@ -164,12 +164,14 @@ other platforms use the environment. Saving while disconnected works; engine ref
 
 ## Browser gateway
 
-On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. A separate
-gateway uses the installed `rex-effort-gateway` executable and a running `rex-effort-engine serve --daemon`.
+On a desktop installation, `rex-effort serve --http` starts the built-in browser bridge on loopback. The separate
+`rex-effort-gateway` executable can attach to an owner started with `rex-effort-engine serve --daemon`.
 To select it with the CLI, set `REX_EFFORT_GATEWAY_ENTRY` to its installed `rex-effort-gateway.mjs`, set
 `REX_EFFORT_WEB_ROOT` to the web build containing `index.html`, and set `REX_EFFORT_ENGINE_SOCKET` when
 the engine uses a custom socket. `rex-effort serve --password show` uses the same local bridge password as the
-desktop. Stopping the gateway leaves the engine running.
+desktop. For the default socket, set `REX_EFFORT_ENGINE_EXECUTABLE` to let the gateway start an owner.
+Pass `--engine-executable /absolute/engine` directly to `rex-effort-gateway` with any socket selection. The
+`--engine` option takes a Node script at an absolute path. Stopping the gateway leaves the engine running.
 
 On macOS, `rex-effort serve --http --install` registers the selected gateway as the browser login job.
 `rex-effort serve --http --uninstall` removes that job. Use `rex-effort serve --install` for the engine.
