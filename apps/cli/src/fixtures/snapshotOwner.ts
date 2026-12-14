@@ -89,6 +89,26 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
     ["caller.resolve", caller], ["handoff", { effort }],
   ]);
 
+  // The installed CLI must bind a manual start to what this owner just showed.
+  requests.length = 0;
+  const queued = { name: "Next", identity: "queued-1", after: "block:previous" };
+  answers.board = { ...board, queue: [queued] };
+  answers["queue.start"] = "started Next";
+  const args = ["-e", "Alias", "queue", "start", "next"];
+  const started = await run(args);
+  assert.equal(started.stdout, "started Next\n");
+  assert.equal(started.stderr, "");
+  assert.deepEqual(requests, [
+    ["caller.resolve", caller], ["board", { effort }],
+    ["queue.start", { effort, name: "next", callerBlock: caller.block, by: caller.block,
+      expectedQueueId: queued.identity, expectedAfter: queued.after }],
+  ]);
+  requests.length = 0;
+  await assert.rejects(promisify(execFile)(process.execPath, [cli, ...args], {
+    cwd: dir, env: { ...env, REX_EFFORT_QUEUE_CLAIM: "automatic" }, timeout: 12_000,
+  }), { code: 1, stdout: "", stderr: /compatibility installation/ });
+  assert.deepEqual(requests, [], "a detached claim cannot become a manual start");
+
   const missing = join(dir, "missing");
   mkdirSync(missing);
   for (const { args } of cases) {

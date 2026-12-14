@@ -5,6 +5,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 ## Contents
 
 - For the human
+  - [Manual queue starts](#manual-queue-starts)
   - [Snapshot commands](#snapshot-commands)
 - For agents and bursts
 
@@ -92,6 +93,17 @@ project configuration before repeating it. The CLI does not retry the edit.
 
 Clearing notes, selecting an explicit config file for project edits, and direct mode still use the
 compatibility installation. The source CLI retains its existing offline edits when no owner is available.
+
+### Manual queue starts
+
+For a configured effort, `rex-effort -e NAME queue start BURST` reads the live Board and asks the owner to
+start that exact queue entry after verifying its identity and predecessor. A manual start overrides the
+normal acceptance wait. If another client has changed the selection, inspect the current queue before
+trying again. If the connection drops during launch, check the Board and Rex first. The CLI never resends
+the start automatically.
+
+The independently installed CLI can start its local owner when needed. Explicit config paths, direct mode,
+automatic queue claims and other queue commands still require the compatibility installation.
 
 ### Snapshot commands
 

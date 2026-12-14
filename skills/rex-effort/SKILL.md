@@ -365,6 +365,8 @@ An engine-only installation starts the owner with `rex-effort-engine serve --dae
 
 For a separately assembled CLI, put `rex-effort-engine` on PATH for local `serve` controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
 
+For a configured effort, `queue start NAME` requests a manual start through the engine and overrides the normal acceptance wait. If the reply is lost, check the Board and Rex before retrying. Leave automatic queue claims to the owner.
+
 An approved `burst --from-orchestrator` or `burst --after` can run through the engine. If the CLI reports a lost reply and request ID, check the Board and Rex before starting the burst again.
 
 With the independently installed CLI, `portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running engine. They never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select a configured effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Text Board and portfolio commands, direct mode, and explicit config paths need the compatibility CLI.
