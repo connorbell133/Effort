@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runTerminal, terminalOperation } from "./terminal.ts";
+import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
 import { runSignal, signalOperation } from "./signals.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
@@ -65,6 +66,24 @@ async function dispatch(invocation: ShellInvocation, legacy: Compatibility) {
     const options = invocation.options();
     if (options) await (await import("./read.ts")).readMain(options.args as string[]);
     return;
+  }
+  if (invocation.command === "project-lead") {
+    const options = invocation.options();
+    if (!options) return;
+    const request = provisioningRead(invocation, options);
+    if (!request) return legacy(invocation);
+    const engine = await loadCliEngine();
+    if (!engine) return legacy(invocation);
+    try {
+      // Inspection is host-only. Never start a daemon or require a live Rex session for a read.
+      return await invocation.withInterruption(signal => engine.withCliEngine(
+        client => runProvisioningRead(request, invocation, client, signal),
+        { startIfNeeded: false, operation: request.op, signal },
+      ));
+    } catch (error) {
+      if (!installed && engine.canUseLegacyPath(error)) return legacy(invocation);
+      throw error;
+    }
   }
   const cleanup = usesCleanup(invocation.command);
   if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup, legacy);

@@ -57,6 +57,8 @@ The independently installed CLI can start the local engine for `send`, `ask`, `d
 
 The installed CLI also supports [approved placement checks and agent helpers](docs/reference/cli.md#placement-checks-and-agent-helpers). A preview does not consume a brief. Starting a burst with a brief still requires the compatibility installation.
 
+With a running local engine, the installed CLI can check a configured project's location, provider or Git state even when Rex is offline. See [Project inspection](docs/reference/cli.md#project-inspection).
+
 The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
 
 ## Quickstart

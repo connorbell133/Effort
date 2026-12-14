@@ -129,6 +129,28 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string)
 
   const missing = join(dir, "missing");
   mkdirSync(missing);
+  const outsideRex = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir, EFFORT_SNAPSHOT_BOOTSTRAP: bootstrap };
+  const checks = [
+    ["--inspect", "project.inspect", { root: "/example", known: null }],
+    ["--provider", "project.provider", { agent: "codex", existing: false }],
+    ["--git-state", "project.git", { initialized: false }],
+  ] as const;
+  requests.length = 0;
+  for (const [flag, op, response] of checks) {
+    answers[op] = response;
+    const argv = [cli, "-e", effort, "project-lead", flag];
+    const result = await promisify(execFile)(process.execPath, argv, { cwd: dir, env: outsideRex, timeout: 12_000 });
+    assert.equal(result.stdout, JSON.stringify(response) + "\n");
+    assert.equal(result.stderr, "");
+    assert.deepEqual(requests.splice(0), [[op, { host: "local", effort }]]);
+    await assert.rejects(promisify(execFile)(process.execPath, argv, {
+      cwd: dir, env: { ...outsideRex, REX_EFFORT_STATE: missing }, timeout: 12_000,
+    }), { code: 1, stdout: "", stderr: /start (?:or update )?(?:the )?Effort engine/i });
+  }
+  await assert.rejects(promisify(execFile)(process.execPath, [cli, "-e", effort, "project-lead", "--initialize-git", "--project-key", "test"], {
+    cwd: dir, env: outsideRex, timeout: 12_000,
+  }), { code: 1, stdout: "", stderr: /compatibility installation/ });
+  assert.equal(requests.length, 0);
   for (const { args } of cases) {
     await assert.rejects(run(args, missing), {
       code: 1, stdout: "", stderr: /start (?:or update )?(?:the )?Effort engine/i,
