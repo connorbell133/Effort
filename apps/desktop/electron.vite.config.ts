@@ -9,7 +9,7 @@ const ui = dirname(fileURLToPath(import.meta.resolve("@effort/ui")));
 
 export default defineConfig({
   main: {
-    build: { externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts", "@effort/ui"] } },
+    build: { externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts", "@effort/gateway", "@effort/ui"] } },
     plugins: [{
       // The installed main process has no workspace link to UI source.
       name: "bundle-native-ui-contracts",

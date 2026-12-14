@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { setupAction } from "./setupTerminal.ts";
-import { effortHome } from "../../../../engine/node/src/engine/core.ts";
+import { effortHome } from "./localPaths.ts";
 import { homedir } from "node:os";
 import type { SettingRow } from "@effort/client-ts";
-import type { SetupItem, SetupSnapshot } from "../../../../engine/node/src/shared/setup.ts";
+import type { SetupItem, SetupSnapshot } from "@effort/ui/setup";
 import { keychainStore, validateLinearKey } from "../../../../engine/node/src/node/linearCredential.ts";
 import { claudeCommands, codexCommands } from "../../../../engine/node/src/adapters/commands.ts";
 import { loginPath } from "./cli.ts";
@@ -111,6 +111,6 @@ export async function collectSetup(
   }
   items.push({id:"linear",label:"Linear",required:false,state,detail,evidence:state === "ready" ? "API identity verified" : undefined});
   const kind = setupHarnessKind(await config.catch((): HarnessSetup => ({})));
-  for (const item of items) item.action = setupAction(item.id,kind,effortRoot(),effortHome,process.env.GH_HOST || "github.com");
+  for (const item of items) item.action = setupAction(item.id,kind,effortRoot(),effortHome(),process.env.GH_HOST || "github.com");
   return {checkedAt:new Date().toISOString(),items,linearSource:source,canManageLinearKey:process.platform === "darwin",canOpenSetupTerminal:process.platform === "darwin",engineRefreshPending:pending};
 }

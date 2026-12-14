@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { effortArgs } from "../../../../engine/node/src/adapters/args.ts";
 import { engineResources } from "../../../../engine/node/src/engine/core.ts";
-import type { CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
-import { availableActions, checkoutActionArgs } from "../../../../engine/node/src/shared/checkoutActions.ts";
+import type { CheckoutIdentity } from "@effort/ui/advanced-workflow";
+import { availableActions, checkoutActionArgs } from "@effort/ui/checkout-actions";
 import type { EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import type { SkillCheck, SwitchTarget } from "../../../../engine/node/src/shared/effort.ts";
+import type { SkillCheck, SwitchTarget } from "@effort/ui/bridge";
 import { cli } from "./cli.ts";
 import { switchArgs } from "./switchHarness.ts";
 

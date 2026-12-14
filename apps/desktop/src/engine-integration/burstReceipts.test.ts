@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { frame, unframe } from "../../../../engine/node/src/adapters/harness/appserver.ts";
-import { serveLink } from "../main/serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 import { burstFingerprint } from "../../../../engine/node/src/engine/burstReceipts.ts";
 
 async function waitFor(predicate: () => boolean) {

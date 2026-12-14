@@ -1,5 +1,5 @@
 import { BURST_WORKER_TIMEOUT_MS, ENGINE_PROTOCOL_VERSION, engineRecord, validateEngineRequest } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { isReviewOperation, type ReviewRequest } from "../../../../engine/node/src/shared/reviewActions.ts";
+import { isReviewOperation, type ReviewRequest } from "@effort/ui/review-actions";
 import { effortArg } from "../../../../engine/node/src/adapters/args.ts";
 import { changed, viaEngineMutation } from "./rexConnection.ts";
 import { engineRequired } from "./engineRequired.ts";

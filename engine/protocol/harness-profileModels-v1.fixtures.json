@@ -2,28 +2,12 @@
   "accepted": [
     {
       "request": {"version":1,"id":1,"op":"harness.profileModels","params":{"kind":"claude"}},
-      "reply": {
-        "version": 1,
-        "id": 1,
-        "result": {
-          "models": [{"id":"opus","label":"Opus","description":"Claude"}],
-          "efforts": ["low","high"]
-        }
-      }
-    },
-    {
-      "request": {"version":1,"id":1,"op":"harness.profileModels","params":{"kind":"claude"}},
       "reply": {"version":1,"id":1,"result":[{"id":"opus","label":"Opus","description":"Claude"}]}
     }
   ],
   "rejected": [
     {
-      "request": {
-        "version": 1,
-        "id": 1,
-        "op": "harness.profileModels",
-        "params": {"kind":"claude","cwd":"/tmp"}
-      },
+      "request": {"version":1,"id":1,"op":"harness.profileModels","params":{"kind":"claude","cwd":"/tmp"}},
       "code": "invalid_request"
     },
     {
@@ -31,5 +15,5 @@
       "code": "invalid_request"
     }
   ],
-  "invalidResults": [{},[{}],{"models":[]},{"models":[],"efforts":[true]}]
+  "invalidResults": [{},[{}],{"models":[],"efforts":[]}]
 }

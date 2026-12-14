@@ -1,5 +1,3 @@
-// Native clients need the Bridge data types without starting or bundling the renderer.
-export type {
-  Block, BlockDiff, Bridge, BridgeEvent, DiffFile, EffortHome, EffortSummary, FileText, FolderList,
-  Found, HarnessKind, SettingRow, SwitchTarget,
-} from "./shared/effort.ts";
+// Native clients use the bridge contract without starting the renderer.
+export type * from "./shared/effort.ts";
+export { everything, patchSummaries, TERMINAL_KEYS } from "./shared/effort.ts";

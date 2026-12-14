@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { fileURLToPath } from "node:url";
-import { serveLink } from "../main/serve.ts";
+import { serveLink } from "../../../../engine/node/src/node/engineClient.ts";
 import { flushTelemetry, initializeTelemetry, traceOperation } from "../../../../engine/node/src/node/telemetry.ts";
 import { applyBoardPatch, type BoardObservation } from "../../../../engine/node/src/shared/boardRevisions.ts";
 import type { EngineUpdate } from "../../../../engine/node/src/shared/engineProtocol.ts";

@@ -29,16 +29,26 @@ extraResources:
       - apps/web/server/**/*.ts
       - apps/cli/src/**/*.ts
       - apps/cli/package.json
-      - packages/gateway/index.ts
-      - packages/gateway/node.ts
-      - packages/gateway/src/**/*.ts
-      - '!packages/gateway/src/standalone.ts'
       - '!**/*.test.ts'
   # Headless handlers run from Resources and resolve the same public SDK as Electron.
   - from: ../../packages/client-ts
     to: node_modules/@effort/client-ts
     filter:
       - package.json
+      - dist/**/*
+  # A legacy raw headless bridge resolves the public UI contracts from Resources.
+  - from: ../../packages/ui
+    to: packages/ui
+    filter:
+      - package.json
+      - src/bridge.ts
+      - src/shared/**/*
+      - '!**/*.test.ts'
+  - from: ../../packages/gateway
+    to: node_modules/@effort/gateway
+    filter:
+      - package.json
+      - bin/**/*
       - dist/**/*
   - from: ../../engine/node/dist
     to: engine/node

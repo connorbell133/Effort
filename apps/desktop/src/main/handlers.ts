@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EngineError, checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
+import { checkDependentPlacement, scopedSettingEditable, scopedSettingSetEditable, validOperationId, type SettingsScope } from "../../../../engine/node/src/shared/engineProtocol.ts";
 import { UnknownDelivery, type SendBinding } from "../../../../engine/node/src/shared/signalProtocol.ts";
 import { reviewAction } from "./reviewAction.ts";
 import { legacyCheckout, legacyCheckoutActions, legacySwitchCheck, legacySwitchHarness } from "./legacyWorkflow.ts";
@@ -7,59 +7,57 @@ import { engineRequired } from "./engineRequired.ts";
 import { advancedWorkflowTimeout, type CheckoutIdentity } from "../../../../engine/node/src/shared/advancedWorkflow.ts";
 import { UPKEEP_TIMEOUT_MS, validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepAction, type UpkeepRequest, type UpkeepSelection } from "../../../../engine/node/src/shared/upkeep.ts";
 import type { EngineResult } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { leadFailureMessage, recoveryAgentArgs } from "../../../../engine/node/src/shared/leadRecovery.ts";
+import { leadFailureMessage, recoveryAgentArgs } from "@effort/ui/lead-recovery";
 import { openInRex } from "./openInRex.ts";
 import { openSetupTerminal, setupAction } from "./setupTerminal.ts";
 import { loadConfig } from "../../../../engine/node/src/engine/core.ts";
 import { jjDiffProject } from "../../../../engine/node/src/engine/projectConfig.ts";
-import { effortHome } from "../../../../engine/node/src/adapters/effortPaths.ts";
 import { collectSetup, setupHarnessConfig, setupHarnessKind } from "./setup.ts";
 import { manageLinearKey, retryLinearCredentialAccess } from "../../../../engine/node/src/node/linearCredential.ts";
 import { type FSWatcher, watch, watchFile } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { effortRoot } from "./appPath.ts";
-import { CHECKOUT_ACTIONS } from "../../../../engine/node/src/shared/checkoutActions.ts";
+import { CHECKOUT_ACTIONS } from "@effort/ui/checkout-actions";
 import { listFolders } from "./folders.ts";
 import { assertSkillList, burstArgs, burstCheckArgs, projectConfigArgs, effortArg, effortArgs, newEffortArgs, noteArgs } from "../../../../engine/node/src/adapters/args.ts";
-import { resolveLeadBinding } from "../../../../engine/node/src/adapters/leadBinding.ts";
-import type { LeadBindingResult, ProjectSelection } from "../../../../engine/node/src/shared/projectOpen.ts";
-import type { LocalProjectSelection } from "@effort/client-ts";
+import type { LeadBindingResult, ProjectSelection } from "@effort/ui/project-open";
+import { EngineError, type LocalProjectSelection } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
-import { TERMINAL_KEYS } from "../../../../engine/node/src/shared/effort.ts";
-import type {
-  BlockDiff,
-  BlockLive,
-  BlockSession,
-  Bridge,
-  BridgeEvent,
-  BurstRequest,
-  SkillCheck,
-  NewEffort,
-  NewEffortRequest,
-  Note,
-  TranscriptQuery,
-  Profile,
-  PromptFile,
-  ReopenResult,
-  SettingRow,
-  SwitchTarget,
-} from "../../../../engine/node/src/shared/effort.ts";
+import {
+  TERMINAL_KEYS,
+  type BlockDiff,
+  type BlockLive,
+  type BlockSession,
+  type Bridge,
+  type BridgeEvent,
+  type BurstRequest,
+  type SkillCheck,
+  type NewEffort,
+  type NewEffortRequest,
+  type Note,
+  type TranscriptQuery,
+  type Profile,
+  type PromptFile,
+  type ReopenResult,
+  type SettingRow,
+  type SwitchTarget,
+} from "@effort/ui/bridge";
 import * as rex from "./rexConnection.ts";
-import { cli, which } from "./cli.ts";
+import { cli, legacyDesktopRead, which } from "./cli.ts";
 import { capFiles, checkoutDiff, nothing, parsePatch } from "./diff.ts";
 import { harnessReads, profileCatalog } from "./harnessReads.ts";
 import { harnessFor } from "../../../../engine/node/src/adapters/harness/index.ts";
 import { harnessTargets, switchBlock, switchRequest, switchTargets } from "./switchHarness.ts";
-import { favoritesFrom, toggleFavorite } from "../../../../engine/node/src/shared/favorites.ts";
-import type { HostMethod } from "../../../../engine/node/src/shared/hostIds.ts";
+import { favoritesFrom, toggleFavorite } from "@effort/ui/favorites";
+import type { HostMethod } from "@effort/ui/host-ids";
 import { PENDING } from "./http.ts";
-import { checkEffort, STATE_DIR } from "../../../../engine/node/src/adapters/effortPaths.ts";
+import { checkEffort, effortHome, STATE_DIR } from "./localPaths.ts";
 import { fileRoots, findTexts, readText } from "./files.ts";
-import { archivedScreen, recordedLog, screenTextTail, chatImage, chatSlice } from "../../../../engine/node/src/adapters/transcriptHistory.ts";
+import { recordedLog, chatImage, chatSlice } from "../../../../engine/node/src/adapters/transcriptHistory.ts";
 import { readUpload, saveUpload } from "./uploads.ts";
-import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "../../../../engine/node/src/shared/dictation.ts";
+import { DEFAULT_DICTATION_MODEL, OLLAMA_DICTATION_PREFIX } from "@effort/ui/dictation";
 import { ollamaModels } from "./ollamaDictation.ts";
 import { boardTerms, dispose as disposeModel, dictationState, glossary, transcribe } from "./dictate.ts";
 
@@ -155,23 +153,10 @@ const dictationSelection = async () => {
 };
 let favoriteWrites: Promise<unknown> = Promise.resolve();
 
-/** How much of a block's screen and scrollback the terminal view shows. */
-
-/** The block's foreground process, as Rex reports it. */
-async function foregroundOf(blockId: string) {
-  const proc = await rex.viaServe("block", { block: blockId, method: "process" }, async () =>
-    JSON.parse(await cli("rex", "block", "call", "-s", blockId, "-b", blockId, "process", "{}")),
-  );
-  return proc.foreground ?? proc.child ?? {};
-}
-
 async function leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult> {
   if (typeof project !== "string") return null;
-  const name = effortArg(effort);
-  return rex.viaServe("project.lead.binding", { host: "local", effort: name, block, project }, async () => {
-    const cfg = loadConfig(checkEffort(name));
-    return cfg._path ? resolveLeadBinding(name, block, project, cfg, JSON.parse(await readFile(cfg.state, "utf8")), () => foregroundOf(block)) : null;
-  }, "compatibility");
+  const params = { host: "local" as const, effort: effortArg(effort), block, project };
+  return rex.viaServe("project.lead.binding", params, () => legacyDesktopRead("project.lead.binding", params), "compatibility");
 }
 
 // Implementation note: watches every transcript ever viewed, until quit; drop old ones if that grows past a handful.
@@ -432,8 +417,11 @@ export const handlers = {
     rex.changed({ effort, block: blockId });
   },
   diff: blockDiff,
-  capture: async (blockId: string) =>
-    await archivedScreen(STATE_DIR, blockId) ?? screenTextTail(await screenTail(blockId)),
+  capture: async (block: string) => {
+    const saved = await rex.viaServe("archived.screen", { block },
+      () => legacyDesktopRead("archived.screen", { block }), "compatibility");
+    return saved ?? (await screenTail(block)).split("\n").slice(-400).join("\n");
+  },
   settings: async (effort: string, global?: boolean): Promise<SettingRow[]> => {
     if (global) return globalSettings();
     const name = effortArg(effort);

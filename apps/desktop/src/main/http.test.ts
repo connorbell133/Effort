@@ -358,7 +358,7 @@ test("with a password, the bridge answers a request that carries it or a signed-
 
 test("remote callers cannot dispatch engine protocol requests or bypass bridge authentication", async (t) => {
   const { handlers } = await import("./handlers.ts");
-  const { httpHandlers, publicHandlers } = await import("../../../../packages/gateway/index.ts");
+  const { httpHandlers, publicHandlers } = await import("@effort/gateway");
   const rendererMethods = Object.keys(bridgeMethods(async () => undefined));
   const desktopOnly = ["openSetupTerminal", "removeLinearKey", "saveLinearKey"];
   assert.deepEqual(Object.keys(publicHandlers(Object.fromEntries(rendererMethods.map(name => [name, true])))),

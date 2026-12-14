@@ -39,10 +39,14 @@ test("the installed entry reads a profile without Rex and discovers a project co
     });
     return JSON.parse(stdout);
   };
-  const catalog = await read("harness.profileModels", { kind: "claude" });
-  assert.ok(catalog.models.some((m: { id: string }) => m.id === "opus"));
+  const models = await read("harness.profileModels", { kind: "claude" });
+  assert.ok(Array.isArray(models));
+  assert.ok(models.some((m: { id: string }) => m.id === "opus"));
+  const catalog = await read("harness.catalog", { kind: "claude" });
+  assert.deepEqual(catalog.models, models);
   assert.ok(catalog.efforts.includes("high"));
-  assert.deepEqual(await read("harness.profileModels", { kind: "opencode" }), { models: [], efforts: [] });
+  assert.deepEqual(await read("harness.profileModels", { kind: "opencode" }), []);
+  assert.deepEqual(await read("harness.catalog", { kind: "opencode" }), { models: [], efforts: [] });
   const cwd = join(home, "project");
   await mkdir(join(cwd, ".claude/commands"), { recursive: true });
   await writeFile(join(cwd, ".claude/commands/fixture.md"), "---\ndescription: Project command\n---\n");
