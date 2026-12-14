@@ -87,21 +87,23 @@ export function initializeTelemetry(exporter?: SpanExporter, remote = false) {
 /** operation is a registered name, never a request ID, argument or result. */
 export async function traceOperation<T>(
   boundary: OperationBoundary, operation: string, run: (carrier: Carrier) => T | Promise<T>, incoming?: unknown,
+  relay = false,
 ): Promise<T> {
   const grant = operationTraceGrant(boundary, operation);
   initializeTelemetry(undefined, !!grant);
   if (!runtime) return run({});
   const { api, propagator, tracer, traces } = runtime;
   const carrier: Carrier = {};
-  const parent = boundary !== "host" ? api.context.active() :
-    typeof incoming === "string" && incoming.length === 55 && traceparentFormat.test(incoming)
+  const parent = boundary === "host" || relay
+    ? typeof incoming === "string" && incoming.length === 55 && traceparentFormat.test(incoming)
       ? propagator.extract(api.ROOT_CONTEXT, { traceparent: incoming }, api.defaultTextMapGetter)
-      : api.ROOT_CONTEXT;
+      : api.ROOT_CONTEXT
+    : api.context.active();
   const name = `effort.${boundary}.${operation}`, kind = api.SpanKind[kinds[boundary]];
   return tracer.startActiveSpan(name, { kind }, parent, async span => {
     if (grant) traces.track(span, grant, name, kind);
     try {
-      if (boundary === "client") {
+      if (boundary === "client" || relay) {
         const headers: Carrier = {};
         propagator.inject(api.context.active(), headers, api.defaultTextMapSetter);
         carrier.traceparent = headers.traceparent;

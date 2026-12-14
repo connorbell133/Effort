@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cli, connectedAppIds, which } from "./cli.ts";
+import { cli, connectedAppIds, legacyDesktopConfig, legacyWorkflow, which } from "./cli.ts";
 
 test("Open in Rex finds a connected app after an unidentified peer", () => {
   assert.deepEqual(connectedAppIds([
@@ -51,4 +51,31 @@ test("desktop Run finds the current Rex installation after inherited and login P
   assert.deepEqual(process.env.PATH!.split(":"), [inherited, multiline, login, installed]);
   assert.deepEqual((await which(["rex"])).rex, { path: null, version: null });
   await assert.rejects(cli("rex", "version"), /Install and open Rex/);
+});
+
+
+test("an unreadable installed mutation reply is uncertain while explicit validation failures retain their code", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "effort-engine-reply-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const entry = join(dir, "engine.cjs");
+  const variable = "REX_EFFORT_ENGINE_ENTRY";
+  const before = process.env[variable];
+  process.env[variable] = entry;
+  t.after(() => {
+    if (before === undefined) delete process.env[variable];
+    else process.env[variable] = before;
+  });
+  await writeFile(entry, `
+    if (process.argv[3] === "burst.create") console.log("{");
+    else if (process.argv[3] === "notes.append") console.log(JSON.stringify({ ok: false, code: "unknown", message: "Unrecognized reply" }));
+    else console.log(JSON.stringify({ ok: false, code: "invalid_request", message: "Invalid engine operation parameters" }));
+  `);
+  await assert.rejects(legacyWorkflow("burst.create", { effort: "Fixture", task: "Task", requestId: "request-1" }),
+    { code: "disconnected_after_dispatch", afterDispatch: true });
+  await assert.rejects(legacyWorkflow("effort.init", { host: "local", session: "Fixture", requestId: "request-2" }),
+    { code: "invalid_request", afterDispatch: false });
+  await assert.rejects(legacyDesktopConfig("notes.append", { effort: "Fixture", text: "Note", requestId: "request-3" }),
+    { code: "disconnected_after_dispatch", afterDispatch: true });
+  await assert.rejects(legacyDesktopConfig("prompt.write", { effort: "Fixture", name: "prompt.md", text: "Prompt" }),
+    { code: "invalid_request", afterDispatch: false });
 });

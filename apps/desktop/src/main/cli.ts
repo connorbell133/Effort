@@ -1,5 +1,5 @@
-import { DIRECT_BURST_ENV, DIRECT_ENGINE_ENV } from "../../../../engine/node/src/shared/engineProtocol.ts";
-import { leadFailureMessage } from "@effort/ui/lead-recovery";
+import { EngineError, type EngineParams } from "@effort/client-ts";
+import type { EngineResult } from "./engineContracts.ts";
 import { execFile, spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7,7 +7,6 @@ import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { appPath, effortRoot } from "./appPath.ts";
 
-const effortEntry = (appPath: string) => join(effortRoot(appPath), "bin/rex-effort");
 const nodeEnv = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 
 export function engineEntry() {
@@ -23,23 +22,68 @@ export function engineRelay() {
 
 const run = promisify(execFile);
 
-async function installedRead<T>(entry: "harness-read" | "desktop-read", op: string, params: object): Promise<T> {
+async function runInstalledEngine<T>(entry: "harness-read" | "desktop-read" | "desktop-hosts" | "desktop-workflow" | "desktop-config", args: string[], timeout = 30_000): Promise<T> {
   await loginPath();
-  const { stdout } = await run(process.execPath, [engineEntry(), entry, op, JSON.stringify(params)], {
-    env: nodeEnv(), timeout: 30_000, maxBuffer: 64 << 20,
+  const { stdout } = await run(process.execPath, [engineEntry(), entry, ...args], {
+    env: nodeEnv(), timeout, maxBuffer: 64 << 20,
   });
   return JSON.parse(stdout);
 }
 
 /** The supplied engine reads host data when the live owner predates the matching operation. */
 export const legacyHarnessRead = <T>(op: "harness.commands" | "harness.models" | "harness.profileModels", params: object) =>
-  installedRead<T>("harness-read", op, params);
+  runInstalledEngine<T>("harness-read", [op, JSON.stringify(params)]);
 
-export const legacyDesktopRead = <T>(op: "project.lead.binding" | "archived.screen", params: object) =>
-  installedRead<T>("desktop-read", op, params);
+type DesktopRead = "project.lead.binding" | "archived.screen" | "setup.skills" | "portfolio" | "board" | "archived"
+  | "handoff" | "diagnosis" | "settings" | "settings.global" | "profiles" | "project.config" | "notes" | "prompt.read";
+
+export const legacyDesktopRead = <T>(op: DesktopRead, params: object) =>
+  runInstalledEngine<T>("desktop-read", [op, JSON.stringify(params)]);
+
+export const writeDesktopHosts = (hosts: Record<string, string>) => runInstalledEngine<{ ok: true }>("desktop-hosts", [JSON.stringify(hosts)]);
+
+type InstalledWorkflow = "checkout.action" | "switch.check" | "switch.harness" | "project.inspect" | "project.provider" | "project.git"
+  | "call" | "effort.create" | "effort.init" | "project.lead.open" | "provisioning.resume" | "burst.check" | "burst.create" | "operation.lookup";
+const installedMutations = new Set<InstalledWorkflow>(["checkout.action", "switch.harness", "project.git",
+  "effort.create", "effort.init", "project.lead.open", "burst.create"]);
+
+export async function legacyWorkflow<K extends InstalledWorkflow>(op: K, params: EngineParams<K>, timeoutMs?: number): Promise<EngineResult<K>> {
+  type Reply = { ok: true; result: EngineResult<K> } | { ok: false; code: "invalid_request" | "unsupported_operation" | "operation_failed"; message: string };
+  let reply: Reply;
+  try {
+    reply = await runInstalledEngine<Reply>("desktop-workflow", [op, JSON.stringify(params)], timeoutMs);
+    if (!reply || typeof reply.ok !== "boolean" || (reply.ok ? !("result" in reply)
+      : typeof reply.message !== "string" || !["invalid_request", "unsupported_operation", "operation_failed"].includes(reply.code))) {
+      throw Error("Invalid installed engine workflow response.");
+    }
+  } catch (cause) {
+    if (!installedMutations.has(op)) throw cause;
+    throw new EngineError("disconnected_after_dispatch", "The installed engine did not confirm the operation. Check its result before retrying.", { cause });
+  }
+  if (!reply.ok) throw new EngineError(reply.code, reply.message, { afterDispatch: reply.code === "operation_failed" });
+  return reply.result;
+}
+
+type DesktopConfig = "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "notes.append" | "prompt.write";
+
+export async function legacyDesktopConfig<K extends DesktopConfig, T>(op: K, params: EngineParams<K>): Promise<T> {
+  type Reply = { ok: true; result: T } | { ok: false; code: "invalid_request" | "operation_failed"; message: string };
+  let reply: Reply;
+  try {
+    reply = await runInstalledEngine<Reply>("desktop-config", [op, JSON.stringify(params)]);
+    if (!reply || typeof reply.ok !== "boolean" || (reply.ok ? !("result" in reply)
+      : typeof reply.message !== "string" || !["invalid_request", "operation_failed"].includes(reply.code))) {
+      throw Error("Invalid engine settings response.");
+    }
+  } catch (cause) {
+    throw new EngineError("disconnected_after_dispatch", "The engine could not confirm the settings change.", { cause });
+  }
+  if (!reply.ok) throw new EngineError(reply.code, reply.message, { afterDispatch: reply.code === "operation_failed" });
+  return reply.result;
+}
 
 let pathReady: Promise<void> | undefined;
-// A GUI app starts with launchd's bare PATH; add the user's login shell PATH so `rex-effort` and `rex` resolve.
+// A GUI app starts with launchd's bare PATH; add the user's login shell PATH so native Rex and harness commands resolve.
 // The inherited entries stay first, so a PATH set by whoever launched us (a terminal, a test) still wins.
 export function loginPath() {
   const home = process.env.HOME || homedir();
@@ -57,15 +101,8 @@ export function loginPath() {
 export async function cli(cmd: string, ...args: string[]): Promise<string> {
   await loginPath();
   try {
-    if (cmd === "rex-effort") {
-      return (await run(process.execPath, [effortEntry(appPath()), ...args], {
-        env: { ...nodeEnv(), [DIRECT_BURST_ENV]: "1", [DIRECT_ENGINE_ENV]: "1" }, maxBuffer: 64 << 20,
-      })).stdout;
-    }
     return (await run(cmd, args, { maxBuffer: 64 << 20 })).stdout;
   } catch (e: any) {
-    if (cmd === "rex-effort" && (args[0] === "project-lead" || (args[0] === "-e" && args[2] === "project-lead")))
-      throw new Error(leadFailureMessage(String(e.stderr || "")));
     if (cmd === "rex" && e.code === "ENOENT")
       throw new Error("Effort could not start the Rex CLI. Install and open Rex, or add its directory to your login shell's PATH, then restart Effort.");
     throw new Error(`${cmd} ${args.join(" ")}: ${(e.stderr || e.message || "").trim()}`);

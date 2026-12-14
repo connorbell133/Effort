@@ -29,7 +29,7 @@ test("the bridge's handlers load with no Electron", async () => {
   await assert.rejects(() => handlers.openSetupTerminal("codex-install"), /desktop app/);
 });
 
-test("checkout actions: only the commands this CLI's commands.json has, refused before Rex is asked", async () => {
+test("checkout actions match the engine inventory and reject an unknown action before Rex is asked", async () => {
   const { handlers } = await import("./handlers.ts");
   const commands = Object.keys((await import("../../../../engine/node/src/engine/commands.json", { with: { type: "json" } })).default);
   const offered = await handlers.checkoutActions("fixture");
@@ -157,7 +157,7 @@ test("the app path and version are read without Electron", async () => {
   assert.match(appPath(), /apps\/desktop$/);
 });
 
-test("the browser bridge uses CLI preflight when an older host lacks burst.check", async (t) => {
+test("the browser bridge uses installed engine preflight when an older host lacks burst.check", async (t) => {
   const dir = mkdtempSync("/tmp/effort-legacy-");
   const ops: string[] = [];
   const server = createServer(socket => {
@@ -179,10 +179,9 @@ test("the browser bridge uses CLI preflight when an older host lacks burst.check
   });
 
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
-  const entry = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
-  // Match the desktop's direct fallback. A synchronous SDK probe would block this test's own fake server.
-  const expected = execFileSync(process.execPath, [entry, "-e", "Fixture", "burst", "--check", "--approved", "--dir", dir],
-    { env: { ...env, REX_EFFORT_DIRECT_BURST: "1", REX_EFFORT_DIRECT_ENGINE: "1" }, encoding: "utf8", stdio: "pipe" });
+  const entry = fileURLToPath(new URL("../../../../engine/node/bin/rex-effort-engine", import.meta.url));
+  const expected = execFileSync(process.execPath, [entry, "desktop-workflow", "burst.check", JSON.stringify({ effort: "Fixture", dir })],
+    { env, encoding: "utf8", stdio: "pipe" });
   const script = `
     import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
     import { once } from "node:events";
@@ -202,7 +201,7 @@ test("the browser bridge uses CLI preflight when an older host lacks burst.check
     }
   `;
   const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 10_000 });
-  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected));
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected).result);
   assert.equal(ops.filter(op => op === "ping").length, 2, "the relay identifies the host and the client negotiates");
   assert.ok(ops.every(op => op === "ping"));
 });

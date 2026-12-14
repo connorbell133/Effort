@@ -73,6 +73,7 @@
     "./lead-recovery": "./src/shared/leadRecovery.ts",
     "./open-in-rex-feedback": "./src/shared/openInRexFeedback.ts",
     "./project-open": "./src/shared/projectOpen.ts",
-    "./review-actions": "./src/shared/reviewActions.ts"
+    "./review-actions": "./src/shared/reviewActions.ts",
+    "./upkeep": "./src/shared/upkeep.ts"
   }
 }

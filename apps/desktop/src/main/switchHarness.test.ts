@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessKind, SettingRow } from "@effort/ui/bridge";
 import { agentsFrom, takesProfileModel } from "../../../../engine/node/src/shared/harnessSettings.ts";
-import { harnessTargets, switchArgs, switchBlock, switchTargets } from "./switchHarness.ts";
+import { harnessTargets, switchRequest, switchBlock, switchTargets } from "./switchHarness.ts";
 
 const bid = "block:00000000-0000-4000-8000-000000000004";
 const block = { id: bid, harness: "codex", role: "orchestrator", cwd: "/tmp" } as const;
@@ -21,10 +21,10 @@ test("a switch requires a live agent in this effort and a listed model of a read
   await assert.rejects(switchBlock(name, bid, async () => ({ name, blocks: [] })));
   await assert.rejects(switchBlock(name, bid, async () => ({ name: "Other", blocks: [block] })));
   await assert.rejects(switchBlock(name, bid, async () => ({ name, blocks: [{ ...block, role: "shell" }] })));
-  assert.deepEqual(switchArgs("Mac-app", bid, "claude-min", model.id, targets), ["-e", "Mac-app", "switch", "--agent", "claude-min", "--model", model.id, "--", bid]);
-  for (const agent of ["codex", "absent", "--agent", {}, null]) assert.throws(() => switchArgs("Mac-app", bid, agent, model.id, targets));
-  assert.deepEqual(switchArgs("Mac-app", bid, "claude-min", model.id, targets, ["proof"], true), ["-e", "Mac-app", "switch", "--agent", "claude-min", "--model", model.id, "--without-skill=proof", "--check", "--", bid]);
-  for (const id of ["missing", "--help", "opus\n", 1]) assert.throws(() => switchArgs("Mac-app", bid, "claude-min", id, targets));
+  assert.deepEqual(switchRequest("Mac-app", bid, "claude-min", model.id, targets), { effort: name, target: bid, agent: "claude-min", model: model.id, without: undefined, exact: true });
+  for (const agent of ["codex", "absent", "--agent", {}, null]) assert.throws(() => switchRequest("Mac-app", bid, agent, model.id, targets));
+  assert.deepEqual(switchRequest("Mac-app", bid, "claude-min", model.id, targets, ["proof"]), { effort: name, target: bid, agent: "claude-min", model: model.id, without: ["proof"], exact: true });
+  for (const id of ["missing", "--help", "opus\n", 1]) assert.throws(() => switchRequest("Mac-app", bid, "claude-min", id, targets));
 });
 
 test("the picker offers one ready, model-capable target per other kind", async () => {

@@ -67,7 +67,7 @@ export function parseRendererIncident(value: unknown): RendererIncident | undefi
     return { code, frame, correlation, phase, revision, cause };
 }
 
-function parseIncident(value: unknown): IncidentEvent | undefined {
+export function parseIncident(value: unknown): IncidentEvent | undefined {
   const renderer = parseRendererIncident(value);
   if (renderer) return renderer;
   if (objects(value) && inList(value.code, desktopIncidentCodes) && value.frame === "electron.window" &&

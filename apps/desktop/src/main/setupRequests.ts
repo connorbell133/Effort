@@ -5,6 +5,7 @@ import { PROVISIONING_TIMEOUT_MS, type EngineParams, type Note, type Provisioned
   type ProvisioningReceipt } from "@effort/client-ts";
 
 type SetupMutation = "effort.create" | "effort.init" | "project.lead.open";
+type InstalledProvisioning = <K extends SetupMutation | "provisioning.resume">(op: K, params: EngineParams<K>) => Promise<ProvisioningReceipt | null>;
 type NewEffort = Omit<ProvisionedEffort, "host"> & { host?: string };
 type Dispatch = <K extends SetupMutation | "provisioning.resume" | "notes.append", F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
@@ -97,41 +98,37 @@ export function setupRequests(
   }
 
   async function provision<K extends SetupMutation>(
-    op: K, selection: object, prepare: () => Promise<Omit<EngineParams<K>, "requestId"> | null>,
-    fallback: () => Promise<NewEffort>,
+    op: K, selection: object, prepare: () => Promise<Omit<EngineParams<K>, "requestId">>,
+    fallback: InstalledProvisioning,
   ): Promise<NewEffort> {
     const key = journalKey(op, selection);
     const prior = pending.get(key);
     const { id: requestId } = prior ?? save(key, { id: makeId() });
     if (prior?.standalone) throw uncertain(requestId);
-    const standalone = Symbol("standalone setup");
-    const direct = standaloneAttempt(key, requestId, async () => ({ [standalone]: await fallback() }));
-    const blocked = async (): Promise<never> => { throw uncertain(requestId); };
-    let result: Note[] | ProvisioningReceipt | Awaited<ReturnType<typeof direct>> | null = null;
+    const unconfirmed = uncertain(requestId);
+    const installed = async <P extends SetupMutation | "provisioning.resume">(operation: P, params: EngineParams<P>) => {
+      try { return await fallback(operation, params); }
+      catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "invalid_request") throw error;
+        throw unconfirmed;
+      }
+    };
+    let result: Note[] | ProvisioningReceipt | null = null;
     try {
-      if (prior) result = await send("provisioning.resume", { requestId }, blocked);
+      if (prior) result = await send("provisioning.resume", { requestId }, () => installed("provisioning.resume", { requestId }));
       if (result === null) {
         const params = await prepare();
-        if (!params) {
-          if (prior) throw uncertain(requestId);
-          result = await direct();
-        } else {
-          // A missing receipt can race admission. Reuse the request ID and the exact prepared inputs.
-          seal(key, requestId, journalKey(op, params));
-          result = await send(op, { ...params, requestId } as EngineParams<K>, prior ? blocked : direct,
-            undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 });
-        }
+        // A missing receipt can race admission. Reuse the request ID and the exact prepared inputs.
+        seal(key, requestId, journalKey(op, params));
+        const request = { ...params, requestId } as EngineParams<K>;
+        result = await send(op, request, () => installed(op, request), undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 });
       }
     } catch (error) {
-      if (unclear(error)) throw uncertain(requestId);
+      if (unclear(error) || error === unconfirmed) throw unconfirmed;
       if (!prior) forget(key, requestId);
       throw error;
     }
     if (!result || typeof result !== "object" || Array.isArray(result)) throw uncertain(requestId);
-    if (standalone in result) {
-      forget(key, requestId);
-      return result[standalone];
-    }
     if (result.requestId !== requestId || result.operation !== op) throw uncertain(requestId);
     if (result.phase === "complete" || result.phase === "failed") forget(key, requestId);
     if (result.phase === "complete") return result.effort;
@@ -139,7 +136,7 @@ export function setupRequests(
     throw result.phase === "failed" ? Error(result.message) : uncertain(requestId);
   }
 
-  async function note(effort: string, text: string, fallback: () => Promise<Note[]>): Promise<Note[]> {
+  async function note(effort: string, text: string, fallback: (requestId: string) => Promise<Note[]>): Promise<Note[]> {
     const key = journalKey("notes.append", { effort, text });
     const prior = pending.get(key);
     const { id: requestId } = prior ?? save(key, { id: makeId() });
@@ -147,7 +144,7 @@ export function setupRequests(
     let result: Note[] | ProvisioningReceipt | null;
     try {
       result = await send("notes.append", { effort, text, requestId },
-        prior ? async () => { throw uncertain(requestId); } : standaloneAttempt(key, requestId, fallback));
+        prior ? async () => { throw uncertain(requestId); } : standaloneAttempt(key, requestId, () => fallback(requestId)));
     } catch (error) {
       if (unclear(error)) throw uncertain(requestId);
       if (!prior) forget(key, requestId);

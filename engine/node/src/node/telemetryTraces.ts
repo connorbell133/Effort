@@ -25,8 +25,12 @@ const registered = {
   host: (name: string) => engineCapabilities.operations.some(op => op === name),
 } satisfies Record<OperationBoundary, (name: string) => boolean>;
 
+export function isRegisteredTraceOperation(boundary: OperationBoundary, operation: string) {
+  return registered[boundary](operation);
+}
+
 export function operationTraceGrant(boundary: OperationBoundary, operation: string): Target | undefined {
-  if (!registered[boundary](operation)) return;
+  if (!isRegisteredTraceOperation(boundary, operation)) return;
   try {
     const target = telemetryAuthorization("diagnostics");
     if (typeof target !== "string") return target;

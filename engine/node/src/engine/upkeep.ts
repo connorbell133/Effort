@@ -628,6 +628,13 @@ export function boardText(d: Bag) {
   return out.join("\n");
 }
 const asJson = (v: unknown) => console.log(JSON.stringify(v));
+/** A failed Rex inventory cannot establish that a recorded block has closed. */
+export function archivedForDesktop(cfg: Bag) {
+  const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id;
+  const ids = sid ? (api(sid, "session.list_blocks").blocks || []).map((b: Bag) => b.block_id) : [];
+  return archived(cfg, new Set(ids));
+}
+
 export async function modelCommand(cmd: string, _args: string[], cfg: Bag, values: Bag): Promise<void> {
   const json = !!values.json,
     dry = !values.yes;
@@ -678,10 +685,7 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     return;
   }
   if (cmd === "archived") {
-    // A failed Rex lookup is an error. Only a successful inventory can establish absence.
-    const sid = sessions().find((s) => s.label === cfg.session || s.session_id === cfg.session)?.session_id;
-    const ids = sid ? (api(sid, "session.list_blocks").blocks || []).map((b: Bag) => b.block_id) : [];
-    const list = archived(cfg, new Set(ids));
+    const list = archivedForDesktop(cfg);
     if (json) return asJson(list);
     for (const x of list)
       console.log(
