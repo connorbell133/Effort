@@ -105,7 +105,7 @@ async function runCycle(layout, fixture, kit, options) {
     app = await _electron.launch({ executablePath, args: ["--disable-gpu"], cwd: fixture.repo, env: {
       ...paths, DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "",
       REX_EFFORT_USER_DATA: join(fixture.dir, "desktop-profile"), REX_EFFORT_HTTP_PORT: String(desktopPort),
-      ...(layout.mode === "isolated" ? { REX_EFFORT_ENGINE_ENTRY: artifacts.engine.entry } : {}),
+      ...(layout.desktopAssembly === "isolated" ? { REX_EFFORT_ENGINE_ENTRY: artifacts.engine.entry } : {}),
     } });
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
     const page = await app.firstWindow();
@@ -256,7 +256,7 @@ async function runCycle(layout, fixture, kit, options) {
       const gatewayCli = tracedCli(fixture.dir, "installed-gateway");
       const startsBurst = args => args[0] === "burst" || args[2] === "burst";
       assert.equal([...desktopCli, ...gatewayCli].filter(startsBurst).length, 0);
-      if (layout.mode === "isolated") {
+      if (layout.desktopAssembly === "isolated") {
         assert.equal(desktopCli.length, 0, "installed desktop does not dispatch through the public CLI");
         assert.equal(gatewayCli.length, 0, "installed gateway does not dispatch through the public CLI");
       }

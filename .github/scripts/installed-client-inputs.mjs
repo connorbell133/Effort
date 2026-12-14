@@ -56,7 +56,7 @@ export async function installProofArtifacts(revision, downloads, destination) {
   const gatewaySdk = join(destination, "gateway", "node_modules", "@effort", "client-ts");
   await mkdir(gatewaySdk, { recursive: true });
   extract("sdk", supplied.sdk.archive, gatewaySdk);
-  const manifest = { version: 1, mode: "isolated", artifacts };
+  const manifest = { version: 1, mode: "isolated", desktopAssembly: "isolated", artifacts };
   await writeFile(join(destination, "artifacts.json"), JSON.stringify(manifest, null, 2) + "\n");
   return manifest;
 }
