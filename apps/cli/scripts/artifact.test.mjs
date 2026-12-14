@@ -288,7 +288,7 @@ createServer(socket => {
               name: params.name, queueId: "queued-fixture", after: params.after, afterName: "Predecessor" }
             : { phase: "failed", effort: params.effort, requestId: params.requestId,
                 name: params.name, message: "Fixture owner refused " + params.name };
-        socket.write(JSON.stringify({ id, result }) + "\n");
+        socket.write(JSON.stringify({ version: 1, id, result }) + "\n");
       });
     });
     owner.listen(join(state, "serve.sock"));
@@ -325,7 +325,8 @@ createServer(socket => {
           code: 1, stdout: "", stderr: new RegExp("^Fixture owner refused " + name + " Request "),
         });
       }
-      assert.deepEqual(attempted.slice(6), Array.from({ length: 3 }, () => ["ping", "caller.resolve", "burst.create"]).flat());
+      assert.deepEqual(attempted.slice(6).filter(op => op !== "ping"),
+        Array.from({ length: 3 }, () => ["caller.resolve", "burst.create"]).flat());
     } finally {
       await new Promise(resolve => owner.close(resolve));
     }

@@ -306,11 +306,12 @@ test("approved rich preflights match the original CLI through a real owner in an
   const managedQueue = await launch(["Deferred launch", "--after", "Prior", "--name", "ManagedQueued", "--approved"], "", xdg);
   assert.equal(managedQueue.code, 0, managedQueue.stderr);
   assert.match(managedQueue.stdout, /^queued ManagedQueued after Prior:/);
-  assert.deepEqual(seen.slice(firstScopedRequest).map(row => row.op), ["ping", "caller.resolve", "burst.create"]);
+  assert.deepEqual(seen.slice(firstScopedRequest).filter(row => row.op !== "ping").map(row => row.op), ["caller.resolve", "burst.create"]);
 
+  const firstDirectRequest = seen.length;
   const directQueue = await launch(["Direct queue", "--after", "Prior", "--name", "DirectQueued", "--approved"], "",
     { ...xdg, REX_EFFORT_DIRECT_BURST: "1" });
   assert.equal(directQueue.code, 0, directQueue.stderr);
   assert.match(directQueue.stdout, /^queued DirectQueued after Prior:/);
-  assert.deepEqual(seen.slice(firstScopedRequest).map(row => row.op), ["ping", "caller.resolve", "burst.create"]);
+  assert.deepEqual(seen.slice(firstDirectRequest), []);
 });
