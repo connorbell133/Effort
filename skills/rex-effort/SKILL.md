@@ -369,6 +369,8 @@ An approved `burst --from-orchestrator` or `burst --after` can run through the e
 
 With the independently installed CLI, `portfolio --json`, `inbox`, `board --json`, and `handoff` (including `--json`) require a running engine. They never start one. If needed, run `rex-effort-engine serve --daemon` in another terminal. Portfolio is global. For the other reads, select a configured effort with `-e NAME` or run inside its Rex session. Use `handoff --json` for a closed session. Text Board and portfolio commands, direct mode, and explicit config paths need the compatibility CLI.
 
+For `ask` and `done`, stay in the Rex block where the work originated. A queued `send` or `wait` timeout exits 124. After a disconnect, look at the target before sending again. The installed CLI runs `doctor` offline using `rex-effort-engine`. Use `-e NAME` for notes and project edits without a live Rex connection. Read back an edit after losing its reply. `note --clear` still uses the compatibility installation.
+
 Check the target block before repeating a terminal or service action after a disconnect. A typed engine mutation can return an uncertain receipt even when Rex applied the effect.
 | | |
 |---|---|

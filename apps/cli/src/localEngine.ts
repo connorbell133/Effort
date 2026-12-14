@@ -37,7 +37,7 @@ export function terminalCaller(effort: string): EngineParams<"caller.resolve"> {
 /** Connect directly while an owner is already running. The launcher is used only when startup is needed. */
 export async function withCliEngine<T>(
   work: (client: Client, waitFor: (operation: EngineOperation) => Promise<void>) => Promise<T>,
-  { startIfNeeded = true, operation = "caller.resolve" }: { startIfNeeded?: boolean; operation?: EngineOperation } = {},
+  { startIfNeeded = true, operation = "caller.resolve", signal }: { startIfNeeded?: boolean; operation?: EngineOperation; signal?: AbortSignal } = {},
 ): Promise<T> {
   const path = socketPath();
   const client = createClient({ connect: socketTransport(path) });
@@ -50,6 +50,7 @@ export async function withCliEngine<T>(
     launcher.once("error", error => { launchError = error; });
   }
   async function waitFor(operation: EngineOperation) {
+    signal?.throwIfAborted();
     while (!client.ready(operation)) {
       if (launchError) throw launchError;
       if (performance.now() >= deadline) {
@@ -58,9 +59,11 @@ export async function withCliEngine<T>(
       if (ownedSocket(path)) client.start();
       if (startIfNeeded && !launcher && client.connectionState() === "disconnected" && performance.now() - waiting >= 1000) startOwner();
       await delay(25);
+      signal?.throwIfAborted();
     }
   }
   try {
+    signal?.throwIfAborted();
     if (ownedSocket(path)) client.start();
     else if (startIfNeeded) startOwner();
     else throw new EngineError("unavailable_before_dispatch", "Start the Effort engine before running this command.");

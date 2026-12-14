@@ -70,6 +70,29 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
                                # label (letters, digits, spaces, _ . -), an existing effort or session, or a missing directory
 
+### Signals and offline diagnosis
+
+For a configured effort, `send`, `ask`, `done` and `wait` use the local owner. The independent installation can
+start it through `rex-effort-engine` on PATH. The source CLI retains compatibility for explicit config paths,
+direct execution and an unavailable owner before dispatch. Only the original Rex caller can supply the
+block identity for `ask` or `done`. The owner resolves successor blocks using the current state.
+
+- A timed-out `wait` or queued `send` exits 124. Ctrl-C exits 130, including while waiting for the Rex link.
+- If the connection drops during a send, inspect the recipient before repeating it. The client sends no automatic retry.
+- `doctor` uses the installed private executable even with the engine stopped. Use `-e NAME` or an explicit
+  config path. Plain text exits 1 when diagnosis finds problems. `doctor --json` prints the problems array in a JSON object.
+
+### Notes and project configuration
+
+Select a configured effort with `-e NAME`. The independently installed CLI uses the local engine for
+`note`, `note TEXT`, `project-config` and `project-config --update JSON`. It starts the engine when needed.
+Named project reads and edits work while the Rex event stream is down. Without an explicit name, the
+owner needs a live session to resolve the caller. If an edit loses its reply, read the current notes or
+project configuration before repeating it. The CLI does not retry the edit.
+
+Clearing notes, selecting an explicit config file for project edits, and direct mode still use the
+compatibility installation. The source CLI retains its existing offline edits when no owner is available.
+
 ### Snapshot commands
 
 The independently installed CLI connects to an existing local engine for these reads. If none is running,

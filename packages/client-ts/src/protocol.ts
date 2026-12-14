@@ -332,6 +332,13 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "prompt.read": [PromptTarget, PromptFile];
   "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
   "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
+  "block.sendLocal": [Effort & {
+    target: string; text: string; timeout: number; force: boolean; queue: boolean;
+    caller?: { block?: string; codexThread?: string; actor?: "app" | "engine" };
+  }, { status: "delivered" | "timeout" | "unknown"; message: string }];
+  "signal.wait": [Effort & { target: string; until: "idle" | "done" | "ask"; timeout: number }, { text: string; exitCode?: 124 }];
+  "signal.ask": [Effort & { block: string; text: string }, { text: string }];
+  "signal.done": [Effort & { block: string; text?: string }, { text: string }];
   "caller.resolve": [{ effort?: string; block?: string; session?: string }, (Effort & { block?: string }) | null];
   "checkout.hold": [CheckoutHoldParams, CheckoutHold];
   "checkout.tryHold": [CheckoutHoldParams, { status: "held"; hold: CheckoutHold } | { status: "busy"; taken: string[] }];
