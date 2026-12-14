@@ -8,6 +8,7 @@ const legacy = read("wire-v1.fixtures.json").legacyOperations;
 const compatibility = read("v1-compatibility-floor.json");
 const manifest = read("operations-v1.json");
 const advertised = wire.$defs.request.properties.op.enum;
+const recoveryClasses = new Set(["read", "idempotent-write", "receipted-write", "external-effect-uncertain", "long-running"]);
 
 function checkReference(ref, name) {
   assert.equal(typeof ref, "string", name + " must name a schema");
@@ -23,6 +24,7 @@ function checkCoverage(contracts, operations, legacyOperations) {
     assert.equal(entry.version, 1);
     assert.equal(entry.legacy, legacyOperations.includes(name), name + " changed its legacy capability policy");
     assert.equal(typeof entry.needsRex, "boolean", name + " must state Rex readiness");
+    assert.ok(recoveryClasses.has(entry.recovery), name + " must state one valid recovery class");
     checkReference(entry.params, name + " params");
     checkReference(entry.result, name + " result");
     assert.match(entry.fixtures, /^[a-zA-Z0-9-]+\.fixtures\.json$/);
@@ -46,4 +48,13 @@ test("the contract gate rejects missing operation coverage, dangling results and
   assert.throws(() => checkCoverage(missing, advertised, legacy), /every advertised operation/);
   assert.throws(() => checkCoverage({ ...manifest, board: { ...manifest.board, result: "operations-v1.schema.json#/$defs/absent" } }, advertised, legacy), /absent definition/);
   assert.throws(() => checkCoverage({ ...manifest, board: { ...manifest.board, legacy: false } }, advertised, legacy), /legacy capability policy/);
+});
+
+test("the contract gate requires exactly one recognized recovery class", () => {
+  const { recovery: _removed, ...board } = manifest.board;
+  assert.throws(() => checkCoverage({ ...manifest, board }, advertised, legacy), /board must state one valid recovery class/);
+  for (const recovery of ["safe-to-replay", ["read", "idempotent-write"]]) {
+    assert.throws(() => checkCoverage({ ...manifest, board: { ...board, recovery } }, advertised, legacy),
+      /board must state one valid recovery class/);
+  }
 });
