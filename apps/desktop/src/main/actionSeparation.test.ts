@@ -27,17 +27,26 @@ test("the composed bridge preserves desktop diff, Run, and burst actions", { tim
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-action-separation-")));
   const cwd = join(dir, "work tree");
   const entry = join(dir, "stub.cjs");
+  const shell = join(dir, "shell");
   const log = join(dir, "calls.jsonl");
   mkdirSync(join(cwd, ".git"), { recursive: true });
-  const env = process.env;
-  process.env = { ...env, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh",
-    REX_EFFORT_ENGINE_ENTRY: entry, PATH: `${dir}:${env.PATH}` };
+  // Keep the native environment object so macOS child processes inherit the fixture PATH.
+  const fixtureEnv = {
+    HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: shell,
+    REX_EFFORT_ENGINE_ENTRY: entry, PATH: dir,
+  };
+  const previous = Object.keys(fixtureEnv).map(key => [key, process.env[key]] as const);
   let stopBridge = () => {};
   t.after(() => {
     stopBridge();
-    process.env = env;
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   });
+  Object.assign(process.env, fixtureEnv);
+  writeFileSync(shell, `#!${process.execPath}\nprocess.stdout.write("\\0__PATH__" + process.env.PATH + "\\0");\n`, { mode: 0o700 });
 
   writeFileSync(entry, `#!${process.execPath}
 const { appendFileSync } = require("node:fs");
