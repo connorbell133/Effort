@@ -71,6 +71,11 @@ web build directory containing `index.html`. The executable also accepts `--sock
 connections and leaves the engine running. The gateway reads the configured host connections and their stored
 passwords. Edit these through the desktop bridge or the host configuration.
 
+Run `node apps/web/scripts/build-isolated.mjs /path/to/empty-directory` from a checkout to build the renderer
+from the web, UI, and SDK packages. Set `REX_EFFORT_WEB_ROOT` to that directory's `apps/web/dist`. The
+installed-browser fixture uses this build to exercise sign-in, burst submission, and event recovery.
+[Reproduce the isolated installation](../../packages/gateway/README.md#verify-an-isolated-build)
+
 The same selection applies to `serve --http --install` and `serve --http --uninstall` on macOS.
 The gateway login job stores the installed entry, socket, port and web path in the existing bridge plist.
 The engine has a separate login job. [Gateway login configuration](../../packages/gateway/README.md)

@@ -11,7 +11,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const { chromium } = createRequire(join(root, "apps/web/package.json"))("playwright-core");
+const webSource = process.env.EFFORT_TEST_WEB_STAGE_ROOT ?? root;
+const { chromium } = createRequire(join(webSource, "apps/web/package.json"))("playwright-core");
 const node = process.execPath;
 
 async function until(ready, description) {
@@ -130,19 +131,18 @@ test("installed gateways preserve browser permissions and remote recovery across
   try {
     for (const directory of [gateway, peerInstall, tarballs, bin, repo, join(home, "efforts"), state, worktrees]) mkdirSync(directory, { recursive: true });
     cpSync(join(root, "engine/node/dist"), engine, { recursive: true });
-    cpSync(join(root, "apps/web/dist"), web, { recursive: true });
+    cpSync(join(webSource, "apps/web/dist"), web, { recursive: true });
     assert.ok(existsSync(join(engine, "engine-artifact.json")));
     assert.ok(existsSync(join(web, "index.html")));
 
     const hostRelease = JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version;
-    const pack = (packageRoot, packEnv = env) => {
-      const cwd = join(root, packageRoot);
+    const pack = (cwd, packEnv = env) => {
       const info = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
       isolatedExec("npm", ["pack", "--pack-destination", tarballs], cwd, packEnv);
       return join(tarballs, info.name.replace(/^@/, "").replace("/", "-") + "-" + info.version + ".tgz");
     };
-    const sdkTar = pack("packages/client-ts");
-    const gatewayTar = pack("packages/gateway", { ...env, EFFORT_GATEWAY_HOST_RELEASE: hostRelease });
+    const sdkTar = pack(join(webSource, "packages/client-ts"));
+    const gatewayTar = pack(join(root, "packages/gateway"), { ...env, EFFORT_GATEWAY_HOST_RELEASE: hostRelease });
     for (const install of [gateway, peerInstall]) {
       writeFileSync(join(install, "package.json"), '{"name":"isolated-gateway","private":true}\n');
       isolatedExec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", sdkTar, gatewayTar], install);
@@ -346,12 +346,16 @@ test("installed gateways preserve browser permissions and remote recovery across
     }
     assert.equal((await fetch(url + "/bridge/capture", data([archivedFile]))).status, 500);
 
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
+    browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH, headless: true,
+      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(temp, "browser-config"), XDG_CACHE_HOME: join(temp, "browser-cache") },
+    });
     const context = await browser.newContext();
-    const login = await context.request.post(url + "/bridge/login", { data: [password] });
-    assert.equal(login.status(), 200);
     const page = await context.newPage();
     await page.goto(url + "/local/" + effort + "/");
+    await page.getByRole("heading", { name: "Sign in to Effort" }).waitFor();
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("main").getByRole("link", { name: "Predecessor", exact: true }).waitFor();
     await page.evaluate(() => {
       window.gatewayProof = { ready: false, patches: [] };
