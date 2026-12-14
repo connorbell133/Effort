@@ -46,6 +46,8 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 
 The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
 
+The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
+
 ## Quickstart
 
 ### 1. Prepare your Mac
@@ -164,6 +166,10 @@ Effort Core runs as a persistent Node service. Its package under `engine/node/` 
 
 For an engine installation that will be paired with separate clients, build with `pnpm --dir engine/node build --engine-only`. The standard build also packages the compatibility shell for older desktop and CLI installations.
 
+Local SDK clients can edit scoped settings, project overrides and prompts through the private engine. If a note append loses its reply, recover with the original effort, request ID and text. [Private edits and note recovery](docs/reference/engine.md#private-edits-and-note-recovery)
+
+The independently assembled CLI uses `rex-effort-engine` on PATH for local `serve` and its daemon controls. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway entry for `serve --http` and `serve --password`.
+
 [Command ownership and standalone operation](docs/engine-command-inventory.md)
 
 The host keeps local burst timing and coverage from Rex observations, alongside separate queue delays and ask-to-resume timing. The timing file contains timestamps, states, and opaque local identifiers. [Local work timing](docs/reference/engine.md#local-work-timing)
@@ -267,6 +273,8 @@ rex-effort serve --http
 ```
 
 Set `REX_EFFORT_ENGINE_SOCKET` for an engine using a custom socket. The gateway defaults to `serve.sock` in Effort's state directory and the same loopback port setting as the desktop. With only the socket configured, the gateway serves the HTTP API and event stream. Stop the gateway independently of the engine.
+
+On macOS, keep the configured gateway running at login with `rex-effort serve --http --install`. Run `rex-effort serve --http --uninstall` before removing the gateway. The engine's login service is controlled separately by `rex-effort serve --install`.
 
 This gateway supports the Board, burst submission and recovery, sending messages, and terminal output including saved scrollback. Use the desktop-hosted bridge for chat history, review actions, attachments, dictation and desktop setup. The desktop CLI uses its built-in bridge when `REX_EFFORT_GATEWAY_ENTRY` is unset. [Separate installation and capabilities](packages/gateway/README.md)
 

@@ -1,20 +1,31 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { commandMetadata } from "./commandMetadata.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runCheckout, usesCheckout } from "./checkout.ts";
-import { withGateway } from "./shell/gateway.ts";
+import { withService } from "./shell/service.ts";
 import { runBurst, supportsBurst } from "./burst.ts";
 
-const legacy = async (invocation: ShellInvocation) => (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand(invocation, {
-  live: async args => (await import("./read.ts")).readMain(args),
-  serve: {
-    entry: fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)),
-    http: async () => (await import("../../web/server/headless.ts")).httpCommand(),
-    password: async action => (await import("../../web/server/headless.ts")).passwordCommand(action),
-  },
-});
+const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
+
+const legacy = async (invocation: ShellInvocation) => {
+  if (installed) throw Error("The " + invocation.command + " command requires the Effort compatibility installation.");
+  return (await import("../../../engine/node/src/engine/cli.ts")).runEngineCommand(invocation, {
+    live: async args => (await import("./read.ts")).readMain(args),
+    serve: {
+      entry: fileURLToPath(new URL("../../../bin/rex-effort", import.meta.url)),
+      http: async () => (await import("../../web/server/headless.ts")).httpCommand(),
+      password: async action => (await import("../../web/server/headless.ts")).passwordCommand(action),
+    },
+  });
+};
 
 async function dispatch(invocation: ShellInvocation) {
+  if (invocation.command === "live") {
+    const options = invocation.options();
+    if (options) await (await import("./read.ts")).readMain(options.args as string[]);
+    return;
+  }
   const burst = invocation.command === "burst";
   if ((!burst && !usesCheckout(invocation.command)) || /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json")) {
     return legacy(invocation);
@@ -33,10 +44,17 @@ async function dispatch(invocation: ShellInvocation) {
   }
   let enteredWorkflow = false;
   try {
-    return await engine.withCliEngine(async client => {
+    return await engine.withCliEngine(async (client, waitFor) => {
+      const operation = burst ? (options.check ? "burst.check" : "burst.create") : "checkout.run";
+      // An ambient Rex block makes caller resolution consult the live session and its blocks.
+      await waitFor(operation);
       const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
+      if (selected) await waitFor(operation);
       enteredWorkflow = true;
-      if (!selected) return legacy(invocation);
+      if (!selected) {
+        if (installed) throw Error("Select a configured effort with -e.");
+        return legacy(invocation);
+      }
       if (burst) {
         if (!await runBurst(invocation, options, client, selected.effort)) return legacy(invocation);
         return;
@@ -48,11 +66,13 @@ async function dispatch(invocation: ShellInvocation) {
   } catch (error) {
     // Only capability discovery and local startup can precede a compatible dispatch.
     const code = (error as NodeJS.ErrnoException).code;
-    if (!enteredWorkflow && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
+    if (!enteredWorkflow && installed && code === "ENOENT")
+      throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
+    if (!enteredWorkflow && !installed && ["unsupported_version", "unsupported_operation", "unavailable_before_dispatch", "ENOENT"].includes(code ?? "")) {
       return legacy(invocation);
     }
     throw error;
   }
 }
 
-export const main = (args: string[]) => runShell(args, commandMetadata, request => withGateway(request, dispatch));
+export const main = (args: string[]) => runShell(args, commandMetadata, request => withService(request, dispatch));

@@ -40,8 +40,15 @@ export async function runBurst(
     if (canUseLegacyPath(error)) return false;
     throw Error((error instanceof Error ? error.message : String(error)) + ". Burst request " + requestId + ".", { cause: error });
   }
-  if (!result) throw Error("The host returned no launch receipt. Burst request " + requestId + ".");
-  if ("message" in result) throw Error(result.message + " Request " + result.requestId + ".");
+  if (!result || result.requestId !== requestId || result.effort !== effort)
+    throw Error("The host returned no matching launch receipt. Burst request " + requestId + ".");
+  if ("message" in result) throw Error(result.message + " Request " + requestId + ".");
+  const present = (value: unknown) => typeof value === "string" && value.length > 0;
+  const valid = result.phase === "started" ? present(result.block) && present(result.label)
+    : (result.phase === "starting" || result.phase === "queued") &&
+      present(result.queueId) && present(result.after) && present(result.afterName);
+  if (!valid || !present(result.name))
+    throw Error("The host returned an invalid launch receipt. Burst request " + requestId + ".");
   const text = result.phase === "started" ? result.label
     : result.phase === "starting" ? "starting " + result.name + ": " + result.afterName + " is already accepted"
     : "queued " + result.name + " after " + result.afterName + ": it starts in its checkout once rex-effort accept " + result.afterName;

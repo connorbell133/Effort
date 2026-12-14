@@ -362,6 +362,164 @@
           "$ref": "#/$defs/receipt"
         }
       ]
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "existing"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "existing": {
+          "type": "boolean"
+        }
+      }
+    },
+    "gitParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "effort"
+      ],
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "expectedProject": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      }
+    },
+    "gitStatus": {
+      "enum": [
+        "plain",
+        "unborn",
+        "ready",
+        "workspace"
+      ]
+    },
+    "bindingParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "effort",
+        "block",
+        "project"
+      ],
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]+$"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      }
+    },
+    "binding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "effort",
+            "block",
+            "session",
+            "kind"
+          ],
+          "properties": {
+            "project": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]+$"
+            },
+            "session": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "detached"
+          ],
+          "properties": {
+            "detached": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "project",
+                "effort",
+                "block",
+                "session",
+                "kind",
+                "terminal"
+              ],
+              "properties": {
+                "project": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]+$"
+                },
+                "session": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "const": "codex"
+                },
+                "terminal": {
+                  "const": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   }
 }

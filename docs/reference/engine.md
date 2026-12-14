@@ -34,6 +34,21 @@ executable. The existing public CLI and launchd paths continue to work. [Engine 
 
 Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The standard build also contains the compatibility shell.
 
+Run `rex-effort -e EFFORT doctor` or `rex-effort -e EFFORT doctor --json` with the daemon stopped.
+Diagnosis uses the installed engine executable and reads local state and Rex. It
+does not take the service lease. Text mode exits 1 when it reports problems. JSON mode returns the same
+findings with exit 0. Settings, profiles, configuration repair, scorecards and stdin hooks continue to
+work without an Effort owner. The installed engine smoke test checks these paths and concurrent config
+edits with a private state directory.
+
+A launchd install validates the replacement engine before unloading the current service. Uninstall
+remains available if that executable is missing. Unit tests cover bootstrap and uninstall with an
+isolated home and a fake launchd runner.
+
+The separately assembled CLI delegates local `serve` controls to `rex-effort-engine` on PATH and keeps the relay on standard input and output. Set `REX_EFFORT_GATEWAY_ENTRY` to the installed gateway executable for HTTP and password commands. The desktop installation provides its built-in bridge and HTTP login service.
+
+The independent CLI artifact currently verifies checkout, service controls and relay streaming. Use the compatibility package for commands still being migrated to the public SDK.
+
 For a read-only diagnostic against Rex, use `rex-effort live sessions`, `live blocks SESSION_ID`,
 `live capture BLOCK_ID` or `live watch`. Use full Rex IDs. These commands share a separate observer that
 has no effort engine lock. `live ping` reports its PID. A custom `REX_EFFORT_READ_SOCKET` connects to an
@@ -89,6 +104,8 @@ version and supported operation names through the existing `ping` and caches the
 TypeScript service that returns the original ping result receives the original request format for its existing
 operations. An older client can still send that format to a current service. Direct HTTP and Electron callers
 continue to use the named bridge methods and their existing caller and host checks.
+
+**[Private edits and note recovery](#private-edits-and-note-recovery)** are available only when the engine advertises them.
 
 Version 1 requests carry `version`, a positive integer `id`, `op` and a `params` object. The service validates
 the envelope and parameters before dispatch. The Rex adapters exposed in version 1 cover session listing,
@@ -295,7 +312,26 @@ The dashboard shows completion reports under **Unread reports**. The notificatio
 
 The dashboard nests bursts under whoever started them. The orchestrator receives their DONE and NEEDS YOU notices, and you can open a burst directly to inspect its work or reply.
 
+### Private edits and note recovery
+
+On the private socket, the SDK's `configuration(client)` selects global or effort scope for
+`settings.set`, `settings.patch` and `settings.unset`. Removing an override reveals the inherited value.
+Send project-owned changes through `project.config.update`. A null change removes an override.
+`prompt.read` and `prompt.write` resolve named Markdown files in the user's global prompts directory.
+A null write restores a built-in prompt. These operations add no HTTP methods or credential access.
+
+For `notes.append`, keep the host, effort, request ID and exact text before dispatch.
+If the reply is lost, use those same inputs on the original host to recover the current list.
+The effort state stores request and text hashes atomically with the note. Clearing a note keeps
+its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
+original state or ID is unavailable, inspect the notes before deciding whether to append again.
+The standalone CLI keeps its existing behavior and cannot recover a private request by ID.
 
 ### CLI checkout and terminal routing
 
 The CLI resolves its effort and Rex block with the local engine. Its caller context includes an explicit checkout directory and actor when required. A waiting hold retries only an explicit busy response. A lost acknowledgement stops the request. The CLI builds its service JSON command field from the input it supplied. The engine projects the service result without shell text.
+
+
+### Build the CLI artifact
+
+Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /absolute/client-sdk --output /absolute/cli-artifact` with the release's command inventory and built SDK package. The artifact contains the CLI scripts, command inventory, public SDK, and a `cli-artifact.json` manifest. Its help is rendered by the CLI shell. The installed service test targets an existing owner over the public SDK. CLI commands still in the dispatcher migration retain their compatibility paths in development and bundled installations.

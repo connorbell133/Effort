@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { liveBlocks } from "./readEngine.ts";
+import { liveBlocks } from "../../../../engine/node/src/engine/readObserver.ts";
 import { serveLink } from "./serve.ts";
 
 test("Rex snapshot matches Python's placed, detached and blocked terminal projections", () => {
@@ -23,13 +23,24 @@ test("Rex snapshot matches Python's placed, detached and blocked terminal projec
 });
 
 test(
-  "the headless CLI shares one private read engine across clients, even with Python absent",
+  "an isolated CLI shares one private read observer across clients, preserving the legacy wire behavior",
   { timeout: 15_000 },
   async (t) => {
     const dir = await mkdtemp(join("/tmp", "rex-read-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, "read.sock");
-    const exe = fileURLToPath(new URL("../../../../bin/rex-effort-read", import.meta.url));
+    const install = join(dir, "installed");
+    const cliSource = new URL("../../../../apps/cli/", import.meta.url);
+    await mkdir(join(install, "bin"), { recursive: true });
+    await mkdir(join(install, "src"));
+    for (const resource of ["bin/rex-effort-read", "src/read.ts", "src/readConnection.ts"])
+      await copyFile(new URL(resource, cliSource), join(install, resource));
+    await writeFile(join(install, "package.json"), '{"type":"module"}');
+    await writeFile(join(install, "cli-artifact.json"), "{}");
+    const exe = join(install, "bin/rex-effort-read");
+    await chmod(exe, 0o700);
+    const owner = new URL("../../../../engine/node/bin/rex-effort-engine", import.meta.url);
+    await symlink(fileURLToPath(owner), join(dir, "rex-effort-engine"));
     const env = { ...process.env, PATH: dir, REX_EFFORT_READ_SOCKET: path, REX_SESSION: "wrong", REX_BLOCK: "wrong" };
     const cli = (...args: string[]) => promisify(execFile)(exe, args, { env, timeout: 4000 });
     await symlink(process.execPath, join(dir, "node"));
@@ -49,6 +60,7 @@ else { console.error("missing target"); process.exit(3); }
 `,
       { mode: 0o700 },
     );
+    assert.match((await cli("--help")).stdout, /rex-effort-read serve/);
     const engine = spawn(exe, ["serve"], { env, stdio: "ignore" });
     const exited = once(engine, "exit");
     t.after(async () => {

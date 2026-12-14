@@ -71,6 +71,10 @@ web build directory containing `index.html`. The executable also accepts `--sock
 connections and leaves the engine running. The gateway reads the configured host connections and their stored
 passwords. Edit these through the desktop bridge or the host configuration.
 
+The same selection applies to `serve --http --install` and `serve --http --uninstall` on macOS.
+The gateway login job stores the installed entry, socket, port and web path in the existing bridge plist.
+The engine has a separate login job. [Gateway login configuration](../../packages/gateway/README.md)
+
 The independent gateway serves the Board and effort list, archive and terminal reads, handoff, profile and
 settings reads, notes, poll, burst preflight and submission, receipt lookup, and message sending. The desktop
 bridge provides transcript and review actions, file and attachment access, dictation and setup. Gateway
@@ -343,3 +347,9 @@ The default model can be downloaded explicitly through the microphone button and
 For Ollama, run version 0.40 or later on `127.0.0.1:11434`. **Refresh models** checks installed models for audio input.
 Effort sends audio to the chosen local model, and reports when that model or its server is unavailable. Use Settings → Voice
 to switch back to Whisper. Ollama model downloads are managed separately in Ollama.
+
+## Desktop setup and project recovery
+
+Desktop setup uses the existing public engine SDK connection for project inspection, effort creation, lead recovery, prompt edits, notes and scoped preferences. The native picker still grants one exact folder, and Git initialization still requires the native confirmation for that project. Connection trust settings and custom harness command templates use their existing compatibility paths.
+
+The desktop keeps the original request ID when a setup or note reply is lost. Retry the same selection to resume its receipt. The desktop journal holds only request IDs and fingerprints in the app's data directory. It retains those IDs across an app restart and clears them after confirmation. The engine checks project ownership and the original inputs before committing changes.

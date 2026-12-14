@@ -3,8 +3,8 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { createClient, EngineError, type Client, type EngineParams } from "@effort/client-ts";
+import { engineExecutable } from "./shell/engineExecutable.ts";
+import { createClient, EngineError, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
 
 const CONNECT_MS = 10_000;
@@ -22,8 +22,7 @@ function ownedSocket(path: string) {
 
 /** The private executable arbitrates startup on the same state lease across clients. */
 function bootstrap(): ChildProcess {
-  const repositoryEngine = fileURLToPath(new URL("../../../bin/rex-effort-engine", import.meta.url));
-  return spawn(lstatSync(repositoryEngine, { throwIfNoEntry: false }) ? repositoryEngine : "rex-effort-engine",
+  return spawn(engineExecutable(),
     ["serve", "--connect"], { stdio: ["pipe", "ignore", "ignore"], shell: false });
 }
 
@@ -34,7 +33,9 @@ export function terminalCaller(effort: string): EngineParams<"caller.resolve"> {
 }
 
 /** Connect directly while an owner is already running. The launcher is used only when startup is needed. */
-export async function withCliEngine<T>(work: (client: Client) => Promise<T>): Promise<T> {
+export async function withCliEngine<T>(
+  work: (client: Client, waitFor: (operation: EngineOperation) => Promise<void>) => Promise<T>,
+): Promise<T> {
   const path = socketPath();
   const client = createClient({ connect: socketTransport(path) });
   const deadline = performance.now() + CONNECT_MS;
@@ -45,10 +46,8 @@ export async function withCliEngine<T>(work: (client: Client) => Promise<T>): Pr
     launcher = bootstrap();
     launcher.once("error", error => { launchError = error; });
   }
-  try {
-    if (!ownedSocket(path)) startOwner();
-    else client.start();
-    while (!client.ready("caller.resolve")) {
+  async function waitFor(operation: EngineOperation) {
+    while (!client.ready(operation)) {
       if (launchError) throw launchError;
       if (performance.now() >= deadline) {
         throw new EngineError("unavailable_before_dispatch", "Start or update the Effort engine and try again.");
@@ -57,7 +56,12 @@ export async function withCliEngine<T>(work: (client: Client) => Promise<T>): Pr
       if (!launcher && client.connectionState() === "disconnected" && performance.now() - waiting >= 1000) startOwner();
       await delay(25);
     }
-    return await work(client);
+  }
+  try {
+    if (!ownedSocket(path)) startOwner();
+    else client.start();
+    await waitFor("caller.resolve");
+    return await work(client, waitFor);
   } finally {
     client.stop();
     launcher?.stdin?.destroy();

@@ -160,3 +160,30 @@ Run `node --test engine/protocol/portable.test.mjs` with only the protocol files
 These operations are for authorized local engine clients. A gateway must separately enforce its existing method and host policies. In particular, service startup accepts the local service command and lease context. It must not become a generic command route. Keep terminal rendering, shell formatting and native actions at the client.
 
 Use one durable requestId for a terminal mutation. A recorded result can be read again by repeating the exact parameters with the same ID. A pending intent after an interruption returns uncertain, without making another key press, service start, relocation or lease. On an older engine, use a supported compatibility path only when capability negotiation failed before dispatch.
+
+## Scoped edits
+
+The [edit contracts](config-v1.schema.json) are local-only. A peer must
+advertise each name. The authenticated browser bridge gains no new method.
+File edits use a registered effort name, never a config path. Settings
+select either an effort or the global burst file. Global keys include
+the `burst.` prefix. Pass a JSON-encoded value or plain string to
+`settings.set`, a string-valued field map to `settings.patch`, and no value
+to `settings.unset`. Replies contain the matching refreshed setting rows.
+
+Use `project.config.update` for project-owned keys. A null change removes
+the override. A prompt's effort supplies context, while the named Markdown
+override belongs to the user's prompts directory. Pass literal text including
+newlines from stdin. A null prompt write restores the built-in when present.
+Keep credentials, command templates and trusted host settings outside the
+generic settings editor. The offline CLI retains its existing command paths.
+
+A `notes.append` request ID identifies one append in the effort state.
+Persist the ID at the caller before dispatch. If the reply is lost, an
+explicit recovery using the same ID, effort and exact text returns the
+current list without adding a second entry. A different payload for that
+ID fails. The host saves ID and input hashes in the same locked atomic
+state write as the note. Receipts survive note removal and remain with
+the effort state. They do not survive deletion of that state.
+
+`settings.patch` preserves literal text for string fields. Boolean, numeric, and list fields use their JSON form inside the wire field string. The engine validates the whole patch before applying it.

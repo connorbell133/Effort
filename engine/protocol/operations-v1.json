@@ -566,6 +566,106 @@
     "result": "provisioning-v1.schema.json#/$defs/optionalReceipt",
     "fixtures": "provisioning-resume-v1.fixtures.json"
   },
+  "settings.set": {
+    "version": 1,
+    "advertise": "settings.set",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/set",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "config-settings-set-v1.fixtures.json"
+  },
+  "settings.patch": {
+    "version": 1,
+    "advertise": "settings.patch",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/patch",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "config-settings-patch-v1.fixtures.json"
+  },
+  "settings.unset": {
+    "version": 1,
+    "advertise": "settings.unset",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/unset",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "fixtures": "config-settings-unset-v1.fixtures.json"
+  },
+  "project.config.update": {
+    "version": 1,
+    "advertise": "project.config.update",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/project",
+    "result": "reads-v1.schema.json#/$defs/projectConfig",
+    "fixtures": "config-project-config-update-v1.fixtures.json"
+  },
+  "prompt.read": {
+    "version": 1,
+    "advertise": "prompt.read",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/promptRead",
+    "result": "config-v1.schema.json#/$defs/prompt",
+    "fixtures": "config-prompt-read-v1.fixtures.json"
+  },
+  "prompt.write": {
+    "version": 1,
+    "advertise": "prompt.write",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/promptWrite",
+    "result": "config-v1.schema.json#/$defs/prompt",
+    "fixtures": "config-prompt-write-v1.fixtures.json"
+  },
+  "notes.append": {
+    "version": 1,
+    "advertise": "notes.append",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/append",
+    "result": "reads-v1.schema.json#/$defs/notes",
+    "fixtures": "config-notes-append-v1.fixtures.json"
+  },
+  "project.provider": {
+    "version": 1,
+    "advertise": "project.provider",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/inspectParams",
+    "result": "provisioning-v1.schema.json#/$defs/provider",
+    "fixtures": "setup-project-provider-v1.fixtures.json"
+  },
+  "project.git": {
+    "version": 1,
+    "advertise": "project.git",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/gitParams",
+    "result": "provisioning-v1.schema.json#/$defs/gitStatus",
+    "fixtures": "setup-project-git-v1.fixtures.json"
+  },
+  "project.lead.binding": {
+    "version": 1,
+    "advertise": "project.lead.binding",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/bindingParams",
+    "result": "provisioning-v1.schema.json#/$defs/binding",
+    "fixtures": "setup-project-lead-binding-v1.fixtures.json"
+  },
   "terminal.resolve": {
     "version": 1,
     "advertise": "terminal.resolve",
