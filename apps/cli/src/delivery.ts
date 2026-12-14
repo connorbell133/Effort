@@ -35,7 +35,7 @@ async function waitForChecks(
 ) {
   let starting = 4;
   while (true) {
-    const status = await client.requestEngine("pr.status", caller, signal);
+    const status = await client.requestEngine("pr.status", caller, signal, { timeoutMs: FINISH_OPERATION_TIMEOUT_MS });
     if (status.status !== "observed") throw Error(status.message);
     const pr = status.pr;
     if (pr?.state !== "OPEN" || (!waiting.has(pr.ci) && (pr.ci || starting-- <= 0))) return;
@@ -47,7 +47,8 @@ async function waitForChecks(
 
 export async function runDelivery(
   shell: ShellInvocation, options: Options, client: DeliveryClient, caller: Caller, cwd: string,
-  standalone: () => Promise<void>, poll: (signal: AbortSignal) => Promise<unknown> = signal => delay(15_000, undefined, { signal }),
+  standalone: () => Promise<void>, waitFor: (op: "recorder.request") => Promise<void>,
+  poll: (signal: AbortSignal) => Promise<unknown> = signal => delay(15_000, undefined, { signal }),
 ): Promise<number | void> {
   const { command, write } = shell;
   const text = (text: string) => write({ kind: "text", text });
@@ -79,6 +80,7 @@ export async function runDelivery(
     });
   }
   const pr = str(options.pr) ?? "";
+  if (command === "record") await waitFor("recorder.request");
   const result = command === "record"
     ? await durableWrite(shell, client, "recorder.request", { ...caller, pr, recorder: str(options.recorder) })
     : await durableWrite(shell, client, "recorder.answer", {

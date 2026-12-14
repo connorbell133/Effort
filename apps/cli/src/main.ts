@@ -40,7 +40,7 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
     if (!selected) throw Error("Select a configured effort with -e before running this command.");
     if (cleanup) return runCleanup(invocation, options, client, selected.effort, waitFor, selected.block || process.env.REX_EFFORT_BY);
     const { runDelivery } = await import("./delivery.ts");
-    return runDelivery(invocation, options, client, selected, cwd, () => legacy(invocation, true));
+    return runDelivery(invocation, options, client, selected, cwd, () => legacy(invocation, true), waitFor);
   });
 }
 

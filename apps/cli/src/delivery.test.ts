@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import { EngineError, type Client } from "@effort/client-ts";
+import { EngineError, FINISH_OPERATION_TIMEOUT_MS, type Client, type RequestOptions } from "@effort/client-ts";
 import { runDelivery } from "./delivery.ts";
 import type { Output, ShellInvocation } from "./shell/run.ts";
 
@@ -16,20 +16,25 @@ const caller = { effort: "Fixture", block: "block:caller" };
 function adapter(command: string, respond: (op: string, params: unknown) => unknown) {
   const calls: { op: string; params: unknown }[] = [];
   const output: Output[] = [];
+  const timeouts: (number | undefined)[] = [];
+  const sequence: string[] = [];
   const shell: ShellInvocation = {
     command, effort: "Fixture", raw: [], options: () => ({}), stdin: () => "",
     write: value => output.push(value), withInterruption: run => run(new AbortController().signal),
   };
   const client: Pick<Client, "requestEngine"> = {
-    requestEngine: (async (op: string, params: unknown) => {
+    requestEngine: (async (op: string, params: unknown, _signal?: AbortSignal, options?: RequestOptions) => {
+      timeouts.push(options?.timeoutMs);
+      sequence.push(op);
       calls.push({ op, params });
       return respond(op, params);
     }) as Client["requestEngine"],
   };
   let local = 0;
   return {
-    calls, output, local: () => local,
-    run: (options: Record<string, unknown> = {}) => runDelivery(shell, options, client, caller, "/tmp/checkout", async () => { local++; }, async () => {}),
+    calls, output, timeouts, sequence, local: () => local,
+    run: (options: Record<string, unknown> = {}) => runDelivery(shell, options, client, caller, "/tmp/checkout", async () => { local++; },
+      async op => { sequence.push("ready:" + op); }, async () => {}),
   };
 }
 
@@ -42,8 +47,15 @@ test("checks wait polls PR status without rerunning merge commands and preserves
       checks: [], finish: [], merge_gates: [], left: ["proof"], display: '{"left":["proof"]}' });
   assert.equal(await checks.run({ wait: true, json: true }), 1);
   assert.deepEqual(checks.calls.map(({ op }) => op), ["pr.status", "pr.status", "pr.checks"]);
+  assert.deepEqual(checks.timeouts, Array(3).fill(FINISH_OPERATION_TIMEOUT_MS));
   assert.deepEqual(checks.output[0], { kind: "progress", text: "waiting for PR #3: pending" });
   assert.equal(checks.output[1]?.kind, "text");
+});
+
+test("record waits for Rex readiness before one recording request", async () => {
+  const record = adapter("record", () => ({ recorder: "block:r", message: "Recording requested" }));
+  await record.run({ pr: "3" });
+  assert.deepEqual(record.sequence, ["ready:recorder.request", "recorder.request"]);
 });
 
 test("a URL proof outside the caller's checkout uses explicitly scoped local administration before any write", async () => {
