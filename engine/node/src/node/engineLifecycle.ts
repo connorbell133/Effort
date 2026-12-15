@@ -3,8 +3,9 @@ import { closeSync, lstatSync, openSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { acquireLock, serveLockPath, serveSocketPath, stateDir, type Bag } from "../engine/core.ts";
+import { acquireLock, serveSocketPath, stateDir, tryAcquireLock, serveLockPath, type Bag } from "../engine/core.ts";
 import { installedEngineExecutable } from "./installedEngine.ts";
+import { recoverStaleOwner } from "./serveLock.ts";
 
 export type EngineConnectionMode = "connect-only" | "start-if-needed" | "offline";
 type ConnectionOptions = {
@@ -42,6 +43,17 @@ function connect(signal: AbortSignal): Promise<Socket | null> {
       resolve(socket);
     });
   });
+}
+
+/** Whether something accepts connections on serve.sock now, without identifying or starting it. */
+export async function socketAccepts(timeoutMs = 1_000) {
+  try {
+    const socket = await connect(AbortSignal.timeout(timeoutMs));
+    socket?.destroy();
+    return !!socket;
+  } catch {
+    return false;
+  }
 }
 
 // The Mac app requires a TypeScript owner. Ping also identifies older listeners
@@ -133,13 +145,20 @@ async function connectOrStart(mode: Exclude<EngineConnectionMode, "offline">, si
   const release = await acquireLock(join(stateDir, "serve.start.lock"), false, signal);
   try {
     socket = await connect(signal);
-    if (socket) return socket;
-    const owner = await acquireLock(serveLockPath, true, signal);
-    if (owner) {
-      owner();
-      await startDaemon();
-    }
+    let started = false;
+    let heldSince = Date.now();
     while (!socket) {
+      if (!started) {
+        const owner = tryAcquireLock(serveLockPath);
+        if (owner) {
+          owner();
+          await startDaemon();
+          started = true;
+        } else if (await recoverStaleOwner({ heldSince, signal }) === "recovered") {
+          heldSince = Date.now();
+          continue;
+        }
+      }
       await delay(75, undefined, { signal });
       socket = await connect(signal);
     }

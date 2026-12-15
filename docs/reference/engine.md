@@ -6,6 +6,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 
 - Runtime
 - Engine launcher
+  - A lease held with no socket
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
@@ -69,7 +70,8 @@ standard output and its local owner. It attaches to a running owner or starts on
 arbitrates startup using its ownership lease so concurrent clients share one owner. Its
 `serve --connect-only` form requires a running owner. Either form reports diagnostics on standard error.
 
-The SDK's `startEngineRelay` returns a child with piped input and output. Desktop exchanges
+The SDK's `startEngineRelay` returns a child with piped input and output, and inherits standard error unless
+`stderr: "pipe"` is passed. Desktop exchanges
 operations through that relay. When configured to start an engine, the gateway keeps a startup
 relay and negotiates with the owner over the specified Unix socket. Clients can also use the SDK's
 disposable `ensureEngineReady` probe to wait for the greeting with `engine: "typescript"` and
@@ -116,6 +118,18 @@ default when no socket or executable override is set.
 
 [SDK launcher API](../../packages/client-ts/README.md#starting-and-attaching-to-an-engine-from-node)
 
+### A lease held with no socket
+
+An owner writes its pid and phase (`starting`, `listening`, `stopping`) into `serve.lock` while it holds it. A starter
+(`serve --connect`, `serve --daemon`, a foreground `serve`) that finds the lease held and nothing answering on
+`serve.sock` for 3 s treats the holder as stuck, as an older owner can be after `SIGTERM`. A holder that recorded
+`starting` or `stopping` in the last 15 s is still waited for. The starter finds the holder with `lsof` (the recorded
+pid when `lsof` is missing), and stops it only when its command line is an engine owner (`rex-effort-engine serve` or
+`rex-effort serve`, never a `--connect` relay): `SIGTERM`, then `SIGKILL` after 2 s. It logs the pid it stopped on
+standard error and then starts an owner as usual. When the holder is another process, cannot be found or does not
+stop, the starter exits with code 75 and a line beginning `The Effort engine cannot start:` that names the lock, the
+socket and the holder. The desktop shows that line in place of its reads until an owner connects.
+
 ## `rex-effort serve`: the engine, and one long-lived link to Rex
 
 `rex-effort serve` holds every effort in memory and acts for it; the Board is optional. It is:
@@ -158,6 +172,8 @@ default when no socket or executable override is set.
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
   that is gone with no blocks (`gone`), not a Lua error. While serve is down the app reads nothing from Rex itself (no
   `rex capture`, `rex session list` or `rex events`): it shows that the engine is required and reloads when serve returns.
+  When no owner can start because a stuck process holds `serve.lock` (see A lease held with no socket), it shows the
+  engine's reason, naming the process, instead.
 
 ### Terminal Board lifecycle
 

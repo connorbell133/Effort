@@ -5,13 +5,24 @@ import { engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
 import { engineRequired } from "./engineRequired.ts";
+import { FOREIGN_OWNER_EXIT, STUCK_OWNER_EXIT, stuckOwnerMessage, watchRelayExit } from "./relayExit.ts";
 
 let legacyOwner = false;
+/** Why no engine can start, from the relay that last gave up: shown instead of an endless wait. */
+let stuckOwner: string | null = null;
 const versionedBoards = new Set<string>();
 const relayOptions: RelayOptions = {
   start: () => {
     const child = engineRelay();
-    child.once("exit", code => { if (code === 78) { legacyOwner = true; started(); changed({}); } });
+    watchRelayExit(child, (code, lastLine) => {
+      if (code === FOREIGN_OWNER_EXIT) { legacyOwner = true; started(); changed({}); }
+      else if (code === STUCK_OWNER_EXIT) {
+        const first = stuckOwner === null;
+        stuckOwner = stuckOwnerMessage(lastLine);
+        started();
+        if (first) emit({ host: "local", setup: true });
+      }
+    });
     return child;
   },
   onEvent: (e) => {
@@ -22,6 +33,7 @@ const relayOptions: RelayOptions = {
   onState: (up) => {
     if (up) {
       legacyOwner = false;
+      stuckOwner = null;
       started();
       emit({ host: "local", setup: true }); // reconnect: refill local snapshots without touching other Boards
     } else {
@@ -38,7 +50,16 @@ export interface SdkRelay {
 
 function sdkLink(sdk: SdkRelay) {
   const client = sdk.connect(relayOptions);
+  // An identified owner ends the stuck-lock error even while Rex is down: host-only reads work again.
+  client.subscribe?.({
+    onConnectionState(state) {
+      if (state === "disconnected" || stuckOwner === null) return;
+      stuckOwner = null;
+      emit({ host: "local", setup: true });
+    },
+  });
   return {
+    connectionState: () => client.connectionState?.() ?? (client.up() ? "ready" : "disconnected"),
     start: client.start,
     stop: client.stop,
     up: client.up,
@@ -71,6 +92,11 @@ export function stop() {
 let started = () => {};
 const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
+/** While no owner is identified and the last relay could not start one, say why instead of waiting. */
+function throwIfStuck() {
+  if (stuckOwner && serve.connectionState() === "disconnected") throw new EngineError("unavailable_before_dispatch", stuckOwner);
+}
+
 const foreignOwner = () =>
   new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
 
@@ -91,6 +117,7 @@ export async function viaServe<K extends EngineRead>(
 ): Promise<EngineResult<K>> {
   await serveStarted;
   if (legacyOwner) throw foreignOwner();
+  throwIfStuck();
   try {
     return await serve.requestEngine(op, params);
   } catch (error) {
@@ -110,6 +137,7 @@ export async function requestOwner<K extends EngineOperation>(
   op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ) {
   await serveStarted;
+  throwIfStuck();
   return serve.requestEngine(op, params, signal, options) as Promise<SdkResult<K>>;
 }
 
@@ -118,6 +146,7 @@ export async function viaEngineMutation<K extends EngineOperation, F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ): Promise<EngineResult<K> | F> {
   await serveStarted;
+  throwIfStuck();
   try {
     return await serve.requestEngine(op, params, signal, options);
   } catch (error) {
