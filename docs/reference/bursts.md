@@ -323,7 +323,7 @@ worktrees; an offline legacy effort without saved ownership remains unknown.
 | `linear_projects` | `[]`; relevant Linear project mappings, each `{ "id": "project-id", "name": "optional label" }`. No credentials. |
 | `bootstrap.copy` | none; globs, relative to the checkout a new worktree is made from, of ignored files to copy into it (`[".env", "apps/*/.env"]`). [Checkout bootstrap](checkouts.md#checkout-bootstrap) |
 | `bootstrap.setup` | none; a shell command run in a new worktree after the copy (`pnpm install`); whether it passed is reported. |
-| `texts.project_context` (global/effort burst wording) | Formats shared project context with `{context}` in launches, burst briefs and handoffs. |
+| `texts.project_context` (global/effort burst wording) | Formats shared project context with `{context}` in launches, burst briefs and handoffs. `{context}` is a markdown list of the project's fields (name, host, root, folders, Linear projects, profiles, checkout policy, bootstrap, conflicts), not JSON. |
 
 Read with `rex-effort -e EFFORT project-config --json`. Update atomically with:
 
