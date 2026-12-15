@@ -24,6 +24,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { KINDS, copyName, nameProblem, type Kind } from "./agentSettings.logic";
@@ -301,7 +302,7 @@ export function PromptDialog({ effort, name, onClose }: { effort: string; name: 
         setStamp((s) => s + 1);
       } else onClose();
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not save ${name}`, description: String(e) });
+      toastManager.add({ type: "error", title: `Could not save ${name}`, description: errorText(e) });
     } finally {
       setBusy(false);
     }

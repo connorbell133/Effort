@@ -33,6 +33,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { AddAgentDialog, PromptDialog, RemoveDialog } from "./AgentsSettingsDialogs";
 import {
@@ -842,7 +843,7 @@ function AgentsSettings({ effort }: { effort: string }) {
       else await api.configSet!(effort, key, JSON.stringify(value), scope === "global");
       return true;
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not change ${what}`, description: String(e) });
+      toastManager.add({ type: "error", title: `Could not change ${what}`, description: errorText(e) });
       return false;
     } finally {
       setStamp((s) => s + 1);

@@ -8,6 +8,7 @@ import type { Approval, Channel } from "../../shared/effort";
 import { api, useBlockLive } from "../../lib/api";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 
 export function LiveCards({ effort, blockId, channel }: { effort: string; blockId: string; channel: Channel | undefined }) {
   const live = useBlockLive(channel?.approvals || channel?.live ? blockId : null);
@@ -33,7 +34,7 @@ function ApprovalCard({ effort, blockId, a }: { effort: string; blockId: string;
       await api.approve!(effort, blockId, a.id, decision);
     } catch (e) {
       setBusy(false);
-      toastManager.add({ type: "error", title: gt`Could not answer`, description: e instanceof Error ? e.message : String(e) });
+      toastManager.add({ type: "error", title: gt`Could not answer`, description: errorText(e) });
     }
   };
   const title = a.kind === "command" ? gt`Run this command?` : gt`Allow this file change?`;

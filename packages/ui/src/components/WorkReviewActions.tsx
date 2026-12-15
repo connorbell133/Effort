@@ -4,6 +4,7 @@ import { api, refreshEffortHome } from "../lib/api";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
+import { errorText } from "../lib/errorText";
 
 export function WorkReviewActions({ effort, block, reportAt }: { effort: string; block: Block; reportAt?: string }) {
   const retry = block.verdict?.delivery === "not_sent" && block.verdict.done === reportAt ? block.verdict : null;
@@ -27,7 +28,7 @@ export function WorkReviewActions({ effort, block, reportAt }: { effort: string;
       setText("");
       toastManager.add({ type: "success", title: op === "verdict.accept" ? "Work accepted" : "Rejection sent" });
     } catch (error) {
-      toastManager.add({ type: "error", title: "Could not record verdict", description: error instanceof Error ? error.message : String(error) });
+      toastManager.add({ type: "error", title: "Could not record verdict", description: errorText(error) });
     } finally {
       setBusy(false);
       void refreshEffortHome(effort);

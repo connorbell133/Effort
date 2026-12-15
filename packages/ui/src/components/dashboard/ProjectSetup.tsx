@@ -15,6 +15,7 @@ import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { EditableValue } from "./DashboardSetup";
 import { editText } from "./dashboard.logic";
 
@@ -121,7 +122,7 @@ function ProjectProfile({
   const reset = async () => {
     setBusy(true);
     try { await api.projectConfigUpdate!(effort, { [`burst.profiles.${profile.name}`]: null }, host); onEdited(); }
-    catch (e) { toastManager.add({ type: "error", title: "Could not reset project profile", description: String(e) }); }
+    catch (e) { toastManager.add({ type: "error", title: "Could not reset project profile", description: errorText(e) }); }
     finally { setBusy(false); }
   };
   return (

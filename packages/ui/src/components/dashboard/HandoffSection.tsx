@@ -15,6 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -29,7 +30,7 @@ function AddNote({ effort, onAdded }: { effort: string; onAdded: (notes: Note[])
       onAdded(await api.addNote!(effort, t));
       setText("");
     } catch (e) {
-      toastManager.add({ type: "error", title: "Could not add the note", description: String(e) });
+      toastManager.add({ type: "error", title: "Could not add the note", description: errorText(e) });
     } finally {
       setSending(false);
     }

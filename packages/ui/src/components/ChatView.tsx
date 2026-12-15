@@ -18,6 +18,7 @@ import { RunCommandContext } from "./chat/runCommand";
 import { discardSend, loadEarlier, retrySend, sendMessage, useLeadDelivery, useChat } from "../lib/chat";
 import { FileLinkChip, FileLinksContext, useKnownFiles } from "../lib/fileLinks";
 import { toastManager } from "./ui/toast";
+import { errorText } from "../lib/errorText";
 import { Button } from "./ui/button";
 import { ArchiveIcon, TerminalIcon } from "lucide-react";
 import LiveTerminal from "./chat/LiveTerminal";
@@ -285,7 +286,7 @@ export default function ChatView(props: ChatViewProps) {
               description: command.split("\n")[0],
               actionProps: { children: "Open", onClick: () => openBlock(id) },
             }),
-          (e: unknown) => toastManager.add({ type: "error", title: "Could not run it", description: String(e) }),
+          (e: unknown) => toastManager.add({ type: "error", title: "Could not run it", description: errorText(e) }),
         )
     : null;
 

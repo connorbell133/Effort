@@ -33,6 +33,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 
 export const NOT_IN_BRIDGE = "The app's bridge cannot do this yet";
 export const has = (m: keyof EffortActions) => typeof api[m] === "function";
@@ -155,8 +156,8 @@ function BurstDialogForEffort({
         recovery.present(requestId, result, { after });
       });
     } catch (e) {
-      if (burstRequests.get(home.name) === requestId) recovery.report(requestId, String(e));
-      else toastManager.add({ type: "error", title: "Could not start the burst", description: String(e) });
+      if (burstRequests.get(home.name) === requestId) recovery.report(requestId, errorText(e));
+      else toastManager.add({ type: "error", title: "Could not start the burst", description: errorText(e) });
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -394,7 +395,7 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
       toastManager.add({ type: "success", title: `${u.title} done`, description: summary || u.empty });
       onClose();
     } catch (e) {
-      toastManager.add({ type: "error", title: `${u.title} failed`, description: String(e) });
+      toastManager.add({ type: "error", title: `${u.title} failed`, description: errorText(e) });
     } finally {
       setBusy(false);
     }

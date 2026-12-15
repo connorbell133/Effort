@@ -46,6 +46,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -195,7 +196,7 @@ function ReplyBox({ home, block }: { home: EffortHome; block: Block }) {
       setText("");
       toastManager.add({ type: "success", title: `Sent to ${block.name}` });
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not send to ${block.name}`, description: String(e) });
+      toastManager.add({ type: "error", title: `Could not send to ${block.name}`, description: errorText(e) });
     } finally {
       setSending(false);
     }
@@ -242,7 +243,7 @@ function PromptChoices({ home, block, prompt }: { home: EffortHome; block: Block
       await api.answerPrompt!(home.name, block.id, prompt.kind, choice.label);
       toastManager.add({ type: "success", title: `${choice.label}: sent to ${block.name}` });
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not answer ${block.name}`, description: String(e) });
+      toastManager.add({ type: "error", title: `Could not answer ${block.name}`, description: errorText(e) });
     } finally {
       setBusy(false);
     }
