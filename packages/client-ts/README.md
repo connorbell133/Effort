@@ -35,6 +35,8 @@ per request. Cancellation before dispatch leaves shared discovery intact.
 After dispatch the client awaits a reply or reports failure.
 
 Check `canUseLegacyPath(error)` before choosing a compatibility path.
+An `unsupported_operation` refusal carries the refused `operation` and the
+owner's `ownerImplementation`, so a client can name both in its message.
 An `EngineError` with `afterDispatch` must never trigger another launch.
 Use the original effort and requestId with `operation.lookup` to investigate.
 

@@ -689,12 +689,17 @@ export class EngineError extends Error {
    * released before the field existed), `undefined` when the refusal did not come from a negotiated owner.
    */
   readonly ownerImplementation: string | null | undefined;
-  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions & { afterDispatch?: boolean; ownerImplementation?: string | null }) {
+  /** The operation the error concerns, when known. For `unsupported_operation`: the one the owner does not advertise. */
+  readonly operation: EngineOperation | "ping" | undefined;
+  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions & {
+    afterDispatch?: boolean; ownerImplementation?: string | null; operation?: EngineOperation | "ping";
+  }) {
     super(message, options);
     this.name = "EngineError";
     this.code = code;
     this.afterDispatch = options?.afterDispatch ?? (code === "timeout_after_dispatch" || code === "disconnected_after_dispatch");
     this.ownerImplementation = options?.ownerImplementation;
+    this.operation = options?.operation;
   }
 }
 

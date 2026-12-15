@@ -395,7 +395,7 @@ export function createClient(opts: ClientOptions): Client {
     const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
     if (recovery && recovery.versioned !== versioned) throw new EngineError("unsupported_version", "The original recovery dialect is unavailable.");
     if (!(versioned ? capability.operations.includes(op) : legacyOperations.some(name => name === op)))
-      throw new EngineError("unsupported_operation", "Unsupported engine operation", { ownerImplementation: capability.implementation });
+      throw new EngineError("unsupported_operation", "Unsupported engine operation", { ownerImplementation: capability.implementation, operation: op });
     if (recovery?.confirm) {
       await untilDispatch(Promise.resolve().then(recovery.confirm), signal);
       if (signal?.aborted) throw cancelled();
