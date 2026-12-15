@@ -103,6 +103,12 @@ jobs:
           candidate="$RUNNER_TEMP/installed-recovery-candidate/artifacts.json"
           proof="$RUNNER_TEMP/installed-recovery-proof"
           xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --installed-artifacts="$candidate" --installed-recovery > "$proof/recovery.json"
+      - name: Verify renamed executable startup and attachment
+        timeout-minutes: 4
+        run: |
+          xvfb-run -a node apps/desktop/scripts/installed-executable.mjs \
+            "$RUNNER_TEMP/installed-recovery-candidate/artifacts.json" \
+            > "$RUNNER_TEMP/installed-recovery-proof/renamed-executable.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: always()
         with:
