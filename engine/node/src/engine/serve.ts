@@ -18,6 +18,7 @@ import { createTranscriptConnection, resolveDesktopTranscript } from "./desktopT
 import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { createTerminalLive } from "./terminalLive.ts";
+import { staleWhileReading } from "./staleRead.ts";
 import { approveTerminal } from "./terminalOperations.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
@@ -583,7 +584,8 @@ export class ServiceModel {
   private again = false;
   private readonly boardEpoch = randomUUID();
   private readonly boards = new Map<string, EffortHome>();
-  private readonly readingPlainBoards = new Map<string, Promise<{ home: EffortHome; details: BoardDetails | null }>>();
+  /** A plain session's last Board, answered while the next observation runs (no Live keeps one current). */
+  private readonly plainBoards = staleWhileReading<{ home: EffortHome; details: BoardDetails | null }>();
   readonly scheduleQueue: QueueScheduler;
   constructor(link: Link, push: (update: EngineUpdate) => void, scheduleQueue: QueueScheduler = startStandaloneQueue) {
     this.link = link;
@@ -756,10 +758,9 @@ export class ServiceModel {
     if (closed) return { home: this.publishBoard(closedHome(closed) as EffortHome), details: null };
   }
   private plainBoard(cfg: Bag): Promise<{ home: EffortHome; details: BoardDetails | null }> {
-    const existing = this.readingPlainBoards.get(cfg.name);
-    if (existing) return existing;
-    // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision.
-    const read = (async () => {
+    // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision, and
+    // a client after the first gets the last observation at once: the new one reaches it as Board patches.
+    return this.plainBoards(cfg.name, async () => {
       const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
       if (!sid) throw Error("no Rex session named " + cfg.session);
       const raw = await this.link.request("snap", { args: { sid } });
@@ -770,9 +771,7 @@ export class ServiceModel {
       if (configured) return configured;
       const published = this.publishBoard(snapshot as EffortHome);
       return { home: published, details: boardDetails(data, published) };
-    })().finally(() => this.readingPlainBoards.delete(cfg.name));
-    this.readingPlainBoards.set(cfg.name, read);
-    return read;
+    });
   }
   async boardAction(request: Extract<EngineRequest, { op: "board.focus" | "board.itemAction" | "board.kickoff" }>) {
     const live = this.find(request.params.effort);
