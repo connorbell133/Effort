@@ -89,12 +89,6 @@ try {
   assert.match(page.url(), /#\/projects\//);
   assert.equal(await name.inputValue(), "Notes renamed");
 
-  // Closing the window or reloading gets the browser's own prompt while the edit is unsaved.
-  const unload = new Promise((done) => page.once("dialog", (d) => { done(d.type()); void d.dismiss(); }));
-  await page.close({ runBeforeUnload: true }).catch(() => {});
-  assert.equal(await unload, "beforeunload");
-  assert.equal(page.isClosed(), false, "dismissing the browser prompt keeps the page");
-
   // Discard edits leaves; nothing was ever sent to the engine.
   await leave();
   await dialog.getByRole("button", { name: "Discard edits", exact: true }).click();
@@ -107,6 +101,15 @@ try {
   await leave();
   await page.waitForURL(new RegExp(`#/local/${summary.name}`));
   assert.equal(await dialog.count(), 0);
+  // The desktop window is never held open by a silent cancelled unload (Electron shows no browser prompt).
+  await page.goto(`${origin}/index.html#/projects/${encodeURIComponent(projectKey)}`);
+  await name.fill("Unsaved again");
+  const prompted = [];
+  page.on("dialog", (d) => { prompted.push(d.type()); void d.dismiss(); });
+  await page.close({ runBeforeUnload: true });
+  await new Promise((done) => setTimeout(done, 500));
+  assert.deepEqual(prompted, []);
+  assert.ok(page.isClosed(), "closing with an unsaved edit is not silently cancelled");
   assert.deepEqual(errors, []);
   console.log("project setup validation and leave prompt: ok");
 } finally {

@@ -28,8 +28,9 @@ not exclusive ticket ownership. Adding a folder or renaming the project keeps it
 Save stays disabled, with the reason under the field, while a value breaks the engine's rules: an empty name or one over
 128 characters, no context folder, a folder path that does not start with `/`, a repository not in `owner/repository`
 form, a prefix that is not a Linear key, or a Linear project ID with other than letters, digits, `-` and `_`. Leaving the
-page with unsaved setup edits asks first (Keep editing / Discard edits); closing or reloading the window gets the
-browser's own prompt. `apps/desktop/scripts/project-setup.test.mjs` checks both against the built renderer.
+page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
+tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
+cancelled unload. `apps/desktop/scripts/project-setup.test.mjs` checks both against the built renderer.
 
 The Project dashboard's Needs you lists every effort of the project, the Team Lead included, that has an open ask, a
 merge decision or a problem (a lost connection, a failed collect, a session that is gone), with its first problem; its

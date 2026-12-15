@@ -8,6 +8,7 @@ import type {
   SettingRow,
 } from "../../shared/effort";
 import { api } from "../../lib/api";
+import { isElectron } from "../../env";
 import { HarnessIcon } from "../HarnessIcon";
 import { ProfileHarnessEditor } from "../settings/ProfileHarnessEditor";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
@@ -287,10 +288,11 @@ export function ProjectSetup({
     JSON.stringify(linear) !== JSON.stringify(baseline.linear_projects);
   const problems = projectSetupProblems({ name, folders, linear });
   const invalid = hasProjectSetupProblems(problems);
-  // Leaving with unsaved edits asks first: in-app navigation shows the dialog below, closing the window the browser's own prompt.
+  // Leaving with unsaved edits asks first: in-app navigation shows the dialog below, and in a browser closing the tab gets
+  // the browser's own prompt. Electron shows no prompt for a cancelled unload, so the desktop window is never held open.
   const leave = useBlocker({
     shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
+    enableBeforeUnload: () => dirty && !isElectron,
     withResolver: true,
   });
   useEffect(() => {
