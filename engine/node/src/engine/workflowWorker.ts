@@ -57,18 +57,24 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   return new Promise((resolve, reject) => {
     const stop = () => { if (worker.threadId !== -1) worker.postMessage("stop"); };
     const timeout = setTimeout(() => {
+      // An operation that ignores stop, such as one waiting on a lock, would otherwise hold its slot until shutdown.
       stop();
+      release();
       reject(new EngineError("operation_failed", "The host did not confirm the command before its deadline. Check its result before retrying."));
     }, timeoutMs + 1000);
     timeout.unref();
     signal?.addEventListener("abort", stop, { once: true });
     const work: Running = { pool, replied: false, stop, end: () => worker.terminate(), stopped: new Promise(done => worker.once("exit", () => done())) };
     running.add(work);
-    worker.once("message", (reply: Reply) => {
-      // The operation has finished once it replies, so it frees its pool slot now. A handle it left open must not keep
-      // the worker alive: the host ends it if it has not exited after a short grace.
+    // Once the operation replies or misses its deadline it frees its pool slot. A handle it left open must not keep the
+    // worker alive: the host ends it if it has not exited after a short grace.
+    const release = () => {
+      if (work.replied) return;
       work.replied = true;
       setTimeout(() => void worker.terminate(), replyExitGraceMs).unref();
+    };
+    worker.once("message", (reply: Reply) => {
+      release();
       if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
       else resolve(reply.result as Result);
     });

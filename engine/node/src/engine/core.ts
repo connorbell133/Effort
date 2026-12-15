@@ -195,12 +195,15 @@ function lock(path: string, flags: number, create = true): (() => void) | null {
   if (create) mkdirSync(dirname(path), { recursive: true });
   const fd = openSync(path, create ? "a+" : "r", 0o600);
   const program = 'open(my $f,"<&=3") or die $!; flock($f,$ARGV[0]) or exit(($!{EWOULDBLOCK} || $!{EAGAIN}) ? 42 : 1);';
+  // Inside an engine command, a blocking wait ends at the command's deadline instead of holding its worker forever.
   const result = spawnSync("/usr/bin/perl", ["-e", program, String(flags)], {
-    stdio: ["ignore", "ignore", "pipe", fd],
+    stdio: ["ignore", "ignore", "pipe", fd], ...commandTimeout(),
   });
   if (result.status === 0) return () => closeSync(fd);
   closeSync(fd);
   if (result.status === 42) return null;
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT")
+    throw Error("Another rex-effort command is still holding " + path + ". Try again.");
   throw result.error || new Error("cannot lock " + path);
 }
 export function withLock<T>(path: string, fn: () => T): T {
