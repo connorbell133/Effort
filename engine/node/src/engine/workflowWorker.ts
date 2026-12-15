@@ -34,6 +34,15 @@ type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: obje
 type Reply = { result: unknown } | { error: string; code?: unknown };
 type Running = { pool: Pool; replied: boolean; stopped: Promise<void>; stop: () => void; end: () => Promise<number> };
 const running = new Set<Running>();
+/**
+ * Pools whose commands wait for a free slot instead of failing when the pool is full. Settings saves and the reads
+ * that follow them are short, and a person saving a field several times in a row expects every save to land.
+ */
+const queuedPools: ReadonlySet<Pool> = new Set(["configuration"]);
+type Waiter = { pool: Pool; start: () => void; fail: (error: Error) => void };
+const waiting: Waiter[] = [];
+/** The last command of each in-order lane: a command named into a lane starts once the one before it has settled. */
+const lanes = new Map<string, Promise<unknown>>();
 /** How long a worker that has replied may take to exit on its own before the host ends it. */
 export const replyExitGraceMs = 1000;
 /** How long a worker told to stop at its deadline may clean up (a harness switch rolls back for up to 10 s). */
@@ -45,14 +54,47 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   entry: URL, op: K, params: EngineParams<K>, options?: {
     timeoutMs?: number; signal?: AbortSignal; pool?: Pool; workerEntry?: URL;
     onBusy?: () => Result; env?: NodeJS.ProcessEnv;
+    /** Commands with the same lane run one at a time, in the order they arrived, so the last edit is the one kept. */
+    lane?: string;
   },
 ): Promise<Result> {
+  if (options?.lane) {
+    const { lane, ...rest } = options;
+    const run = (lanes.get(lane) ?? Promise.resolve()).then(() => runWorkflowInWorker(entry, op, params, rest));
+    const tail = run.then(() => undefined, () => undefined);
+    lanes.set(lane, tail);
+    void tail.then(() => { if (lanes.get(lane) === tail) lanes.delete(lane); });
+    return run;
+  }
   const { timeoutMs = 25_000, signal, pool = "workflow", workerEntry = new URL(import.meta.url) } = options ?? {};
   if (!workflowModules.has(entry.href)) return Promise.reject(new EngineError("operation_failed", "Unknown workflow worker entry."));
   if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
-  if ([...running].filter(work => work.pool === pool && !work.replied).length >= capacity[pool]) {
+  if (full(pool)) {
     if (options?.onBusy) return Promise.resolve(options.onBusy());
-    return Promise.reject(new EngineError("operation_failed", "The engine is busy running commands. Try again."));
+    if (!queuedPools.has(pool)) return Promise.reject(busy());
+    return new Promise<Result>((started, failed) => {
+      // Starting takes the slot at once, before the next queued command checks the pool.
+      const waiter: Waiter = {
+        pool,
+        start: () => {
+          settle();
+          try { started(runWorkflowInWorker(entry, op, params, options)); } catch (error) { failed(error); }
+        },
+        fail: error => { settle(); failed(error); },
+      };
+      // A queued command that never got a slot fails as busy at its own deadline instead of waiting forever.
+      const timeout = setTimeout(() => waiter.fail(busy()), timeoutMs);
+      timeout.unref();
+      const aborted = () => waiter.fail(new EngineError("operation_failed", "The command was cancelled before it started."));
+      signal?.addEventListener("abort", aborted, { once: true });
+      const settle = () => {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", aborted);
+        const at = waiting.indexOf(waiter);
+        if (at !== -1) waiting.splice(at, 1);
+      };
+      waiting.push(waiter);
+    });
   }
   const job: Job = { kind, entry: entry.href, op, params, deadline: Date.now() + timeoutMs };
   const worker = new Worker(workerEntry, { workerData: job, execArgv: [], env: options?.env ?? workflowEnvironment() });
@@ -75,6 +117,7 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
       if (work.replied) return;
       work.replied = true;
       setTimeout(() => void worker.terminate(), graceMs).unref();
+      startWaiting(pool);
     };
     worker.once("message", (reply: Reply) => {
       release();
@@ -86,9 +129,26 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
       clearTimeout(timeout);
       signal?.removeEventListener("abort", stop);
       running.delete(work);
+      startWaiting(pool);
       reject(new EngineError("operation_failed", "The host lost the command worker before confirming its result."));
     });
   });
+}
+
+function busy() {
+  return new EngineError("operation_failed", "The engine is busy running commands. Try again.");
+}
+
+function full(pool: Pool) {
+  return [...running].filter(work => work.pool === pool && !work.replied).length >= capacity[pool];
+}
+
+/** Starts queued commands, oldest first, while their pool has a free slot. */
+function startWaiting(pool: Pool) {
+  for (let next = waiting.find(waiter => waiter.pool === pool); next && !full(pool); next = waiting.find(waiter => waiter.pool === pool)) {
+    if (stopping) next.fail(new EngineError("operation_failed", "The engine stopped before starting the command."));
+    else next.start();
+  }
 }
 
 /**
@@ -97,6 +157,7 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
  */
 export async function stopWorkflowWorkers(drainMs = 10_000): Promise<boolean> {
   stopping = true;
+  for (const waiter of [...waiting]) waiter.fail(new EngineError("operation_failed", "The engine stopped before starting the command."));
   const workers = [...running];
   if (!workers.length) return true;
   for (const work of workers) work.stop();

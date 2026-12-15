@@ -1198,9 +1198,10 @@ export async function serveCommand(args: string[]) {
             case "prompt.read":
             case "prompt.write":
             case "notes.append":
-              // Once dispatched, a lost transport must not cancel a committed change.
+              // Once dispatched, a lost transport must not cancel a committed change. Quick saves of one field each
+              // land, in the order they were made.
               return runWorkflowInWorker(new URL("./configEdits.ts", import.meta.url), request.op, request.params, {
-                pool: "configuration",
+                pool: "configuration", lane: "configuration-edits",
               });
             case "caller.resolve":
             case "profiles":
