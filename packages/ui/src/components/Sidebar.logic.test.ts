@@ -25,13 +25,23 @@ const blocks = [
 
 const ids = (bs: Block[]) => bs.map((x) => x.id).join(",");
 
-test("sidebarTree puts bursts and hand-started agents in one Agents section, without the orchestrator", () => {
-  const { agents, groups } = sidebarTree(blocks, "orch");
+test("sidebarTree puts bursts and hand-started agents in one Agents section, with the orchestrator apart", () => {
+  const { orchestrator, agents, groups } = sidebarTree(blocks, "orch");
+  assert.equal(orchestrator?.id, "orch");
   assert.equal(ids(agents), "notes,old-orch,a,c,b,orphan,x,y");
   assert.deepEqual(
     groups.map((g) => `${g.key}=${ids(g.blocks)}`),
     ["services=dev", "shells=zsh", "recorders=rec"],
   );
+});
+
+test("sidebarTree lists a new effort's orchestrator when it is the only block", () => {
+  const orch = { ...b("orch", "orchestrator"), name: "Orchestrator" };
+  const { orchestrator, agents, groups } = sidebarTree([orch], "orch");
+  assert.equal(orchestrator?.id, "orch");
+  assert.equal(agents.length + groups.length, 0);
+  // A project lead's Bursts list leaves it out: the Team lead row stands for it.
+  assert.equal(sidebarTree(projectLeadTree([orch], "orch").quick, "orch").orchestrator, null);
 });
 
 test("sidebarTree names a pane beside the orchestrator after it and its role", () => {

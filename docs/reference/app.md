@@ -290,7 +290,14 @@ before status. It replaces secondary profile text when known; row tooltips/acces
 model picker expose full names. Unknown harnesses use the existing named generic mark; absent harnesses omit it.
 Named efforts sit in the Efforts section, even when their title matches the project name. Click an effort title
 to open its orchestrator and fold the previously selected named effort; its separate chevron expands or folds its
-blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
+blocks without navigating or folding siblings. Expanded, a named effort lists its Orchestrator first, as its dashboard
+does, so a new effort with only its Orchestrator never reads "No blocks"; on the Orchestrator's page that row, not the
+effort's, is the current one. A newly created lead opens its orchestrator conversation directly.
+A block page in a plain Rex session names the session in its header with a muted "Not an effort" note (Effort doesn't
+manage it); the same goes for a block that has left such a session. The block breadcrumb (effort / parent / block)
+keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
+harness name give way; each segment keeps its full name in its tooltip and accessible label
+(`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).
 Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
 part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
 "orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows
