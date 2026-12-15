@@ -61,6 +61,17 @@ export function PageNotFound() {
 
 /** A link to an effort or block whose Rex session is not on this host (EFT-262). */
 export function SessionNotFound({ host, effort }: { host: string; effort: string }) {
+  // /settings/nope falls through to the effort routes (a connection may be named "settings", so no route claims
+  // the path): with no such host, it was a Settings section that does not exist (EFT-263).
+  if (host === "settings")
+    return (
+      <LinkNotFound
+        heading="Settings"
+        title="No such settings section"
+        description={`Settings has no section named “${effort}”.`}
+        back={{ label: "Open Settings", to: "/settings" }}
+      />
+    );
   const where = host === "local" ? "this Mac" : host;
   return (
     <LinkNotFound

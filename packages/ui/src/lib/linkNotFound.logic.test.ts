@@ -20,6 +20,9 @@ test("a block link in a session that is not there is missing once the board fail
   // The same name on another host is not this link's effort.
   assert.equal(effortMissing("local", "Board", failed, portfolio), true);
   assert.equal(effortMissing("studio", "Board", failed, portfolio), false);
+  // /settings/nope reaches the effort routes as host "settings": unknown, unless a connection really is named so.
+  assert.equal(effortMissing("settings", "nope", "no Rex session named nope", portfolio), true);
+  assert.equal(effortMissing("settings", "main", failed, [...portfolio, { name: "main", session: "main", host: "settings" }]), false);
 });
 
 test("a project link's key is the engine's [host, root] pair, anything else is not a project (EFT-263)", () => {
