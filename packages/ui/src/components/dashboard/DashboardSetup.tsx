@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { has, NOT_IN_BRIDGE } from "./DashboardActions";
 import { editText } from "./dashboard.logic";
 
@@ -82,7 +83,7 @@ export function EditableValue({
       toastManager.add({
         type: "error",
         title: `Could not change ${target.label}`,
-        description: String(e),
+        description: errorText(e),
       });
     } finally {
       setBusy(false);

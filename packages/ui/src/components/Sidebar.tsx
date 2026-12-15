@@ -63,6 +63,7 @@ import { CloseBlocksDialog, type CloseRequest } from "./sidebar/CloseBlocksDialo
 import type { RowAction } from "./sidebar/SidebarRowMenu";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
+import { errorText } from "../lib/errorText";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarProjectFolderHeader, sidebarFolderRowId } from "./sidebar/SidebarProjectFolderHeader";
 import { SidebarSectionHeader, type SectionMenuGroup } from "./sidebar/SidebarSectionHeader";
@@ -254,7 +255,7 @@ function EffortFolderRows({
   const copyId = (id: string) =>
     void navigator.clipboard.writeText(id).then(
       () => toastManager.add({ type: "success", title: "Copied the block id", description: id }),
-      (e: unknown) => toastManager.add({ type: "error", title: "Could not copy", description: String(e) }),
+      (e: unknown) => toastManager.add({ type: "error", title: "Could not copy", description: errorText(e) }),
     );
   const actionsOf = (block: Block): RowAction[] => {
     if (mine && selection.ids.has(block.id) && selection.ids.size > 1) {
@@ -503,7 +504,7 @@ export default function Sidebar() {
                 setMaking(e.session);
                 api
                   .init!(e.name)
-                  .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: String(err) }))
+                  .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: errorText(err) }))
                   .finally(() => setMaking(null));
               },
             },

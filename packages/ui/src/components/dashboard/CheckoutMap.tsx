@@ -24,6 +24,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { dot, gutters, homeSource, mapEfforts, type Gutter } from "./CheckoutMap.logic";
 
 const COLUMN = 16; // px per tree level
@@ -169,7 +170,7 @@ function ActionDialog({ pending, close }: { pending: Pending; close: () => void 
       setName("");
       close();
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not ${pending.action.id} ${pending.lane.name}`, description: String(e) });
+      toastManager.add({ type: "error", title: `Could not ${pending.action.id} ${pending.lane.name}`, description: errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -244,7 +245,7 @@ function LaneMenu({ lane, home, available, openChat, act }: {
           onClick={() =>
             void navigator.clipboard.writeText(lane.checkout.path).then(
               () => toastManager.add({ type: "success", title: "Copied the checkout's path" }),
-              (e) => toastManager.add({ type: "error", title: "Could not copy", description: String(e) }),
+              (e) => toastManager.add({ type: "error", title: "Could not copy", description: errorText(e) }),
             )
           }
         >
