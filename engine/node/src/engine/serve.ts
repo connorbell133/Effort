@@ -1177,6 +1177,17 @@ export async function serveCommand(args: string[]) {
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "block.diff": return blockDiff(request.params, disconnected.signal);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
+            case "setup.skills":
+            case "effort.diagnosis":
+              return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params);
+            case "hosts.routes.set":
+              // Once dispatched, a lost transport must not cancel a committed change.
+              return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "configuration",
+              });
+            case "settings.editor.set":
+            case "settings.editor.patch":
+            case "settings.editor.unset":
             case "settings.set":
             case "settings.patch":
             case "settings.unset":

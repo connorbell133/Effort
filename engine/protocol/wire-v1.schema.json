@@ -159,7 +159,13 @@
             "diagnostics.burst.confirmation",
             "diagnostics.trace.begin",
             "diagnostics.trace.end",
-            "transcript.resolve"
+            "transcript.resolve",
+            "setup.skills",
+            "effort.diagnosis",
+            "settings.editor.set",
+            "settings.editor.patch",
+            "settings.editor.unset",
+            "hosts.routes.set"
           ]
         },
         "params": {

@@ -201,6 +201,21 @@ Queued and starting receipts have queue identity. Started receipts identify a Re
 
 Verbatim rejection messages are for display. Acceptance is bound to a work round and expected checkout. The host rechecks both before handing the checkout to a successor. Duplicate DONE signals and queue reordering must not authorize a second start. Caller binding and actor fields on the private socket do not grant permission to use these operations from the HTTP surface.
 
+## Local desktop operations
+
+[Local schemas](local-v1.schema.json) cover what only a client on the same machine
+asks the owner for. Each operation is `localOnly`, and no gateway route builds one.
+
+- `setup.skills` reports whether the default Claude or Codex harness can see the
+  Effort skills.
+- `effort.diagnosis` returns Doctor's findings for one configured effort. Without
+  Rex it still reports settings problems and says session status is unavailable.
+- `settings.editor.set`, `settings.editor.patch` and `settings.editor.unset` take the
+  same parameters as `settings.*` but accept any key the CLI's `config` command
+  accepts. The `settings.*` operations keep their narrower scope.
+- `hosts.routes.set` replaces the saved list of other-host connections. Passwords
+  never travel in it. Each name is unique, and `local` is reserved.
+
 ## Checkout, delivery, cleanup and harness operations
 
 [Delivery schemas](delivery-v1.schema.json) describe the private socket.

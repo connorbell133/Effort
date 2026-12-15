@@ -26,6 +26,7 @@ export function engineOperationNeedsRex(operation: string): boolean {
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
     "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
+    "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set",
   ].includes(operation);
 }
 
@@ -89,6 +90,12 @@ type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & 
   "settings.set": [SettingTarget & { value: string }, SettingRow[]];
   "settings.patch": [SettingTarget & { fields: Record<string, string> }, SettingRow[]];
   "settings.unset": [SettingTarget, SettingRow[]];
+  "settings.editor.set": [SettingTarget & { value: string }, SettingRow[]];
+  "settings.editor.patch": [SettingTarget & { fields: Record<string, string> }, SettingRow[]];
+  "settings.editor.unset": [SettingTarget, SettingRow[]];
+  "setup.skills": [{ kind: "claude" | "codex" }, boolean];
+  "effort.diagnosis": [Effort, { session: string; problems: string[] }];
+  "hosts.routes.set": [{ routes: { name: string; url: string }[] }, { ok: true }];
   "project.config.update": [{ effort: string; changes: Record<string, string | null> }, ProjectConfig];
   "prompt.read": [PromptTarget, PromptFile];
   "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
@@ -138,6 +145,7 @@ export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "burst.cli.create" | "burst.caller.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
+  | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset" | "hosts.routes.set"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "board.focus" | "board.itemAction" | "board.kickoff" | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start" | "window.run">;
@@ -346,6 +354,13 @@ const transcriptQuery = optional((value: unknown) => value === null || engineRec
 const diagnosticBuild = (value: unknown) => typeof value === "string" && value.length <= 40;
 const traceParent = (value: unknown) => typeof value === "string" && /^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$/.test(value);
 
+const hostRoutes = (value: unknown) => Array.isArray(value) && value.length <= 64
+  && new Set(value.map(route => engineRecord(route) ? route.name : undefined)).size === value.length
+  && value.every(route => engineRecord(route) && matchesFields(route, {
+    name: name => typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(name) && name !== "local",
+    url: url => typeof url === "string" && /^https?:\/\/[^/?#\s]+$/.test(url),
+  }));
+
 const validators: Validators = {
   ...signalValidators,
   "terminal.attach": { host: value => value === "local", effort: validEffort, block: validBlock, session: optionalRexSession },
@@ -497,6 +512,12 @@ const validators: Validators = {
   },
   "diagnostics.trace.end": { span: value => engineRequestId(value), failed: value => typeof value === "boolean" },
   "transcript.resolve": { block: validBlock },
+  "setup.skills": { kind: value => value === "claude" || value === "codex" },
+  "effort.diagnosis": { effort: validEffort },
+  "settings.editor.set": { ...settingTarget, value: finishText },
+  "settings.editor.patch": { ...settingTarget, fields: value => editFields(value, false) },
+  "settings.editor.unset": settingTarget,
+  "hosts.routes.set": { routes: hostRoutes },
 };
 
 export const engineCapabilities = {

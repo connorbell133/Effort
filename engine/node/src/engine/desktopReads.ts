@@ -9,15 +9,7 @@ export async function desktopRead([op, json, ...extra]: string[]) {
   if (op === "setup.skills") {
     if (!engineRecord(params) || Object.keys(params).length !== 1 || params.kind !== "claude" && params.kind !== "codex")
       throw Error("Expected a supported setup harness.");
-    const [{ claudeCommands, codexCommands }, { homedir }] =
-      await Promise.all([import("../adapters/commands.ts"), import("node:os")]);
-    const home = homedir();
-    if (params.kind === "codex") return (await codexCommands(home)).some(command => command.name === "rex-effort");
-    const { loadBurst } = await import("./burst.ts");
-    const config = loadBurst({}, undefined, { initialize: false });
-    const plugin: unknown = config.profiles?.[config.default]?.plugin;
-    const commands = await claudeCommands({ home, cwd: "", pluginDirs: typeof plugin === "string" && plugin ? [plugin] : [] });
-    return commands.some(command => command.name === "re:effort-status");
+    return (await import("./localOperations.ts")).setupSkills(params.kind);
   }
   if (op === "diagnosis") {
     const request = validateEngineRequest({ version: ENGINE_PROTOCOL_VERSION, id: 1, op: "board", params });

@@ -5,6 +5,7 @@ import type { SettingRow } from "@effort/client-ts";
 import type { SetupItem, SetupSnapshot } from "@effort/ui/setup";
 import { keychainStore, validateLinearKey } from "./linearKeychain.ts";
 import { legacyDesktopRead, loginPath } from "./cli.ts";
+import { viaServe } from "./rexConnection.ts";
 import { effortRoot } from "./appPath.ts";
 
 export interface Probe { code: number | null; out: string; missing?: boolean }
@@ -67,7 +68,8 @@ export function setupHarnessKind(conf: HarnessSetup) {
 type DiscoverSkills = (kind: "claude" | "codex") => Promise<boolean>;
 
 export async function harnessItems(run: RunProbe, c: HarnessSetup,
-  discover: DiscoverSkills = kind => legacyDesktopRead("setup.skills", { kind }),
+  discover: DiscoverSkills = kind =>
+    viaServe("setup.skills", { kind }, () => legacyDesktopRead<boolean>("setup.skills", { kind }), "compatibility"),
 ): Promise<SetupItem[]> {
   const p = c.profiles?.[c.default ?? ""] ?? {};
   const name = p.agent || "claude", h = c.agents?.[name] ?? {};
