@@ -24,6 +24,7 @@ function fake(processes: Record<number, { command: string; ignores?: string[] }>
       if (!live.get(pid)?.ignores?.includes(signal)) live.delete(pid);
     },
     leaseFree: () => live.size === 0,
+    listening: async () => false,
   };
 }
 const stale = { heldSince: Date.now() - STALE_OWNER_MS - 1, log: () => {} };
@@ -74,6 +75,12 @@ test("a stuck engine owner is stopped, with SIGKILL when it ignores SIGTERM", as
   assert.equal(await recoverStaleOwner({ ...stale, probe: unreachable }), "recovered");
   assert.deepEqual(unreachable.signals, [[4244, "SIGTERM"]], "without lsof the recorded pid is used");
   writeFileSync(serveLockPath, "");
+});
+
+test("an owner that binds its socket while it is being identified is left running", async () => {
+  const late = { ...fake({ 4245: { command: "node /x/bin/rex-effort-engine serve --daemon" } }), listening: async () => true };
+  assert.equal(await recoverStaleOwner({ ...stale, probe: late }), "waiting");
+  assert.deepEqual(late.signals, []);
 });
 
 test("a holder that is not an engine owner, or cannot be found, is reported and never signalled", async () => {

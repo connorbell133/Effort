@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { serveLockPath, serveSocketPath, tryAcquireLock } from "../engine/core.ts";
 
@@ -54,6 +55,8 @@ export type ProcessProbe = {
   signal(pid: number, signal: NodeJS.Signals): void;
   /** Whether the lease is free now. */
   leaseFree(): boolean;
+  /** Whether an owner accepts connections on serve.sock now. */
+  listening(): Promise<boolean>;
 };
 
 function firstRun(files: string[], args: string[]) {
@@ -91,6 +94,19 @@ export const systemProbe: ProcessProbe = {
     const release = tryAcquireLock(serveLockPath);
     release?.();
     return !!release;
+  },
+  listening() {
+    return new Promise(resolve => {
+      const socket = createConnection({ path: serveSocketPath });
+      const done = (up: boolean) => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(up);
+      };
+      const timer = setTimeout(() => done(false), 1_000);
+      socket.once("connect", () => done(true));
+      socket.once("error", () => done(false));
+    });
   },
 };
 
@@ -150,6 +166,8 @@ export async function recoverStaleOwner({
   }
 
   const { pid, command } = owners[0];
+  // The holder may have bound the socket while it was being identified: then it is healthy, not stuck.
+  if (await probe.listening()) return "waiting";
   log(`rex-effort: stopping engine pid ${pid}, which holds ${serveLockPath} without listening on ${serveSocketPath} (${command})`);
   probe.signal(pid, "SIGTERM");
   if (!await waitFor(() => !probe.alive(pid) || probe.leaseFree(), TERM_WAIT_MS, signal)) {
