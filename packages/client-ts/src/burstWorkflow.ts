@@ -28,6 +28,12 @@ function burstParams(effort: string, options: BurstOptions): BurstCheck {
 }
 
 const denied = (error: unknown) => error instanceof EngineError && error.code === "invalid_request";
+/** Say plainly that nothing was sent. An incompatible version keeps its own message so the caller can act on it. */
+const notSentMessage = (error: EngineError) => error.code === "unsupported_operation"
+  ? "The running engine does not launch bursts, so this burst was not sent."
+  : error.code === "unavailable_before_dispatch"
+    ? "The engine is not available, so this burst was not sent. Retry once the Board reconnects."
+    : error.message;
 const notDispatched = (error: unknown) => error instanceof EngineError && !error.afterDispatch;
 
 /** Use the managed operations so placement, approval and attribution stay with the owner. */
@@ -62,9 +68,7 @@ export function managedLaunches(request: OwnerRequest, makeId: () => string, com
         if (denied(error) || !didUseLocal && signal?.aborted && notDispatched(error)) throw error;
         // Nothing was sent, so the burst definitely did not start. No other executor may launch it.
         if (!didUseLocal && notDispatched(error)) return { via: "owner", receipt: {
-          phase: "failed", effort, requestId, message: (error as EngineError).code === "unsupported_operation"
-            ? "The running engine does not launch bursts, so this burst was not sent."
-            : "The engine is not available, so this burst was not sent. Retry once the Board reconnects.",
+          phase: "failed", effort, requestId, message: notSentMessage(error as EngineError),
         } };
         return { via: didUseLocal ? "local" : "owner", receipt: {
           phase: "uncertain", effort, requestId, message: "The engine did not confirm the burst. Check the Board for this request.",

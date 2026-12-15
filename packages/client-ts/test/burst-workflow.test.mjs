@@ -55,9 +55,12 @@ test('only local compatibility on missing capabilities and no replay after a wri
     assert.equal((await managedLaunches(refusedBy(owner), () => target.requestId, compatibility).launch('Fixture', { task: 'Start.' })).via, 'local');
   const peer = await managedLaunches(refusedBy('effort-python-peer'), () => target.requestId, noCall).launch('Fixture', { task: 'Start.' });
   assert.deepEqual([peer.via, peer.receipt.phase], ['owner', 'failed']);
-  for (const code of ['unavailable_before_dispatch', 'unsupported_version']) {
+  for (const [code, message] of [['unavailable_before_dispatch', /not available, so this burst was not sent/],
+    ['unsupported_version', /^Incompatible owner$/]]) {
     const client = managedLaunches(async () => { throw new EngineError(code, 'Incompatible owner'); }, () => target.requestId, noCall);
-    assert.equal((await client.launch('Fixture', { task: 'Start.' })).receipt.phase, 'failed');
+    const { receipt } = await client.launch('Fixture', { task: 'Start.' });
+    assert.equal(receipt.phase, 'failed');
+    assert.match(receipt.message, message);
   }
   const denied = managedLaunches(async () => { throw new EngineError('invalid_request', 'Layout was refused', { afterDispatch: true }); },
     () => target.requestId, noCall);
