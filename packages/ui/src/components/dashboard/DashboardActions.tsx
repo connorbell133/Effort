@@ -14,7 +14,8 @@ import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepPlan, type PlanSection } from "./dashboard.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
+import { burstDrafts, checkoutOptions, isSubmitChord, RUN_NOW, runOptions, type PickerOption } from "./burstDialog.logic";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -87,7 +88,12 @@ function BurstDialogForEffort({
   const [picked, setPicked] = useState<string | null>(null);
   const name = picked ?? fallback;
   const chosen = profiles.find((p) => p.name === name);
-  const [task, setTask] = useState("");
+  // A dismissed dialog keeps its typed task (EFT-264): reopening restores it.
+  const [task, setTaskState] = useState(() => burstDrafts.get(home.name));
+  const setTask = (t: string) => {
+    setTaskState(t);
+    burstDrafts.set(home.name, t);
+  };
   const [checkout, setCheckout] = useState("automatic");
   const [path, setPath] = useState("");
   const [after, setAfter] = useState("");
@@ -125,12 +131,15 @@ function BurstDialogForEffort({
     return () => onProposal?.(null);
   }, [home.name, onProposal, open, planName, planDetail, proposedPath]);
 
-  const close = (o: boolean) => {
+  const close = (o: boolean, discard = false) => {
     if (!o) {
       setOmitted([]);
       setAdded([]);
       setPicked(null);
-      setTask("");
+      if (discard) {
+        burstDrafts.clear(home.name);
+        setTaskState("");
+      }
       setCheckout("automatic");
       setPath("");
       setAfter("");
@@ -138,7 +147,7 @@ function BurstDialogForEffort({
     }
     onOpenChange(o);
   };
-  const recovery = useBurstRecovery(home.name, () => close(false));
+  const recovery = useBurstRecovery(home.name, () => close(false, true));
   const submit = async () => {
     const launch = api.burst;
     if (!launch || !task.trim() || !ready || submitting.current || recovery.requestId) return;
@@ -154,6 +163,8 @@ function BurstDialogForEffort({
           task: task.trim(),
           ...(plan.without.length ? { without: plan.without } : {}),
         });
+        // A started or queued burst clears its draft even if the dialog has gone, so it is not restored to run twice.
+        if (typeof result === "string" || !("message" in result)) burstDrafts.clear(home.name);
         recovery.present(requestId, result, { after });
       });
     } catch (e) {
@@ -166,10 +177,15 @@ function BurstDialogForEffort({
   };
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={(o) => close(o)}>
       <DialogPopup>
         <form
           onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          onKeyDown={(e) => {
+            if (!isSubmitChord(e.nativeEvent, isMacPlatform(navigator.platform))) return;
             e.preventDefault();
             void submit();
           }}
@@ -230,22 +246,14 @@ function BurstDialogForEffort({
             </div>
             {predecessors.length || after ? (
               <div className="grid gap-1.5">
-                <Label htmlFor="burst-after">Run</Label>
-                <select id="burst-after" className="min-h-8 rounded-md border bg-background px-2 text-sm" value={after} onChange={(e) => setAfter(e.currentTarget.value)}>
-                  <option value="">Now</option>
-                  {predecessors.map((b) => <option key={b.id} value={b.id}>After {b.name} is accepted</option>)}
-                </select>
+                <Label>Run</Label>
+                <Picker label="Run" value={after || RUN_NOW} options={runOptions(predecessors)} onChange={(v) => setAfter(v === RUN_NOW ? "" : v)} />
               </div>
             ) : null}
             {after ? null : (
               <div className="grid gap-1.5">
-                <Label htmlFor="burst-checkout">Checkout</Label>
-                <select id="burst-checkout" className="min-h-8 min-w-0 rounded-md border bg-background px-2 text-sm" value={checkout} onChange={(e) => setCheckout(e.currentTarget.value)}>
-                  <option value="automatic">Automatic</option>
-                  {known.map((c) => <option key={c.path} value={"path:" + c.path}>{c.path}</option>)}
-                  <option value="new">New worktree from a repo</option>
-                  <option value="directory">Use another directory</option>
-                </select>
+                <Label>Checkout</Label>
+                <Picker label="Checkout" value={checkout} options={checkoutOptions(known)} onChange={setCheckout} />
                 {checkout === "new" || checkout === "directory" ? (
                   <Input aria-label={checkout === "new" ? "Repo path" : "Directory path"} size="sm" value={path}
                     onChange={(e) => setPath(e.currentTarget.value)} placeholder="/path/to/checkout" />
@@ -274,7 +282,7 @@ function BurstDialogForEffort({
             <BurstRecoveryNotice recovery={recovery} busy={busy} />
           </DialogPanel>
           <DialogFooter>
-            <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+            <DialogClose render={<Button variant="ghost" />} onClick={() => close(false, true)}>Cancel</DialogClose>
             <Button type="submit" disabled={!task.trim() || busy || !!recovery.requestId || !api.burst || !ready}>
               <ZapIcon />
               {runLabel(after ? "Approve and queue" : layout?.policy === "ask" ? "Approve and start" : "Start burst", plan)}
@@ -283,6 +291,24 @@ function BurstDialogForEffort({
         </form>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** One of the dialog's pickers, the same component as Profile so they look and work alike by keyboard (EFT-272). */
+function Picker({ label, value, options, onChange }: { label: string; value: string; options: PickerOption[]; onChange: (v: string) => void }) {
+  return (
+    <Select value={value} onValueChange={(v) => typeof v === "string" && onChange(v)}>
+      <SelectTrigger size="sm" aria-label={label} className="min-w-0">
+        <SelectValue>{options.find((o) => o.value === value)?.label ?? value}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup alignItemWithTrigger={false}>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
