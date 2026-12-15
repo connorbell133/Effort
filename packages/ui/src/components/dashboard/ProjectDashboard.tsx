@@ -49,12 +49,12 @@ function ProjectContent({
         throw new Error("Project setup requires an updated app bridge.");
       return api.projectConfig(representative.name, representative.host);
     },
-    { onFocus: true },
+    { onFocus: true, keep: `projectConfig\n${projectKey}` },
   );
   const settings = useLiveState(
     local ? representative.name : null,
     () => api.settings!(representative.name),
-    { onFocus: true },
+    { onFocus: true, keep: `settings\n${representative.name}` },
   );
   const profiles = useProfiles(local ? representative.name : null, stamp);
   const name = config.value?.name ?? representative.projectName ?? "Project";

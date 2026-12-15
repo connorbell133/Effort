@@ -270,7 +270,7 @@ export function CheckoutMapSection({ home, proposal }: { home: EffortHome; propo
   const [scope, setScope] = useState<"project" | "effort">("project");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<Pending>(null);
-  const available = useLive(api.checkoutActions ? home.name : null, () => api.checkoutActions!(home.name), { onFocus: true }) ?? [];
+  const available = useLive(api.checkoutActions ? home.name : null, () => api.checkoutActions!(home.name), { onFocus: true, keep: `checkoutActions\n${home.name}` }) ?? [];
   const lanes = useMemo(() => mapLanes(homes.flatMap((h) => (h ? [homeSource(h)] : []))), [homes]);
   const byKey = useMemo(() => new Map(lanes.map((l) => [l.key, l])), [lanes]);
   const project = names.length > 1;

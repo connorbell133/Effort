@@ -123,6 +123,16 @@ function createPositionAnchor(anchor: HTMLElement) {
 
 const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
 
+// Triggers whose next focus is handed back by a closing dialog. Until it lands (or a moment passes),
+// that focus opens no tooltip: the keyboard user did not move there, so the label would stay up.
+const focusTooltipSuppressed = new WeakSet<Element>();
+
+/** The next focus `trigger` gets within a moment, returned to it by a closing dialog, opens no tooltip. */
+export function suppressFocusTooltip(trigger: Element): void {
+  focusTooltipSuppressed.add(trigger);
+  setTimeout(() => focusTooltipSuppressed.delete(trigger), 1000);
+}
+
 /**
  * One tooltip for many triggers: a long message would otherwise mount a Base UI tooltip per
  * link and file chip, and almost none of them are ever hovered.
@@ -460,6 +470,7 @@ export function useSharedTooltip(
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
+      if (focusTooltipSuppressed.delete(focused)) return;
       if (enabled && focused.matches(":focus-visible")) {
         anchorRef.current = event.currentTarget;
         api.show(event.currentTarget, content, true);
