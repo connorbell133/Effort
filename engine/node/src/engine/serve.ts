@@ -18,6 +18,7 @@ import { createTranscriptConnection, resolveDesktopTranscript } from "./desktopT
 import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { createTerminalLive } from "./terminalLive.ts";
+import { staleWhileReading } from "./staleRead.ts";
 import { approveTerminal } from "./terminalOperations.ts";
 import { checkoutOperation } from "./checkoutOperations.ts";
 import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finishOperations.ts";
@@ -31,7 +32,8 @@ import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { authorizeTerminalAttach } from "./terminalAttach.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
-import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
+import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
+import { recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
 import { manageLaunchAgent } from "./launchAgent.ts";
 export { plist } from "./launchAgent.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -582,7 +584,8 @@ export class ServiceModel {
   private again = false;
   private readonly boardEpoch = randomUUID();
   private readonly boards = new Map<string, EffortHome>();
-  private readonly readingPlainBoards = new Map<string, Promise<{ home: EffortHome; details: BoardDetails | null }>>();
+  /** A plain session's last Board, answered while the next observation runs (no Live keeps one current). */
+  private readonly plainBoards = staleWhileReading<{ home: EffortHome; details: BoardDetails | null }>();
   readonly scheduleQueue: QueueScheduler;
   constructor(link: Link, push: (update: EngineUpdate) => void, scheduleQueue: QueueScheduler = startStandaloneQueue) {
     this.link = link;
@@ -755,10 +758,10 @@ export class ServiceModel {
     if (closed) return { home: this.publishBoard(closedHome(closed) as EffortHome), details: null };
   }
   private plainBoard(cfg: Bag): Promise<{ home: EffortHome; details: BoardDetails | null }> {
-    const existing = this.readingPlainBoards.get(cfg.name);
-    if (existing) return existing;
-    // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision.
-    const read = (async () => {
+    // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision, and
+    // within the effort's `interval` (a Live effort's own recompute period) a later client gets the last observation at
+    // once: the new one reaches it as Board patches. An older observation is collected again before it is answered.
+    return this.plainBoards(cfg.name, async () => {
       const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
       if (!sid) throw Error("no Rex session named " + cfg.session);
       const raw = await this.link.request("snap", { args: { sid } });
@@ -769,9 +772,7 @@ export class ServiceModel {
       if (configured) return configured;
       const published = this.publishBoard(snapshot as EffortHome);
       return { home: published, details: boardDetails(data, published) };
-    })().finally(() => this.readingPlainBoards.delete(cfg.name));
-    this.readingPlainBoards.set(cfg.name, read);
-    return read;
+    }, Number(cfg.interval) * 1000 || 45_000);
   }
   async boardAction(request: Extract<EngineRequest, { op: "board.focus" | "board.itemAction" | "board.kickoff" }>) {
     const live = this.find(request.params.effort);
@@ -976,6 +977,7 @@ export async function serveCommand(args: string[]) {
   mkdirSync(stateDir, { recursive: true });
   const daemon = args.includes("--daemon");
   let lease: (() => void) | null = null;
+  let heldSince = Date.now();
   while (!lease) {
     if (!daemon) {
       const connection = await openEngineConnection({ mode: "connect-only", target: "local" });
@@ -984,9 +986,13 @@ export async function serveCommand(args: string[]) {
     lease = await acquireLock(serveLockPath, true);
     if (!lease) {
       if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
-      await delay(100);
+      // A holder that never binds the socket would keep this owner waiting forever.
+      if (await socketAccepts()) heldSince = Date.now();
+      else if (await recoverStaleOwner({ heldSince }) === "recovered") heldSince = Date.now();
+      else await delay(100);
     }
   }
+  recordServeOwner("starting");
   const writers = new Set<Callback>(),
     sockets = new Set<Socket>();
   const push = (msg: EngineUpdate): EnginePush => ({ ...msg, version: ENGINE_PROTOCOL_VERSION });
@@ -1344,6 +1350,7 @@ export async function serveCommand(args: string[]) {
       process.umask(mask);
     }
     chmodSync(path, 0o600);
+    recordServeOwner("listening");
     srv.on("error", (e) => {
       log(e);
       finish();
@@ -1356,6 +1363,7 @@ export async function serveCommand(args: string[]) {
     if (!daemon) void client(process.stdin, process.stdout).finally(finish);
     await done;
   } finally {
+    recordServeOwner("stopping");
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
     const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop(), history.close().then(() => true)]);

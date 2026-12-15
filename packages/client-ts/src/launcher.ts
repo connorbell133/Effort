@@ -10,6 +10,8 @@ export type EngineLauncherOptions = {
 
 export type EngineRelayOptions = EngineLauncherOptions & {
   mode?: "start-if-needed" | "connect-only";
+  /** "pipe" lets the caller read why the relay failed, such as exit 75 for an engine lock held without a socket. */
+  stderr?: "inherit" | "pipe";
 };
 
 export type EngineReadinessOptions = EngineRelayOptions & {
@@ -34,9 +36,11 @@ export function engineInvocation(args: readonly string[], {
 }
 
 /** Run the engine's stdio relay. The relay, rather than its caller, arbitrates owner startup. */
-export function startEngineRelay({ mode = "start-if-needed", ...options }: EngineRelayOptions = {}) {
+export function startEngineRelay({ mode = "start-if-needed", stderr = "inherit", ...options }: EngineRelayOptions = {}) {
   const { file, args, env } = engineInvocation(["serve", mode === "connect-only" ? "--connect-only" : "--connect"], options);
-  return spawn(file, args, { env, shell: false, stdio: ["pipe", "pipe", "inherit"] });
+  return stderr === "pipe"
+    ? spawn(file, args, { env, shell: false, stdio: ["pipe", "pipe", "pipe"] })
+    : spawn(file, args, { env, shell: false, stdio: ["pipe", "pipe", "inherit"] });
 }
 
 /** Probe local startup using a disposable relay before attaching a separate client. */

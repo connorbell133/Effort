@@ -92,11 +92,14 @@ For an existing lead, `rex-effort -e EFFORT project-lead --host local --json` re
 and block under the project lock. A verified older Codex lead reuses the thread recorded against its own block.
 When Rex lost the lead's session, the command reopens it in the same effort, resuming its recorded conversation. When the lead was archived, exited, or its block disappeared, the command creates one replacement.
 A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
-Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
-be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
+Effort can identify the owning project. Otherwise, open the project from the sidebar. While a new lead is still
+starting, the Team Lead page checks the same block again every 1.5 seconds for up to two minutes, then shows Retry. A live lead whose identity cannot be verified reports the Rex session to inspect.
 An effort whose Rex session is gone shows **Session gone** in the sidebar, the project dashboard and its own page.
 Its page and sidebar row list its recorded chats read only (the orchestrator's first), with its last handoff,
 **Archive effort** and **Back to project**. `rex-effort archived` lists the same chats.
+Rex has no hidden sessions, so a session Effort creates (a new lead, the standing `Burst` session, or a reopen after
+Rex lost it) is collapsed to its header line in each connected Rex app's sidebar; the Terminal tab and **Open in Rex**
+still reach it. `collapse_in_rex: false` in `burst.json` (or an effort's `burst`) leaves new sessions expanded.
 
 **Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
 `agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
@@ -452,7 +455,7 @@ Check the target block before repeating a terminal or service action after a dis
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort scorecard [--week DATE] [--release VERSION] [--json]` | read the device’s weekly product and release aggregates, including burst work timing and observation coverage |
 | `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
-| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost (a pinned checkout stays, detached at the base), free the holds of blocks that are gone, and update the checkouts |
+| `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost (a pinned checkout stays, detached at the base), free the holds of blocks that are gone, and update the main checkouts this effort works in (never another effort's, never one with uncommitted changes) |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |
 | `rex-effort serve` | one long-lived Rex link for the Mac app (JSON lines on stdin / stdout, README); the app starts it, never run it by hand |

@@ -64,9 +64,9 @@ function AddNote({ effort, onAdded }: { effort: string; onAdded: (notes: Note[])
 export function HandoffSection({ effort, archived = false }: { effort: string; archived?: boolean }) {
   // The handoff runs a collect: written when the section opens, on Regenerate and after a note, not on every Rex event.
   const [stamp, setStamp] = useState(0);
-  const handoff = useLiveState(api.handoff ? `${effort}#${stamp}` : null, () => api.handoff!(effort), {});
+  const handoff = useLiveState(api.handoff ? `${effort}#${stamp}` : null, () => api.handoff!(effort), { keep: `handoff\n${effort}` });
   // Notes change by the app's own edit (the stamp) or a `rex-effort note` in a terminal (seen on focus), never by a Rex event.
-  const loaded = useLive<Note[]>(api.notes ? `${effort}#${stamp}` : null, () => api.notes!(effort), { onFocus: true });
+  const loaded = useLive<Note[]>(api.notes ? `${effort}#${stamp}` : null, () => api.notes!(effort), { onFocus: true, keep: `notes\n${effort}` });
   // The last list stays on screen while the next loads (after a note, Regenerate).
   const last = useRef<{ effort: string; notes: Note[] } | null>(null);
   if (loaded) last.current = { effort, notes: loaded };

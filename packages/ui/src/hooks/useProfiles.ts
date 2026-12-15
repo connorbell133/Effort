@@ -12,7 +12,8 @@ export function useProfiles(effort: string | null, stamp: number) {
   const live = useLive<Profile[]>(
     effort === null ? null : `${effort}#${stamp}`,
     () => (api.profiles ? api.profiles(effort!) : Promise.resolve(fixtures.profiles)),
-    { onFocus: true }, // config changes by our own edit (stamp) or by hand (focus), not with Rex events
+    // config changes by our own edit (stamp) or by hand (focus), not with Rex events
+    { onFocus: true, keep: `profiles\n${effort}` },
   );
   if (live && effort !== null) last.current = { effort, value: live };
   return effort === null ? null : live ?? (last.current?.effort === effort ? last.current.value : null);

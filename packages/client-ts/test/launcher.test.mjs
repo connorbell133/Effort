@@ -106,3 +106,16 @@ test("relay shutdown leaves the existing socket owner available", { timeout: 10_
     direct.close();
   }
 });
+
+test("a relay can hand its diagnostics to the caller instead of inheriting them", async t => {
+  const directory = temporaryDirectory(t);
+  const executable = join(directory, "fixture");
+  writeExecutable(executable, 'echo "The Effort engine cannot start: fixture" >&2\nexit 75\n');
+  const relay = startEngineRelay({ executable, stderr: "pipe" });
+  let stderr = "";
+  relay.stderr.setEncoding("utf8").on("data", chunk => (stderr += chunk));
+  const [code] = await once(relay, "close");
+  assert.equal(code, 75);
+  assert.equal(stderr, "The Effort engine cannot start: fixture\n");
+  assert.equal(startEngineRelay({ executable }).stderr, null, "stderr is inherited by default");
+});

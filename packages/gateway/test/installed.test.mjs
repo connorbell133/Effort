@@ -460,9 +460,9 @@ test("installed gateways preserve browser permissions and remote recovery across
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
     assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture", "closeBlock", "closeEffort",
-      "configPatch", "configSet", "configUnset", "handoff", "hosts", "init", "inspectProject", "newEffort",
+      "configPatch", "configSet", "configUnset", "handoff", "hosts", "init", "inspectProject", "leadBinding", "newEffort",
       "notes", "openProjectLead", "operationLookup", "poll", "portfolio", "profiles", "projectConfig",
-      "projectConfigUpdate", "prompt", "promptSet", "retire", "send", "settings", "sweep", "transcriptSlice",
+      "projectConfigUpdate", "projectProvider", "prompt", "promptSet", "retire", "send", "settings", "setupStatus", "sweep", "transcriptSlice",
       "upkeepApply", "upkeepPreview"].sort());
     assert.equal(info.version, hostRelease);
     assert.equal(info.artifactVersion, JSON.parse(readFileSync(join(root, "packages/gateway/package.json"), "utf8")).version);

@@ -6,6 +6,7 @@ import * as fixtures from "../shared/fixtures";
 import { serial } from "../shared/serial";
 import { favoriteKey } from "../shared/favorites";
 import { keyedLoad, sharedLoad } from "../shared/sharedLoad";
+import { keptValues } from "./keptValues";
 import { api } from "./bridge";
 
 export { api, sampleData } from "./bridge";
@@ -17,25 +18,36 @@ export interface Live<T> {
   retry: () => void;
 }
 
+// The last value of each load named by `keep`, for a screen that mounts again.
+const kept = keptValues();
+
 /**
  * Loads `load()` under `key` (null = nothing to load) and reloads it when `refresh` says: on a bridge change that
  * `onChange` accepts, every `everyMs`, and on window focus. Loads never overlap (see `serial`); the last value stays
  * on screen while the next one runs, and when it fails (with the error beside it).
+ * `keep` names what is loaded (the load and what it reads, not a reload stamp): the last value under that name
+ * outlives the screen, and the screen that mounts again shows it at once while its first load runs.
  */
 export function useLiveState<T>(
   key: string | null,
   load: () => Promise<T>,
-  refresh: { onChange?: (c: Change) => boolean; everyMs?: number; onFocus?: boolean; paused?: boolean },
+  refresh: { onChange?: (c: Change) => boolean; everyMs?: number; onFocus?: boolean; paused?: boolean; keep?: string },
 ): Live<T> {
-  const [data, setData] = useState<{ key: string; value: T | null; error: string | null } | null>(null);
+  const [data, setData] = useState<{ key: string; value: T | null; error: string | null } | null>(() =>
+    key !== null && refresh.keep !== undefined && kept.has(refresh.keep)
+      ? { key, value: kept.get<T>(refresh.keep), error: null }
+      : null,
+  );
   const runRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     if (key === null || refresh.paused) return;
     let live = true;
+    const keep = refresh.keep;
     const run = serial(async () => {
       if (!live) return;
       try {
         const value = await load();
+        if (live && keep !== undefined) kept.set(keep, value);
         // The same text again (a screen asked every 250 ms): no new state, no re-render.
         if (live) setData((d) => (d?.key === key && d.error === null && d.value === value ? d : { key, value, error: null }));
       } catch (e) {

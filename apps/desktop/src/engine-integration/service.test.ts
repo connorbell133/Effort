@@ -519,7 +519,7 @@ test("HTTP and CLI decide the same round once and queue starts recover safely ac
 });
 
 // Real stdio, socket, FIFO and file locks. All Rex calls resolve to this isolated fake executable.
-test("overlapping clients share one unconfigured Board sample and one revision", async (t) => {
+test("overlapping clients share one unconfigured Board sample and one revision, and a later read answers from it while sampling again", async (t) => {
   const { dir, env } = fixture();
   fakeRex(dir);
   writeFileSync(join(dir, "slow-board"), "");
@@ -541,9 +541,17 @@ test("overlapping clients share one unconfigured Board sample and one revision",
   const snapCalls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n")
     .map((line) => JSON.parse(line)).filter((call) => call.op === "snap" && call.args?.sid);
   assert.equal(snapCalls().length, 1);
+  // Within the effort's interval, the next read is the last sample at once; the second sample runs behind it.
   relay.child.stdin.write(`${ask(3)}\n`);
-  assert.ok((await reply(3)).result.revision.sequence > first.result.revision.sequence);
-  assert.equal(snapCalls().length, 2);
+  assert.deepEqual((await reply(3)).result, first.result);
+  await until(() => snapCalls().length === 2, () => [daemon.errors(), relay.errors()].join("\n"));
+  // Once that sample is published, a read answers with it: a newer revision.
+  for (let id = 4; ; id++) {
+    relay.child.stdin.write(`${ask(id)}\n`);
+    if ((await reply(id)).result.revision.sequence > first.result.revision.sequence) break;
+    assert.ok(id < 200, "the second sample never reached a read");
+    await delay(25);
+  }
 });
 
 test("one trace follows the IPC handler, relay and engine socket for successful and failed reads", async (t) => {

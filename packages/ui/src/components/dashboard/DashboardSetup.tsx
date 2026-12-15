@@ -235,7 +235,8 @@ function useSettingsKept(effort: string, stamp: number) {
       api.settings
         ? api.settings(effort)
         : Promise.resolve(fixtures.settings.map((r) => ({ ...r }))),
-    { onFocus: true }, // config changes by our own edit (stamp) or by hand (focus), not with Rex events
+    // config changes by our own edit (stamp) or by hand (focus), not with Rex events
+    { onFocus: true, keep: `settings\n${effort}` },
   );
   if (live) last.current = live;
   return live ?? last.current;

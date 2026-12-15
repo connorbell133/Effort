@@ -60,6 +60,7 @@ Electron uses the TypeScript client SDK over the installed private relay to obse
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
 On a desktop installation `rex-effort serve --http` starts the packaged `@effort/gateway` executable. The gateway serves the packaged renderer and connects to the local engine, starting it if needed. The gateway owns the HTTP port while the desktop continues using IPC. The `--install` and `--uninstall` flags manage the gateway launchd agent (`com.rex-effort.bridge`, log in `bridge.log`).
+A browser on the gateway can open the Team Lead (`projectProvider`, `leadBinding`) and run the setup check (`setupStatus`: Rex, the engine link, GitHub and the default harness, on this host only). The Linear key, the setup terminal, dictation, file reads and live terminal control stay in the desktop app. `browserUnsupported` in `packages/gateway/src/browserRoutes.ts` lists every such method, and the shared UI says the operation is unavailable in this client instead of failing. The UI decides from `supports()` in `packages/ui/src/lib/bridge.ts`, the methods the client lists (`/bridge` for a browser), not from whether `api` defines a method: in a browser the terminal peek shows no key buttons, the composer has no attach button and refuses pasted or dropped files at once, Doctor is not offered, and Open in Rex says it works in the desktop app.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -212,7 +213,7 @@ block's thread (`thread/resume` without turns) only when the daemon already hold
 asked before then. A question for any thread the app did not subscribe to is never read or answered. A chat opens on its last 100 messages (the
 bridge's `transcriptSlice`); scrolling up, or Earlier messages, loads the page before, and each change sends only the
 messages appended or changed since. The desktop reads the transcript, tool images and session details through a
-read-only process from the supplied engine. It watches only recorded files and keeps transcript cursors for the
+read-only process from the supplied engine. Until a chat's first messages arrive, it shows the Effort mark with a progress line, as the Terminal view does while it connects. It watches only recorded files and keeps transcript cursors for the
 desktop connection. Quitting the desktop closes that reader and leaves the engine owner running. A picker or prompt
 the harness shows in its terminal (`/model`, a permission question) is outside the transcript. The native local
 conversation's **Terminal** view gives keyboard access to the existing Rex block. Opening it or refreshing its
@@ -281,9 +282,15 @@ model picker expose full names. Unknown harnesses use the existing named generic
 Named efforts sit in the Efforts section, even when their title matches the project name. Click an effort title
 to open its orchestrator and fold the previously selected named effort; its separate chevron expands or folds its
 blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
-Selecting a project opens its team lead. Ordering stays stable as activity changes, and following an effort link,
+Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
+part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
+"orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows
+"No matches" when nothing does. Ordering stays stable as activity changes, and following an effort link,
 reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
-drawer work the same way. A failed lead launch leaves existing work in place and shows an error.
+drawer work the same way. While the team lead opens, its page shows the Effort mark with a progress line over the
+conversation. A lead Rex reports as still starting is checked again every 1.5 seconds, for up to two minutes, with
+Stop waiting offered after 4 seconds. A failed lead launch leaves existing work in place and shows its reason once,
+above Retry.
 
 Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): an effort row has Open in Rex, Sweep
 finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by

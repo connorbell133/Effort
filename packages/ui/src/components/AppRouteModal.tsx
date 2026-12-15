@@ -17,7 +17,7 @@ import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
 import { closeOpenPopups } from "./ui/open-popups";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { SharedTooltipTrigger, suppressFocusTooltip } from "./ui/shared-tooltip";
 
 /**
  * Large modal for the Settings and Usage routes. Esc, the close button, or a press on the
@@ -49,7 +49,13 @@ export function AppRouteModal({
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const router = useRouter();
-  const closeAppModal = () => closeAppModalRoute(router);
+  // Go back as the close starts: under the modal is an empty inset, so waiting for the exit
+  // transition left the main area blank until the page that opened Settings came back (EFT-252).
+  const close = () => {
+    if (!open) return;
+    setOpen(false);
+    closeAppModalRoute(router);
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened the modal would stay drawn above it
   useEffect(closeOpenPopups, []);
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
@@ -94,10 +100,7 @@ export function AppRouteModal({
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
         closeReasonRef.current = eventDetails.reason;
-        setOpen(false);
-      }}
-      onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen) void closeAppModal();
+        close();
       }}
     >
       <DialogPrimitive.Portal>
@@ -121,7 +124,7 @@ export function AppRouteModal({
             if (event.target !== event.currentTarget) backdropPressRef.current = false;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            if (backdropPressRef.current && event.target === event.currentTarget) close();
             backdropPressRef.current = false;
           }}
         >
@@ -133,7 +136,10 @@ export function AppRouteModal({
                 closeType === "keyboard" || closeReasonRef.current === "imperative-action";
               if (!keyboardClose) return false;
               if (!opener?.isConnected || opener === document.body) return false;
-              return opener.closest("[inert]") ? false : opener;
+              if (opener.closest("[inert]")) return false;
+              // Focus handed back is not the user arriving at the opener: no tooltip (EFT-75).
+              suppressFocusTooltip(opener);
+              return opener;
             }}
             aria-label={label}
             data-slot="dialog-popup"

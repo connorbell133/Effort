@@ -6,6 +6,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 
 - Runtime
 - Engine launcher
+  - A lease held with no socket
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
@@ -69,7 +70,8 @@ standard output and its local owner. It attaches to a running owner or starts on
 arbitrates startup using its ownership lease so concurrent clients share one owner. Its
 `serve --connect-only` form requires a running owner. Either form reports diagnostics on standard error.
 
-The SDK's `startEngineRelay` returns a child with piped input and output. Desktop exchanges
+The SDK's `startEngineRelay` returns a child with piped input and output, and inherits standard error unless
+`stderr: "pipe"` is passed. Desktop exchanges
 operations through that relay. When configured to start an engine, the gateway keeps a startup
 relay and negotiates with the owner over the specified Unix socket. Clients can also use the SDK's
 disposable `ensureEngineReady` probe to wait for the greeting with `engine: "typescript"` and
@@ -116,6 +118,18 @@ default when no socket or executable override is set.
 
 [SDK launcher API](../../packages/client-ts/README.md#starting-and-attaching-to-an-engine-from-node)
 
+### A lease held with no socket
+
+An owner writes its pid and phase (`starting`, `listening`, `stopping`) into `serve.lock` while it holds it. A starter
+(`serve --connect`, `serve --daemon`, a foreground `serve`) that finds the lease held and nothing answering on
+`serve.sock` for 3 s treats the holder as stuck, as an older owner can be after `SIGTERM`. A holder that recorded
+`starting` or `stopping` in the last 15 s is still waited for. The starter finds the holder with `lsof` (the recorded
+pid when `lsof` is missing), and stops it only when its command line is an engine owner (`rex-effort-engine serve` or
+`rex-effort serve`, never a `--connect` relay): `SIGTERM`, then `SIGKILL` after 2 s. It logs the pid it stopped on
+standard error and then starts an owner as usual. When the holder is another process, cannot be found or does not
+stop, the starter exits with code 75 and a line beginning `The Effort engine cannot start:` that names the lock, the
+socket and the holder. The desktop shows that line in place of its reads until an owner connects.
+
 ## `rex-effort serve`: the engine, and one long-lived link to Rex
 
 `rex-effort serve` holds every effort in memory and acts for it; the Board is optional. It is:
@@ -129,7 +143,9 @@ default when no socket or executable override is set.
   every `interval` seconds recompute the effort (a `collect` from the model). A line appended to the action log (by
   anyone) pushes `{effort, fields: {actions}}` within a tick, with no Rex, git or GitHub call. Every read (`board`, `portfolio`,
   `archived`) uses the shared model. Plain sessions (no effort config) are not modelled:
-  their board takes the process path, and Rex answers the link one call at a time.
+  their board takes the process path, and Rex answers the link one call at a time. A plain session's `board` within the effort's
+  `interval` of its last collect answers from that observation at once and starts one shared collect, whose changes
+  reach clients as Board patches. The first read, and any read after a longer gap, waits for the collect.
 - **The engine.** What only the Board used to do, now from the model and on events: type each new signal (DONE /
   NEEDS YOU, see Signals) into the orchestrator once, nudge unfinished bursts, request proof recordings (recorder `auto`), and detach new
   agent / service / recorder blocks. Exactly one process acts per effort: whoever holds `<state>/engine.lock`
@@ -151,13 +167,16 @@ default when no socket or executable override is set.
   HTTP bridge's event stream as `{"patch": P}`). One renderer store applies them to the portfolio and the boards on
   screen (`patchHome` / `patchSummaries` in `engine/node/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
-  checked) and the engine (Running = serve, Board, or Stopped). An effort whose session is gone gets an empty board from
-  the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
+  checked) and the engine (Running = serve, Board, or Stopped). A plain Rex session that is not an effort shows
+  **Watching** instead of Stopped: the running engine shows it but acts for no plain session. An effort whose session
+  is gone gets an empty board from the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
   "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
   archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
   that is gone with no blocks (`gone`), not a Lua error. While serve is down the app reads nothing from Rex itself (no
   `rex capture`, `rex session list` or `rex events`): it shows that the engine is required and reloads when serve returns.
+  When no owner can start because a stuck process holds `serve.lock` (see A lease held with no socket), it shows the
+  engine's reason, naming the process, instead.
 
 ### Terminal Board lifecycle
 
@@ -383,7 +402,7 @@ went away), taking the link child with it. Requests carry an `id` of the caller'
 | `{"id", "op": "block", "block", "method", "args"}` | a block's own method by block id alone (`process`, `format`, ...) |
 | `{"id", "op": "snap", "args"}` | what `rex do rex_effort/snap.lua --args ARGS` returns: a session's view and every terminal's status, process, screen, ports (`only`: one block); or `{sid, here}` for `{"name"}` |
 | `{"id", "op": "screen", "block", "bytes"}` | the last `bytes` (default 65536) of the block's screen and scrollback, trimmed and unwrapped |
-| `{"id", "op": "board", "effort"}` | `board --json` (EffortHome) from the model; a plain session's is collected |
+| `{"id", "op": "board", "effort"}` | `board --json` (EffortHome) from the model; a plain session's is collected (its last observation, if under `interval` old, while the next is collected) |
 | `{"id", "op": "portfolio"}` | `portfolio --json` from the model |
 | `{"id", "op": "handoff", "effort"}` / `{"id", "op": "archived", "effort"}` | `handoff --json`, `archived --json` |
 | `{"id", "op": "poll", "effort"?}` | ask GitHub now, for one effort or all |

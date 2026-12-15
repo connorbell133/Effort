@@ -220,6 +220,7 @@
     "session": "Burst",
     "dir": "~"
   },
+  "collapse_in_rex": true,
   "conventions": "conventions.md",
   "skill_paths": [
     "~/.claude/skills"

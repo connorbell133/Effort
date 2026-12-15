@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, editText, effortKpis, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan } from "./dashboard.logic.ts";
+import { agentRows, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 
 const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
@@ -96,6 +96,24 @@ test("upkeepPlan: sweep lines become sections, folders by name, repeats once, th
   assert.deepEqual(plan[1]!.items[0], { name: "demo-example-a", detail: "feat/example-a · #2 merged", title: "/wt/demo-example-a", id: "/wt/demo-example-a" });
 });
 
+test("upkeepPlan: every change sweep offers can be unticked, and kept rows never count as changes", () => {
+  const plan = upkeepPlan([
+    "would update /Users/me/Effort (main)",
+    "would free the holds of 2 blocks that are gone",
+    "kept /Users/me/Other: it has uncommitted changes",
+    "kept fork docs (/wt/docs): Writer still works in it",
+  ]);
+  assert.deepEqual(plan.map((s) => [s.key, s.items.map((i) => i.id ?? null)]), [
+    ["update", ["/Users/me/Effort"]],
+    ["kept", [null, null]],
+    ["other", [GONE_HOLDS]],
+  ]);
+  assert.deepEqual(plan[0]!.items[0], { name: "Effort", detail: "Fast-forward main", title: "/Users/me/Effort", id: "/Users/me/Effort" });
+  assert.deepEqual(plan[1]!.items[1], { name: "fork docs (/wt/docs)", detail: "Writer still works in it" });
+  const offered = plan.filter((s) => s.key !== "kept").flatMap((s) => s.items);
+  assert.ok(offered.every((i) => i.id), "a change without an id would render a disabled checkbox");
+});
+
 test("pageOf slices pages in order, clamps a page past a shrunk list and keeps one page when empty", () => {
   const items = [1, 2, 3, 4, 5, 6, 7];
   assert.deepEqual(pageOf(items, 0, 5), { items: [1, 2, 3, 4, 5], page: 0, pages: 2 });
@@ -103,4 +121,15 @@ test("pageOf slices pages in order, clamps a page past a shrunk list and keeps o
   assert.deepEqual(pageOf(items.slice(0, 3), 1, 5), { items: [1, 2, 3], page: 0, pages: 1 });
   assert.deepEqual(pageOf([], 4, 5), { items: [], page: 0, pages: 1 });
   assert.deepEqual(pageOf(items, -1, 5).page, 0);
+});
+
+test("engineMetric warns that the engine is stopped only for an effort, not for a plain session the engine watches", () => {
+  assert.deepEqual(engineMetric("serve", true), { value: "Running", warn: false });
+  assert.deepEqual(engineMetric("board", true), { value: "Board", warn: false });
+  assert.deepEqual(engineMetric(null, true), { value: "Stopped", warn: true }, "an adopted effort with no one acting");
+  const plain = engineMetric(null, false);
+  assert.equal(plain.value, "Watching", "an un-adopted session served by the running engine");
+  assert.equal(plain.warn, false);
+  assert.ok(plain.title);
+  assert.deepEqual(engineMetric(null, undefined), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
 });

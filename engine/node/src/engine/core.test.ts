@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   acquireLock,
+  defaults,
+  type Bag,
   actions,
   engineOf,
   findRollout,
@@ -315,6 +317,25 @@ test("a Codex block Rex calls blocked, with no question of Codex's own on screen
   const claude = projectBlocks({ blocks: [{ block: { block_id: "block:a", label: "a", creator_name: "com.superlogical.terminal" },
     status: { records: [{ app: "claude", state: "blocked" }] }, screen: { content: "anything" } }] })[0]!;
   assert.equal(claude.state, "blocked");
+});
+
+test("a block's status line skips a line the terminal drew its scroll hint over", () => {
+  const block = (content: string, cfg?: Bag) =>
+    projectBlocks({ blocks: [{ block: { block_id: "block:o", label: "o", creator_name: "com.superlogical.terminal" },
+      status: { records: [{ app: "claude", state: "idle" }] }, screen: { content } }] }, cfg)[0]!;
+  // EFT-243: the Board read "This effort has no Jump to bottom (click) ↓ as no tickets" as the orchestrator's now.
+  const scrolled = block("⏺ Checked Linear for the effort.\n\n⏺ This effort has no Jump to bottom (click) ↓ as no tickets yet.\n");
+  assert.equal(scrolled.now, "Checked Linear for the effort.");
+  assert.doesNotMatch(scrolled.now, /Jump to bottom/);
+  // A shell's last line, and a Codex message, skip it too.
+  const shell = projectBlocks({ blocks: [{ block: { block_id: "block:s", label: "s", creator_name: "com.superlogical.terminal" },
+    screen: { content: "$ make\nbuilt\n            Jump to bottom (click) ↓" } }] })[0]!;
+  assert.equal(shell.now, "built");
+  const codex = projectBlocks({ blocks: [{ block: { block_id: "block:c", label: "c", creator_name: "com.superlogical.terminal" },
+    status: { records: [{ app: "codex", state: "idle" }] }, screen: { content: "• Done with it?\n• Shall I Jump to bottom (click) ↓ PR?" } }] })[0]!;
+  assert.equal(codex.msg, "Done with it?");
+  // The list is config: an effort can name its terminal's own hints.
+  assert.equal(block("⏺ Reading files\n⏺ Half a line [Scroll lock] here", { ...defaults, screen_chrome: ["[Scroll lock]"] }).now, "Reading files");
 });
 
 test("statusRecord: a blocked record wins only while it is the block's own or no older than it", () => {
