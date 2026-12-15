@@ -212,7 +212,7 @@ block's thread (`thread/resume` without turns) only when the daemon already hold
 asked before then. A question for any thread the app did not subscribe to is never read or answered. A chat opens on its last 100 messages (the
 bridge's `transcriptSlice`); scrolling up, or Earlier messages, loads the page before, and each change sends only the
 messages appended or changed since. The desktop reads the transcript, tool images and session details through a
-read-only process from the supplied engine. It watches only recorded files and keeps transcript cursors for the
+read-only process from the supplied engine. Until a chat's first messages arrive, it shows the Effort mark with a progress line, as the Terminal view does while it connects. It watches only recorded files and keeps transcript cursors for the
 desktop connection. Quitting the desktop closes that reader and leaves the engine owner running. A picker or prompt
 the harness shows in its terminal (`/model`, a permission question) is outside the transcript. The native local
 conversation's **Terminal** view gives keyboard access to the existing Rex block. Opening it or refreshing its
@@ -283,7 +283,10 @@ to open its orchestrator and fold the previously selected named effort; its sepa
 blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
 Selecting a project opens its team lead. Ordering stays stable as activity changes, and following an effort link,
 reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
-drawer work the same way. A failed lead launch leaves existing work in place and shows an error.
+drawer work the same way. While the team lead opens, its page shows the Effort mark with a progress line over the
+conversation. A lead Rex reports as still starting is checked again every 1.5 seconds, for up to two minutes, with
+Stop waiting offered after 4 seconds. A failed lead launch leaves existing work in place and shows its reason once,
+above Retry.
 
 Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): an effort row has Open in Rex, Sweep
 finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by

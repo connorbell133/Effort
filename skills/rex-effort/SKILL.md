@@ -92,8 +92,8 @@ For an existing lead, `rex-effort -e EFFORT project-lead --host local --json` re
 and block under the project lock. A verified older Codex lead reuses the thread recorded against its own block.
 When Rex lost the lead's session, the command reopens it in the same effort, resuming its recorded conversation. When the lead was archived, exited, or its block disappeared, the command creates one replacement.
 A closed block’s saved chat is available under **Settings → Archived**. Choose **Open current Team Lead** when
-Effort can identify the owning project. Otherwise, open the project from the sidebar. A lead still starting can
-be reopened. A live lead whose identity cannot be verified reports the Rex session to inspect.
+Effort can identify the owning project. Otherwise, open the project from the sidebar. While a new lead is still
+starting, the Team Lead page checks the same block again every 1.5 seconds for up to two minutes, then shows Retry. A live lead whose identity cannot be verified reports the Rex session to inspect.
 An effort whose Rex session is gone shows **Session gone** in the sidebar, the project dashboard and its own page.
 Its page and sidebar row list its recorded chats read only (the orchestrator's first), with its last handoff,
 **Archive effort** and **Back to project**. `rex-effort archived` lists the same chats.
