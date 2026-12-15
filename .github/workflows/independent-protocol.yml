@@ -7,6 +7,16 @@ on:
       - 'packages/client-ts/**'
       - 'apps/desktop/src/main/engineContracts.ts'
       - '.github/workflows/independent-protocol.yml'
+  # Two green PRs can merge cleanly and still leave a generated file stale. Recheck main after each merge.
+  push:
+    branches: [main]
+    paths:
+      - 'engine/protocol/**'
+      - 'engine/node/**'
+      - 'packages/client-ts/**'
+      - 'apps/desktop/src/main/engineContracts.ts'
+      - '.github/workflows/independent-protocol.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
