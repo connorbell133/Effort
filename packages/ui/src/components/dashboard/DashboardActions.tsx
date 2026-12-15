@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../shared/upkeep";
 import type { EffortActions, EffortHome, Profile } from "../../shared/effort";
 import { api, useLive, useLiveState } from "../../lib/api";
+import { supports, useSupports } from "../../lib/bridge";
 import { burstRequests, withBurstRequestLock } from "../../lib/burstRecovery";
 import { watchBurstSubmission } from "../../lib/burstConfirmation";
 import { SkillChoices } from "../skills/SkillChoices";
@@ -35,7 +36,8 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 
 export const NOT_IN_BRIDGE = "The app's bridge cannot do this yet";
-export const has = (m: keyof EffortActions) => typeof api[m] === "function";
+/** Whether this client can do the action: its declared methods (lib/bridge supports), not whether `api` defines it. */
+export const has = (m: keyof EffortActions) => supports(m);
 
 /** A button that explains itself when its bridge method is missing. */
 export function ActionButton(props: { available: boolean; label: string; icon: ReactNode; onClick: () => void; variant?: "ghost" | "outline" }) {
@@ -453,12 +455,14 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
 export function HeaderActions({ home, profiles, onProposal }: { home: EffortHome; profiles: Profile[] | null; onProposal?: (proposal: CheckoutProposal | null) => void }) {
   const [upkeep, setUpkeep] = useState<Upkeep | null>(null);
   const [burstOpen, setBurstOpen] = useState(false);
-  const upkeeps = [
+  // Doctor runs checks on the host's own Rex and files: a browser client does not offer it at all.
+  const doctor = useSupports("doctor");
+  const upkeeps = ([
     { kind: "doctor", label: "Doctor", icon: <StethoscopeIcon /> },
     { kind: "sweep", label: "Sweep", icon: <BrushCleaningIcon /> },
     { kind: "retire", label: "Retire", icon: <PowerIcon /> },
     { kind: "close", label: "Archive effort", icon: <ArchiveIcon /> },
-  ] as const;
+  ] as const).filter(u => u.kind !== "doctor" || doctor);
   return (
     <div className="ms-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       {/* Phones: Burst stays a button, the rest collapse into a menu (t3code's row actions menu). */}
