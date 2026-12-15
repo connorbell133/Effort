@@ -79,6 +79,7 @@ export const defaults: Bag = {
   },
   merge_ready: ["ready", "green", "approved", "proof"],
   typing_marker: "^[❯›] ?",
+  screen_chrome: ["Jump to bottom"],
   nudge_after: 60,
   pr_poll_seconds: 45,
   board_window: false,
@@ -551,6 +552,7 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
   const doneMark = marker(cfg.done_marker ?? defaults.done_marker);
   const prompt = new RegExp(cfg.typing_marker ?? defaults.typing_marker);
   const submitted = new RegExp((cfg.typing_marker ?? defaults.typing_marker) + " ?\\S");
+  const chrome: string[] = (cfg.screen_chrome ?? defaults.screen_chrome ?? []).filter((t: unknown): t is string => typeof t === "string" && t !== "");
   return list(snapshot.blocks)
     .filter((raw) => raw.block.creator_name === "com.superlogical.terminal")
     .map((raw) => {
@@ -564,7 +566,9 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
       const fg = raw.process?.foreground ?? raw.process?.child ?? {};
       const screen: string = raw.screen?.content ?? "",
         lines = screen.split(/\r?\n/);
-      const clean = lines.map((l) => l.trim()).filter(Boolean);
+      // A line the terminal drew its own UI over (a scroll hint) has lost the agent's words: the status line skips it.
+      const said = lines.filter((l) => !chrome.some((t) => l.includes(t)));
+      const clean = said.map((l) => l.trim()).filter(Boolean);
       const app = status.app || "";
       let state = status.state || "";
       // Codex: Rex's "blocked" with no question of Codex's own on screen is stale; the screen says whether it works.
@@ -575,7 +579,7 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
       const msg =
         status.msg ||
         (app &&
-          lines
+          said
             .filter((l) => /^• /.test(l) && !/^• (Ran|Edited|Explored|Working|Waiting|Called)\b/.test(l))
             .at(-1)
             ?.slice(2)

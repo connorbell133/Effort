@@ -5,6 +5,7 @@ import {
 } from "@effort/client-ts";
 import type { ProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, isBrowserMethod, type BlockReadTarget, type BrowserMethod } from "./browserRoutes.ts";
+import { gatewaySetup, runProbe, type RunProbe, type SetupSnapshot } from "./setupProbes.ts";
 
 interface EffortProposal {
   name: string;
@@ -21,7 +22,7 @@ type BurstOptions = Omit<BurstParams, "effort" | "requestId" | "task"> & { reque
 const scope = (effort: string, global?: boolean): EngineParams<"settings.unset">["scope"] =>
   global ? { kind: "global" } : { kind: "effort", effort };
 
-export function browserSdkHandlers(client: Client, changed: () => void, setupAttempt?: ProvisioningJournal) {
+export function browserSdkHandlers(client: Client, changed: () => void, setupAttempt?: ProvisioningJournal, probe: RunProbe = runProbe) {
   const launches = managedLaunches((...args) => client.requestEngine(...args), randomUUID);
   const reserveSetup: ProvisioningJournal = setupAttempt ?? (() => { throw Error("The gateway setup recovery journal is unavailable."); });
   type Inventory = { effort: string; archived: Set<string>; live: Set<string> };
@@ -100,7 +101,21 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     return result;
   }
 
+  // One setup check at a time, reused for two seconds unless the person asks to check again.
+  let setupLoad: Promise<SetupSnapshot> | null = null;
+  let setupLoadedAt = 0;
+  function setupStatus(explicit?: boolean) {
+    if (setupLoad && explicit !== true && Date.now() - setupLoadedAt < 2000) return setupLoad;
+    setupLoadedAt = Date.now();
+    const load = gatewaySetup(client.up(), () => client.requestEngine("settings.global", {}),
+      kind => client.requestEngine("setup.skills", { kind }), probe);
+    setupLoad = load;
+    load.then(() => { if (setupLoad === load) setupLoadedAt = Date.now(); }, () => { if (setupLoad === load) setupLoad = null; });
+    return load;
+  }
+
   const handlers = {
+    setupStatus: (explicit?: boolean, _host?: "local") => setupStatus(explicit),
     portfolio: () => client.requestEngine("portfolio", {}),
     board: (effort: string) => client.requestEngine("board", { effort }),
     archived: (effort: string) => client.requestEngine("archived", { effort }),
@@ -173,6 +188,9 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       if (trouble) throw Error(trouble.reason || "Rex did not close the block.");
       return result.lines;
     },
+    projectProvider: (effort: string) => client.requestEngine("project.provider", { host: "local", effort }),
+    leadBinding: (effort: string, block: string, project: string) =>
+      client.requestEngine("project.lead.binding", { host: "local", effort, block, project }),
     inspectProject: (effort: string) => client.requestEngine("project.inspect", { host: "local", effort }),
     init: async (name: string) => {
       const attempt = reserveSetup("effort.init", { host: "local", name });

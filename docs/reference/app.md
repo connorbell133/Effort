@@ -60,6 +60,7 @@ Electron uses the TypeScript client SDK over the installed private relay to obse
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
 On a desktop installation `rex-effort serve --http` starts the packaged `@effort/gateway` executable. The gateway serves the packaged renderer and connects to the local engine, starting it if needed. The gateway owns the HTTP port while the desktop continues using IPC. The `--install` and `--uninstall` flags manage the gateway launchd agent (`com.rex-effort.bridge`, log in `bridge.log`).
+A browser on the gateway can open the Team Lead (`projectProvider`, `leadBinding`) and run the setup check (`setupStatus`: Rex, the engine link, GitHub and the default harness, on this host only). The Linear key, the setup terminal, dictation, file reads and live terminal control stay in the desktop app. `browserUnsupported` in `packages/gateway/src/browserRoutes.ts` lists every such method, and the shared UI says the operation is unavailable in this client instead of failing.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -281,7 +282,10 @@ model picker expose full names. Unknown harnesses use the existing named generic
 Named efforts sit in the Efforts section, even when their title matches the project name. Click an effort title
 to open its orchestrator and fold the previously selected named effort; its separate chevron expands or folds its
 blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
-Selecting a project opens its team lead. Ordering stays stable as activity changes, and following an effort link,
+Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
+part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
+"orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows
+"No matches" when nothing does. Ordering stays stable as activity changes, and following an effort link,
 reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
 drawer work the same way. While the team lead opens, its page shows the Effort mark with a progress line over the
 conversation. A lead Rex reports as still starting is checked again every 1.5 seconds, for up to two minutes, with

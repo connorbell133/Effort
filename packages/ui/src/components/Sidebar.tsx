@@ -27,7 +27,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 
 import type { Block, EffortSummary } from "../shared/effort";
 import { isElectron } from "../env";
-import { api, refreshEfforts, useArchived, useEffortHomeState, useEffortsState } from "../lib/api";
+import { api, refreshEfforts, useArchived, useEffortHomes, useEffortHomeState, useEffortsState } from "../lib/api";
 import { archivedAsBlock } from "../lib/blocks";
 import { markUnread, markVisited } from "../lib/blockSeen";
 import { clearSelection, setSelecting, setSelection, useBlockSelection } from "../lib/blockSelection";
@@ -51,6 +51,8 @@ import {
   unreadAgentIds,
   type AgentShow,
   type AgentSort,
+  effortSearch,
+  searchMatches,
 } from "./Sidebar.logic";
 import { UpkeepDialog, type Upkeep } from "./dashboard/DashboardActions";
 import type { HostStatus } from "../shared/hostIds";
@@ -185,7 +187,8 @@ function EffortFolderRows({
   const markBlocksRead = (ids: Iterable<string>) => markVisited(...Array.from(ids, (id) => ({
     id, generation: doneReport(home.inbox, id)?.generation,
   })));
-  const effortMatches = !!query && `${effort.name} ${effort.session}`.toLowerCase().includes(query);
+  // Its own name, session or orchestrator matched: every row under it shows.
+  const effortMatches = !!query && effortSearch(effort, home, query, mode).self;
   const matches = (block: Block) => !query || effortMatches || block.name.toLowerCase().includes(query);
   // Searching turns the Show preset off: every match shows (all of them when the effort's name matches).
   const { rows, rest } = agentRows(agents, {
@@ -546,6 +549,17 @@ export default function Sidebar() {
     if (routeScope) setSelectedScope(routeScope);
     if (routeScope === "*archived") setHostCollapsed(ARCHIVED_SHELF, false);
   }, [routeEffortKey, routeScope]);
+  // A search hides what it does not find, so it reads the boards of the efforts in the chosen scope.
+  const scopeEfforts = selectedProject ? [...(selectedProject.lead ? [selectedProject.lead] : []), ...selectedProject.efforts]
+    : selectedScope === "*sessions" ? ungrouped : selectedScope === "*archived" ? archivedEfforts : [];
+  const scopeHomes = useEffortHomes(query ? scopeEfforts.map((e) => e.name) : []);
+  const found = (e: EffortSummary, mode: "effort" | "quick" = "effort") =>
+    effortSearch(e, scopeHomes[scopeEfforts.indexOf(e)] ?? null, query, mode);
+  const shownInSearch = (e: EffortSummary) => {
+    const f = found(e);
+    return !query || f.self || f.blocks || f.loading;
+  };
+  const noMatches = <li key="no-matches" className="list-none px-2.5 py-2 text-xs text-sidebar-muted-foreground">{gt`No matches`}</li>;
   const { open: openProject, opening: openingLead } = recovery;
   // A route change reveals its own ancestry; a chevron can still fold it manually afterwards.
   useEffect(() => {
@@ -585,7 +599,9 @@ export default function Sidebar() {
   };
 
   const effortRows = (effort: EffortSummary, parentRowId?: string, folderQuery = query, forceOpen = false) => {
-    const open = !!query || forceOpen || isOpen(effort);
+    const f = folderQuery ? found(effort) : null;
+    // Searching opens a folder only to show the rows that match in it.
+    const open = !!f?.blocks || forceOpen || isOpen(effort);
     const key = effortKey(effort);
     const summary = effortAttentionSummary(effort, visitedAt);
     const onEffortPage = key === routeEffortKey && (!params.block || params.block === effort.orchestrator);
@@ -628,10 +644,19 @@ export default function Sidebar() {
     const effortsOpen = !!query || !(projectsCollapsed[foldKey] ?? false);
     const burstsKey = `${project.key}:bursts`;
     const burstsOpen = !!query || !(groupsCollapsed[burstsKey] ?? false);
+    // A search keeps the rows it finds: the Team lead (or its orchestrator), the Dashboard, efforts and bursts.
+    const searching = !!query && !projectMatches;
+    const leadFound = lead ? found(lead, "quick") : null;
+    const leadShown = !searching || searchMatches("Team lead", query) || !!leadFound?.self;
+    const dashboardShown = !searching || searchMatches("Dashboard", query);
+    const listedEfforts = searching ? shownEfforts.filter(shownInSearch) : shownEfforts;
+    const burstsShown = !searching || (!!leadFound && (leadFound.blocks || leadFound.loading));
+    const nothing = searching && !leadShown && !dashboardShown && !listedEfforts.length && !burstsShown;
     return [
       <li key={`${rowId}:children`} className="list-none">
         <ul aria-label={project.name} className="flex flex-col gap-px">
-          <SidebarProjectFolderHeader title={openingLead === project.key ? "Starting team lead…" : "Team lead"}
+          {nothing ? noMatches : null}
+          {leadShown ? <SidebarProjectFolderHeader title={openingLead === project.key ? "Starting team lead…" : "Team lead"}
             icon={<BotIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
             rowId={`${rowId}:lead`} parentRowId={rowId} collapsed={false} hiddenCount={0}
             active={(inLeadShell && params.projectKey === projectKey) || (!!lead && effortKey(lead) === routeEffortKey && params.block === lead.orchestrator)}
@@ -639,13 +664,13 @@ export default function Sidebar() {
             summary={leadSummary} problems={lead?.problems}
             actions={lead ? effortActions(lead) : []}
             disabled={!lead && !api.openProjectLead}
-            onOpen={() => void openLead(project)} />
-          <SidebarProjectFolderHeader title="Dashboard"
+            onOpen={() => void openLead(project)} /> : null}
+          {dashboardShown ? <SidebarProjectFolderHeader title="Dashboard"
             icon={<LayoutDashboardIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
             rowId={`${rowId}:dashboard`} parentRowId={rowId} collapsed={false} hiddenCount={0}
             active={!inLeadShell && !!projectKey && params.projectKey === projectKey}
-            onOpen={() => { if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey }, search: {} }); } }} />
-          <SidebarSectionHeader label="Efforts" count={shownEfforts.length} projectLevel
+            onOpen={() => { if (projectKey) { setOpenMobile(false); void navigate({ to: "/projects/$projectKey", params: { projectKey }, search: {} }); } }} /> : null}
+          {!searching || listedEfforts.length ? <SidebarSectionHeader label="Efforts" count={listedEfforts.length} projectLevel
             expanded={effortsOpen} onToggle={() => setProjectCollapsed(foldKey, effortsOpen)}
             quickAction={{
               // The label names what a press does; aria-pressed says the filter is on.
@@ -656,16 +681,16 @@ export default function Sidebar() {
               icon: active ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />,
               onClick: () => setActivity(project.key, !active),
             }}
-            rowId={`group:${effortsKey}`} parentRowId={rowId} />
-          {effortsOpen ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
-            {shownEfforts.flatMap((e) => effortRows(e, `group:${effortsKey}`, projectMatches ? "" : query, active))}
-            {active && !shownEfforts.length ? (
+            rowId={`group:${effortsKey}`} parentRowId={rowId} /> : null}
+          {effortsOpen && (!searching || listedEfforts.length) ? <li className="list-none"><ul aria-label={`${project.name} efforts`} className="flex flex-col gap-px ps-3.5">
+            {listedEfforts.flatMap((e) => effortRows(e, `group:${effortsKey}`, projectMatches ? "" : query, active))}
+            {active && !shownEfforts.length && !searching ? (
               <li className="px-2.5 ps-5.5 py-2 text-xs text-sidebar-muted-foreground">
                 No efforts are working, need you or have problems.
               </li>
             ) : null}
           </ul></li> : null}
-          {lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
+          {!burstsShown ? null : lead ? <EffortFolderRows effort={lead} mode="quick" parentRowId={rowId} sectionKey={burstsKey}
             query={projectMatches ? "" : query} activeBlockId={effortKey(lead) === routeEffortKey ? activeBlockId : null}
             agentsView={agentsView} agentsMenu={agentsMenu} /> : <SidebarSectionHeader label="Bursts" count={0}
             projectLevel
@@ -763,7 +788,7 @@ export default function Sidebar() {
           <ul role="presentation" className="relative flex flex-1 flex-col gap-px">
             {selectedProject ? projectRows(selectedProject) : null}
             {selectedScope === "*sessions" ? hosts.map((host) => {
-              const hostEfforts = ungrouped.filter((e) => e.host === host);
+              const hostEfforts = ungrouped.filter((e) => e.host === host && shownInSearch(e));
               if (!hostEfforts.length) return null;
               const collapsed = hostsCollapsed[host] ?? false;
               return [
@@ -781,7 +806,7 @@ export default function Sidebar() {
                   </li>
                 ) : null,
                 ...(collapsed && !query ? [] : [
-                  ...ungrouped.filter((e) => e.host === host).flatMap((e) => effortRows(e)),
+                  ...hostEfforts.flatMap((e) => effortRows(e)),
                 ]),
               ];
             }) : null}
@@ -798,7 +823,8 @@ export default function Sidebar() {
                 </CollapsibleSectionHeader>
               </li>
             ) : null}
-            {selectedScope === "*archived" && archivedOpen ? archivedEfforts.flatMap((e) => effortRows(e)) : null}
+            {selectedScope === "*archived" && archivedOpen ? archivedEfforts.filter(shownInSearch).flatMap((e) => effortRows(e)) : null}
+            {query && !selectedProject && scopeEfforts.length && !scopeEfforts.some(shownInSearch) ? noMatches : null}
           </ul>
         </SidebarGroup>
       </SidebarContent>

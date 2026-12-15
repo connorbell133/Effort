@@ -1,4 +1,5 @@
 import { hostOf, projectKey, qualify, resultFromHost, validHostName } from "./hostIds.ts";
+import type { BridgeMethod } from "./namedMethods.ts";
 
 type HostArgument = "effort" | "block";
 export type BlockReadTarget = string | { block: string; effort: string };
@@ -49,7 +50,32 @@ const routes = {
   sweep: { min: 2, max: 3, first: "effort" },
   retire: { min: 2, max: 2, first: "effort" },
   closeEffort: { min: 2, max: 2, first: "effort" },
+  projectProvider: effortRead,
+  leadBinding: { min: 3, max: 3, first: "effort" },
+  setupStatus: { min: 0, max: 2, host: 1 },
 } as const satisfies Record<string, Route>;
+
+/**
+ * The named bridge methods a browser on this gateway cannot call, on purpose. The shared UI says the operation is
+ * unavailable in this client rather than failing. Every other named method has a route above (see the test).
+ */
+export const browserUnsupported: ReadonlySet<BridgeMethod> = new Set<BridgeMethod>([
+  // The desktop app's own Keychain, terminal and Rex windows.
+  "openSetupTerminal", "saveLinearKey", "removeLinearKey", "openInRex",
+  // Files, uploads and diffs on the host's disk.
+  "upload", "file", "findFiles", "readFile", "diff", "toolImage",
+  // Live terminal control and approvals.
+  "live", "key", "answerPrompt", "approve", "run", "session", "transcript",
+  // Harness and model catalogues, switching and favourites.
+  "commands", "models", "switchTargets", "switchHarness", "switchCheck", "profileModels", "newTargets", "favorites",
+  "favorite", "which",
+  // Review, checkout and maintenance actions.
+  "reviewAction", "doctor", "checkoutActions", "checkoutAction", "reopen",
+  // Speech to text runs in the desktop app on the host.
+  "dictate", "dictation", "dictationModels",
+  // Host administration.
+  "hostSet", "addProject", "folders",
+]);
 
 export type BrowserMethod = keyof typeof routes;
 
@@ -59,7 +85,8 @@ export function isBrowserMethod(name: string): name is BrowserMethod {
 
 export const isBrowserWrite = (name: BrowserMethod): boolean => Object.hasOwn(writes, name);
 
-const localOnly = new Set<BrowserMethod>(["newEffort", "init", "projectConfig", "projectConfigUpdate", "inspectProject", "openProjectLead"]);
+const localOnly = new Set<BrowserMethod>(["newEffort", "init", "projectConfig", "projectConfigUpdate", "inspectProject", "openProjectLead",
+  "projectProvider", "leadBinding", "setupStatus"]);
 export const canForwardBrowserCall = (name: BrowserMethod): boolean => !localOnly.has(name);
 
 export function isGlobalBrowserEdit(method: BrowserMethod, args: readonly unknown[]): boolean {
@@ -260,6 +287,13 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     case "promptSet":
       text(args[1], method);
       if (method === "promptSet" && args[2] !== null) text(args[2], method);
+      break;
+    case "leadBinding":
+      args[1] = identity(args[1], "block");
+      text(args[2], method);
+      break;
+    case "setupStatus":
+      if (args[0] !== undefined && typeof args[0] !== "boolean") throw invalid(method);
       break;
     case "openProjectLead":
       if (args[2] !== undefined && args[2] !== null) text(args[2], method);

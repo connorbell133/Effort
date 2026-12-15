@@ -1,22 +1,61 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
+import { browserCall, browserResult, browserUnsupported, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
+import { isBridgeMethod } from "../src/namedMethods.ts";
+import { readFileSync } from "node:fs";
 
 const hosts = ["studio", "laptop"];
 
 test("public browser routes exclude desktop controls, host administration, and raw engine channels", () => {
-  for (const name of ["setupStatus", "saveLinearKey", "openSetupTerminal", "linear-credential-changed",
+  for (const name of ["saveLinearKey", "openSetupTerminal", "linear-credential-changed",
     "terminal.live", "live", "approve", "terminal.approve", "key", "answerPrompt", "service.start",
     "checkout.touched", "diff", "block.diff", "run", "runReceipt", "window.run", "call", "caller.resolve", "requestEngine", "hostSet", "dictate", "upload", "file", "readFile"]) {
     assert.equal(isBrowserMethod(name), false, name);
   }
   for (const name of ["board", "burst", "burstCheck", "operationLookup", "capture", "transcriptSlice",
-    "send", "addNote", "settings", "projectConfig", "newEffort"]) assert.ok(isBrowserMethod(name), name);
+    "send", "addNote", "settings", "projectConfig", "newEffort", "setupStatus"]) assert.ok(isBrowserMethod(name), name);
   assert.equal(canForwardBrowserCall("newEffort"), false);
   assert.equal(canForwardBrowserCall("openProjectLead"), false);
   assert.equal(canForwardBrowserCall("projectConfigUpdate"), false);
   assert.equal(canForwardBrowserCall("burst"), true);
   assert.equal(isGlobalBrowserEdit("configSet", ["", "since_days", "10", true]), true);
+});
+
+const namedMethods = [...readFileSync(new URL("../src/namedMethods.ts", import.meta.url), "utf8")
+  .matchAll(/"([\w-]+)"/g)].map(match => match[1]).filter(isBridgeMethod);
+
+test("every named bridge method is either a browser route or deliberately unsupported", () => {
+  assert.ok(namedMethods.length > 60);
+  for (const name of namedMethods) {
+    assert.notEqual(isBrowserMethod(name), browserUnsupported.has(name), name);
+  }
+  for (const name of browserUnsupported) assert.ok(isBridgeMethod(name), name);
+});
+
+test("the Team Lead page and Setup guide have browser routes", () => {
+  for (const name of ["projectProvider", "openProjectLead", "leadBinding", "transcriptSlice", "send", "setupStatus"])
+    assert.ok(isBrowserMethod(name), name);
+  for (const name of ["dictate", "dictation", "dictationModels", "saveLinearKey", "openSetupTerminal"])
+    assert.ok(browserUnsupported.has(name), name);
+  const project = '["local","/work"]';
+  assert.deepEqual(browserCall("projectProvider", ["Board"], hosts), { host: "local", args: ["Board"] });
+  assert.deepEqual(browserCall("leadBinding", ["Board", "block:lead", project], hosts), {
+    host: "local", args: ["Board", "block:lead", project],
+  });
+  assert.deepEqual(browserCall("setupStatus", [], hosts), { host: "local", args: [] });
+  assert.deepEqual(browserCall("setupStatus", [true, "local"], hosts), { host: "local", args: [true, "local"] });
+  for (const name of ["projectProvider", "leadBinding", "setupStatus"]) {
+    assert.equal(canForwardBrowserCall(name), false, name);
+    assert.equal(isBrowserWrite(name), false, name);
+  }
+  assert.throws(() => browserCall("projectProvider", ["Board@studio"], hosts), /local host/);
+  assert.throws(() => browserCall("leadBinding", ["Board@studio", "block:lead@studio", project], hosts), /local host/);
+  assert.throws(() => browserCall("setupStatus", [true, "studio"], hosts), /local host/);
+  assert.throws(() => browserCall("leadBinding", ["Board", "/tmp/file", project], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("leadBinding", ["Board", "block:lead"], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("leadBinding", ["Board", "block:lead", 7], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("setupStatus", ["yes"], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("projectProvider", ["Board", "extra"], hosts), /Invalid parameters/);
 });
 
 test("only selected identities direct or transform a host-qualified request", () => {
