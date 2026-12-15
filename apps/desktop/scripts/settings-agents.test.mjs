@@ -97,6 +97,19 @@ try {
     assert.equal(await cap.getAttribute("aria-invalid"), "true");
   }
   assert.deepEqual(writes, [], "a refused cap was written");
+  // Typing again clears the refusal, even when what is typed is the saved value (which writes nothing).
+  const savedCap = await cap.inputValue();
+  await cap.click();
+  await cap.press("End");
+  await cap.pressSequentially("0");
+  await cap.press("Backspace");
+  assert.equal(await cap.inputValue(), savedCap);
+  assert.equal(await page.getByRole("alert").filter({ hasText: "not a whole number" }).count(), 0, "the refusal outlived new typing");
+  assert.equal(await cap.getAttribute("aria-invalid"), null);
+  await cap.press("Enter");
+  await cap.fill("abc");
+  await cap.press("Enter");
+  await page.getByRole("alert").filter({ hasText: "abc is not a whole number" }).waitFor();
   await cap.fill("3");
   await cap.press("Enter");
   await page.waitForFunction(() => !document.querySelector('[role=alert]')?.textContent?.includes("not a whole number"));

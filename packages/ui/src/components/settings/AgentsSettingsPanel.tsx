@@ -181,7 +181,8 @@ function TextValueRow(props: {
       {...props}
       problem={refused}
       control={
-        <div className="flex w-full min-w-0 items-center justify-end gap-1">
+        // Typing again starts over: the last refusal no longer describes what is in the field.
+        <div className="flex w-full min-w-0 items-center justify-end gap-1" onInput={() => refused && setRefused(null)}>
         <DraftInput
           id={`${props.id}-input`}
           size="sm"
@@ -227,6 +228,7 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
       <SettingsGroup>
         <SelectValueRow {...props("mode", "Mode")} fallback="automatic" options={["automatic", "ask", "manual"]} />
         <TextValueRow
+          key={scope}
           {...props("max_checkouts", "Max parallel checkouts")}
           validate={checkoutCapProblem}
           write={(k, v, what) => write(k, v === undefined ? v : Number(v), what)}
