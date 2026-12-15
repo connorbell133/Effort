@@ -161,6 +161,8 @@ function BurstDialogForEffort({
           task: task.trim(),
           ...(plan.without.length ? { without: plan.without } : {}),
         });
+        // A started or queued burst clears its draft even if the dialog has gone, so it is not restored to run twice.
+        if (typeof result === "string" || !("message" in result)) burstDrafts.clear(home.name);
         recovery.present(requestId, result, { after });
       });
     } catch (e) {
