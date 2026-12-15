@@ -174,7 +174,8 @@ test("desktop and gateway characterize the same burst and provisioning cases", {
   await t.test("provisioning retry uses the original identity and records current deadline differences", async () => {
     const proposal = { name: effort, dir };
     const inspect = { op: "project.inspect", params: { host: "local", checkout: dir } };
-    const project = { result: { key: provisioning.project } };
+    const key = JSON.stringify(["local", dir]);
+    const project = { result: { host: "local", key, name: effort, root: dir, selected: dir, known: null } };
     let original: Call;
     for (const name of names) {
       const api = surfaces[name];
@@ -196,7 +197,7 @@ test("desktop and gateway characterize the same burst and provisioning cases", {
         });
       } finally { shortenDeadlines = false; }
       const create = { op: "effort.create", params: {
-        host: "local", name: effort, checkout: dir, expectedProject: provisioning.project, requestId,
+        host: "local", name: effort, checkout: dir, expectedProject: key, requestId,
       } };
       assert.deepEqual(peer.observed(), [inspect, create], name);
       assert.deepEqual(deadlines.splice(0), [provisioning.deadlines[name]], followUp);

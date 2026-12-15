@@ -2,6 +2,9 @@ import "./operation-coverage.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { openContract } from "../../packages/client-ts/scripts/contract-schema.mjs";
+import { matchesContract } from "./contract-check.mjs";
 import { createFixtureBoardPeer } from "./board-patch-peer.mjs";
 
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -9,57 +12,8 @@ const wire = json("wire-v1.schema.json");
 const fixtures = json("wire-v1.fixtures.json");
 const manifest = json("operations-v1.json");
 
-// Deliberately small subset for these examples. Reject unknown keywords rather than
-// silently passing a new constraint. Other runtimes can use a Draft 2020-12 validator.
-function matches(schema, value, root = wire) {
-  const check = (child, item) => matches(child, item, root);
-  const properties = schema.properties ?? {};
-  const object = value !== null && typeof value === "object" && !Array.isArray(value);
-  return Object.entries(schema).every(([keyword, rule]) => {
-    switch (keyword) {
-      case "$schema":
-      case "$defs":
-      case "title":
-      case "description":
-        return true;
-      case "$ref": {
-        const [file, pointer] = rule.split("#/");
-        const document = file ? json(file) : root;
-        const target = pointer.split("/").reduce((node, key) => node[key.replaceAll("~1", "/").replaceAll("~0", "~")], document);
-        assert.ok(target, "Missing schema reference " + rule);
-        return matches(target, value, document);
-      }
-      case "oneOf": return rule.filter(child => check(child, value)).length === 1;
-      case "if": return true;
-      case "then": return !schema.if || !check(schema.if, value) || check(rule, value);
-      case "const": return value === rule;
-      case "enum": return rule.includes(value);
-      case "type": return [rule].flat().some(type => {
-        if (type === "integer") return Number.isInteger(value);
-        const actual = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
-        return type === actual;
-      });
-      case "minimum": return value >= rule;
-      case "maximum": return value <= rule;
-      case "pattern": return typeof value !== "string" || new RegExp(rule, "u").test(value);
-      // Supplementary code points require two code units. Honor the deployed host's limit.
-      case "x-effort-maxUtf16CodeUnits": return typeof value !== "string" || value.length <= rule;
-      case "minLength": return typeof value !== "string" || [...value].length >= rule;
-      case "minItems": return !Array.isArray(value) || value.length >= rule;
-      case "maxItems": return !Array.isArray(value) || value.length <= rule;
-      case "x-effort-uniqueBy": return !Array.isArray(value)
-        || new Set(value.map(item => item?.[rule])).size === value.length;
-      case "items": return !Array.isArray(value) || value.every(item => check(rule, item));
-      case "minProperties": return !object || Object.keys(value).length >= rule;
-      case "required": return !object || rule.every(key => Object.hasOwn(value, key));
-      case "properties": return !object || Object.entries(rule).every(([key, child]) =>
-        !Object.hasOwn(value, key) || check(child, value[key]));
-      case "additionalProperties": return !object || Object.entries(value).every(([key, item]) =>
-        Object.hasOwn(properties, key) || (typeof rule === "boolean" ? rule : check(rule, item)));
-      default: throw Error("Unsupported schema keyword " + keyword);
-    }
-  });
-}
+const publicContract = openContract(fileURLToPath(new URL(".", import.meta.url)));
+const matches = (schema, value, document) => matchesContract(publicContract, schema, value, document);
 
 const { request, version, result, discoveryRequest, discoveryResult, link } = wire.$defs;
 function rejection(message) {
@@ -233,19 +187,20 @@ test("delivery constraints reject out-of-range claims, paths and ambiguous selec
 });
 
 test("observer fixtures describe only read operations and never expose screen data through block inventory", () => {
-  const schema = json("observer-v1.schema.json");
+  const observer = "observer-v1.schema.json";
+  const schema = json(observer);
   const { accepted, rejected, pushes, invalidResults } = json("observer-v1.fixtures.json");
   assert.deepEqual(accepted.map(({ request }) => request.op), ["ping", "sessions", "blocks", "screen"]);
   for (const { request, reply } of accepted) {
-    assert.ok(matches(schema.$defs.request, request, schema));
-    assert.ok(matches(schema.$defs.reply, reply, schema));
-    assert.ok(matches(schema.$defs[request.op], reply.result, schema));
+    assert.ok(matches(schema.$defs.request, request, observer));
+    assert.ok(matches(schema.$defs.reply, reply, observer));
+    assert.ok(matches(schema.$defs[request.op], reply.result, observer));
     assert.equal(reply.id, request.id);
   }
   for (const { request, reply } of rejected) {
-    assert.ok(!matches(schema.$defs.request, request, schema));
-    assert.ok(matches(schema.$defs.error, reply, schema));
+    assert.ok(!matches(schema.$defs.request, request, observer));
+    assert.ok(matches(schema.$defs.error, reply, observer));
   }
-  for (const push of pushes) assert.ok(matches("event" in push ? schema.$defs.event : schema.$defs.link, push, schema));
-  for (const { op, result } of invalidResults) assert.ok(!matches(schema.$defs[op], result, schema));
+  for (const push of pushes) assert.ok(matches("event" in push ? schema.$defs.event : schema.$defs.link, push, observer));
+  for (const { op, result } of invalidResults) assert.ok(!matches(schema.$defs[op], result, observer));
 });

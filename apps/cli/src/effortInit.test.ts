@@ -55,7 +55,8 @@ test("the installed CLI registers only the exact live session and recovers witho
       if (mode === "rename") return reply({ ...receipt, effort: { host: "local", name: "Renamed-Label", session: "Renamed Label",
         path: join(root, "efforts", "Renamed-Label.json") } });
       if (mode === "wrong-request") return reply({ ...receipt, requestId: "another-request" });
-      if (mode === "wrong-path") return reply({ ...receipt, effort: { host: "local", name: "Exact-Label", session: "Exact Label", path: "Exact-Label.json" } });
+      if (mode === "wrong-path") return reply({ ...receipt, effort: { host: "local", name: "Exact-Label", session: "Exact Label",
+        path: join(root, "other", "Exact-Label.json") } });
       if (mode === "failed") return reply({ requestId, operation: "effort.init", phase: "failed", message: "already registered" });
       if (mode === "operation-failed") {
         receipt = null;

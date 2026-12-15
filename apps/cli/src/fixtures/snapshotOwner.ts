@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { boardFixture, observedAt, queueFixture } from "./board.ts";
 
 export async function assertSnapshotsThroughOwner(t: TestContext, entry: string, desktopEntry?: string) {
   // A short path leaves room for the Unix socket name on macOS.
@@ -22,19 +23,26 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
   const effort = "Fixture";
   const requests: [op: string, params: unknown][] = [];
   const sockets = new Set<Socket>();
-  const portfolio = [{ name: effort, live: true, effort: true }, { name: "Closed", live: false, inbox: null }];
+  const summary = { session: "Fixture", effort: true, host: "local", problems: [], needs_you: 0,
+    live_bursts: 0, merge_ready: 0, last_activity: null, orchestrator: null, archived: null };
+  const portfolio = [
+    { ...summary, name: effort, live: true },
+    { ...summary, name: "Closed", session: "Closed", live: false, inbox: null },
+  ];
   const home = {
-    name: effort, host: "local", session: "session:fixture", blocks: [], queue: [],
+    ...boardFixture(effort), queue: [],
     inbox: [
       { kind: "merge", id: "pr:fixture", block: "block:writer", title: "Merge", text: "Review ready" },
-      { kind: "done", block: "block:agent", title: "Done", text: "Ready", verdict: { verdict: "reject", text: "" } },
+      { kind: "done", id: "done:block:agent", block: "block:agent", title: "Done", text: "Ready",
+        verdict: { verdict: "rejected", text: "", at: observedAt, done: null, by: null } },
     ],
   };
-  const board = { ...home, revision: { host: "local", epoch: "fixture-epoch", sequence: 3 } };
-  const handoff = { text: "# Handoff\n\nKeep exact whitespace.\n\n", at: "2026-01-01T00:00:00Z", final: false };
-  const revision = { ...board.revision, observedAt: "2026-01-01T00:00:00Z" };
-  const details = { session: effort, revision, blocks: [], agents: [], asks: [], done: [], merge: [], progress: [],
-    tickets: [], checkouts: [], checkoutTree: [] };
+  const board = { ...home, revision: { host: "local", epoch: "fixture-epoch", sequence: 3, observedAt } };
+  const handoff = { text: "# Handoff\n\nKeep exact whitespace.\n\n", at: observedAt, final: false };
+  const { revision } = board;
+  const details = { session: effort, sessionId: home.session, revision, engine: "serve",
+    blocks: [], agents: [], asks: [], done: [], merge: [], progress: [], tickets: [], checkouts: [], checkoutTree: [],
+    prs: [], prsStale: null, checkoutActions: {}, recorder: null, theme: "ansi-dark" };
   const answers: Record<string, unknown> = {
     "caller.resolve": { effort, block: "block:caller" },
     portfolio, board, handoff, "board.details": details,
@@ -80,7 +88,7 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
     { args: ["portfolio"], output: "Fixture: blocked 1 working 2\n" },
     { args: ["-e", "Alias", "inbox"], output: JSON.stringify([
       { id: "pr:fixture", title: "Merge", subtitle: "Review ready" },
-      { id: "block:agent", title: "Done", subtitle: "Ready (reject before: -)" },
+      { id: "block:agent", title: "Done", subtitle: "Ready (rejected before: -)" },
     ]) + "\n" },
     { args: ["-e", "Alias", "board", "--json"], output: JSON.stringify(home) + "\n" },
     { args: ["-e", "Alias", "handoff"], output: handoff.text },
@@ -112,7 +120,7 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
   // The installed CLI must bind a manual start to what this owner just showed.
   requests.length = 0;
   const queued = { name: "Next", identity: "queued-1", after: "block:previous" };
-  answers.board = { ...board, queue: [queued] };
+  answers.board = { ...board, queue: [queueFixture(queued)] };
   answers["queue.start"] = "started Next";
   const args = ["-e", "Alias", "queue", "start", "next"];
   const started = await run(args);
@@ -151,9 +159,10 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
   const outsideRex = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir,
     EFFORT_SNAPSHOT_BOOTSTRAP: bootstrap, EFFORT_TEST_LOCAL_SETUP: local };
   const checks = [
-    ["--inspect", "project.inspect", { root: "/example", known: null }],
+    ["--inspect", "project.inspect", { host: "local", key: '["local","/example"]', name: "Fixture",
+      root: "/example", selected: "/example", known: null }],
     ["--provider", "project.provider", { agent: "codex", existing: false }],
-    ["--git-state", "project.git", { initialized: false }],
+    ["--git-state", "project.git", "plain"],
   ] as const;
   requests.length = 0;
   for (const [flag, op, response] of checks) {
@@ -185,11 +194,12 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
     const worker = {
       id: "block:worker", name: "Review worker", role: "agent", folder: "Engine", state: "blocked", since: null,
       question: "Continue?", done: "", tickets: ["EFT-193"], prs: [], task: "", holds: [], ports: [],
-      shared: [], signalAt: "2026-01-01T00:00:00Z", questionKey: "6".repeat(64),
+      shared: [], unfinished: "", now: "", verdict: null, decision: "", placed: true, app: null, cwd: "/fixture",
+      signalAt: observedAt, questionKey: "6".repeat(64),
     };
     answers["board.details"] = {
-      ...details, blocks: [worker], agents: [worker.id], asks: [worker.id], engine: "serve", prs: [],
-      checkoutActions: {}, recorder: null, theme: "ansi-dark", workSources: { github: "ready", linear: "ready" },
+      ...details, blocks: [worker], agents: [worker.id], asks: [worker.id],
+      workSources: { github: "ready", linear: "ready" },
     };
     answers["terminal.capture"] = { block: worker.id, text: "Screen from installed owner" };
     answers["board.focus"] = { ok: true };

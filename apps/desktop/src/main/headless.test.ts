@@ -50,7 +50,10 @@ test("bridge checkout actions send exact typed selections and do not replay a mu
       }
       requests.push({ op, params });
       if (params.action === "abandon") socket.destroy();
-      else socket.write(JSON.stringify({ id, version: 1, result: { text: "fork created", exitCode: 0 } }) + "\n");
+      else socket.write(JSON.stringify({ id, version: 1, result: {
+        command: "fork", path: "/repo/side", parent: "/repo", branch: "Side", commit: "abc123",
+        state: null, conflicts: [], output: {}, text: "fork created", exitCode: 0,
+      } }) + "\n");
     });
   });
   server.listen(join(dir, "serve.sock"));
@@ -99,7 +102,7 @@ test("desktop terminal writes stay scoped and interrupted sends stay uncertain",
       }
       const value = op === "terminal.key" ? { block: params.block, name: "Worker", keys: params.keys }
         : op === "terminal.answer" ? { applied: false }
-        : { effort: "Fixture", block: "block:replacement", session: "session:fixture", agent: "codex", reopened: true };
+        : { effort: "Fixture", block: "block:replacement", session: "session:fixture", agent: "block:worker", reopened: true };
       send({ version: 1, id, result: { status: "done", value } });
     });
   });
@@ -265,7 +268,10 @@ test("confirmed bursts use an observed configured Board stream and keep legacy o
         send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio", "burst.create"] } } });
       } else if (op === "portfolio") {
         send({ version: 1, patch: { effort: "Fixture", fields: { at: revision.observedAt }, revision } });
-        send({ id, version: 1, result: ["Fixture", "Older"].map(name => ({ name, session: name, effort: true, live: true })) });
+        send({ id, version: 1, result: ["Fixture", "Older"].map(name => ({
+          name, session: name, host: "local", effort: true, live: true, problems: [],
+          needs_you: 0, live_bursts: 0, merge_ready: 0, last_activity: null, orchestrator: null, archived: null,
+        })) });
       } else if (op === "burst.create") {
         const { requestId, effort } = params;
         const result = requestId === "uncertain"

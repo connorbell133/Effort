@@ -28,7 +28,7 @@ export async function assertServiceThroughOwner(t: TestContext, entry: string) {
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
-        write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "service.start"] } } });
+        write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "service.start"] } } });
         return;
       }
       requests.push({ op, params });

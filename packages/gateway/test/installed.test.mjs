@@ -331,7 +331,11 @@ test("installed gateways preserve browser permissions and remote recovery across
     writeFileSync(localTranscript, transcriptLine("Local archived transcript"));
     writeFileSync(join(state, effort, "state.json"), JSON.stringify({ spawned: {
       [predecessor]: { name: "Predecessor", dir: join(worktrees, "predecessor"), kind: "opencode" },
-    }, archived: { [archived]: { name: "Retired", role: "agent", screen: archivedFile, transcript: localTranscript, kind: "claude" } },
+    }, archived: { [archived]: {
+      name: "Retired", role: "agent", profile: null, task: "", cwd: repo,
+      screen: archivedFile, transcript: localTranscript, kind: "claude",
+      report: null, prs: [], branch: null, closed_at: "2026-01-02T03:04:05.000Z",
+    } },
       transcripts: { [lead]: { transcript_path: localTranscript, kind: "claude" } },
     }));
     writeFileSync(join(temp, "rex.json"), JSON.stringify({ sid, ids: { Lead: lead, Predecessor: predecessor } }));

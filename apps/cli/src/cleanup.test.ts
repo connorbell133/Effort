@@ -82,7 +82,7 @@ test("the public CLI sends preview fingerprints to the owner and does not replay
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
-        write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1,
+        write({ id, result: { runtime: "typescript", protocol: { version: 1,
           operations: ["caller.resolve", "upkeep.preview", "upkeep.apply"] } } });
         return;
       }

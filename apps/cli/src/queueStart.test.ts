@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { createClient } from "@effort/client-ts";
 import { socketTransport } from "@effort/client-ts/node";
+import { boardFixture, queueFixture } from "./fixtures/board.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import type { Output } from "./shell/run.ts";
 
@@ -26,7 +27,7 @@ test("manual queue start binds the observed entry and never retries after dispat
   const peers = new Set<Socket>();
   const calls: { op: string; params: Record<string, unknown> }[] = [];
   const queueEntry = { name: "Next", identity: "original-entry", after: "block:before" };
-  let observed: Partial<typeof queueEntry> = queueEntry;
+  let observed: Pick<typeof queueEntry, "name" | "after"> & { identity?: string } = queueEntry;
   let current = queueEntry;
   let applied = 0;
   let dropReply = false;
@@ -38,9 +39,9 @@ test("manual queue start binds the observed entry and never retries after dispat
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       const reply = (result: unknown) => write({ id, version: 1, result });
-      if (op === "ping") return reply({ runtime: "typescript", protocol: { version: 1, operations: ["board", "queue.start"] } });
+      if (op === "ping") return write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["board", "queue.start"] } } });
       calls.push({ op, params });
-      if (op === "board") return reply({ name: "Fixture", queue: [observed] });
+      if (op === "board") return reply({ ...boardFixture("Fixture"), queue: [queueFixture(observed)] });
       if (op !== "queue.start") return write({ id, version: 1, code: "unsupported_operation", error: "unexpected operation" });
       if (params.expectedQueueId !== current.identity || params.expectedAfter !== current.after)
         return write({ id, version: 1, code: "operation_failed", error: "Next changed. Check the queue and try again." });

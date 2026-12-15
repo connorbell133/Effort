@@ -38,7 +38,7 @@ test("installed signal commands use the owner and do not repeat dispatched sends
     input.on("line", line => {
       const { id, op, params } = JSON.parse(line);
       const reply = (result: object) => write({ version: 1, id, result });
-      if (op === "ping") return reply({ runtime: "typescript", protocol: { version: 1, operations } });
+      if (op === "ping") return write({ id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
       if (!rexReady) waitingRequests.push(op);
       requests.push({ op, params });
       if (op === "caller.resolve") return reply({ effort: "Fixture", block: "block:successor" });

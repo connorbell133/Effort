@@ -30,8 +30,8 @@ The host advertises `portfolio`, `board`, `caller.resolve`, `archived`,
 `terminal.history`, `terminal.capture`, `burst.check`, `burst.create`,
 `operation.lookup` and `checkout.touched` after the v1 greeting and
 unversioned ping. Both directions verify safe refusal. A separate scenario
-changes the Board name to a number and requires the consumer's contract
-assertion to fail. The peer uses fixed data and supports one immediate burst
+changes the Board name to a number and verifies that the installed SDK
+rejects it with an `EngineContractError`. The peer uses fixed data and supports one immediate burst
 for the representative workflows.
 
 To run the substitute host from the repository root, pass the public corpus,

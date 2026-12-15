@@ -120,19 +120,72 @@ export function generateContract(directory) {
   ].join("\n");
 }
 
+export function generateValidationContract(directory) {
+  const contract = openContract(directory);
+  const annotations = new Set(["$schema", "$defs", "title", "description"]);
+  const references = new Map();
+  const schemas = [];
+
+  function index(reference, document) {
+    const target = contract.resolve(reference, document);
+    const key = quoted([target.document, target.path]);
+    const existing = references.get(key);
+    if (existing !== undefined) return existing;
+    const id = schemas.length;
+    references.set(key, id);
+    schemas.push(null);
+    schemas[id] = compile(target.schema, target.document);
+    return id;
+  }
+
+  function compile(schema, document) {
+    checkKeywords(schema);
+    if (typeof schema === "boolean") return schema;
+    return Object.fromEntries(Object.entries(schema).flatMap(([key, value]) => {
+      if (annotations.has(key)) return [];
+      if (key === "$ref") return [[key, index(value, document)]];
+      if (key === "properties") return [[key, Object.fromEntries(Object.entries(value).map(
+        ([name, child]) => [name, compile(child, document)],
+      ))]];
+      if (key === "oneOf") return [[key, value.map(child => compile(child, document))]];
+      if (["items", "additionalProperties", "if", "then"].includes(key)) return [[key, compile(value, document)]];
+      return [[key, value]];
+    }));
+  }
+
+  const results = Object.fromEntries(Object.entries(contract.manifest).map(([op, row]) => [op, index(row.result, wireFile)]));
+  const frames = Object.fromEntries(["result", "rejection", "discoveryResult", "progress", "link", "event", "patch"]
+    .map(name => [name, index("#/$defs/" + name, wireFile)]));
+  return [
+    header,
+    'import type { WireOperation } from "./contract.generated.js";',
+    'import type { Schema } from "./schemaValidation.js";',
+    "",
+    "export const frames = " + quoted(frames) + " as const;",
+    "export const results: Readonly<Record<WireOperation, number>> = " + quoted(results) + ";",
+    "export const schemas: readonly Schema<number>[] = [",
+    ...schemas.map(schema => "  " + quoted(schema) + ","),
+    "];",
+    "",
+  ].join("\n");
+}
+
 if (import.meta.main) {
   const protocol = fileURLToPath(new URL("../../../engine/protocol/", import.meta.url));
-  const target = fileURLToPath(new URL("../src/contract.generated.ts", import.meta.url));
   const [option] = process.argv.slice(2);
   if (process.argv.length > 3 || (option !== undefined && option !== "--check")) {
     throw Error("Usage: node " + resolve(process.argv[1]) + " [--check]");
   }
-  const generated = generateContract(protocol);
-  if (option === "--check") {
-    if (readFileSync(target, "utf8") !== generated) {
-      throw Error("SDK wire contract is stale. Run node packages/client-ts/scripts/contract-generate.mjs");
+  for (const [file, generated] of [
+    ["contract.generated.ts", generateContract(protocol)],
+    ["validation.generated.ts", generateValidationContract(protocol)],
+  ]) {
+    const target = fileURLToPath(new URL("../src/" + file, import.meta.url));
+    if (option === "--check") {
+      if (readFileSync(target, "utf8") !== generated)
+        throw Error(file + " is stale. Run node packages/client-ts/scripts/contract-generate.mjs");
+    } else {
+      writeFileSync(target, generated);
     }
-  } else {
-    writeFileSync(target, generated);
   }
 }

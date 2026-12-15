@@ -8,6 +8,11 @@ import { classifyRequest, matchesContract } from "./contract-check.mjs";
 
 const contract = openContract(fileURLToPath(new URL("./", import.meta.url)));
 
+test("the checker rejects unsupported keywords in nested schema definitions", () => {
+  const schema = { type: "object", properties: { name: { type: "string", maxLength: 5 } } };
+  assert.throws(() => matchesContract(contract, schema, { name: "Fixture" }), /Unsupported contract schema keyword: maxLength/);
+});
+
 function nodeRejection(frame) {
   try {
     validateEngineRequest(frame);

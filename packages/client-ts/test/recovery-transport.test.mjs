@@ -9,6 +9,9 @@ const requestId = "fixture-request";
 const identity = { effort, requestId };
 const revision = { host: "local", epoch: "original", sequence: 4, observedAt: "2026-01-01T00:00:00Z" };
 const boardScope = { effort, host: "local", revision, retiredEpochs: ["retired"] };
+const json = file => JSON.parse(readFileSync(new URL("../../../engine/protocol/" + file, import.meta.url)));
+const manifest = json("operations-v1.json");
+const example = (op, index = 0) => json(manifest[op].fixtures).accepted[index].reply.result;
 
 function fixture(t) {
   const peers = [], calls = [];
@@ -85,7 +88,6 @@ const sent = (f, op, params) => {
 const original = (f, op) => f.calls.filter(call => call.op === op);
 
 test("the SDK recovery table follows the portable manifest for every operation", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../../../engine/protocol/operations-v1.json", import.meta.url)));
   assert.deepEqual(Object.fromEntries(operations.map(op => [op, recoveryClassFor(op)])),
     Object.fromEntries(Object.entries(manifest).map(([op, entry]) => [op, entry.recovery])));
 });
@@ -107,7 +109,8 @@ test("a Board recovery reselects the original effort and checks its host and rev
   sent(f, "board", { effort });
   assert.notEqual(f.calls[0].id, f.calls[1].id);
   oldPeer.send({ id: f.calls[1].id, version: 1, result: { host: "wrong" } });
-  peer.answer({ name: effort, host: "local", revision: { ...revision, sequence: 3 } });
+  const board = example("board");
+  peer.answer({ ...board, revision: { ...revision, sequence: 3 } });
   assert.deepEqual(await recovering, { status: "uncertain", action: "refresh-board" });
 
   const error = await lost;
@@ -118,12 +121,12 @@ test("a Board recovery reselects the original effort and checks its host and rev
   ]) {
     const invalid = error.recover({ board: boardScope });
     await tick();
-    peer.answer(candidate);
+    peer.answer({ ...board, ...candidate });
     assert.deepEqual(await invalid, { status: "uncertain", action: "refresh-board" });
   }
   const retry = error.recover({ board: boardScope });
   await tick();
-  const snapshot = { name: effort, host: "local", revision: { ...revision, epoch: "replacement", sequence: 1 } };
+  const snapshot = { ...board, revision: { ...revision, epoch: "replacement", sequence: 1 } };
   peer.answer(snapshot);
   assert.deepEqual(await retry, { status: "recovered", result: snapshot });
   const wrongName = error.recover();
@@ -148,8 +151,9 @@ test("a read retry retains cursor arguments and refuses a downgrade after dispat
   const retry = error.recover();
   await tick();
   sent(f, "terminal.history", query);
-  f.peer.answer({ rows: [] });
-  assert.deepEqual(await retry, { status: "recovered", result: { rows: [] } });
+  const result = example("terminal.history");
+  f.peer.answer(result);
+  assert.deepEqual(await retry, { status: "recovered", result });
 
   f.setLink("up");
   const board = await lose(f, "board", { effort }, "up", null);
@@ -207,8 +211,10 @@ test("idempotent repeat needs confirmation of the original scope and field value
   assert.equal(error.recover(), repeat, "simultaneous observers share one repeat");
   await tick();
   sent(f, "settings.patch", expected);
-  f.peer.answer([{ key: "burst.profiles.worker.agent", value: "codex" }]);
-  assert.deepEqual(await repeat, { status: "recovered", result: [{ key: "burst.profiles.worker.agent", value: "codex" }] });
+  const [row] = example("settings.patch");
+  const result = [{ ...row, area: "Profile worker", key: "burst.profiles.worker.agent", value: "codex" }];
+  f.peer.answer(result);
+  assert.deepEqual(await repeat, { status: "recovered", result });
   assert.equal(original(f, "settings.patch").length, 2);
 });
 
@@ -248,12 +254,15 @@ test("burst recovery reconciles by original effort and durable ID without dispat
   const error = await lose(f, "burst.create", { ...identity, task: "Launch exactly one" }, "down");
   assert.equal(error.requestId, requestId);
   assert.equal(error.recoveryClass, "receipted-write");
+  const { evidence, ...receiptTemplate } = example("operation.lookup");
+  const receiptOf = result => ({ ...receiptTemplate, result });
+  const started = { ...example("burst.create"), ...identity };
   for (const [reply, expected] of [
     [null, { status: "missing", action: "check-receipt" }],
-    [{ operation: "burst.create", result: { ...identity, phase: "starting" } }, { status: "pending", action: "check-receipt" }],
-    [{ operation: "burst.create", result: { ...identity, phase: "uncertain" } }, { status: "uncertain", action: "inspect-target" }],
-    [{ operation: "burst.create", result: { ...identity, effort: "Another", phase: "started" } }, { status: "uncertain", action: "inspect-target" }],
-    [{ operation: "burst.create", result: { ...identity, requestId: "wrong", phase: "started" } }, { status: "uncertain", action: "inspect-target" }],
+    [receiptOf({ ...example("burst.create", 2), ...identity }), { status: "pending", action: "check-receipt" }],
+    [receiptOf({ ...receiptTemplate.result, ...identity }), { status: "uncertain", action: "inspect-target" }],
+    [receiptOf({ ...started, effort: "Another" }), { status: "uncertain", action: "inspect-target" }],
+    [receiptOf({ ...started, requestId: "wrong" }), { status: "uncertain", action: "inspect-target" }],
   ]) {
     const lookup = error.recover();
     await tick();
@@ -269,7 +278,7 @@ test("burst recovery reconciles by original effort and durable ID without dispat
   ]) {
     const confirmed = error.recover();
     await tick();
-    const receipt = { operation: "burst.create", result };
+    const receipt = receiptOf(result);
     f.peer.answer(receipt);
     assert.deepEqual(await confirmed, { status: "recovered", result, receipt });
   }

@@ -1,6 +1,6 @@
 # Wire contract generation and checks
 
-The v1 manifest is authoritative for operation names, capabilities, recovery, and schema references. The wire schema and its referenced Draft 2020-12 definitions are authoritative for payloads and envelopes. The generator resolves references locally and emits the SDK's wire type map, push and envelope types, and operation metadata. A digest records the schema inputs, including constraints that TypeScript cannot express.
+The v1 manifest is authoritative for operation names, capabilities, recovery, and schema references. The wire schema and its referenced Draft 2020-12 definitions are authoritative for payloads and envelopes. The generator resolves references locally and emits the SDK's wire types, operation metadata, and runtime schemas for replies and incoming events. A digest records the schema inputs, including constraints that TypeScript cannot express.
 
 From the repository root, regenerate after changing the manifest or a referenced schema.
 
@@ -19,4 +19,4 @@ node --test packages/client-ts/test/contract-types.test.mjs
 node --test engine/protocol/contract-check.test.mjs engine/protocol/node-conformance.test.mjs
 ~~~
 
-The Node checks compare accepted and rejected request fixtures, missing and unexpected fields, capability flags, and rejection order. Result and push fixtures check the schema, including the Effort constraints for UTF-16 length and unique row identities. Domain policy, transport recovery, and UI view models remain handwritten. These checks use fixtures. EFT-209 tracks SDK validation at the receive boundary.
+The Node checks compare accepted and rejected request fixtures, missing and unexpected fields, capability flags, and rejection order. The SDK and the schema checks share a validator for the supported Draft 2020-12 keywords and Effort constraints. Domain policy, transport recovery, and UI view models remain handwritten.
