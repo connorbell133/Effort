@@ -18,6 +18,11 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 
+/** An effort or parent segment: shrinks long before the current block does, but never below a few letters. */
+const EARLIER_SEGMENT = "min-w-10 shrink-[1000]";
+/** The current block: never narrower than its name while the earlier segments (9rem at their narrowest) can give. */
+const CURRENT_SEGMENT = "min-w-[min(calc(100%_-_9rem),max-content)]";
+
 interface ChatHeaderProps {
   effortName: string;
   hostLabel: string;
@@ -51,9 +56,9 @@ export const ChatHeader = memo(function ChatHeader({
   const gt = useGT();
   const name = harness ? harnessName(harness) : null;
   const harnessLabel = harness && name ? (
-    <span className="inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground" title={name}>
+    <span className="inline-flex min-w-6 max-w-1/2 shrink-[1000] items-center gap-1 overflow-hidden text-xs font-normal text-muted-foreground" title={name}>
       <span aria-hidden="true">·</span>
-      <span aria-hidden="true" className="inline-flex [&>svg]:fill-current">
+      <span aria-hidden="true" className="inline-flex shrink-0 [&>svg]:fill-current">
         <HarnessIcon harness={harness} className="size-3" />
       </span>
       <span className="truncate">{name}</span>
@@ -88,9 +93,12 @@ export const ChatHeader = memo(function ChatHeader({
           {harnessLabel}
         </div>
       ) : (
-      <WorkspaceBreadcrumb ariaLabel={gt`Block breadcrumb`} className="flex-1 overflow-clip [overflow-clip-margin:2px]">
+      // The breadcrumb takes the room it needs before the trailing chips (they shrink with weights so large that the
+      // breadcrumb loses no sliver, and no ellipsis); inside it, the effort and parent give way first (to a few
+      // letters each) so the current block reads whole. Each keeps its full name in its tooltip and label.
+      <WorkspaceBreadcrumb ariaLabel={gt`Block breadcrumb`} className="flex-auto overflow-clip [overflow-clip-margin:2px]">
         {/* Phones keep the page toggle whole: the effort's name is in the sidebar. */}
-        <WorkspaceBreadcrumbItem className={cn("shrink", harnessLabel && "max-w-1/5", pageToggle && "max-sm:hidden")}>
+        <WorkspaceBreadcrumbItem className={cn(EARLIER_SEGMENT, pageToggle && "max-sm:hidden")}>
           <SharedTooltipTrigger
             render={
               <button
@@ -112,7 +120,7 @@ export const ChatHeader = memo(function ChatHeader({
         )}
         {parentLink ? (
           <>
-            <WorkspaceBreadcrumbItem className={harnessLabel ? "max-w-1/5 shrink" : undefined}>
+            <WorkspaceBreadcrumbItem className={EARLIER_SEGMENT}>
               <SharedTooltipTrigger
                 render={
                   <button
@@ -139,8 +147,10 @@ export const ChatHeader = memo(function ChatHeader({
             {harnessLabel}
           </WorkspaceBreadcrumbItem>
         ) : (
-          <WorkspaceBreadcrumbItem current className="min-w-0 flex-1 gap-1.5">
-            <SharedTooltipTrigger render={<h2 aria-label={blockTitle} className="min-w-0" dir="auto" />} label={blockTitle}>
+          // Shrink weights alone still take a sliver off the title (and an ellipsis with it): its minimum is its own
+          // width, up to all of the row but room for the earlier segments, and inside it up to all of the item.
+          <WorkspaceBreadcrumbItem current className={cn("flex-auto gap-1.5", CURRENT_SEGMENT)}>
+            <SharedTooltipTrigger render={<h2 aria-label={blockTitle} className="min-w-[min(100%,max-content)]" dir="auto" />} label={blockTitle}>
               <WorkspaceBreadcrumbText>{blockTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
             {harnessLabel}

@@ -25,3 +25,15 @@ export function emptyEffortLine(e: Pick<EffortSummary, "live" | "archived">, cha
   if (state === "live") return "No blocks";
   return chats ? `${EFFORT_STATE_LABEL[state]} · no chats were recorded` : EFFORT_STATE_LABEL[state];
 }
+
+/** Why a plain Rex session's blocks have no effort around them: `init` (Make this an effort) adopts it. */
+export const UNMANAGED_SESSION_NOTE = "Not an effort: Effort doesn't manage this Rex session.";
+
+/**
+ * The header over a block page with no block to show: the session it was opened in, and a note when that session is
+ * not an effort. "No active effort" only while the session isn't listed at all.
+ */
+export function blockPageHeader(listed: Pick<EffortSummary, "session" | "effort"> | null | undefined): { title: string; note: string | null } {
+  if (!listed) return { title: "No active effort", note: null };
+  return { title: listed.session, note: listed.effort ? null : UNMANAGED_SESSION_NOTE };
+}

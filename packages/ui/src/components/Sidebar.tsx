@@ -182,7 +182,7 @@ function EffortFolderRows({
     );
   }
   const leadTree = mode !== "effort" ? projectLeadTree(home.blocks, home.orchestrator) : null;
-  const { agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
+  const { orchestrator, agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
   const unreadIds = unreadAgentIds(agents, home.inbox, visitedAt);
   const markBlocksRead = (ids: Iterable<string>) => markVisited(...Array.from(ids, (id) => ({
     id, generation: doneReport(home.inbox, id)?.generation,
@@ -199,6 +199,8 @@ function EffortFolderRows({
     activeId: activeBlockId,
     unread: (b) => unreadIds.has(b.id),
   });
+  // The effort's orchestrator, first under its folder as on the dashboard (a project's Team lead row stands for it).
+  const orchestratorShown = mode === "effort" && orchestrator && matches(orchestrator) ? orchestrator : null;
   const shownGroups = (mode === "quick" ? [] : groups).map((g) => ({ ...g, blocks: g.blocks.filter(matches) })).filter((g) => g.blocks.length > 0);
   const folderRow = parentRowId ?? sidebarFolderRowId(effortKey(effort));
   // A plain Rex session: its blocks, and the one action that makes it an effort.
@@ -233,6 +235,7 @@ function EffortFolderRows({
     !!query || !(groupsCollapsed[`${effortKey(effort)}:${g.key}`] ?? g.blocks.length > GROUP_OPEN_MAX);
   // The rows on screen, top to bottom: what a shift-click selects between.
   const ordered = [
+    ...(orchestratorShown ? [orchestratorShown.id] : []),
     ...(agentsOpen ? rows.map((r) => r.block.id) : []),
     ...shownGroups.flatMap((g) => (groupOpen(g) ? g.blocks.map((b) => b.id) : [])),
   ];
@@ -302,7 +305,7 @@ function EffortFolderRows({
     />
   );
   const closeDialog = closing ? <CloseBlocksDialog key="close-dialog" request={closing} onClose={() => setClosing(null)} /> : null;
-  if (mode !== "quick" && agents.length === 0 && shownGroups.length === 0 && !query) {
+  if (mode !== "quick" && !orchestratorShown && agents.length === 0 && shownGroups.length === 0 && !query) {
     if (!effort.live && chats?.length)
       // Orchestrator first, then its blocks, newest first: each opens its chat read only.
       return [
@@ -418,6 +421,7 @@ function EffortFolderRows({
       : [];
   return [
     makeEffort,
+    orchestratorShown ? row(orchestratorShown, 0) : null,
     ...agentsSection,
     ...shownGroups.flatMap((g) => {
       const key = `${effortKey(effort)}:${g.key}`;
@@ -604,7 +608,8 @@ export default function Sidebar() {
     const open = !!f?.blocks || forceOpen || isOpen(effort);
     const key = effortKey(effort);
     const summary = effortAttentionSummary(effort, visitedAt);
-    const onEffortPage = key === routeEffortKey && (!params.block || params.block === effort.orchestrator);
+    // An open folder lists the orchestrator's own row, which is the current row on its page.
+    const onEffortPage = key === routeEffortKey && (!params.block || (params.block === effort.orchestrator && !open));
     return [
       <SidebarProjectFolderHeader
         key={`folder:${key}`}
