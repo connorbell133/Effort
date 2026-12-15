@@ -2,12 +2,11 @@
 // Mod+F shortcuts), section prefetch, keyboard section navigation and the account footer are dropped. The
 // sections are rex-effort's: Appearance, Notifications and Voice (this device), Agents (burst.json agents and profiles), Effort
 // (`rex-effort settings`), Connections (other hosts) and Archived (the blocks efforts closed).
-import type { ComponentType } from "react";
-import { ArchiveIcon, BellIcon, BotIcon, MicIcon, NetworkIcon, PaletteIcon, ZapIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { msg, useGT, useMessages } from "../../lib/i18n";
 import { cn } from "../../lib/utils";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   SidebarContent,
   SidebarGroup,
@@ -15,6 +14,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../ui/sidebar";
+import { SETTINGS_SECTION_ICONS } from "./settingsNavIcons.logic";
 
 export type SettingsPath =
   | "/settings/setup"
@@ -36,18 +36,6 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/effort": msg("Effort"),
   "/settings/archived": msg("Archived"),
 };
-
-const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, ComponentType<{ className?: string }>>> =
-  {
-    "/settings/setup": ZapIcon,
-    "/settings/connections": NetworkIcon,
-    "/settings/appearance": PaletteIcon,
-    "/settings/notifications": BellIcon,
-    "/settings/voice": MicIcon,
-    "/settings/agents": BotIcon,
-    "/settings/effort": ZapIcon,
-    "/settings/archived": ArchiveIcon,
-  };
 
 const SETTINGS_NAV_GROUPS: ReadonlyArray<{ heading: string; paths: readonly SettingsPath[] }> = [
   { heading: msg("This device"), paths: ["/settings/appearance", "/settings/notifications", "/settings/voice"] },
@@ -91,17 +79,27 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       const isActive = pathname === to || pathname.startsWith(`${to}/`);
                       return (
                         <SidebarMenuItem key={to}>
-                          <SidebarMenuButton
-                            data-settings-section={to}
-                            aria-current={isActive ? "page" : undefined}
-                            isActive={isActive}
-                            onClick={() => handleSectionClick(to)}
-                          >
-                            <Icon />
-                            <span className={cn("truncate", "max-md:sr-only")}>
+                          {/* Below md the nav shows icons only: the tooltip names the section on hover or focus. */}
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <SidebarMenuButton
+                                  data-settings-section={to}
+                                  aria-current={isActive ? "page" : undefined}
+                                  isActive={isActive}
+                                  onClick={() => handleSectionClick(to)}
+                                />
+                              }
+                            >
+                              <Icon />
+                              <span className={cn("truncate", "max-md:sr-only")}>
+                                {m(SETTINGS_NAV_LABELS[to])}
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipPopup side="right" className="md:hidden">
                               {m(SETTINGS_NAV_LABELS[to])}
-                            </span>
-                          </SidebarMenuButton>
+                            </TooltipPopup>
+                          </Tooltip>
                         </SidebarMenuItem>
                       );
                     })}
