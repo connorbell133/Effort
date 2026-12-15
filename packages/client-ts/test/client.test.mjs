@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate as tick, setTimeout as delay } from "node:timers/promises";
 import {
-  createClient, configuration, canUseLegacyPath, EngineError, ENGINE_PROTOCOL_VERSION, operations, legacyOperations,
+  createClient, configuration, canUseLegacyPath, canUseNodeHelper, EngineError, ENGINE_PROTOCOL_VERSION, operations, legacyOperations,
   rejections, engineOperationNeedsRex,
 } from "@effort/client-ts";
 
@@ -100,6 +100,37 @@ test("an older capability list leaves the catalog request off the wire", async t
   assert.deepEqual(sent.map(request => request.op), ["ping", "harness.profileModels"]);
   receive({ version: 1, id: sent[1].id, result: [{ id: "opus", label: "Opus", description: "" }] });
   assert.deepEqual(await models, [{ id: "opus", label: "Opus", description: "" }]);
+});
+
+test("only a Node owner that refused before dispatch can select the Node helper", async t => {
+  const refusal = async implementation => {
+    const { client, ping } = fixture(t);
+    const reply = { ...current, protocol: { ...current.protocol, operations: ["board"] } };
+    if (implementation === undefined) delete reply.implementation;
+    else reply.implementation = implementation;
+    const pending = client.requestEngine("burst.check", params).catch(error => error);
+    await ping(reply);
+    return pending;
+  };
+  const older = await refusal(undefined);
+  assert.equal(older.code, "unsupported_operation");
+  assert.equal(older.ownerImplementation, null);
+  assert.equal(canUseNodeHelper(older), true);
+  const node = await refusal("effort-node");
+  assert.equal(node.ownerImplementation, "effort-node");
+  assert.equal(canUseNodeHelper(node), true);
+  const peer = await refusal("effort-python-peer");
+  assert.equal(peer.ownerImplementation, "effort-python-peer");
+  assert.equal(canUseLegacyPath(peer), true);
+  assert.equal(canUseNodeHelper(peer), false);
+
+  const { client, link } = fixture(t);
+  link("down");
+  const down = await client.requestEngine("burst.check", params).catch(error => error);
+  assert.equal(down.code, "unavailable_before_dispatch");
+  assert.equal(canUseNodeHelper(down), false);
+  assert.equal(canUseNodeHelper(new EngineError("unsupported_version", "Unsupported engine capabilities")), false);
+  assert.equal(canUseNodeHelper(new EngineError("unsupported_operation", "late", { afterDispatch: true, ownerImplementation: null })), false);
 });
 
 test("an older owner cannot authorize a native terminal attachment", async t => {

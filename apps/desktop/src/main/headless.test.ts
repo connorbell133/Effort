@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -181,8 +181,11 @@ test("the browser bridge uses installed engine preflight when an older host lack
 
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" };
   const entry = fileURLToPath(new URL("../../../../engine/node/bin/rex-effort-engine", import.meta.url));
-  const expected = execFileSync(process.execPath, [entry, "desktop-workflow", "burst.check", JSON.stringify({ effort: "Fixture", dir })],
-    { env, encoding: "utf8", stdio: "pipe" });
+  // Asynchronous, so this process's fixture owner can answer the helper's owner probe.
+  const { stdout: expected } = await promisify(execFile)(process.execPath,
+    [entry, "desktop-workflow", "burst.check", JSON.stringify({ effort: "Fixture", dir })], { env, encoding: "utf8" });
+  assert.ok(JSON.parse(expected).ok, expected);
+  ops.length = 0;
   const script = `
     import { startBridge } from ${JSON.stringify(new URL("./bridgeServer.ts", import.meta.url).href)};
     import { once } from "node:events";
@@ -203,7 +206,8 @@ test("the browser bridge uses installed engine preflight when an older host lack
   `;
   const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env, timeout: 10_000 });
   assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected).result);
-  assert.equal(ops.filter(op => op === "ping").length, 2, "the relay identifies the host and the client negotiates");
+  assert.equal(ops.filter(op => op === "ping").length, 3,
+    "the relay identifies the host, the client negotiates and the helper confirms the older owner");
   assert.ok(ops.every(op => op === "ping"));
 });
 

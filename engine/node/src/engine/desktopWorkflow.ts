@@ -2,6 +2,21 @@ import { BURST_WORKER_TIMEOUT_MS, checkDependentPlacement, EngineError, ENGINE_P
 import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
+import { probeLiveOwner, type LiveOwner } from "../node/engineLifecycle.ts";
+
+const NODE_ENGINE_IMPLEMENTATION = "effort-node";
+
+/**
+ * The helper stands in only for a running Node owner that lacks the operation (EFT-204). With no owner, another engine
+ * implementation, or an owner that accepts the operation itself, the request belongs to the owner.
+ */
+export function helperRefusal(owner: LiveOwner | null, op: string): string | null {
+  if (!owner) return "No supported engine owner is running. Start the engine and send this request to it.";
+  if (owner.implementation !== null && owner.implementation !== NODE_ENGINE_IMPLEMENTATION)
+    return "The running engine is not the supplied Node engine, so its helper cannot act for it.";
+  if (owner.operations?.includes(op)) return "The running engine accepts " + op + ". Send the request to it.";
+  return null;
+}
 
 /** Run the same checked operation in the installed engine when an older owner cannot accept it. */
 async function dispatch(request: EngineRequest) {
@@ -51,7 +66,7 @@ async function dispatch(request: EngineRequest) {
   }
 }
 
-export async function desktopWorkflow(args: string[]) {
+export async function desktopWorkflow(args: string[], probe: () => Promise<LiveOwner | null> = probeLiveOwner) {
   let request: EngineRequest;
   try {
     if (args.length !== 2) throw Error("The private desktop workflow requires an operation and its parameters.");
@@ -59,6 +74,8 @@ export async function desktopWorkflow(args: string[]) {
   } catch (error) {
     return { ok: false, code: "invalid_request", message: error instanceof Error ? error.message : String(error) };
   }
+  const refusal = helperRefusal(await probe(), request.op);
+  if (refusal) return { ok: false, code: "unsupported_operation", message: refusal };
   try {
     return { ok: true, result: await dispatch(request) ?? null };
   } catch (error) {

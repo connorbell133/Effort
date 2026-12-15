@@ -17,6 +17,10 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
    The literal `typescript` in both `engine` and `result.runtime` identifies
    the deployed dialect for all implementations. An unidentified peer is
    unavailable. A binary name does not establish wire compatibility.
+   Report the implementation separately in `result.implementation`. The
+   supplied Node engine reports `effort-node`. Another implementation reports
+   its own non-empty name and must not reuse `effort-node`. Owners released
+   before the field existed omit it.
 2. If `result.protocol` is absent, use only the fixture's `legacyOperations`
    list. Legacy requests carry parameters alongside `id` and `op`.
    If `result.protocol` is present, require `version: 1` and an array of string
@@ -40,6 +44,13 @@ discovery reports an unsupported version or operation, or the engine is
 unavailable. Cancellation before dispatch stops the request without fallback.
 Once the client writes the operation, follow its recovery class. The
 pre-dispatch requirement for fallback also applies after a late rejection.
+
+A client must not run another engine implementation in place of the owner.
+Desktop's private Node helpers stand in for an operation only when a connected
+owner refused it with `unsupported_operation` and identifies as `effort-node` or
+reports no implementation. An unavailable owner, an unsupported version or any
+other implementation gets the error. The SDK's `canUseNodeHelper` applies this
+rule, and the helper repeats the check against the live owner before it acts.
 
 ## Executable and packaging requirements
 

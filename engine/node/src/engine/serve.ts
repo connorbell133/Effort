@@ -824,6 +824,7 @@ export class ServiceModel {
             .map((l) => l.cfg.name)
             .sort(),
           runtime: "typescript",
+          implementation: "effort-node",
           protocol: engineCapabilities,
           pid: process.pid,
         };

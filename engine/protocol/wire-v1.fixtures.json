@@ -8,6 +8,7 @@
       "id": 1,
       "result": {
         "runtime": "typescript",
+        "implementation": "effort-node",
         "protocol": {
           "version": 1,
           "operations": [

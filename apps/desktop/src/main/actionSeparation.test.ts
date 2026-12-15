@@ -86,7 +86,7 @@ switch (cmd) {
     source: "jj", base: null, branch: null, files: [], jj: jjProject,
     note: "This repository has multiple operation heads. The recorded jj change is ambiguous.",
   };
-  let fallback = false;
+  let burstOwner: "current" | "older-node" | "other-engine" = "current";
   let olderDiffOwner = false;
   const sdk: SdkRelay = {
     trace: (_method, run) => run({}),
@@ -150,8 +150,10 @@ switch (cmd) {
         requestEngine(op, params, signal, options) {
           if (op === "block.diff" && olderDiffOwner)
             return Promise.reject(new EngineError("unsupported_operation", "Fixture owner predates block.diff"));
-          if (op === "burst.create" && fallback) {
-            return Promise.reject(new EngineError("unsupported_operation", "Fixture owner predates burst.create"));
+          if (op === "burst.create" && burstOwner !== "current") {
+            return Promise.reject(new EngineError("unsupported_operation", "Fixture owner lacks burst.create", {
+              ownerImplementation: burstOwner === "older-node" ? null : "effort-python-peer",
+            }));
           }
           return client.requestEngine(op, params, signal, options);
         },
@@ -282,7 +284,17 @@ switch (cmd) {
     await delay(350);
     assert.deepEqual(changes.splice(0), [{ patch: boardPatch }, { patch: boardPatch }]);
 
-    fallback = true;
+    // Another engine implementation that lacks the operation never hands it to the supplied Node helper.
+    burstOwner = "other-engine";
+    const helperCalls = callLog().length;
+    assert.deepEqual(await api.burst(effort, { task: "Fixture", requestId: "peer-id" }), {
+      phase: "failed", effort, requestId: "peer-id", message: "The running engine does not launch bursts, so this burst was not sent.",
+    });
+    assert.equal(callLog().length, helperCalls);
+    await delay(350);
+    changes.splice(0);
+
+    burstOwner = "older-node";
     assert.deepEqual(await api.burst(effort, { task: "Fixture", requestId: "legacy-id" }), started("legacy-id"));
     assert.deepEqual(callLog().at(-1), [
       "stub.cjs", "desktop-workflow", "burst.create", JSON.stringify({ effort, task: "Fixture", requestId: "legacy-id" }),

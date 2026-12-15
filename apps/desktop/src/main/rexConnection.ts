@@ -1,4 +1,4 @@
-import { canUseLegacyPath, EngineError, operations, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
+import { canUseLegacyPath, canUseNodeHelper, EngineError, operations, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
 import type { EngineRead, EngineResult } from "./engineContracts.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -6,6 +6,7 @@ import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change,
 import { cli, engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
+import { engineRequired } from "./engineRequired.ts";
 
 let legacyOwner = false;
 const versionedBoards = new Set<string>();
@@ -76,21 +77,35 @@ export function stop() {
 let started = () => {};
 const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
-/** op answered by serve, else (not up, or it failed) by the process path. */
+const foreignOwner = () =>
+  new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
+
+/**
+ * A read answered by the owner. In "compatibility" mode the fallback runs the supplied Node engine's private helper, so
+ * it is chosen only when a connected Node owner refused the operation before dispatch (`canUseNodeHelper`). An
+ * unreachable owner, an unidentified or unsupported owner, or another engine implementation gets the error instead.
+ * Without a mode the fallback is a direct Rex read, used while the owner is unavailable.
+ */
 export async function viaServe<K extends EngineRead>(
   op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>, mode?: "compatibility",
 ): Promise<EngineResult<K>> {
   await serveStarted;
-  const ready = serve.ready(op);
-  if (legacyOwner && !ready) {
-    if (mode === "compatibility") return fallback();
-    throw new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
+  if (mode === "compatibility") {
+    if (legacyOwner) throw foreignOwner();
+    try {
+      return await serve.requestEngine(op, params);
+    } catch (error) {
+      if (canUseNodeHelper(error)) return fallback();
+      if (canUseLegacyPath(error)) return engineRequired();
+      throw error;
+    }
   }
+  const ready = serve.ready(op);
+  if (legacyOwner && !ready) throw foreignOwner();
   if (ready) {
     try {
       return await serve.requestEngine(op, params);
     } catch (e) {
-      if (mode === "compatibility" && !canUseLegacyPath(e)) throw e;
       console.error(`rex-effort serve ${op}: ${e}`);
     }
   }
@@ -111,12 +126,18 @@ export async function launchViaServe(
     }
   };
   await serveStarted;
-  if (!serve.up()) return useLegacy();
   try {
     return await serve.requestEngine("burst.create", params);
   } catch (error) {
-    if (canUseLegacyPath(error)) return useLegacy();
+    if (canUseNodeHelper(error)) return useLegacy();
     if (error instanceof EngineError && error.code === "invalid_request") throw error;
+    // Nothing was sent, so the burst definitely did not start. No other executor may launch it.
+    if (canUseLegacyPath(error)) return {
+      phase: "failed", effort: params.effort, requestId: params.requestId,
+      message: error instanceof EngineError && error.code === "unsupported_operation"
+        ? "The running engine does not launch bursts, so this burst was not sent."
+        : "The engine is not available, so this burst was not sent. Retry once the Board reconnects.",
+    };
     return {
       phase: "uncertain", effort: params.effort, requestId: params.requestId,
       message: "The connection ended before the host confirmed the burst. Check the Board and Rex for this request.",
@@ -124,7 +145,7 @@ export async function launchViaServe(
   }
 }
 
-/** An adapter can fall back only while the operation has provably not been dispatched. */
+/** The private Node helper may serve a mutation only for a connected Node owner that refused it before dispatch. */
 export async function viaEngineMutation<K extends EngineOperation, F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ): Promise<EngineResult<K> | F> {
@@ -132,7 +153,7 @@ export async function viaEngineMutation<K extends EngineOperation, F>(
   try {
     return await serve.requestEngine(op, params, signal, options);
   } catch (error) {
-    if (canUseLegacyPath(error)) return fallback();
+    if (canUseNodeHelper(error)) return fallback();
     throw error;
   }
 }

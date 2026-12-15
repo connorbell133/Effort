@@ -340,6 +340,11 @@
             "runtime": {
               "const": "typescript"
             },
+            "implementation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Names the engine implementation, separately from the v1 dialect tag. The supplied Node engine reports effort-node. Other implementations report their own name. Owners released before this field report none."
+            },
             "protocol": {
               "$ref": "#/$defs/capabilities"
             }

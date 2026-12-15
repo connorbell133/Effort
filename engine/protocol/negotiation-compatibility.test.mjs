@@ -32,6 +32,7 @@ test("the Node owner preserves the v1 link greeting and unversioned ping exchang
       link: false,
       engine: [],
       runtime: "typescript",
+      implementation: "effort-node",
       protocol: {
         version: 1,
         operations: schema.request.properties.op.enum,

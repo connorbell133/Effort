@@ -86,8 +86,12 @@ Desktop selects an engine in this order.
 
 For a Node entry, the SDK invokes the host runtime. When the runtime is Electron, it sets
 `ELECTRON_RUN_AS_NODE=1` for that child. The direct executable inherits the caller's environment.
-Desktop's existing offline helpers continue to use their corresponding private commands through the same
-invocation. These helpers have capabilities beyond the startup relay.
+Desktop's existing helpers use their corresponding private commands through the same invocation. They stand in for
+an operation only when the connected owner is a Node engine that lacks it, such as an older installed owner. When the
+owner is unavailable, or is another engine implementation, desktop reports the error and runs no helper. The
+`desktop-workflow` helper also probes the live owner and refuses unless that owner is a Node engine missing the
+operation. Settings editing, Doctor, Setup discovery, host routing, transcripts and diagnostics still call their
+helpers directly until they become public operations.
 
 A standalone gateway attaches via `--socket PATH` or `REX_EFFORT_ENGINE_SOCKET`, defaulting to
 `serve.sock` in the Effort state directory. To start an engine as well, pass
