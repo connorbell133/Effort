@@ -81,6 +81,21 @@ test("a save that waits in its lane past its deadline fails instead of landing l
   assert.deepEqual(readFileSync(file, "utf8").trim().split("\n"), ["first"]);
 });
 
+test("a command that waited for a slot runs with only the time left before its deadline", async () => {
+  // Replies with the time it was given, from the deadline it received.
+  const deadlineEntry = new URL("data:text/javascript," + encodeURIComponent(`
+    import { parentPort, workerData } from "node:worker_threads";
+    parentPort.postMessage({ result: { left: workerData.deadline - Date.now() } });
+  `));
+  const holders = Array.from({ length: capacity }, () =>
+    runWorkflowInWorker(entry, "settings.set", { holdMs: 300 } as never, { pool: "configuration", workerEntry }));
+  const queued = runWorkflowInWorker(entry, "settings.set", {} as never,
+    { pool: "configuration", workerEntry: deadlineEntry, timeoutMs: 1000 });
+  await Promise.all(holders);
+  const { left } = await queued as unknown as { left: number };
+  assert.ok(left <= 750, "the queued command got " + left + " ms of a 1000 ms budget after a 300 ms wait");
+});
+
 test("stopping the host fails queued commands instead of starting them", async () => {
   const holders = Array.from({ length: capacity }, () =>
     runWorkflowInWorker(entry, "settings.set", { holdMs: 200 } as never, { pool: "configuration", workerEntry }));

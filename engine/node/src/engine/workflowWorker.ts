@@ -79,13 +79,17 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   if (full(pool)) {
     if (options?.onBusy) return Promise.resolve(options.onBusy());
     if (!queuedPools.has(pool)) return Promise.reject(busy());
+    // The time spent queued counts against the command's deadline, so it never runs after its caller gave up on it.
+    const deadline = Date.now() + timeoutMs;
     return new Promise<Result>((started, failed) => {
       // Starting takes the slot at once, before the next queued command checks the pool.
       const waiter: Waiter = {
         pool,
         start: () => {
           settle();
-          try { started(runWorkflowInWorker(entry, op, params, options)); } catch (error) { failed(error); }
+          const left = deadline - Date.now();
+          if (left <= 0) return failed(busy());
+          try { started(runWorkflowInWorker(entry, op, params, { ...options, timeoutMs: left })); } catch (error) { failed(error); }
         },
         fail: error => { settle(); failed(error); },
       };
