@@ -2,6 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 
+test("a worker that replies but leaves a handle open still frees its pool slot", async () => {
+  const entry = new URL("./configReads.ts", import.meta.url);
+  const workerEntry = new URL("data:text/javascript," + encodeURIComponent(`
+    import { parentPort } from "node:worker_threads";
+    setInterval(() => {}, 60_000);
+    parentPort.postMessage({ result: { ok: true } });
+  `));
+  // More sequential operations than the configuration pool holds: each leaked worker would keep a slot. The next test
+  // drains the host, which only succeeds once the host has ended these workers.
+  for (let run = 0; run < 6; run++) {
+    assert.deepEqual(await runWorkflowInWorker(entry, "poll", {}, { pool: "configuration", workerEntry }), { ok: true });
+  }
+});
+
 test("a workflow keeps daemon credentials private and the host drains work before releasing the lease", async t => {
   const canary = "EFFORT_TEST_WORKER_PRIVATE_ENV";
   const before = process.env[canary];

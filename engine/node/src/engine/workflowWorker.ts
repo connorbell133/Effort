@@ -32,8 +32,10 @@ const capacity = { workflow: 4, fork: 4, delivery: 2, wait: 8, hook: 8, configur
 type Pool = keyof typeof capacity;
 type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: object; deadline: number };
 type Reply = { result: unknown } | { error: string; code?: unknown };
-type Running = { pool: Pool; stopped: Promise<void>; stop: () => void };
+type Running = { pool: Pool; replied: boolean; stopped: Promise<void>; stop: () => void; end: () => Promise<number> };
 const running = new Set<Running>();
+/** How long a worker that has replied may take to exit on its own before the host ends it. */
+export const replyExitGraceMs = 1000;
 let stopping = false;
 
 /** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
@@ -46,7 +48,7 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   const { timeoutMs = 25_000, signal, pool = "workflow", workerEntry = new URL(import.meta.url) } = options ?? {};
   if (!workflowModules.has(entry.href)) return Promise.reject(new EngineError("operation_failed", "Unknown workflow worker entry."));
   if (stopping || signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The engine stopped before starting the command."));
-  if ([...running].filter(work => work.pool === pool).length >= capacity[pool]) {
+  if ([...running].filter(work => work.pool === pool && !work.replied).length >= capacity[pool]) {
     if (options?.onBusy) return Promise.resolve(options.onBusy());
     return Promise.reject(new EngineError("operation_failed", "The engine is busy running commands. Try again."));
   }
@@ -60,9 +62,13 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
     }, timeoutMs + 1000);
     timeout.unref();
     signal?.addEventListener("abort", stop, { once: true });
-    const work: Running = { pool, stop, stopped: new Promise(done => worker.once("exit", () => done())) };
+    const work: Running = { pool, replied: false, stop, end: () => worker.terminate(), stopped: new Promise(done => worker.once("exit", () => done())) };
     running.add(work);
     worker.once("message", (reply: Reply) => {
+      // The operation has finished once it replies, so it frees its pool slot now. A handle it left open must not keep
+      // the worker alive: the host ends it if it has not exited after a short grace.
+      work.replied = true;
+      setTimeout(() => void worker.terminate(), replyExitGraceMs).unref();
       if ("error" in reply) reject(new EngineError(engineRejection(reply.code), reply.error));
       else resolve(reply.result as Result);
     });
@@ -76,18 +82,26 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   });
 }
 
-/** A host that times out draining keeps its lease until process exit. */
-export async function stopWorkflowWorkers(): Promise<boolean> {
+/**
+ * A host that times out draining keeps its lease until process exit. It still ends the workers that did not stop, so
+ * that they cannot keep the process, and with it the lease, alive after the host has stopped serving.
+ */
+export async function stopWorkflowWorkers(drainMs = 10_000): Promise<boolean> {
   stopping = true;
   const workers = [...running];
   if (!workers.length) return true;
   for (const work of workers) work.stop();
   let deadline: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([
+    const drained = await Promise.race([
       Promise.all(workers.map(work => work.stopped)).then(() => true),
-      new Promise<false>(resolve => { deadline = setTimeout(() => resolve(false), 10_000); }),
+      new Promise<false>(resolve => { deadline = setTimeout(() => resolve(false), drainMs); }),
     ]);
+    if (drained) return true;
+    // A worker blocked in a synchronous call ends only once that call returns, so the host waits for the ends only briefly.
+    const ended = Promise.all([...running].map(work => work.end().catch(() => 0)));
+    await Promise.race([ended, new Promise(resolve => { deadline = setTimeout(resolve, 1000); })]);
+    return false;
   } finally {
     clearTimeout(deadline);
   }
