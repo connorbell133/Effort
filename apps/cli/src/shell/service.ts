@@ -5,10 +5,10 @@ import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./privat
 export function withService(request: ShellInvocation, next: CommandAdapter): Promise<number | void> {
   return withGateway(request, async invocation => {
     const { command, effort } = invocation;
-    if (!["serve", "supervise", "transcript", "touched"].includes(command)) return next(invocation);
+    if (!["serve", "supervise", "transcript"].includes(command)) return next(invocation);
     const options = invocation.options();
     if (!options) return;
-    if (command === "transcript" || command === "touched") {
+    if (command === "transcript") {
       return runPrivateEngine(invocation, [command, ...privateEffortArgs(invocation)]);
     }
     if (command === "supervise") {

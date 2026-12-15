@@ -17,10 +17,14 @@ export function execPrivateEngine(args: string[], env = process.env) {
     : process.execve("/usr/bin/env", ["env", entry, ...argv], env);
 }
 
-export async function runPrivateEngine(invocation: ShellInvocation, args: string[], env = process.env): Promise<number> {
+export async function runPrivateEngine(invocation: ShellInvocation, args: string[], env = process.env, input?: Buffer): Promise<number> {
   return invocation.withInterruption(async signal => {
     const [entry, argv] = privateEngineInvocation(args);
-    const child = spawn(entry, argv, { stdio: "inherit", shell: false, env });
+    const child = spawn(entry, argv, { stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"], shell: false, env });
+    if (child.stdin) {
+      child.stdin.on("error", () => { /* The close handler reports a child that exits before reading. */ });
+      child.stdin.end(input);
+    }
     const stop = () => child.kill(signal.reason?.exitCode === 130 ? "SIGINT" : "SIGTERM");
     if (signal.aborted) stop();
     else signal.addEventListener("abort", stop, { once: true });
