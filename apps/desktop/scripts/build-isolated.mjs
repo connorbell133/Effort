@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 
 const desktopRoot = "apps/desktop";
 const shellInputs = ["build", "electron-builder.yml", "electron.vite.config.ts", "package.json", "pnpm-lock.yaml", "renderer", "src", "tsconfig.json",
-  "scripts/build-engine.mjs", "scripts/stage-artifact.mjs", "scripts/retain-engine-paths.cjs"];
+  "scripts/build-engine.mjs", "scripts/desktop-release.mjs", "scripts/stage-artifact.mjs", "scripts/retain-engine-paths.cjs"];
 const integrationInputs = ["LICENSE", "bin", "rex", "skills", ".claude-plugin", "hooks"];
 const packages = {
   ui: { name: "@effort/ui", directory: "packages/ui", required: ["src/bootstrap.ts", "public/icon-512.png"] },

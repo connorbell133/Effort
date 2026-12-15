@@ -138,7 +138,7 @@ jobs:
           desktop="$DESKTOP_STAGE/apps/desktop"
           mkdir -p "$desktop/scripts"
           cp apps/desktop/package.json "$desktop/"
-          cp apps/desktop/scripts/{build-engine,stage-artifact}.mjs "$desktop/scripts/"
+          cp apps/desktop/scripts/{build-engine,desktop-release,stage-artifact}.mjs "$desktop/scripts/"
           EFFORT_DESKTOP_ENGINE_ARTIFACT="$artifact" node "$desktop/scripts/build-engine.mjs"
           test ! -e "$DESKTOP_STAGE/engine/node/src"
           cmp "$artifact/engine-artifact.json" "$DESKTOP_STAGE/engine/node/dist/engine-artifact.json"
