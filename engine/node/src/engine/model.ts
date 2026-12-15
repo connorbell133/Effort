@@ -5,6 +5,7 @@ import { hasFinishContract } from "../shared/workOutcomes.ts";
 import { observeBoardWork, PR_FINISH_CHECKS as PR_CHECKS } from "./workOutcomeEvidence.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { AmbiguousProject, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
+import { projectContextText } from "./projectContext.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -655,7 +656,8 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
     ready = new Set<Bag>(d.merge ?? []),
     merging = new Set((d.prs_stale ? [] : [...ready]).map(chat).filter(Boolean)),
     reported = new Set((d.done ?? []).map((b: Bag) => b.id)),
-    tick = String.fromCharCode(96);
+    tick = String.fromCharCode(96),
+    texts = loadBurst(cfg).texts;
   const out = [
     `# Handoff: ${cfg.session} (${stamp(new Date())})`,
     "",
@@ -670,8 +672,8 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
       tick +
       ".",
     "",
-    ...(projectIdentity(cfg) ? [fill(loadBurst(cfg).texts.project_context, { context: JSON.stringify(projectConfig(cfg)) })] : []),
-    fill(loadBurst(cfg).texts[cfg.project_lead ? "project_lead" : "orchestrator"], { project: cfg.project?.root || "", checkout: cfg.project?.root || "" }),
+    ...(projectIdentity(cfg) ? [fill(texts.project_context, { context: projectContextText(projectConfig(cfg), texts.project_fields) }), ""] : []),
+    fill(texts[cfg.project_lead ? "project_lead" : "orchestrator"], { project: cfg.project?.root || "", checkout: cfg.project?.root || "" }),
     "",
     "## Blocks",
   ];
