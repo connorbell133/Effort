@@ -14,7 +14,7 @@
     "live": "pnpm build:client && pnpm build:gateway && node scripts/build-watch.mjs --run",
     "start": "electron-vite preview",
     "typecheck": "pnpm build:client && tsc --noEmit",
-    "test": "pnpm build:client && pnpm build:gateway && node --test 'src/**/*.test.ts' scripts/release.test.mjs scripts/engine-artifact.test.mjs scripts/build-isolated.test.mjs",
+    "test": "pnpm build:client && pnpm build:gateway && node --test 'src/**/*.test.ts' scripts/release.test.mjs scripts/engine-artifact.test.mjs scripts/build-isolated.test.mjs scripts/live-rex-check-support.test.mjs",
     "build:engine": "node scripts/build-engine.mjs",
     "package:mac": "pnpm build:engine && pnpm build && electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },

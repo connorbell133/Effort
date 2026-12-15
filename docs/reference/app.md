@@ -13,6 +13,8 @@ The desktop and browser app: dashboards, sidebar, chat, right panel, notificatio
 - Notifications
 - Chat and terminal
 - Dictation
+- Desktop setup and project recovery
+- Live Rex check: the app with the engine stopped
 
 ## Dashboards
 
@@ -377,3 +379,44 @@ to switch back to Whisper. Ollama model downloads are managed separately in Olla
 Desktop setup uses the existing public engine SDK connection for project inspection, effort creation, lead recovery, prompt edits, notes and scoped preferences. The native picker still grants one exact folder, and Git initialization still requires the native confirmation for that project. Connection trust settings and custom harness command templates use their existing compatibility paths.
 
 The desktop keeps the original request ID when a setup or note reply is lost. Retry the same selection to resume its receipt. The desktop journal holds only request IDs and fingerprints in the app's data directory. It retains those IDs across an app restart and clears them after confirmation. The engine checks project ownership and the original inputs before committing changes.
+
+## Live Rex check: the app with the engine stopped
+
+`apps/desktop/scripts/live-rex-check.mjs` checks, against your real Rex session, that the desktop and the browser
+fail cleanly while the engine is stopped and recover when it starts. It needs macOS, Node 24, Rex open with an effort
+in it, and the Effort app quit (agents' block supervisors, which run the app's executable as Node, may keep running).
+From a checkout:
+
+    for d in packages/client-ts packages/ui apps/desktop; do pnpm --dir $d install --frozen-lockfile; done
+    pnpm --dir apps/desktop build && pnpm --dir apps/desktop build:gateway
+    node apps/desktop/scripts/live-rex-check.mjs --effort NAME
+
+Use pnpm 10, as CI does (`npx -y pnpm@10.26.2` in place of `pnpm`): pnpm 11 no longer reads `pnpm.onlyBuiltDependencies`,
+so it stops the install before Electron's download runs. Without `--effort` the check uses the first live effort the
+desktop lists.
+
+It opens this checkout's desktop under Playwright (`--app /Applications/Effort.app` checks an installed app instead)
+and gives it a wrapper as `REX_EFFORT_ENGINE_EXECUTABLE` and a logging `rex` first on its `PATH`. With the engine up it
+reads the Board and a block's screen from the desktop, the browser bridge the desktop serves and a standalone gateway
+attached to the same socket. A screen read that fails here is not judged later, so bad input cannot pass for a refusal. It then stops the owner with `SIGTERM`. While a down flag exists the wrapper turns the desktop's
+`serve --connect` into `serve --connect-only`, so its reconnect cannot start a new owner. Agents' `rex-effort` calls and
+hooks also start an owner on demand, so the check queues a blocking `flock` on `serve.lock` before the owner exits and
+holds it for the window. Those calls wait or fail for that time. Before each down-window action it pings the socket and
+stops, sending nothing more, if an engine answers. From each surface it saves
+`nudge_after` at its current value, sends a burst and reads a block's screen. Each must fail cleanly: an error, or a
+burst receipt with `phase: "failed"`. It also opens the block view and saves a screenshot. Every engine command other
+than `serve` is a private helper and fails the check, as does a desktop call to `rex capture` or `rex events`, or
+any such process in `ps` that descends from the check's desktop or gateway. One from another client (an older gateway
+left running, say) is listed as a note with its parents, not failed. The Setup probe's `rex session list` and opening a block in Rex stay native and are
+only listed in the report. If anything else starts an engine during the window (another
+Effort client, or an agent's `rex-effort` call that starts one), the result is inconclusive.
+
+It then removes the flag and checks that the desktop's reconnect starts the engine and every surface reloads the Board.
+It checks that no burst from the down window has a receipt and that the setting has not changed. Each surface must
+then save the setting and pass a burst check; a write the new engine answers as busy is retried for up to a minute. It removes the override if the setting was not already set for the
+effort, including when the run stops early. `--launch` also starts one real burst from the desktop and one from the browser. A launchd agent
+(`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine its desktop started
+and leaves any other owner running. It sends `SIGKILL` to an engine that is still alive 12 s after `SIGTERM`, because an
+engine with leftover workflow workers removes its socket but keeps `serve.lock`, and then no engine can start. It writes `report.json` with every engine and `rex` invocation, and the
+screenshots, to `./live-rex-check-<time>` (`--out DIR`). It exits with 0 when every check passes, 1 when a check
+fails, and 2 when the result is inconclusive.

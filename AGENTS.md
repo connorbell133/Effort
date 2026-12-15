@@ -64,6 +64,8 @@ The desktop bridge also listens on the same port, so run one HTTP listener at a 
 
 Unit tests cover the logic. Most behaviour only shows in a live Rex session, so say in the PR what you ran for real
 in Rex (Board, burst, detach, nudges) and what you did not.
+For a change to how the desktop or browser behaves while the engine is stopped, run
+`node apps/desktop/scripts/live-rex-check.mjs` on a Mac (docs/reference/app.md, Live Rex check).
 
 ## Linear
 
