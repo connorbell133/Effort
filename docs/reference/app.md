@@ -386,9 +386,13 @@ The desktop keeps the original request ID when a setup or note reply is lost. Re
 fail cleanly while the engine is stopped and recover when it starts. It needs macOS, Node 24, Rex open with an effort
 in it, and the Effort app quit. From a checkout:
 
-    pnpm --dir apps/desktop install --frozen-lockfile
+    for d in packages/client-ts packages/ui apps/desktop; do pnpm --dir $d install --frozen-lockfile; done
     pnpm --dir apps/desktop build && pnpm --dir apps/desktop build:gateway
     node apps/desktop/scripts/live-rex-check.mjs --effort NAME
+
+Use pnpm 10, as CI does (`npx -y pnpm@10.26.2` in place of `pnpm`): pnpm 11 no longer reads `pnpm.onlyBuiltDependencies`,
+so it stops the install before Electron's download runs. Without `--effort` the check uses the first live effort the
+desktop lists.
 
 It opens this checkout's desktop under Playwright (`--app /Applications/Effort.app` checks an installed app instead)
 and gives it a wrapper as `REX_EFFORT_ENGINE_EXECUTABLE` and a logging `rex` first on its `PATH`. With the engine up it

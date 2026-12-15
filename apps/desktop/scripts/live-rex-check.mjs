@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Live Rex check for engine isolation (EFT-202). Run it on a Mac with Rex open and an effort in it:
+// Live Rex check for engine isolation (EFT-202). Run it on a Mac with Rex open and an effort in it, after installing
+// packages/client-ts, packages/ui and apps/desktop with pnpm 10 and building the desktop and gateway:
 //
 //   node apps/desktop/scripts/live-rex-check.mjs --effort NAME
 //
