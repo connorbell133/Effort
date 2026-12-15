@@ -148,3 +148,17 @@ test("the desktop connection writer updates only scoped routing settings", async
   assert.deepEqual(saved().hosts, hosts);
   await assert.rejects(request("settings.set", { scope: global, key: "burst.hosts", value: "{}" }), /outside the selected scope/);
 });
+
+test("the local editor operations change keys the scoped settings operations refuse", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  const key = "burst.agents.claude.cmd";
+  await assert.rejects(request("settings.set", { scope: global, key, value: "claude --custom" }), /outside the selected scope/);
+  const rows = await request("settings.editor.set", { scope: global, key, value: "claude --custom" });
+  assert.equal(rows.find((r: { key: string }) => r.key === key).value, "claude --custom");
+  assert.equal(JSON.parse(readFileSync(join(home, "burst.json"), "utf8")).agents.claude.cmd, "claude --custom");
+  await request("settings.editor.patch", { scope: global, key: "burst.agents.claude", fields: { cmd: "claude --patched" } });
+  assert.equal(JSON.parse(readFileSync(join(home, "burst.json"), "utf8")).agents.claude.cmd, "claude --patched");
+  const unset = await request("settings.editor.unset", { scope: global, key });
+  assert.notEqual(unset.find((r: { key: string }) => r.key === key)?.value, "claude --patched");
+});

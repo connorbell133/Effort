@@ -90,8 +90,9 @@ Desktop's existing helpers use their corresponding private commands through the 
 an operation only when the connected owner is a Node engine that lacks it, such as an older installed owner. When the
 owner is unavailable, or is another engine implementation, desktop reports the error and runs no helper. The
 `desktop-workflow` helper also probes the live owner and refuses unless that owner is a Node engine missing the
-operation. Settings editing, Doctor, Setup discovery, host routing, transcripts and diagnostics still call their
-helpers directly until they become public operations.
+operation. Setup discovery (`setup.skills`), Doctor (`effort.diagnosis`), the Agents editor's full settings scope
+(`settings.editor.set`, `.patch` and `.unset`) and saved host connections (`hosts.routes.set`) are local-only owner
+operations. Their private helpers run only for an older Node owner that lacks them.
 
 Desktop reads transcript slices, saved session details and tool images from the owner. Transcript
 changes invalidate the scoped block. After reconnect, Desktop reads visible transcripts again and

@@ -102,7 +102,8 @@ switch (cmd) {
               const { id, op, params } = JSON.parse(line);
               const result = (value: unknown) => send({ id, version: 1, result: value });
               if (op === "ping") {
-                return send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "window.run", "burst.check", "burst.create"] } } });
+                return send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "window.run", "burst.check", "burst.create",
+                  "effort.diagnosis", "setup.skills", "settings.editor.set", "hosts.routes.set"] } } });
               }
               requests.push([op, params]);
               if (op === "block.diff") {
@@ -140,6 +141,10 @@ switch (cmd) {
                 send({ version: 1, patch: boardPatch });
                 return result(started(params.requestId));
               }
+              if (op === "effort.diagnosis") return result({ session: effort, problems: ["Fixture problem."] });
+              if (op === "setup.skills") return result(true);
+              if (op === "settings.editor.set") return result([]);
+              if (op === "hosts.routes.set") return result({ ok: true });
               assert.fail(`Unexpected engine operation ${op}`);
             },
           };
@@ -302,5 +307,20 @@ switch (cmd) {
     assert.deepEqual(changes, []);
     await delay(350);
     assert.deepEqual(changes, [{ effort }]);
+  });
+
+  await t.test("Doctor, the Agents editor and host connections use the owner's local operations", async () => {
+    requests.splice(0);
+    const helperCalls = callLog().length;
+    assert.deepEqual(await api.doctor(effort), ["Fixture problem."]);
+    await api.configSet(effort, "burst.agents.claude.cmd", "claude --custom", true);
+    const { viaServe } = await import("./rexConnection.ts");
+    assert.equal(await viaServe("setup.skills", { kind: "claude" }, () => assert.fail("no helper"), "compatibility"), true);
+    assert.deepEqual(requests, [
+      ["effort.diagnosis", { effort }],
+      ["settings.editor.set", { scope: { kind: "global" }, key: "burst.agents.claude.cmd", value: "claude --custom" }],
+      ["setup.skills", { kind: "claude" }],
+    ]);
+    assert.equal(callLog().length, helperCalls, "no private engine helper runs on a current owner");
   });
 });

@@ -1,0 +1,131 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": [
+            {
+              "name": "studio",
+              "url": "https://studio.example.ts.net"
+            }
+          ]
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": []
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "ok": true
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": [
+            {
+              "name": "local",
+              "url": "https://studio.example.ts.net"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": [
+            {
+              "name": "Studio",
+              "url": "https://studio.example.ts.net"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": [
+            {
+              "name": "studio",
+              "url": "https://studio.example.ts.net/path"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": [
+            {
+              "name": "studio",
+              "url": "https://a.ts.net"
+            },
+            {
+              "name": "studio",
+              "url": "https://b.ts.net"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.routes.set",
+        "params": {
+          "routes": [],
+          "password": "x"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "ok": false
+    },
+    {}
+  ]
+}

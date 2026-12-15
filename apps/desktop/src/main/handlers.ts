@@ -399,8 +399,9 @@ export const handlers = {
     const scope = settingsScope(effort, global);
     const params = { scope, key, fields };
     const direct = () => legacyDesktopConfig("settings.patch", params);
+    // The Agents editor keeps the CLI's full scope through the local-only editor operation.
     if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.patch", params, direct);
-    else await direct();
+    else await rex.viaEngineMutation("settings.editor.patch", params, direct);
     setupLoad = null; rex.changed({setup:true});
   },
   configSet: async (effort: string, key: string, value: string, global?: boolean) => {
@@ -409,7 +410,7 @@ export const handlers = {
     const direct = () => legacyDesktopConfig("settings.set", params);
     if (scopedSettingSetEditable(key, value, scope.kind === "global"))
       await rex.viaEngineMutation("settings.set", params, direct);
-    else await direct();
+    else await rex.viaEngineMutation("settings.editor.set", params, direct);
     setupLoad = null; rex.changed({setup:true});
   },
   configUnset: async (effort: string, key: string, global?: boolean) => {
@@ -417,7 +418,7 @@ export const handlers = {
     const params = { scope, key };
     const direct = () => legacyDesktopConfig("settings.unset", params);
     if (scopedSettingEditable(key, scope.kind === "global")) await rex.viaEngineMutation("settings.unset", params, direct);
-    else await direct();
+    else await rex.viaEngineMutation("settings.editor.unset", params, direct);
     setupLoad = null; rex.changed({setup:true});
   },
   prompt: async (effort: string, name: string): Promise<PromptFile> => {
@@ -441,8 +442,11 @@ export const handlers = {
   },
   sweep: (effort: string, dry: boolean, skip?: string[]) => legacyUpkeep(effort, "sweep", dry, skip),
   retire: (effort: string, dry: boolean) => legacyUpkeep(effort, "retire", dry),
-  doctor: async (effort: string): Promise<string[]> =>
-    (await legacyDesktopRead<{ problems: string[] }>("diagnosis", { effort: effortArg(effort) })).problems,
+  doctor: async (effort: string): Promise<string[]> => {
+    const params = { effort: effortArg(effort) };
+    return (await rex.viaServe("effort.diagnosis", params,
+      () => legacyDesktopRead<{ session: string; problems: string[] }>("diagnosis", params), "compatibility")).problems;
+  },
   checkoutActions: async (effort: string) => {
     effortArg(effort);
     return CHECKOUT_ACTIONS.map(action => action.id);

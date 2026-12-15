@@ -1,0 +1,69 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.patch",
+        "params": {
+          "scope": {
+            "kind": "global"
+          },
+          "key": "burst.agents.claude",
+          "fields": {
+            "cmd": "claude --verbose"
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "area": "Agents",
+            "key": "burst.agents.claude.cmd",
+            "source": "global",
+            "problem": "",
+            "value": "claude --verbose"
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.patch",
+        "params": {
+          "scope": {
+            "kind": "global"
+          },
+          "key": "burst.agents.claude"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.patch",
+        "params": {
+          "scope": {
+            "kind": "effort"
+          },
+          "key": "burst.agents.claude",
+          "fields": {
+            "cmd": "claude"
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

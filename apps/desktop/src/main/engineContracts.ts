@@ -39,4 +39,5 @@ export type EngineRead =
   | "archived" | "archived.screen" | "block.diff" | "board" | "burst.check" | "call" | "handoff"
   | "harness.commands" | "harness.models" | "harness.profileModels" | "harness.catalog"
   | "operation.lookup" | "portfolio" | "profiles" | "project.config" | "project.inspect" | "project.lead.binding"
-  | "project.provider" | "prompt.read" | "screen" | "settings" | "settings.global" | "notes";
+  | "project.provider" | "prompt.read" | "screen" | "settings" | "settings.global" | "notes"
+  | "setup.skills" | "effort.diagnosis";

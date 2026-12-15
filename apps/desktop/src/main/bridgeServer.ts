@@ -33,7 +33,9 @@ export function startBridge(sdk?: rex.SdkRelay) {
     subscribe: rex.subscribe,
     hosts: () => readRoutingSettings().hosts,
     saveHosts: async (hosts) => {
-      await writeDesktopHosts(hosts);
+      // The owner saves the connection list. Only an older Node owner without the operation uses the private helper.
+      const routes = Object.entries(hosts).map(([name, url]) => ({ name, url }));
+      await rex.viaEngineMutation("hosts.routes.set", { routes }, () => writeDesktopHosts(hosts));
       rex.changed({ setup: true });
     },
     addProject: addLocalProject,

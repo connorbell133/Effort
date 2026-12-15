@@ -29,6 +29,7 @@ export const operations = [
   "transcript.slice", "transcript.image", "transcript.session",
   "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end",
   "transcript.resolve",
+  "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set",
 ] as const;
 export type EngineOperation = typeof operations[number];
 export const legacyOperations = [
@@ -43,6 +44,7 @@ const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "transcript.slice", "transcript.image", "transcript.session",
   "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end",
   "transcript.resolve",
+  "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
 

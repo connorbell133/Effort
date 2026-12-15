@@ -8,7 +8,8 @@ import { config, note } from "./localCommands.ts";
 import { projectConfigUpdate } from "./projectConfig.ts";
 
 type Edit = "settings.set" | "settings.patch" | "settings.unset" | "project.config.update"
-  | "prompt.read" | "prompt.write" | "notes.append";
+  | "prompt.read" | "prompt.write" | "notes.append"
+  | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset";
 
 function configured(effort: string) {
   const cfg = loadConfig(effort, { allowPath: false });
@@ -70,6 +71,18 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
     case "notes.append": {
       const { effort, text, requestId } = request.params;
       return JSON.parse(note(configured(effort), { text, json: true }, requestId));
+    }
+    case "settings.editor.set":
+    case "settings.editor.patch":
+    case "settings.editor.unset": {
+      // The local Agents editor keeps the CLI's full settings scope. Only a local client can send these operations.
+      const { scope, key } = request.params;
+      const glob = scope.kind === "global";
+      const read = () => glob ? { ...defaults, name: "", session: "" } : configured(scope.effort);
+      const value = request.op === "settings.editor.set" ? request.params.value
+        : request.op === "settings.editor.patch" ? JSON.stringify(request.params.fields) : undefined;
+      config(read(), { glob, key, value, op: request.op.slice("settings.editor.".length) });
+      return settings(read(), { initialize: false }).filter(row => row.key === key || row.key.startsWith(key + "."));
     }
     case "settings.set":
     case "settings.patch":

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 local editor and setup operations",
+  "$defs": {
+    "skillsParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "skillsResult": {
+      "type": "boolean"
+    },
+    "diagnosis": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "problems"
+      ],
+      "additionalProperties": false
+    },
+    "hostRoutes": {
+      "type": "object",
+      "properties": {
+        "routes": {
+          "type": "array",
+          "maxItems": 64,
+          "x-effort-uniqueBy": "name",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^(?!local$)[a-z0-9][a-z0-9-]{0,31}$"
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https?://[^/?#\\s]+$"
+              }
+            },
+            "required": [
+              "name",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "routes"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

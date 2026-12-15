@@ -1194,5 +1194,71 @@
     "result": "transcript-v1.schema.json#/$defs/resolveResult",
     "recovery": "read",
     "fixtures": "transcript-resolve-v1.fixtures.json"
+  },
+  "setup.skills": {
+    "version": 1,
+    "advertise": "setup.skills",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "local-v1.schema.json#/$defs/skillsParams",
+    "result": "local-v1.schema.json#/$defs/skillsResult",
+    "recovery": "read",
+    "fixtures": "local-setup-skills-v1.fixtures.json"
+  },
+  "effort.diagnosis": {
+    "version": 1,
+    "advertise": "effort.diagnosis",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "reads-v1.schema.json#/$defs/effort",
+    "result": "local-v1.schema.json#/$defs/diagnosis",
+    "recovery": "read",
+    "fixtures": "local-effort-diagnosis-v1.fixtures.json"
+  },
+  "settings.editor.set": {
+    "version": 1,
+    "advertise": "settings.editor.set",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/set",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "recovery": "idempotent-write",
+    "fixtures": "local-settings-editor-set-v1.fixtures.json"
+  },
+  "settings.editor.patch": {
+    "version": 1,
+    "advertise": "settings.editor.patch",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/patch",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "recovery": "idempotent-write",
+    "fixtures": "local-settings-editor-patch-v1.fixtures.json"
+  },
+  "settings.editor.unset": {
+    "version": 1,
+    "advertise": "settings.editor.unset",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "config-v1.schema.json#/$defs/unset",
+    "result": "reads-v1.schema.json#/$defs/settings",
+    "recovery": "idempotent-write",
+    "fixtures": "local-settings-editor-unset-v1.fixtures.json"
+  },
+  "hosts.routes.set": {
+    "version": 1,
+    "advertise": "hosts.routes.set",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "local-v1.schema.json#/$defs/hostRoutes",
+    "result": "reads-v1.schema.json#/$defs/ok",
+    "recovery": "idempotent-write",
+    "fixtures": "local-hosts-routes-set-v1.fixtures.json"
   }
 }

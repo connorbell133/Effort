@@ -1,0 +1,64 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "setup.skills",
+        "params": {
+          "kind": "claude"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": true
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "setup.skills",
+        "params": {
+          "kind": "codex"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": false
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "setup.skills",
+        "params": {
+          "kind": "opencode"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "setup.skills",
+        "params": {
+          "kind": "claude",
+          "cwd": "/tmp"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    "yes",
+    null,
+    {}
+  ]
+}
