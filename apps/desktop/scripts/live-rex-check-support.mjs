@@ -55,15 +55,32 @@ export function parseInvocations(text) {
 /** A private helper is any engine command other than the relay (`serve ...`): desktop-read, desktop-config, ... */
 export const isHelper = call => !/^serve\b/.test(call.args);
 
-/** Processes that must not exist while the engine is down, from `ps -axo pid=,ppid=,command=` lines. */
-export function forbiddenProcesses(psText) {
-  return psText.split("\n").map(line => line.trim()).filter(Boolean).flatMap(line => {
-    const match = /^(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (!match) return [];
-    const [, pid, ppid, command] = match;
+/**
+ * Processes that must not exist while the engine is down, from `ps -axo pid=,ppid=,command=` lines. `ours` marks one
+ * whose ancestry includes a pid in `roots` (the check's desktop and gateway); any other is another client's, such as an
+ * older gateway still running, and `ancestry` names its parents.
+ */
+export function forbiddenProcesses(psText, roots = []) {
+  const rows = new Map();
+  for (const line of psText.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (match) rows.set(Number(match[1]), { ppid: Number(match[2]), command: match[3] });
+  }
+  const lineage = pid => {
+    const chain = [];
+    for (let at = rows.get(pid)?.ppid; at && at !== 1 && rows.has(at) && chain.length < 20; at = rows.get(at).ppid)
+      chain.push(at);
+    return chain;
+  };
+  return [...rows].flatMap(([pid, { ppid, command }]) => {
     const rex = /(^|\/)rex (capture|events)\b/.test(command);
     const helper = /rex-effort-engine["']? (desktop-(read|config|workflow|hosts)|harness-read)\b/.test(command);
-    return rex || helper ? [{ pid: Number(pid), ppid: Number(ppid), command: command.slice(0, 300) }] : [];
+    if (!rex && !helper) return [];
+    const chain = lineage(pid);
+    return [{
+      pid, ppid, command: command.slice(0, 300), ours: chain.some(parent => roots.includes(parent)),
+      ancestry: chain.slice(0, 3).map(parent => `${parent} ${rows.get(parent).command.slice(0, 120)}`),
+    }];
   });
 }
 
@@ -83,7 +100,10 @@ export function judgeRefusal(kind, outcome) {
   return { ok: false, why: "expected a refusal, got " + JSON.stringify(outcome.value ?? null).slice(0, 200) };
 }
 
-/** The findings for the down window, one line per distinct finding with its count. Every entry is a failure. */
+/**
+ * The findings for the down window, one line per distinct finding with its count. Every entry is a failure. Processes
+ * outside the check's own desktop and gateway are left to the caller to report.
+ */
 export function downFindings({ engineCalls, rexCalls, processes, desktopPid }) {
   const counts = new Map();
   const add = text => counts.set(text, (counts.get(text) ?? 0) + 1);
@@ -91,7 +111,7 @@ export function downFindings({ engineCalls, rexCalls, processes, desktopPid }) {
   for (const call of rexCalls.filter(call => call.ppid === desktopPid && FORBIDDEN_REX.some(re => re.test(call.args))))
     add(`desktop ran rex ${call.args}`);
   const seen = new Set();
-  for (const process of processes) {
+  for (const process of processes.filter(row => row.ours !== false)) {
     if (seen.has(process.pid)) continue;
     seen.add(process.pid);
     add(`process running while the engine was down: ${process.command}`);
@@ -111,6 +131,9 @@ export function openEffortApps(psText) {
     return !first || !/(\.(ts|js|mjs|cjs)|\/rex-effort(-engine)?)$/.test(first);
   }).map(line => line.trim());
 }
+
+/** Whether an engine answer says it is only busy for now ("The engine is busy running commands"). */
+export const isBusy = error => /\bbusy\b/i.test(String(error?.message ?? error ?? ""));
 
 export function parseArgs(argv) {
   const options = { downSeconds: 10, launch: false, gateway: undefined, app: undefined, effort: undefined, out: undefined, block: undefined };

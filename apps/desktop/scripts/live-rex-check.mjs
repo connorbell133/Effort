@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import {
-  downFindings, engineWrapper, forbiddenProcesses, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
+  downFindings, engineWrapper, forbiddenProcesses, isBusy, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
 } from "./live-rex-check-support.mjs";
 
 const HELP = `Usage: node apps/desktop/scripts/live-rex-check.mjs [options]
@@ -77,6 +77,17 @@ async function waitFor(what, check, timeoutMs, everyMs = 250) {
     if (value) return value;
     if (Date.now() > until) throw Error(`Timed out waiting for ${what}`);
     await sleep(everyMs);
+  }
+}
+
+/** Retry an engine-up write while the engine answers that it is busy, as a freshly started owner can. */
+async function whenNotBusy(run, timeoutMs = 60_000) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    try { return await run(); } catch (error) {
+      if (!isBusy(error) || Date.now() > until) throw error;
+      await sleep(2000);
+    }
   }
 }
 
@@ -232,7 +243,7 @@ async function main() {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.rexEffort, null, { timeout: 30_000 });
     const desktop = desktopSurface(page);
-    restoreSetting = () => desktop.call("configUnset", [report.effort, "nudge_after"]);
+    restoreSetting = () => whenNotBusy(() => desktop.call("configUnset", [report.effort, "nudge_after"]));
     const owner = await waitFor("the engine to answer", ping, 60_000);
     ownerPid = owner.pid;
     report.ownerUp = { pid: owner.pid, implementation: owner.implementation, link: owner.link };
@@ -303,7 +314,7 @@ async function main() {
     let watching = true;
     const watcher = (async () => {
       while (watching) {
-        processes.push(...forbiddenProcesses(processList()));
+        processes.push(...forbiddenProcesses(processList(), [desktopPid, gateway?.pid].filter(Boolean)));
         const back = await ping(400);
         if (back && !restarts.some(r => r.pid === back.pid)) restarts.push({ pid: back.pid, command: commandOf(back.pid) });
         await sleep(400);
@@ -343,13 +354,17 @@ async function main() {
     }
 
     if (block) {
-      await page.evaluate(([e, b]) => { window.location.hash = `/local/${encodeURIComponent(e)}/${encodeURIComponent(b)}`; }, [effort, block]);
-      await sleep(2500);
-      const text = await page.evaluate(() => document.body.innerText);
-      const shown = /connected Effort engine|engine is not available|engine.{0,20}(stopped|not running|unavailable)/i.test(text);
-      await page.screenshot({ path: join(out, "desktop-engine-down.png") });
-      report.down.engineMessageShown = shown;
-      note(`Desktop block view ${shown ? "shows" : "does not show"} an engine-required message; see desktop-engine-down.png.`);
+      // Bounded: a screenshot can wait for a window that does not paint (a sleeping display), and the engine is held down.
+      const view = await settle((async () => {
+        await page.evaluate(([e, b]) => { window.location.hash = `/local/${encodeURIComponent(e)}/${encodeURIComponent(b)}`; }, [effort, block]);
+        await sleep(2500);
+        const text = await page.evaluate(() => document.body.innerText);
+        await page.screenshot({ path: join(out, "desktop-engine-down.png"), timeout: 10_000 }).catch(() => {});
+        return /connected Effort engine|engine is not available|engine.{0,20}(stopped|not running|unavailable)/i.test(text);
+      })(), 20_000);
+      report.down.engineMessageShown = view.value ?? null;
+      note(view.value === undefined ? `Could not read the desktop block view: ${view.error ?? "timed out"}.`
+        : `Desktop block view ${view.value ? "shows" : "does not show"} an engine-required message; see desktop-engine-down.png.`);
     }
     const remaining = options.downSeconds * 1000 - (Date.now() - downAt);
     if (remaining > 0) await sleep(remaining);
@@ -361,6 +376,10 @@ async function main() {
     report.down.relayAttempts = downEngine.filter(call => !isHelper(call)).length;
     report.down.rexCalls = downRex.filter(call => call.ppid === desktopPid).map(call => call.args);
     report.down.restarts = restarts;
+    const elsewhere = [...new Map(processes.filter(row => !row.ours).map(row => [row.pid, row])).values()];
+    report.down.otherClients = elsewhere;
+    for (const row of elsewhere)
+      note(`Not the check's: ${row.command} (from ${row.ancestry.join(" < ") || row.ppid}). An older client is still running; stop it to keep it out of the next run.`);
     const findings = downFindings({ engineCalls: downEngine, rexCalls: downRex, processes, desktopPid });
     check("no private helper, rex capture or rex events while the engine was down", findings.length === 0, findings.join("; "));
     if (restarts.length) throw new Inconclusive("Something else started the engine while it was meant to be down: "
@@ -377,7 +396,7 @@ async function main() {
     check("desktop Board reloads after the engine starts", !!reloaded.value, reloaded.error ?? (reloaded.timedOut ? "timed out" : ""));
     report.up.reloadMs = Date.now() - upAt;
     report.up.ownerPid = again.pid;
-    await page.screenshot({ path: join(out, "desktop-engine-up.png") });
+    await page.screenshot({ path: join(out, "desktop-engine-up.png"), timeout: 10_000 }).catch(() => {});
     for (const browser of browsers) {
       const read = await settle(waitFor(`${browser.name} Board`, () => browser.call("board", [effort]).catch(() => null), 30_000, 500), 35_000);
       check(`${browser.name}: Board reloads after the engine starts`, !!read.value, read.error ?? (read.timedOut ? "timed out" : ""));
@@ -396,14 +415,14 @@ async function main() {
 
     // With the engine back, the same setting saves and a burst check passes from every surface.
     for (const surface of surfaces) {
-      const saved = await settle(surface.call("configSet", [effort, "nudge_after", settingValue]));
+      const saved = await settle(whenNotBusy(() => surface.call("configSet", [effort, "nudge_after", settingValue])), 75_000);
       if (!saved.error && setting?.source !== "effort") overrideSet = true;
       check(`${surface.name}: saving the same setting works with the engine up`, !saved.error && !saved.timedOut, saved.error);
       const checked = await settle(surface.call("burstCheck", [effort, {}]));
       check(`${surface.name}: burst check works with the engine up`, !!checked.value, checked.error ?? (checked.timedOut ? "timed out" : ""));
     }
     if (overrideSet) {
-      await desktop.call("configUnset", [effort, "nudge_after"]);
+      await restoreSetting();
       overrideSet = false;
     }
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  downFindings, engineWrapper, forbiddenProcesses, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
+  downFindings, engineWrapper, forbiddenProcesses, isBusy, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
 } from "./live-rex-check-support.mjs";
 
 function scratch(run) {
@@ -62,6 +62,23 @@ test("forbidden processes are rex capture, rex events and the engine's private h
     "  106     1 /usr/bin/vim rex-capture.txt",
   ].join("\n");
   assert.deepEqual(forbiddenProcesses(ps).map(row => row.pid), [101, 102, 103]);
+});
+
+test("a forbidden process is the check's only when its ancestry reaches the check's desktop or gateway", () => {
+  const ps = [
+    "  500     1 /x/electron /x/apps/desktop",
+    "  501   500 /bin/zsh -c rex events --all --json",
+    "  502   501 rex events --all --json",
+    "  600     1 node bin/rex-effort serve --http",
+    "  601   600 rex events --all --json",
+  ].join("\n");
+  const rows = forbiddenProcesses(ps, [500]);
+  assert.deepEqual(rows.map(row => [row.pid, row.ours]), [[502, true], [601, false]]);
+  assert.deepEqual(rows[1].ancestry, ["600 node bin/rex-effort serve --http"]);
+  assert.deepEqual(downFindings({ desktopPid: 500, engineCalls: [], rexCalls: [], processes: rows }),
+    ["process running while the engine was down: rex events --all --json"]);
+  assert.ok(isBusy(Error("The engine is busy running commands. Try again.")));
+  assert.ok(!isBusy(Error("Engine unavailable")));
 });
 
 test("a refusal is clean only when it fails before anything starts", () => {

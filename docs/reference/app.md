@@ -406,13 +406,14 @@ stops, sending nothing more, if an engine answers. From each surface it saves
 `nudge_after` at its current value, sends a burst and reads a block's screen. Each must fail cleanly: an error, or a
 burst receipt with `phase: "failed"`. It also opens the block view and saves a screenshot. Every engine command other
 than `serve` is a private helper and fails the check, as does a desktop call to `rex capture` or `rex events`, or
-any such process seen in `ps`. The Setup probe's `rex session list` and opening a block in Rex stay native and are
+any such process in `ps` that descends from the check's desktop or gateway. One from another client (an older gateway
+left running, say) is listed as a note with its parents, not failed. The Setup probe's `rex session list` and opening a block in Rex stay native and are
 only listed in the report. If anything else starts an engine during the window (another
 Effort client, or an agent's `rex-effort` call that starts one), the result is inconclusive.
 
 It then removes the flag and checks that the desktop's reconnect starts the engine and every surface reloads the Board.
 It checks that no burst from the down window has a receipt and that the setting has not changed. Each surface must
-then save the setting and pass a burst check. It removes the override if the setting was not already set for the
+then save the setting and pass a burst check; a write the new engine answers as busy is retried for up to a minute. It removes the override if the setting was not already set for the
 effort, including when the run stops early. `--launch` also starts one real burst from the desktop and one from the browser. A launchd agent
 (`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine its desktop started
 and leaves any other owner running. It writes `report.json` with every engine and `rex` invocation, and the
