@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -124,4 +124,10 @@ test("public queue edits preserve identity, output and lost-reply handling", { t
   for (const args of [["cancel", "next"], ["move", "next", "0"]])
     await assert.rejects(run(...args), failed(/Fixture is not a configured effort/));
   assert.deepEqual(calls, []);
+
+  mkdirSync(join(home, "efforts"));
+  writeFileSync(join(home, "efforts", "alias.json"), JSON.stringify({ session: "Fixture" }));
+  await assert.rejects(run("cancel", "next"), failed(/Reconnect Rex before changing the queue/));
+  assert.deepEqual(calls, []);
+  assert.equal(applied, 6);
 });

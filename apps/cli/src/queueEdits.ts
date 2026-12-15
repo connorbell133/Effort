@@ -1,3 +1,6 @@
+import { opendirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Client } from "@effort/client-ts";
 import { observeQueueEntry } from "./queueStart.ts";
 import type { ShellInvocation } from "./shell/run.ts";
@@ -13,6 +16,22 @@ export function manualQueueEdit(args: Options, env = process.env): QueueEdit | u
   if (args.op === "cancel") return { op: "queue.cancel", name };
   if (args.op === "move" && typeof position === "number" && Number.isSafeInteger(position) && position > 0)
     return { op: "queue.move", name, position, json: !!args.json };
+}
+
+export function queueEditUnavailable(effort: string): Error {
+  const reconnect = Error("The Effort engine's Rex link is down. Reconnect Rex before changing the queue.");
+  if (!effort || /^(session|block):/.test(effort)) return reconnect;
+  const home = process.env.REX_EFFORT_HOME || "~/.rex-effort";
+  const directory = join(home === "~" ? homedir() : home.startsWith("~/") ? join(homedir(), home.slice(2)) : home, "efforts");
+  try {
+    // An entry may configure the effort under a different filename. Leave selection to the owner.
+    const entries = opendirSync(directory);
+    try { if (entries.readSync()) return reconnect; }
+    finally { entries.closeSync(); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return reconnect;
+  }
+  return Error(effort + " is not a configured effort");
 }
 
 function unknownQueueEdit(cause?: unknown) {

@@ -7,7 +7,7 @@ import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
 import { configurationRead, runConfigurationRead } from "./configurationReads.ts";
 import { initSelection, runEffortInit } from "./effortInit.ts";
 import { runSignal, signalOperation } from "./signals.ts";
-import { manualQueueEdit, runQueueEdit } from "./queueEdits.ts";
+import { manualQueueEdit, queueEditUnavailable, runQueueEdit } from "./queueEdits.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 import { runCheckout } from "./checkout.ts";
@@ -231,7 +231,10 @@ async function dispatch(invocation: ShellInvocation) {
     try {
       handled = await invocation.withInterruption(abort =>
         engine.withCliEngine(async (client, waitFor) => {
-          if (queueEdit) await waitFor("board");
+          if (queueEdit) {
+            if (client.connectionState() === "rex-down") throw queueEditUnavailable(invocation.effort);
+            await waitFor("board");
+          }
           // Caller discovery is read-only. Stop this private socket on interruption.
           const cancel = () => client.stop();
           abort.addEventListener("abort", cancel, { once: true });
