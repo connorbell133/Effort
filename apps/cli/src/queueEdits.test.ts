@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { promisify } from "node:util";
+import { boardFixture, queueFixture } from "./fixtures/board.ts";
 import { manualQueueEdit } from "./queueEdits.ts";
 
 test("only representable named queue edits use v1", () => {
@@ -30,7 +31,7 @@ test("public queue edits preserve identity, output and lost-reply handling", { t
   const moveReply = '[{"position":2,"name":"Next"}]';
   const moveText = " 2 Next                   queued    after Prior                  -";
   let current = entry;
-  let observed: Partial<typeof entry> = entry;
+  let observed: Pick<typeof entry, "name" | "after"> & { identity?: string } = entry;
   let link = "up";
   let supported = true;
   let wrongReply: string | undefined;
@@ -44,11 +45,11 @@ test("public queue edits preserve identity, output and lost-reply handling", { t
     createInterface({ input: peer }).on("line", line => {
       const { op, params, id } = JSON.parse(line);
       const reply = (result: unknown) => send({ id, version: 1, result });
-      if (op === "ping") return reply({ runtime: "typescript", protocol: { version: 1,
-        operations: ["board", "caller.resolve", ...(supported ? ["queue.cancel", "queue.move"] : [])] } });
+      if (op === "ping") return send({ id, result: { runtime: "typescript", protocol: { version: 1,
+        operations: ["board", "caller.resolve", ...(supported ? ["queue.cancel", "queue.move"] : [])] } } });
       calls.push({ op, params });
       if (op === "caller.resolve") return reply({ effort: "Fixture" });
-      if (op === "board") return reply({ name: "Fixture", queue: [observed] });
+      if (op === "board") return reply({ ...boardFixture("Fixture"), queue: [queueFixture(observed)] });
       if (params.expectedQueueId !== current.identity || params.expectedAfter !== current.after)
         return send({ id, version: 1, code: "operation_failed", error: "The selected queue entry changed." });
       applied++;

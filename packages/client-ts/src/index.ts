@@ -5,9 +5,13 @@ import {
 export * from "./protocol.js";
 export * from "./board.js";
 export { EngineRecoveryError, recoveryClassFor, type RecoveryClass, type RecoveryOptions, type RecoveryOutcome } from "./recovery.js";
+export { EngineContractError } from "./resultValidation.js";
+export type { EngineDiagnostic } from "./eventValidation.js";
+import { readPush, type EngineDiagnostic } from "./eventValidation.js";
 import { PROVISIONING_TIMEOUT_MS } from "./provisioning.js";
-import { recoverableError, trackReceiptInputs } from "./recovery.js";
 import { isCallerBurstCreate } from "./callerBurst.js";
+import { recoverableError, recoveryClassFor, trackReceiptInputs } from "./recovery.js";
+import { EngineContractError, matchesFrame, matchesResult } from "./resultValidation.js";
 
 export interface Transport {
   write(line: string): void;
@@ -23,6 +27,8 @@ export interface ClientOptions {
   onEvent?(event: RexEvent): void;
   onPatch?(patch: Patch): void;
   onState?(up: boolean): void;
+  /** Reports a malformed incoming frame without exposing its contents. */
+  onDiagnostic?(diagnostic: EngineDiagnostic): void;
   retryMs?: number;
   timeoutMs?: number;
 }
@@ -139,18 +145,21 @@ export function createClient(opts: ClientOptions): Client {
   let generation = 0;
   let up = false;
   let identified = false;
+  let versionedPushes = false;
   let stopped = false;
   let next = 1;
   // The host probe survives Rex loss. Keep Rex-dependent discovery on its own probe so it still fails immediately.
   const negotiation: Record<"rex" | "host", Promise<Negotiated> | undefined> = { rex: undefined, host: undefined };
-  const pending = new Map<number, {
+  type Pending = {
+    operation: EngineOperation | "ping";
     versioned: boolean;
     needsRex: boolean;
     resolve: (v: unknown) => void;
     reject: (e: Error) => void;
     timer: ReturnType<typeof setTimeout>;
     onProgress?: RequestOptions["onProgress"];
-  }>();
+  };
+  const pending = new Map<number, Pending>();
   const ready = (op: EngineOperation) => engineOperationNeedsRex(op) ? up : identified;
   const subscribers = new Set<Subscription>();
   let state: ConnectionState = "disconnected";
@@ -175,42 +184,82 @@ export function createClient(opts: ClientOptions): Client {
     }
   };
 
-  function receive(line: string) {
-    let m: unknown;
-    try { m = JSON.parse(line); } catch { return; }
-    if (!engineRecord(m)) return;
-    if (m.link === "up" || m.link === "down") {
-      identified = m.engine === "typescript";
-      const rexUp = identified && m.link === "up";
-      if (!rexUp) failPending("Rex link down", identified);
-      setUp(rexUp);
-    } else if (up && engineRecord(m.event) && typeof m.event.event === "string"
-      && (m.event.session === undefined || typeof m.event.session === "string")
-      && (m.event.block === undefined || typeof m.event.block === "string")) {
-      const event = m.event as RexEvent;
-      opts.onEvent?.(event);
-      for (const listener of subscribers) listener.onEvent?.(event);
-    } else if (up && engineRecord(m.patch)) {
-      const patch = m.patch as Patch;
-      opts.onPatch?.(patch);
-      for (const listener of subscribers) listener.onPatch?.(patch);
-    } else if (typeof m.id === "number" && Number.isSafeInteger(m.id) && m.id > 0) {
-      const p = pending.get(m.id);
-      if (!p) return;
-      if ("progress" in m && !("result" in m) && !("error" in m)) {
-        if (p.versioned && m.version === ENGINE_PROTOCOL_VERSION && engineRecord(m.progress)
-          && (m.progress.kind === "progress" || m.progress.kind === "diagnostic") && typeof m.progress.text === "string")
-          p.onProgress?.({ kind: m.progress.kind, text: m.progress.text });
+  function receiveReply(m: WireObject, id: number, p: Pending) {
+    if ("progress" in m && !("result" in m) && !("error" in m)) {
+      if (p.versioned && matchesFrame("progress", m)) p.onProgress?.(m.progress as LaunchProgress);
+      else opts.onDiagnostic?.({ frame: "progress", message: "The engine sent an invalid progress frame." });
+      return;
+    }
+    pending.delete(id);
+    clearTimeout(p.timer);
+    const { operation } = p;
+    if (operation === "ping" && "result" in m) {
+      try {
+        const capability = negotiate(m.result);
+        if (!matchesFrame("discoveryResult", m)) throw new EngineContractError(operation, "response", false);
+        if (capability.version === ENGINE_PROTOCOL_VERSION) versionedPushes = true;
+        p.resolve(capability);
+      } catch (error) {
+        p.reject(error as Error);
+      }
+      return;
+    }
+    // The deployed unversioned owner sends flat envelopes and no rejection code.
+    const reply = !p.versioned && !Object.hasOwn(m, "version")
+      ? { ...("error" in m ? { code: "operation_failed" } : {}), ...m, version: ENGINE_PROTOCOL_VERSION }
+      : m;
+    if ("error" in reply) {
+      if (!matchesFrame("rejection", reply)) {
+        p.reject(new EngineContractError(operation, "response", true));
         return;
       }
-      pending.delete(m.id);
-      clearTimeout(p.timer);
-      if ((p.versioned && m.version !== ENGINE_PROTOCOL_VERSION) || ("error" in m) === ("result" in m)) {
-        p.reject(new EngineError("disconnected_after_dispatch", "Invalid engine response after dispatch"));
-      } else if ("error" in m) {
-        const code = rejections.find(c => c === m.code) ?? "operation_failed";
-        p.reject(new EngineError(code, String(m.error), { afterDispatch: true }));
-      } else p.resolve(m.result);
+      const code = rejections.find(c => c === reply.code) ?? "operation_failed";
+      p.reject(new EngineError(code, String(reply.error), { afterDispatch: true }));
+      return;
+    }
+    if (!matchesFrame("result", reply) || operation === "ping") {
+      p.reject(new EngineContractError(operation, "response", true));
+      return;
+    }
+    if (!matchesResult(operation, reply.result)) {
+      p.reject(new EngineContractError(operation, "result", recoveryClassFor(operation) !== "read"));
+      return;
+    }
+    p.resolve(reply.result);
+  }
+
+  function receive(line: string) {
+    let m: unknown;
+    try { m = JSON.parse(line); } catch {
+      opts.onDiagnostic?.({ frame: "json", message: "The engine sent invalid JSON." });
+      return;
+    }
+    if (!engineRecord(m)) {
+      opts.onDiagnostic?.({ frame: "json", message: "The engine frame is not an object." });
+      return;
+    }
+    const id = m.id;
+    if (typeof id === "number" && Number.isSafeInteger(id) && pending.has(id)) {
+      receiveReply(m, id, pending.get(id)!);
+      return;
+    }
+    const push = readPush(m, !versionedPushes);
+    if (!push) return;
+    if ("frame" in push) {
+      opts.onDiagnostic?.(push);
+      return;
+    }
+    if (push.kind === "link") {
+      if (m.version === ENGINE_PROTOCOL_VERSION) versionedPushes = true;
+      identified = true;
+      if (push.link === "down") failPending("Rex link down", true);
+      setUp(push.link === "up");
+    } else if (up && push.kind === "event") {
+      opts.onEvent?.(push.event);
+      for (const listener of subscribers) listener.onEvent?.(push.event);
+    } else if (up && push.kind === "patch") {
+      opts.onPatch?.(push.patch);
+      for (const listener of subscribers) listener.onPatch?.(push.patch);
     }
   }
 
@@ -222,6 +271,7 @@ export function createClient(opts: ClientOptions): Client {
       generation++;
       peer = undefined;
       identified = false;
+      versionedPushes = false;
       failPending("Engine disconnected");
       retry = setTimeout(() => { retry = undefined; launch(); }, opts.retryMs ?? 500);
       setUp(false);
@@ -236,7 +286,7 @@ export function createClient(opts: ClientOptions): Client {
     } catch { closed(); }
   }
 
-  function dispatch<T>(op: string, params: object = {}, {
+  function dispatch<T>(op: EngineOperation | "ping", params: object = {}, {
     versioned = false, traceparent, needsRex = true, timeoutMs, onProgress,
   }: RequestOptions & { versioned?: boolean; needsRex?: boolean } = {}): Promise<T> {
     const input = peer;
@@ -253,7 +303,7 @@ export function createClient(opts: ClientOptions): Client {
         pending.delete(id);
         reject(new EngineError("timeout_after_dispatch", `rex-effort serve: no answer to ${op}`));
       }, timeout);
-      pending.set(id, { versioned, needsRex, resolve: resolve as (v: unknown) => void, reject, timer, onProgress });
+      pending.set(id, { operation: op, versioned, needsRex, resolve: resolve as (v: unknown) => void, reject, timer, onProgress });
       try { input.write(line); } catch (cause) {
         clearTimeout(timer);
         pending.delete(id);
@@ -281,7 +331,7 @@ export function createClient(opts: ClientOptions): Client {
     if (!ready(op) || !peer) throw unavailable();
     const needsRex = engineOperationNeedsRex(op);
     const scope = needsRex ? "rex" : "host";
-    const probe = negotiation[scope] ??= dispatch<unknown>("ping", {}, { needsRex }).then(negotiate).catch(error => {
+    const probe = negotiation[scope] ??= dispatch<Negotiated>("ping", {}, { needsRex }).catch(error => {
       if (negotiation[scope] === probe) negotiation[scope] = undefined;
       throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
     });

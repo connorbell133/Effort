@@ -21,12 +21,18 @@ test("installed checkouts match the original hosted table and JSON without a pri
   writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({ session: "Fixture" }));
   writeFileSync(join(dir, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/bin:/bin" };
+  const checkout = {
+    main: dir + "/repo", branch: null, head: null, base: null, base_commit: null, parent: null, made_by: null,
+    writer: null, helpers: [], writers: 0, blocks: [], changes: null, pr: null, orphan: false, missing: false,
+  };
   let rows: unknown = [
-    { path: dir + "/repo", kind: "main", branch: "main", changes: 0, writers: 2, areas: { A: ["lib"], B: ["src"] },
-      helpers: ["Check"], queued: ["Next"], merged_forks: [{}], extra: "preserved" },
-    { path: "/other", kind: "worktree", base: "main", changes: 3, writers: 2, overlap: true, collisions: [{}], outside: [{}],
-      helpers: [], pr: { n: 17, state: "OPEN" }, fork: "edit", orphan: true },
-    { path: dir + "/missing", kind: "folder", missing: true, writers: 0, helpers: [] },
+    { ...checkout, path: dir + "/repo", kind: "main", branch: "main", changes: 0, writers: 2, areas: { A: ["lib"], B: ["src"] },
+      helpers: ["Check"], queued: ["Next"],
+      merged_forks: [{ name: "Check", branch: "check", into: "main", commit: "abc123", at: "2026-01-01T00:00:00Z", files: 1 }] },
+    { ...checkout, path: "/other", kind: "worktree", base: "main", changes: 3, writers: 2, overlap: true,
+      collisions: [{ path: "src/main.ts", blocks: ["A", "B"] }], outside: [{ path: "README.md", block: "A", owns: ["src"] }],
+      pr: { repo: "example/repo", n: 17, url: "https://example.invalid/17", state: "OPEN" }, fork: "edit", orphan: true },
+    { ...checkout, path: dir + "/missing", kind: "folder", missing: true },
   ];
   const calls: string[] = [];
   const server = createServer(socket => {
@@ -35,7 +41,7 @@ test("installed checkouts match the original hosted table and JSON without a pri
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       const reply = (result: unknown) => write({ version: 1, id, result });
-      if (op === "ping") return reply({ runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "checkout.list"] } });
+      if (op === "ping") return write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "checkout.list"] } } });
       assert.equal(params.effort, "Fixture");
       calls.push(op);
       if (op === "caller.resolve") return reply({ effort: "Fixture" });
@@ -60,5 +66,5 @@ test("installed checkouts match the original hosted table and JSON without a pri
   rows = [];
   assert.deepEqual(await invoke(entry, []), { stdout: "", stderr: "" });
   rows = [{ path: "/partial" }];
-  await assert.rejects(invoke(entry, ["--json"]), { code: 1, stdout: "", stderr: "Invalid checkout list from the Effort engine.\n" });
+  await assert.rejects(invoke(entry, ["--json"]), { code: 1, stdout: "", stderr: "The engine returned an invalid result for checkout.list.\n" });
 });

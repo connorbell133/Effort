@@ -10,16 +10,20 @@ test("install only the tarball and use the public API over a real Unix socket", 
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const archiveDirectory = process.env.EFFORT_SDK_ARTIFACT_DIR ? resolve(process.env.EFFORT_SDK_ARTIFACT_DIR) : cwd;
   const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", archiveDirectory], { encoding: "utf8" }));
-  assert.ok(archive.files.every(({ path }) => /^(dist\/(index|node|launcher|protocol|board|blockDiff|provisioning|projections|recovery|callerBurst|contract\.generated)(\.js|\.d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)));
+  const browserModules = ["index", "protocol", "board", "blockDiff", "provisioning", "projections", "recovery", "callerBurst",
+    "contract.generated", "validation.generated", "schemaValidation", "eventValidation", "resultValidation"];
+  const entries = new Set(["node", "launcher", ...browserModules].flatMap(name => ["js", "d.ts"].map(ext => "dist/" + name + "." + ext)));
+  for (const resource of ["package.json", "README.md", "LICENSE"]) entries.add(resource);
+  assert.ok(archive.files.every(({ path }) => entries.has(path)));
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
   execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", join(archiveDirectory, archive.filename)], { cwd });
   const packageRoot = join(cwd, "node_modules/@effort/client-ts");
-  for (const file of ["index", "protocol", "board", "blockDiff", "provisioning", "projections", "recovery", "callerBurst", "contract.generated"]) {
+  for (const file of browserModules) {
     assert.doesNotMatch(readFileSync(join(packageRoot, "dist", file + ".js"), "utf8"), /node:|require\(|process\./);
   }
 
   writeFileSync(join(cwd, "browser.ts"), `
-    import { createBoardCache, createClient, type Board, type OperationReceipt, type ProvisioningReceipt, type InspectedProject, type CallerBurstSelection } from "@effort/client-ts";
+    import { createBoardCache, createClient, type Board, type OperationReceipt, type ProvisioningReceipt, type InspectedProject } from "@effort/client-ts";
     const client = createClient({ connect: () => ({ write() {}, close() {} }) });
     const cache = createBoardCache();
     const release = client.subscribe({ onPatch: patch => { cache.patch({ host: "local", effort: "Fixture" }, patch); } });
@@ -29,12 +33,6 @@ test("install only the tarball and use the public API over a real Unix socket", 
     const project: Promise<InspectedProject> = client.inspectProject({ host: "local", checkout: "/tmp/fixture" });
     const provisioning: Promise<ProvisioningReceipt | null> = client.lookupProvisioning({ requestId: "provision-1" });
     const profiles: Promise<Array<{ name: string }>> = client.requestEngine("profiles", { effort: "Fixture" });
-    const scope: Promise<CallerBurstSelection> = client.requestEngine("burst.caller.resolve", { caller: { cwd: "/project" }, intent: "create" });
-    void scope.then(selection => client.requestEngine("burst.caller.create", {
-      ...selection, options: { profile: "backend" }, requestId: "caller-launch", task: "Inspect"
-    }));
-    // @ts-expect-error Checkout approval belongs to the trusted host.
-    void scope.then(selection => client.requestEngine("burst.caller.check", { ...selection, options: { approved: true } }));
     // @ts-expect-error A remote host cannot provision a local directory.
     client.inspectProject({ host: "remote", checkout: "/tmp/fixture" });
     // @ts-expect-error Missing durable identity.

@@ -115,7 +115,7 @@ test("installed project commands use the owner without Rex events or a private e
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
-        write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
+        write({ id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
         return;
       }
       calls.push({ op, params });

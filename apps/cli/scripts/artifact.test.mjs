@@ -319,7 +319,7 @@ createServer(socket => {
         const operations = ["queue.cancel", "checkout.hold", "burst.create"];
         if (resolvesCaller) operations.push("caller.resolve");
         const result = op === "ping" ? { runtime: "typescript", protocol: { version: 1, operations } } : null;
-        socket.write(JSON.stringify({ version: 1, id, result }) + "\n");
+        socket.write(JSON.stringify(op === "ping" ? { id, result } : { version: 1, id, result }) + "\n");
       });
     }).listen(join(state, "serve.sock"));
     await once(owner, "listening");
@@ -403,8 +403,8 @@ createServer(socket => {
           : params.after ? { phase: "queued", effort: params.effort, requestId: params.requestId,
               name: params.name, queueId: "queued-fixture", after: params.after, afterName: "Predecessor" }
             : { phase: "failed", effort: params.effort, requestId: params.requestId,
-                name: params.name, message: "Fixture owner refused " + params.name };
-        socket.write(JSON.stringify({ version: 1, id, result }) + "\n");
+                message: "Fixture owner refused " + params.name };
+        socket.write(JSON.stringify(op === "ping" ? { id, result } : { version: 1, id, result }) + "\n");
       });
     });
     owner.listen(join(state, "serve.sock"));

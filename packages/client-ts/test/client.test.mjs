@@ -112,17 +112,19 @@ test("one discovery, reordered answers, invalid IDs, interleaved pushes and snap
   await ping();
   assert.deepEqual(sent[1], { ...wire.acceptedRequests[0], traceparent });
   for (const id of [0, -1, "2", 2.25, null, Number.MAX_SAFE_INTEGER + 1, 99]) receive({ id, version: 1, result: "bad" });
+  const [firstResult, secondResult] = json(manifest.board.fixtures).accepted.map(example => example.reply.result);
   receive(wire.pushes[1]);
-  receive({ version: 1, id: 3, result: "second" });
+  receive({ version: 1, id: 3, result: secondResult });
   receive(wire.pushes[2]);
-  receive({ version: 1, id: 2, result: "first" });
-  assert.deepEqual(await Promise.all([first, second]), ["first", "second"]);
+  receive({ version: 1, id: 2, result: firstResult });
+  assert.deepEqual(await Promise.all([first, second]), [firstResult, secondResult]);
   assert.deepEqual(events, [wire.pushes[1].event]);
   assert.deepEqual(patches, [wire.pushes[2].patch]);
 });
 
 test("launch progress is scoped to its in-flight request and cannot complete a launch", async t => {
-  const { client, sent, ping, receive } = fixture(t);
+  const diagnostics = [];
+  const { client, sent, ping, receive } = fixture(t, { onDiagnostic: value => diagnostics.push(value) });
   const { request, reply } = json("workflow-burst-cli-create-v1.fixtures.json").accepted[0];
   const updates = [];
   const launch = client.requestEngine(request.op, request.params, undefined, { onProgress: update => updates.push(update) });
@@ -134,6 +136,7 @@ test("launch progress is scoped to its in-flight request and cannot complete a l
   receive({ version: 1, id, progress: { kind: "invalid", text: "bad" } });
   receive({ version: 1, id, progress });
   assert.deepEqual(updates, [progress]);
+  assert.deepEqual(diagnostics.map(({ frame }) => frame), ["progress", "progress"]);
   receive({ ...reply, id });
   assert.deepEqual(await launch, reply.result);
   receive({ version: 1, id, progress });
@@ -149,8 +152,9 @@ test("cancelled discovery leaves the shared probe alive, legacy requests stay fl
   await assert.rejects(aborted, failure("cancelled_before_dispatch", false));
   await ping(legacy);
   assert.deepEqual(sent.slice(1), [{ ...params, id: 2, op: "board" }]);
-  receive({ id: 2, result: "ok" });
-  assert.equal(await other, "ok");
+  const { revision, ...result } = json(manifest.board.fixtures).accepted[0].reply.result;
+  receive({ id: 2, result });
+  assert.deepEqual(await other, result);
   const missing = assert.rejects(client.requestEngine("operation.lookup", lookup), failure("unsupported_operation", false, true));
   await ping(legacy);
   await missing;

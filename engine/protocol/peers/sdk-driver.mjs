@@ -83,9 +83,9 @@ async function scenario(tamper) {
     const requests = readFileSync(audit, "utf8").trim().split("\n").map(JSON.parse);
     if (tamper) {
       assert.equal(code, 1);
-      assert.match(stderr, /Board result mismatch/);
+      assert.match(stderr, /EngineContractError: The engine returned an invalid result for board/);
       assert.deepEqual(requests.map(row => row.request.op), ["ping", "board"]);
-      console.log("Changing the public Board result causes the independent check to fail.");
+      console.log("The installed SDK rejects the malformed Board before delivering it.");
     } else {
       assert.deepEqual([code, signal], [0, null], stderr);
       assert.ok(restarted, "Recovery reopened the socket on a new process");

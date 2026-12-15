@@ -26,6 +26,8 @@ const boardPatch = {
 const started = (requestId: string): BurstCreateReceipt => ({
   phase: "started", effort, requestId, name: "Worker", block: "block:worker", label: "Worker", harness: "settled",
 });
+const preview = { agent: "codex", kind: "codex", model: null, model_source: "default",
+  skills: [], unavailable: [], discoverable: [] };
 
 test("the composed bridge preserves desktop diff, Run, and burst actions", { timeout: 30_000 }, async t => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-action-separation-")));
@@ -93,14 +95,14 @@ switch (cmd) {
         onState, onPatch: patch => onPatch?.(patch as Patch),
         connect(receiver) {
           const send = (value: object) => receiver.line(JSON.stringify(value));
-          queueMicrotask(() => send({ link: "up", engine: "typescript" }));
+          queueMicrotask(() => send({ version: 1, link: "up", engine: "typescript" }));
           return {
             close() {},
             write(line) {
               const { id, op, params } = JSON.parse(line);
               const result = (value: unknown) => send({ id, version: 1, result: value });
               if (op === "ping") {
-                return result({ runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "window.run", "burst.check", "burst.create"] } });
+                return send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["block.diff", "window.run", "burst.check", "burst.create"] } } });
               }
               requests.push([op, params]);
               if (op === "block.diff") {
@@ -127,15 +129,15 @@ switch (cmd) {
               if (op === "window.run") {
                 if (params.command === "fail")
                   return result({ status: "uncertain", message: "Check the Board for the Run window." });
-                send({ event: { event: "window_created", session: "session:fixture", block: "block:run" } });
+                send({ version: 1, event: { event: "window_created", session: "session:fixture", block: "block:run" } });
                 return result({ status: "done", value: { session: "session:fixture", block: "block:run" } });
               }
-              if (op === "burst.check") return result({ skills: [] });
+              if (op === "burst.check") return result(preview);
               if (op === "burst.create") {
                 if (params.requestId === "rejected") {
                   return send({ id, version: 1, error: "fixture burst refused", code: "invalid_request" });
                 }
-                send({ patch: boardPatch });
+                send({ version: 1, patch: boardPatch });
                 return result(started(params.requestId));
               }
               assert.fail(`Unexpected engine operation ${op}`);
@@ -257,7 +259,7 @@ switch (cmd) {
   await t.test("burst preserves engine params, receipt IDs, legacy calls, and patch versus invalidation", async () => {
     requests.length = 0;
     const where = { profile: "backend", name: "Worker", parent: "block:local", after: "Ahead", skills: ["dev"], without: ["docs"] };
-    assert.deepEqual(await api.burstCheck(effort, where), { skills: [] });
+    assert.deepEqual(await api.burstCheck(effort, where), preview);
     assert.deepEqual(await api.burst(effort, { ...where, task: "Fixture", requestId: "stable" }), started("stable"));
     const generated = await api.burst(effort, { task: "Fixture" });
     assert.equal(typeof generated, "object");

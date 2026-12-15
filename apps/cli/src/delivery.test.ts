@@ -137,7 +137,7 @@ test("the installed CLI verifies the caller and attempts hosted PR delivery whil
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
-        write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "pr.open"] } } });
+        write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "pr.open"] } } });
         return;
       }
       calls.push({ op, params });
@@ -226,7 +226,7 @@ test("installed recorder commands never replay a mutation whose reply was lost",
     write({ link: "up", engine: "typescript", version: 1 });
     createInterface({ input: socket }).on("line", line => {
       const { id, op, params } = JSON.parse(line);
-      if (op === "ping") return write({ version: 1, id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
+      if (op === "ping") return write({ id, result: { runtime: "typescript", protocol: { version: 1, operations } } });
       calls.push({ op, params });
       if (op === "caller.resolve") return write({ version: 1, id, result: caller });
       socket.destroy();

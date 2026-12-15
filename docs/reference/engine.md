@@ -13,6 +13,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
   - Checkout and pull request diffs
   - Run windows
   - SDK request recovery
+  - SDK inbound validation
 - Local work timing
 - Link requests
 - Closed blocks and archive
@@ -274,6 +275,18 @@ confirming a repeat and waiting for the reply. If the budget expires before disp
 request. If a dispatched repeat loses its reply, its outcome remains uncertain and work may continue.
 Use `signal` to stop waiting before dispatch.
 See the scope and status checks for individual operations in the [v1 recovery contract](../../engine/protocol/README.md).
+
+### SDK inbound validation
+
+The SDK validates negotiated v1 replies and incoming events against the published wire schemas.
+A malformed read result rejects with `EngineContractError`. A malformed reply after a write
+dispatch leaves the outcome uncertain and uses the original request's recovery class. The
+recovery error carries the contract error as its cause.
+
+An optional `createClient({ onDiagnostic })` callback reports malformed incoming JSON, link frames,
+Rex events, Board patches and progress. The SDK drops those frames before they reach application
+state or subscribers. Diagnostics provide the frame category and a safe message.
+[SDK API](../../packages/client-ts/README.md)
 
 ### Terminal and service operations
 

@@ -65,7 +65,9 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   }));
   writeFileSync(state, JSON.stringify({
     spawned: predecessors,
-    verdicts: { "block:a": { verdict: "accepted", round: 0 }, "block:x": { verdict: "accepted", round: 0 } },
+    verdicts: Object.fromEntries(Object.keys(predecessors).map(id => [id, {
+      verdict: "accepted", round: 0, text: "", at: "2026-01-01T00:00:00Z", done: null, by: null,
+    }])),
   }));
   writeFileSync(join(dir, "git"), `#!${process.execPath}
     const fs = require("node:fs");

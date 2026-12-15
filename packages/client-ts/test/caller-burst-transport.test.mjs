@@ -8,6 +8,7 @@ test("the SDK keeps one durable caller burst ID across v1 aliases and a lost rep
   const { promise: ready, resolve: signalReady } = Promise.withResolvers();
   const receipt = {
     operation: "burst.create", host: "local",
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:01Z",
     result: { effort: "Fixture", requestId: "durable-id", phase: "started",
       name: "Worker", block: "block:worker", label: "Worker", harness: "settled" },
   };
@@ -24,7 +25,9 @@ test("the SDK keeps one durable caller burst ID across v1 aliases and a lost rep
           sent.push(request);
           const reply = result => receive({ id: request.id, version: 1, result });
           queueMicrotask(() => {
-            if (request.op === "ping") reply({ runtime: "typescript", protocol: { version: 1, operations } });
+            if (request.op === "ping") receive({
+              id: request.id, result: { runtime: "typescript", protocol: { version: 1, operations } },
+            });
             if (request.op === legacy) reply(receipt.result);
             if (request.op === neutral) receive({ engine: "typescript", link: "down", version: 1 });
             if (request.op === "operation.lookup") reply(receipt);

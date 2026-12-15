@@ -265,7 +265,10 @@ test("confirmed bursts use an observed configured Board stream and keep legacy o
         send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio", "burst.create"] } } });
       } else if (op === "portfolio") {
         send({ version: 1, patch: { effort: "Fixture", fields: { at: revision.observedAt }, revision } });
-        send({ id, version: 1, result: ["Fixture", "Older"].map(name => ({ name, session: name, effort: true, live: true })) });
+        send({ id, version: 1, result: ["Fixture", "Older"].map(name => ({
+          name, session: name, host: "local", effort: true, live: true, problems: [],
+          needs_you: 0, live_bursts: 0, merge_ready: 0, last_activity: null, orchestrator: null, archived: null,
+        })) });
       } else if (op === "burst.create") {
         const { requestId, effort } = params;
         const result = requestId === "uncertain"

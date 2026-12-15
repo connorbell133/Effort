@@ -38,11 +38,20 @@ Check `canUseLegacyPath(error)` before choosing a compatibility path.
 An `EngineError` with `afterDispatch` must never trigger another launch.
 Use the original effort and requestId with `operation.lookup` to investigate.
 
-All v1 names are available. Board and lookup have typed DTOs and local
-parameter checks against the portable examples. Board row contents remain
-opaque. Other operations without a typed contract use object parameters and
-unknown results. The peer validates operation semantics. The client checks
-response envelopes and trusts the peer's result payloads.
+The SDK validates every negotiated v1 operation result, reply envelope and
+incoming event against the published wire schemas. The browser entry and
+the Node socket entry use the same validation. Unversioned owners retain
+the documented legacy capability set and wire shapes.
+
+A malformed read result rejects with an `EngineContractError` that names
+the operation. A malformed reply to a dispatched write leaves its outcome
+uncertain. An `EngineRecoveryError` preserves the original parameters and
+contains the contract error as its cause. Use its recovery guidance to
+inspect the original request.
+
+Pass `onDiagnostic` to `createClient()` to observe dropped malformed input.
+The callback receives a frame category and a safe message. Invalid events,
+Board patches and progress never reach their subscribers.
 
 ## Starting and attaching to an engine from Node
 
