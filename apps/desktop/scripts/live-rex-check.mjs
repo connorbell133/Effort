@@ -113,6 +113,24 @@ const freePort = () => new Promise((done, fail) => {
   });
 });
 
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+
+/**
+ * SIGTERM, then SIGKILL if the process is still there after 12 s. An engine with idle workflow workers removes its
+ * socket on SIGTERM but can stay alive holding serve.lock, and then no engine can start until it is gone.
+ */
+async function stopEngine(pid) {
+  try { process.kill(pid, "SIGTERM"); } catch { return "gone"; }
+  const until = Date.now() + 12_000;
+  while (Date.now() < until) {
+    if (!alive(pid)) return "exited";
+    await sleep(250);
+  }
+  try { process.kill(pid, "SIGKILL"); } catch {}
+  await waitFor(`pid ${pid} to exit`, async () => !alive(pid), 5_000).catch(() => {});
+  return "killed";
+}
+
 const commandOf = pid => spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
 const processList = () => spawnSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: 32 << 20 }).stdout;
 const readLog = file => existsSync(file) ? parseInvocations(readFileSync(file, "utf8")) : [];
@@ -307,7 +325,8 @@ async function main() {
     const engineMark = readLog(engineLog).length;
     const rexMark = readLog(rexLog).length;
     log(`Stopping the engine (pid ${ownerPid})`);
-    process.kill(ownerPid, "SIGTERM");
+    const stopped = await stopEngine(ownerPid);
+    if (stopped === "killed") note(`The engine (pid ${ownerPid}) removed its socket on SIGTERM but did not exit, so the check sent SIGKILL. That is an engine shutdown bug, not part of this check.`);
     const lockResult = await settle(locked, 15_000);
     if (lockResult.error || lockResult.timedOut) throw new Inconclusive("The check could not take serve.lock after stopping the engine: " + (lockResult.error ?? "timed out"));
     await waitFor("the engine to stop", async () => !(await ping(500)), 15_000);
@@ -464,8 +483,8 @@ async function main() {
     // Stop the engine this check's desktop started (it shares the desktop's output pipes). Leave any other owner alone.
     const last = await ping(500);
     if (last?.pid && commandOf(last.pid).includes(layout.executable)) {
-      try { process.kill(last.pid, "SIGTERM"); } catch {}
-      await waitFor("the check's engine to stop", async () => !(await ping(500)), 15_000).catch(() => {});
+      if (await stopEngine(last.pid) === "killed")
+        console.error(`The check's engine (pid ${last.pid}) did not exit on SIGTERM and was killed.`);
     }
     if (launchdWasLoaded) {
       const loaded = spawnSync("launchctl", ["bootstrap", `gui/${userInfo().uid}`, launchdPlist]);

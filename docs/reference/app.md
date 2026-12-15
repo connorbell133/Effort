@@ -416,6 +416,7 @@ It checks that no burst from the down window has a receipt and that the setting 
 then save the setting and pass a burst check; a write the new engine answers as busy is retried for up to a minute. It removes the override if the setting was not already set for the
 effort, including when the run stops early. `--launch` also starts one real burst from the desktop and one from the browser. A launchd agent
 (`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine its desktop started
-and leaves any other owner running. It writes `report.json` with every engine and `rex` invocation, and the
+and leaves any other owner running. It sends `SIGKILL` to an engine that is still alive 12 s after `SIGTERM`, because an
+engine with leftover workflow workers removes its socket but keeps `serve.lock`, and then no engine can start. It writes `report.json` with every engine and `rex` invocation, and the
 screenshots, to `./live-rex-check-<time>` (`--out DIR`). It exits with 0 when every check passes, 1 when a check
 fails, and 2 when the result is inconclusive.
