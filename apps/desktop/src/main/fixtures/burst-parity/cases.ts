@@ -47,7 +47,6 @@ export const lostReplyErrors = {
 };
 
 export const provisioning = {
-  project: '["local","/fixture/project"]',
   effort: { host: "local", name: effort, session: effort, path: "/fixture/state/efforts/Fixture.json", orchestrator: "block:lead" },
   deadlines: { desktop: 665_000, gateway: 660_000 },
 } as const;
