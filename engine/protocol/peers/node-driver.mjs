@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -23,6 +23,23 @@ export function stagePeer(directory) {
 export async function exerciseNodePeer(temp, engineSocket, repo, ids) {
   const directory = join(temp, "peer");
   stagePeer(directory);
+  // Worker environments omit custom fixture variables. Bind the mock Rex executable to its temporary data.
+  const rex = join(temp, "fixture-bin", "rex");
+  const rexFixture = readFileSync(rex, "utf8").replace("process.env.EFFORT_BURST_FIXTURE", JSON.stringify(temp));
+  const stagedRex = rex + ".next";
+  writeFileSync(stagedRex, rexFixture, { mode: 0o700 });
+  renameSync(stagedRex, rex);
+  // Give the smoke owner's existing effort a saved screen. The Python client only sees it over the wire.
+  const archivedRow = JSON.parse(readFileSync(join(directory, "reads-archived-v1.fixtures.json"))).accepted[0].reply.result[0];
+  const screen = join(temp, "saved-screen.txt");
+  writeFileSync(screen, "Fixture output\n");
+  const state = join(temp, "state", "state.json");
+  const before = existsSync(state) ? JSON.parse(readFileSync(state)) : {};
+  const staged = join(temp, "state", "peer-state.next");
+  writeFileSync(staged, JSON.stringify({
+    ...before, archived: { ...before.archived, [archivedRow.id]: { ...archivedRow, screen } },
+  }));
+  renameSync(staged, state);
   const address = join(temp, "p.sock");
   const sockets = new Set();
   let writes = 0, dropped = 0, observedBlock = false;
@@ -65,13 +82,20 @@ export async function exerciseNodePeer(temp, engineSocket, repo, ids) {
   proxy.listen(address);
   await once(proxy, "listening");
   try {
+    const { sid } = JSON.parse(readFileSync(join(temp, "rex.json")));
     const { stdout } = await run("python3", ["peer.py", "--contract", ".", "node-client", "--socket", address,
-      "--effort", "Baseline", "--lead", ids.Lead, "--block", ids.Launch, "--repo", repo], {
+      "--effort", "Baseline", "--lead", ids.Lead, "--block", ids.Launch, "--repo", repo, "--session", sid], {
       cwd: directory, env: { HOME: directory, PATH: process.env.PATH }, timeout: 45_000,
     });
     const { requestId, ...result } = JSON.parse(stdout);
     assert.ok(typeof requestId === "string" && requestId.length > 0);
-    assert.deepEqual(result, { boardPatch: true, lostReply: true, receiptPhase: "started", unsupported: "unsupported_operation" });
+    assert.equal(result.boardPatch, true);
+    assert.equal(result.rexEvent, true);
+    assert.equal(result.lostReply, true);
+    assert.equal(result.receiptPhase, "started");
+    assert.equal(result.selectedCapabilities.length, 10);
+    assert.ok(result.selectedCapabilities.every(op => result.capabilities.includes(op)));
+    assert.deepEqual(result.refusals, ["unsupported_operation", "unsupported_version", "invalid_request", "operation_failed"]);
     assert.equal(writes, 1, "The peer wrote exactly one launch frame before its recovery");
     assert.equal(dropped, 1, "The relay withheld exactly one real engine reply");
     return { ...result, requestId, launchDispatches: writes, withheldReplies: dropped };

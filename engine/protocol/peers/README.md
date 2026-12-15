@@ -11,19 +11,42 @@ node engine/protocol/peers/sdk-driver.mjs
 ~~~
 
 The Python peer uses the standard library and the public JSON corpus. The harness
-copies both into fresh temporary directories. The peer talks JSONL to the engine,
-which runs from a separate copy of its standalone artifact with scripted Rex and
-real Git. A relay drops one real launch reply while forwarding the Board patch.
-The Python client reconnects, discovers the engine, and looks up the original
-request ID. The harness counts one dispatch and one Rex block creation.
+stages both in a fresh directory. The peer talks JSONL to a separately extracted
+Node engine with scripted Rex and real Git. It discovers the engine, reads its
+portfolio, Board and terminal data, checks a burst and verifies coded refusals.
+A relay drops the real launch reply while forwarding the Board patch and Rex
+event. The client reconnects and looks up the original receipt. The harness
+counts one dispatch and one Rex block creation.
 
 In the other direction, a fresh consumer installs the SDK tarball offline and uses
-only the public package exports. A substitute Python host serves the public
-Board, patch, preflight and receipt examples. It closes on the first launch and
-answers a lookup after reconnect with Rex down. The check also verifies that the
-SDK refuses an unadvertised operation before dispatch. A separate scenario
-changes the published Board name field to a number and requires the consumer's
-public-contract assertion to fail.
+only the public package exports. It resolves live and archived terminal resources
+before reading the Board. It applies a scoped block patch, receives a summary
+and a Rex event, then checks and submits one burst. The Python owner commits the
+receipt before closing the connection. The harness starts a new owner process
+with that receipt and Rex down. The SDK reconciles it, refreshes the Board when
+the link comes up in a new epoch and sends no second launch.
 
-The scripted peer checks the wire behavior. It does not implement a production
-engine, start a real Rex session, or cover every published operation.
+The host advertises `portfolio`, `board`, `caller.resolve`, `archived`,
+`terminal.history`, `terminal.capture`, `burst.check`, `burst.create`,
+`operation.lookup` and `checkout.touched` after the v1 greeting and
+unversioned ping. Both directions verify safe refusal. A separate scenario
+changes the Board name to a number and requires the consumer's contract
+assertion to fail. The peer uses fixed data and supports one immediate burst
+for the representative workflows.
+
+To run the substitute host from the repository root, pass the public corpus,
+an unused socket path and a state file in a temporary directory. Add `--audit`
+with a file path to record received frames and their outcomes.
+
+~~~sh
+python3 engine/protocol/peers/peer.py --contract engine/protocol server \
+  --socket "$scratch/peer.sock" --state "$scratch/receipt.json" --audit "$scratch/requests.jsonl"
+~~~
+
+The fixture effort is `Shared`, with live block `block:worker` and archived
+block `block:archived`. Edit checks for the live block and optional harness
+session `fixture-thread` allow
+`/fixture/src/example`, return a structured denial for `/fixture/src/denied`
+and refuse other scopes. Start with `--ambiguous-touch` to return a malformed
+response for an otherwise allowed edit. These controls let the installed-hook
+harness test its fail-closed behavior against a known wire response.

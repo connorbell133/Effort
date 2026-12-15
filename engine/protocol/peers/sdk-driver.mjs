@@ -1,49 +1,115 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFileSync, fork, spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { stagePeer } from "./node-driver.mjs";
 
-const run = promisify(execFile);
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "effort-peer-")));
 const consumer = join(temp, "client");
 const peer = join(temp, "peer");
 const sdk = fileURLToPath(new URL("../../../packages/client-ts/", import.meta.url));
 
-async function scenario(tamper) {
-  const address = join(temp, tamper ? "bad.sock" : "v1.sock");
-  const server = spawn("python3", ["peer.py", "--contract", ".", "server", "--socket", address, ...(tamper ? ["--tamper"] : [])], {
+async function startPeer(address, state, audit, flags) {
+  const server = spawn("python3", ["peer.py", "--contract", ".", "server", "--socket", address, "--state", state, "--audit", audit, ...flags], {
     cwd: peer, env: { HOME: peer, PATH: process.env.PATH }, stdio: ["ignore", "pipe", "pipe"],
   });
   const closed = once(server, "close");
   let diagnostics = "";
   server.stderr.setEncoding("utf8").on("data", chunk => { diagnostics += chunk; });
   const output = createInterface({ input: server.stdout });
+  const stop = async () => {
+    server.kill();
+    await closed;
+    assert.equal(diagnostics, "", "The Python peer logged an unexpected failure");
+    unlinkSync(address);
+  };
   try {
     const [ready] = await Promise.race([
       once(output, "line", { signal: AbortSignal.timeout(10_000) }),
       closed.then(() => { throw Error("The Python peer exited before starting. " + diagnostics); }),
     ]);
     assert.equal(ready, "ready");
-    const call = run(process.execPath, ["sdk-client.mjs", address, peer], { cwd: consumer, timeout: 25_000 });
-    if (tamper) {
-      await assert.rejects(call, error => /Board result mismatch/.test(error.stderr));
-      console.log("Changing the public Board result causes the independent check to fail.");
-    } else {
-      const { stdout } = await call;
-      assert.deepEqual(JSON.parse(stdout), { boardPatch: true, preflight: true, lostReply: true, receiptPhase: "uncertain", rexDown: true });
-      console.log(stdout.trim());
-    }
-    assert.deepEqual(await closed, [0, null], diagnostics);
-  } finally {
-    output.close();
+    return { pid: server.pid, stop };
+  } catch (error) {
     server.kill();
     await closed.catch(() => {});
+    throw error;
+  } finally {
+    output.close();
+  }
+}
+
+async function scenario(tamper) {
+  const name = tamper ? "bad" : "v1";
+  const address = join(temp, name + ".sock");
+  const state = join(temp, name + "-state.json");
+  const audit = join(temp, name + "-audit.jsonl");
+  let owner = await startPeer(address, state, audit, tamper ? ["--tamper"] : []);
+  const client = fork(join(consumer, "sdk-client.mjs"), [address, peer, ...(tamper ? ["--tamper"] : [])], {
+    cwd: consumer, stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  let stdout = "", stderr = "";
+  client.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+  client.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  const ended = once(client, "close");
+  let restarted = false, restartError;
+  client.on("message", async message => {
+    try {
+      assert.equal(message, "restart");
+      assert.ok(!restarted && !tamper);
+      restarted = true;
+      const original = owner;
+      owner = undefined;
+      await original.stop();
+      assert.ok(existsSync(state), "The peer committed the original receipt before restart");
+      owner = await startPeer(address, state, audit, ["--start-down"]);
+      assert.notEqual(owner.pid, original.pid);
+      client.send("restored");
+    } catch (error) {
+      restartError = error;
+      client.kill();
+    }
+  });
+  try {
+    const [code, signal] = await Promise.race([
+      ended,
+      once(AbortSignal.timeout(40_000), "abort").then(() => { throw Error("The SDK consumer did not finish. " + stderr); }),
+    ]);
+    if (restartError) throw restartError;
+    const requests = readFileSync(audit, "utf8").trim().split("\n").map(JSON.parse);
+    if (tamper) {
+      assert.equal(code, 1);
+      assert.match(stderr, /Board result mismatch/);
+      assert.deepEqual(requests.map(row => row.request.op), ["ping", "board"]);
+      console.log("Changing the public Board result causes the independent check to fail.");
+    } else {
+      assert.deepEqual([code, signal], [0, null], stderr);
+      assert.ok(restarted, "Recovery reopened the socket on a new process");
+      const accepted = requests.filter(row => row.disposition === "committed_without_reply");
+      assert.equal(accepted.length, 1, "The substitute host accepted exactly one mutation");
+      const launch = accepted[0].request;
+      const { effort, requestId } = launch.params;
+      assert.equal(launch.op, "burst.create");
+      const dispatched = requests.filter(({ request, disposition }) =>
+        request.op === launch.op && ["committed_without_reply", "result"].includes(disposition));
+      assert.equal(dispatched.length, 1, "The SDK sent one accepted launch frame, including after restart");
+      const lookups = requests.filter(({ request }) => request.op === "operation.lookup");
+      assert.deepEqual(lookups.map(({ request }) => request.params), [{ effort, requestId }, { effort: "Other", requestId }]);
+      assert.equal(Object.keys(JSON.parse(readFileSync(state))).length, 1);
+      assert.equal(requests.filter(row => row.request.op === "block.send").length, 1, "Only the raw test probed the unsupported mutation");
+      const result = JSON.parse(stdout);
+      assert.equal(result.receiptPhase, "started");
+      assert.equal(result.newEpoch, true);
+      console.log(JSON.stringify({ ...result, launchDispatches: dispatched.length, ownerRestart: restarted }));
+    }
+  } finally {
+    client.kill();
+    await ended.catch(() => {});
+    await owner?.stop();
   }
 }
 
