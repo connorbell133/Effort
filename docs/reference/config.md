@@ -39,6 +39,7 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | `done_marker` | the printed line read off a screen as the fallback for `rex-effort done` (Signals), default `DONE:` |
 | `notify_orchestrator` | default `true`: each new signal of an agent (Signals) is typed into the orchestrator once by the engine (serve, or a Board), as `texts.notice_done` / `notice_ask` (default `DONE {name}: {what}` / `ASK {name}: {what}`; `board --json` gives both as `notices`, so the app's chat shows that line as the signal's card). The engine waits while someone has typed, unsent text in that prompt, and the same goes for nudges |
 | `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty. The engine never nudges over typed text there, and `send` refuses it (`--queue` waits for it to clear, `--force` sends anyway) |
+| `screen_chrome` | default `["Jump to bottom"]`: text a terminal draws over its own screen (the hint shown while scrolled up). A screen line containing one has lost the agent's words, so a block's status line (`now`) skips it |
 
 Linear status appears when `LINEAR_API_KEY` is set: `open` runs every Board under `dev-env --` when
 `~/.rex-effort/.env.onepass` exists (one reference pair for all efforts).
