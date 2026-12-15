@@ -1485,3 +1485,32 @@ test("the conventions' {pr} line is the PR rules, and goes when there is no PR t
   // A conventions file of the user's own without the placeholder is left as it is.
   assert.equal(conventions("- You are {name}.", "", { name: "A" }), "- You are A.");
 });
+
+for (const off of [false, true]) {
+  test(`new effort ${off ? "leaves its session expanded when collapse_in_rex is false" : "collapses its new session in each connected Rex app"}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rex-effort-collapse-"));
+    try {
+      const log = join(dir, "calls"), fake = join(dir, "rex");
+      if (off) writeFileSync(join(dir, "burst.json"), JSON.stringify({ collapse_in_rex: false }));
+      writeFileSync(fake, `#!${process.execPath}
+        const args=process.argv.slice(2);
+        require("node:fs").appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
+        let out={};
+        if(args[0]==="session") out={sessions:[]};
+        else if(args[0]==="client") out={clients:[{client_id:"client:app",info:{kind:"app"},connection_state:"connected"},{client_id:"client:cli",info:{kind:"cli"},connection_state:"connected"}]};
+        else if(args[2]==="session.create") out={session_id:"session:new",initial_windows:[{window_id:"window:w",block_ids:["block:lead"],revision:1}]};
+        console.log(JSON.stringify(out));`);
+      chmodSync(fake, 0o700);
+      const program = `import {launchCommand} from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
+        await launchCommand("new", {name:"Fixture Effort",repo:${JSON.stringify(dir)},agent:"opencode"}, {});`;
+      execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+        env: { PATH: dir, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+      });
+      const calls = readFileSync(log, "utf8").trim().split("\n").map((s) => JSON.parse(s) as string[]);
+      const collapses = calls.filter((args) => args.includes("session.collapse"));
+      assert.deepEqual(collapses, off ? [] : [["-C", "client:app", "do", "session.collapse", "session_id=session:new", "--timeout", "5s"]]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

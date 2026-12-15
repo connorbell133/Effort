@@ -1,5 +1,6 @@
 import { burstResultLine } from "../shared/burstResult.ts";
 import { resolveBoardCli } from "./boardCli.ts";
+import { collapseInRex } from "./collapseInRex.ts";
 import { advancedWorkflowTimeout, type SwitchOperation } from "../shared/advancedWorkflow.ts";
 import { currentCheckoutCaller } from "./forks.ts";
 import { requestLocalOperation } from "./operationClient.ts";
@@ -101,13 +102,15 @@ function openBoard(cfg: Bag) {
   return "Board window " + made.window_id;
 }
 export function standing() {
-  const st = loadBurst({}).standing,
+  const burst = loadBurst({}),
+    st = burst.standing,
     name = st.session,
     path = join(effortHome, "efforts", name + ".json");
   if (!sessions().some((s) => s.label === name)) {
-    rex("session", "new", name, "--window", "Home", "-c", expand(st.dir));
+    const sid = rex("session", "new", name, "--window", "Home", "-c", expand(st.dir)).trim();
     if (!existsSync(path)) initConfig(name, name);
     openBoard(loadConfig(path));
+    collapseInRex(burst, sid);
   } else if (!existsSync(path)) initConfig(name, name);
   return loadConfig(path);
 }
@@ -292,6 +295,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
   }
   const config = made._path;
+  collapseInRex(c, created.session_id);
   if (made.board_window) {
     const board = openBoard(made);
     if (!a.json && !a.quiet) console.log(board);
