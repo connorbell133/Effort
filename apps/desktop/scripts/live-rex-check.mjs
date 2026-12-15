@@ -80,7 +80,10 @@ async function waitFor(what, check, timeoutMs, everyMs = 250) {
   }
 }
 
-/** Retry an engine-up write while the engine answers that it is busy, as a freshly started owner can. */
+/**
+ * Retry while the engine answers that it is busy: its worker pools are small (four configuration commands at once), and
+ * a live session's agents can fill them. Only a running engine says this, so a down-window refusal is never retried.
+ */
 async function whenNotBusy(run, timeoutMs = 60_000) {
   const until = Date.now() + timeoutMs;
   for (;;) {
@@ -91,7 +94,7 @@ async function whenNotBusy(run, timeoutMs = 60_000) {
   }
 }
 
-async function settle(promise, timeoutMs = 45_000) {
+async function settle(promise, timeoutMs = 75_000) {
   let timer;
   const timeout = new Promise(done => { timer = setTimeout(() => done({ timedOut: true }), timeoutMs); });
   try {
@@ -131,7 +134,7 @@ function bridgePassword() {
 function browserSurface(name, base, password) {
   return {
     name,
-    async call(method, args, timeoutMs = 45_000) {
+    call: (method, args, timeoutMs = 45_000) => whenNotBusy(async () => {
       const res = await fetch(`${base}/bridge/${method}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(password ? { authorization: `Bearer ${password}` } : {}) },
@@ -141,14 +144,14 @@ function browserSurface(name, base, password) {
       const out = await res.json().catch(() => null);
       if (!res.ok) throw Error(out?.error ?? `HTTP ${res.status}`);
       return out;
-    },
+    }),
   };
 }
 
 function desktopSurface(page) {
   return {
     name: "desktop",
-    call: (method, args) => page.evaluate(([name, values]) => window.rexEffort[name](...values), [method, args]),
+    call: (method, args) => whenNotBusy(() => page.evaluate(([name, values]) => window.rexEffort[name](...values), [method, args])),
   };
 }
 
@@ -243,7 +246,7 @@ async function main() {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.rexEffort, null, { timeout: 30_000 });
     const desktop = desktopSurface(page);
-    restoreSetting = () => whenNotBusy(() => desktop.call("configUnset", [report.effort, "nudge_after"]));
+    restoreSetting = () => desktop.call("configUnset", [report.effort, "nudge_after"]);
     const owner = await waitFor("the engine to answer", ping, 60_000);
     ownerPid = owner.pid;
     report.ownerUp = { pid: owner.pid, implementation: owner.implementation, link: owner.link };
@@ -415,7 +418,7 @@ async function main() {
 
     // With the engine back, the same setting saves and a burst check passes from every surface.
     for (const surface of surfaces) {
-      const saved = await settle(whenNotBusy(() => surface.call("configSet", [effort, "nudge_after", settingValue])), 75_000);
+      const saved = await settle(surface.call("configSet", [effort, "nudge_after", settingValue]), 75_000);
       if (!saved.error && setting?.source !== "effort") overrideSet = true;
       check(`${surface.name}: saving the same setting works with the engine up`, !saved.error && !saved.timedOut, saved.error);
       const checked = await settle(surface.call("burstCheck", [effort, {}]));
