@@ -68,6 +68,8 @@ import { STATUS_LABEL, statusIn, statusLine } from "../../shared/blockStatus";
 import { needsYou as needsYouIn } from "../Sidebar.logic";
 import { rowPr } from "../../lib/blocks";
 import { type Stage, type WorkParent, workTree } from "../../lib/effortWork";
+import { SessionNotFound } from "../LinkNotFound";
+import { effortMissing } from "../../lib/linkNotFound.logic";
 
 export const ROLE_ICON: Record<Block["role"], ComponentType<{ className?: string }>> = {
   orchestrator: BotIcon,
@@ -617,7 +619,8 @@ function ServicesSection({ home }: { home: EffortHome }) {
 
 export function EffortDashboard({ host, effort }: { host: string; effort: string }) {
   const { value: home, error, retry } = useEffortHomeState(effort);
-  const summary = useEfforts()?.find((e) => e.name === effort && e.host === host);
+  const portfolio = useEfforts();
+  const summary = portfolio?.find((e) => e.name === effort && e.host === host);
   const dashboard = useRef<HTMLElement>(null);
   const committed = useRef<EffortHome | null>(null);
   const closed = summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live);
@@ -634,6 +637,8 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const pageToggle = orchestrator && !summary?.isProjectLead;
   usePageTitle(label);
 
+  // A link to a session this host does not have (a typo, an old link): say so, not the engine's error (EFT-263).
+  if (!home && effortMissing(host, effort, error, portfolio)) return <SessionNotFound host={host} effort={effort} />;
   // Archived, or its Rex session is gone: one state, what it left behind, and a way out.
   if (closed)
     return <ClosedEffortPage host={host} effort={effort} label={label} home={home ?? null} summary={summary} />;
