@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, editText, effortKpis, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan } from "./dashboard.logic.ts";
+import { agentRows, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 
 const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
@@ -103,4 +103,15 @@ test("pageOf slices pages in order, clamps a page past a shrunk list and keeps o
   assert.deepEqual(pageOf(items.slice(0, 3), 1, 5), { items: [1, 2, 3], page: 0, pages: 1 });
   assert.deepEqual(pageOf([], 4, 5), { items: [], page: 0, pages: 1 });
   assert.deepEqual(pageOf(items, -1, 5).page, 0);
+});
+
+test("engineMetric warns that the engine is stopped only for an effort, not for a plain session the engine watches", () => {
+  assert.deepEqual(engineMetric("serve", true), { value: "Running", warn: false });
+  assert.deepEqual(engineMetric("board", true), { value: "Board", warn: false });
+  assert.deepEqual(engineMetric(null, true), { value: "Stopped", warn: true }, "an adopted effort with no one acting");
+  const plain = engineMetric(null, false);
+  assert.equal(plain.value, "Watching", "an un-adopted session served by the running engine");
+  assert.equal(plain.warn, false);
+  assert.ok(plain.title);
+  assert.deepEqual(engineMetric(null, undefined), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
 });
