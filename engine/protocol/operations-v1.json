@@ -550,6 +550,17 @@
     "recovery": "long-running",
     "fixtures": "delivery-switch-harness-v1.fixtures.json"
   },
+  "terminal.attach": {
+    "version": 1,
+    "advertise": "terminal.attach",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "terminal-attach-v1.schema.json#/$defs/params",
+    "result": "terminal-attach-v1.schema.json#/$defs/attachment",
+    "recovery": "read",
+    "fixtures": "terminal-attach-v1.fixtures.json"
+  },
   "terminal.capture": {
     "version": 1,
     "advertise": "terminal.capture",

@@ -20,7 +20,7 @@ export function registerBridge(diagnostics: ReturnType<typeof desktopDiagnostics
   setAppPath(app.getAppPath());
   setOpenPath((file) => shell.openPath(file));
   setSetupJournal(app.getPath("userData"));
-  registerTerminalBridge(handlers.board);
+  registerTerminalBridge();
   const bridge = startBridge({ ...sdkRelay, trace: (op, run) => diagnostics.trace("client", op, run) });
   bridge.subscribe((event) => {
     for (const win of BrowserWindow.getAllWindows()) {

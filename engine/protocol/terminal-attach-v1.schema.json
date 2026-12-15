@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort local native terminal attachment",
+  "$defs": {
+    "params": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "$ref": "caller-v1.schema.json#/$defs/params/properties/block"
+        },
+        "session": {
+          "$ref": "caller-v1.schema.json#/$defs/params/properties/session"
+        }
+      },
+      "required": [
+        "host",
+        "effort",
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "attachment": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "$ref": "caller-v1.schema.json#/$defs/params/properties/block"
+        },
+        "session": {
+          "$ref": "caller-v1.schema.json#/$defs/params/properties/session"
+        },
+        "rexHost": {
+          "type": "string",
+          "minLength": 1
+        },
+        "socketPath": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "apiRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "host",
+        "effort",
+        "block",
+        "session",
+        "rexHost",
+        "socketPath",
+        "apiRevision"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
