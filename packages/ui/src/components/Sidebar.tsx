@@ -187,7 +187,8 @@ function EffortFolderRows({
   const markBlocksRead = (ids: Iterable<string>) => markVisited(...Array.from(ids, (id) => ({
     id, generation: doneReport(home.inbox, id)?.generation,
   })));
-  const effortMatches = !!query && `${effort.name} ${effort.session}`.toLowerCase().includes(query);
+  // Its own name, session or orchestrator matched: every row under it shows.
+  const effortMatches = !!query && effortSearch(effort, home, query, mode).self;
   const matches = (block: Block) => !query || effortMatches || block.name.toLowerCase().includes(query);
   // Searching turns the Show preset off: every match shows (all of them when the effort's name matches).
   const { rows, rest } = agentRows(agents, {
@@ -601,8 +602,6 @@ export default function Sidebar() {
     const f = folderQuery ? found(effort) : null;
     // Searching opens a folder only to show the rows that match in it.
     const open = !!f?.blocks || forceOpen || isOpen(effort);
-    // Its own name (or its orchestrator's) matched: every row under it shows.
-    if (f?.self) folderQuery = "";
     const key = effortKey(effort);
     const summary = effortAttentionSummary(effort, visitedAt);
     const onEffortPage = key === routeEffortKey && (!params.block || params.block === effort.orchestrator);
