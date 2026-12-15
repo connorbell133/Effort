@@ -1,15 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PROVISIONING_TIMEOUT_MS, type EngineParams, type Note, type ProvisionedEffort,
-  type ProvisioningReceipt } from "@effort/client-ts";
+import { managedLaunches, type Client, type EngineParams, type Note, type ProvisioningAttempt, type ProvisioningOperation } from "@effort/client-ts";
 
-type SetupMutation = "effort.create" | "effort.init" | "project.lead.open";
-type InstalledProvisioning = <K extends SetupMutation | "provisioning.resume">(op: K, params: EngineParams<K>) => Promise<ProvisioningReceipt | null>;
-type NewEffort = Omit<ProvisionedEffort, "host"> & { host?: string };
-type Dispatch = <K extends SetupMutation | "provisioning.resume" | "notes.append", F>(
-  op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
-) => Promise<Note[] | ProvisioningReceipt | null | F>;
+type SendNote = (
+  op: "notes.append", params: EngineParams<"notes.append">, fallback: () => Promise<Note[]>,
+) => Promise<Note[]>;
 
 type Attempt = { id: string; payload?: string; standalone?: true };
 const hash = /^[a-f0-9]{64}$/;
@@ -23,9 +19,11 @@ const unclear = (error: unknown) => error instanceof Error && "afterDispatch" in
   "code" in error && error.code !== "invalid_request";
 
 export function setupRequests(
-  send: Dispatch, makeId: () => string = randomUUID, formatProblem = (problem: Record<string, unknown>) => String(problem.message),
+  send: SendNote, requestOwner: Client["requestEngine"], compatibility?: Parameters<typeof managedLaunches>[2],
+  makeId: () => string = randomUUID, formatProblem?: (problem: Record<string, unknown>) => string,
 ) {
   const pending = new Map<string, Attempt>();
+  const launches = managedLaunches(requestOwner, makeId, compatibility);
   let journal: string | undefined;
   let journalError: Error | undefined;
   const budget = 1024 * 1024;
@@ -82,12 +80,6 @@ export function setupRequests(
     try { persist(); } catch { pending.set(key, previous); }
   }
 
-  function seal(key: string, requestId: string, payload: string) {
-    const current = pending.get(key);
-    if (current?.id !== requestId || current.standalone || (current.payload && current.payload !== payload)) throw uncertain(requestId);
-    if (current.payload === undefined) save(key, { id: requestId, payload });
-  }
-
   function standaloneAttempt<T>(key: string, requestId: string, fallback: () => Promise<T>) {
     return async () => {
       const current = pending.get(key);
@@ -97,43 +89,29 @@ export function setupRequests(
     };
   }
 
-  async function provision<K extends SetupMutation>(
-    op: K, selection: object, prepare: () => Promise<Omit<EngineParams<K>, "requestId">>,
-    fallback: InstalledProvisioning,
-  ): Promise<NewEffort> {
+  function setupAttempt(op: ProvisioningOperation, selection: object): ProvisioningAttempt {
     const key = journalKey(op, selection);
-    const prior = pending.get(key);
-    const { id: requestId } = prior ?? save(key, { id: makeId() });
-    if (prior?.standalone) throw uncertain(requestId);
-    const unconfirmed = uncertain(requestId);
-    const installed = async <P extends SetupMutation | "provisioning.resume">(operation: P, params: EngineParams<P>) => {
-      try { return await fallback(operation, params); }
-      catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "invalid_request") throw error;
-        throw unconfirmed;
-      }
+    const prior = pending.get(key) ?? save(key, { id: makeId() });
+    const requestId = prior.id;
+    if (prior.standalone) throw uncertain(requestId);
+    let current = prior;
+    return {
+      id: requestId,
+      sealed: current.payload !== undefined,
+      seal(prepared) {
+        if (pending.get(key) !== current || current.payload) throw uncertain(requestId);
+        current = save(key, { id: requestId, payload: journalKey(op, prepared) });
+      },
+      forget() {
+        if (pending.get(key) === current) forget(key, requestId);
+      },
     };
-    let result: Note[] | ProvisioningReceipt | null = null;
-    try {
-      if (prior) result = await send("provisioning.resume", { requestId }, () => installed("provisioning.resume", { requestId }));
-      if (result === null) {
-        const params = await prepare();
-        // A missing receipt can race admission. Reuse the request ID and the exact prepared inputs.
-        seal(key, requestId, journalKey(op, params));
-        const request = { ...params, requestId } as EngineParams<K>;
-        result = await send(op, request, () => installed(op, request), undefined, { timeoutMs: PROVISIONING_TIMEOUT_MS + 5_000 });
-      }
-    } catch (error) {
-      if (unclear(error) || error === unconfirmed) throw unconfirmed;
-      if (!prior) forget(key, requestId);
-      throw error;
-    }
-    if (!result || typeof result !== "object" || Array.isArray(result)) throw uncertain(requestId);
-    if (result.requestId !== requestId || result.operation !== op) throw uncertain(requestId);
-    if (result.phase === "complete" || result.phase === "failed") forget(key, requestId);
-    if (result.phase === "complete") return result.effort;
-    if (result.problem) throw Error(formatProblem(result.problem));
-    throw result.phase === "failed" ? Error(result.message) : uncertain(requestId);
+  }
+
+  async function provision<K extends ProvisioningOperation>(
+    op: K, selection: object, prepare: () => Promise<Omit<EngineParams<K>, "requestId">>,
+  ) {
+    return launches.provision(op, setupAttempt(op, selection), prepare, formatProblem);
   }
 
   async function note(effort: string, text: string, fallback: (requestId: string) => Promise<Note[]>): Promise<Note[]> {
@@ -141,7 +119,7 @@ export function setupRequests(
     const prior = pending.get(key);
     const { id: requestId } = prior ?? save(key, { id: makeId() });
     if (prior?.standalone) throw uncertain(requestId);
-    let result: Note[] | ProvisioningReceipt | null;
+    let result: Note[];
     try {
       result = await send("notes.append", { effort, text, requestId },
         prior ? async () => { throw uncertain(requestId); } : standaloneAttempt(key, requestId, () => fallback(requestId)));

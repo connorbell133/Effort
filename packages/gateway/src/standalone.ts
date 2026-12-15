@@ -8,6 +8,7 @@ import packageInfo from "../package.json" with { type: "json" };
 import { socketTransport } from "@effort/client-ts/node";
 import { engineInvocation, startEngineRelay } from "@effort/client-ts/node/launcher";
 import { browserSdkHandlers } from "./browserOperations.ts";
+import { gatewayProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
@@ -52,13 +53,13 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
   return Object.fromEntries(Object.entries(methods).flatMap(([name, handler]) => {
     if (!isBrowserMethod(name) || forwarded && !canForwardBrowserCall(name)) return [];
     const run = async (...raw: unknown[]) => {
-      browserCall(name, raw, forwarded ? [] : router.hostNames());
+      const { host } = browserCall(name, raw, forwarded ? [] : router.hostNames());
       if (forwarded && isGlobalBrowserEdit(name, raw)) throw Error("Change global settings on the host you are using.");
       if (!ready()) {
         if (name === "portfolio") return forwarded ? PENDING : router.offlineReads.portfolio();
         if (name === "board") return forwarded ? PENDING : router.offlineReads.board(raw[0] as string);
       }
-      const burst = name === "burst" ? { ...(raw[1] as { requestId?: string }) } : undefined;
+      const burst = name === "burst" && host !== "local" ? { ...(raw[1] as { requestId?: string }) } : undefined;
       if (burst) {
         burst.requestId ??= randomUUID();
         raw[1] = burst;
@@ -144,7 +145,8 @@ export async function main(args: string[], version: string) {
       else emit({ host: "local" });
     },
   });
-  const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }));
+  const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }),
+    gatewayProvisioningJournal(stateDir(), socket));
   const router = routeHosts(workflows.handlers, {
     subscribe, version,
     hosts: () => config().hosts,

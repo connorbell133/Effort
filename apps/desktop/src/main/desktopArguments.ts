@@ -33,7 +33,7 @@ export function listedModel(target: SwitchTarget, model: unknown): string {
 }
 
 /** Validate an effort name and the selections supplied by the desktop picker. */
-export function newEffortRequest(req: unknown, targets: readonly SwitchTarget[]): NewEffortRequest {
+export function newEffortRequest(req: unknown, targets?: readonly SwitchTarget[]): NewEffortRequest {
   const { name, dir, agent, model, effort } = (req ?? {}) as Record<string, unknown>;
   if (typeof name !== "string" || !NEW_EFFORT_NAME.test(name) || name !== name.trim())
     throw new Error("name: letters, digits, spaces, _ . - (no slash), 64 at most");
@@ -42,9 +42,15 @@ export function newEffortRequest(req: unknown, targets: readonly SwitchTarget[])
     if (model !== undefined || effort !== undefined) throw new Error("model and effort need an agent");
     return { name, dir };
   }
-  const target = readyTarget(agent, targets);
-  const selectedModel = model === undefined ? undefined : listedModel(target, model);
-  if (effort !== undefined && (typeof effort !== "string" || !/^\w{1,32}$/.test(effort) || !target.efforts.includes(effort)))
+  if (typeof agent !== "string" || !/^[a-z0-9_][\w-]{0,127}$/i.test(agent)) throw new Error("agent: choose a ready harness");
+  if (model !== undefined && (typeof model !== "string" || !/^[\w][\w.:/[\]-]{0,199}$/.test(model)))
+    throw new Error("model: choose a listed model");
+  if (effort !== undefined && (typeof effort !== "string" || !/^\w{1,32}$/.test(effort)))
     throw new Error("effort: choose a listed level");
-  return { name, dir, agent: target.agent, model: selectedModel, effort };
+  if (targets) {
+    const target = readyTarget(agent, targets);
+    if (model !== undefined) listedModel(target, model);
+    if (effort !== undefined && !target.efforts.includes(effort)) throw new Error("effort: choose a listed level");
+  }
+  return { name, dir, agent, model, effort };
 }

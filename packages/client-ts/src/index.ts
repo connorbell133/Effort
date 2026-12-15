@@ -4,11 +4,13 @@ import {
 } from "./protocol.js";
 export * from "./protocol.js";
 export * from "./board.js";
+export { managedLaunches, type ProvisioningAttempt } from "./burstWorkflow.js";
 export { EngineRecoveryError, recoveryClassFor, type RecoveryClass, type RecoveryOptions, type RecoveryOutcome } from "./recovery.js";
 export { EngineContractError } from "./resultValidation.js";
 export type { EngineDiagnostic } from "./eventValidation.js";
 import { readPush, type EngineDiagnostic } from "./eventValidation.js";
-import { PROVISIONING_TIMEOUT_MS } from "./provisioning.js";
+import { PROVISIONING_REPLY_TIMEOUT_MS } from "./provisioning.js";
+import { BURST_REPLY_TIMEOUT_MS } from "./burstWorkflow.js";
 import { isCallerBurstCreate } from "./callerBurst.js";
 import { recoverableError, recoveryClassFor, trackReceiptInputs } from "./recovery.js";
 import { EngineContractError, matchesFrame, matchesResult } from "./resultValidation.js";
@@ -332,8 +334,8 @@ export function createClient(opts: ClientOptions): Client {
     const line = JSON.stringify(message) + "\n";
     // The launch worker reports its outcome just after its execution deadline.
     const provisioning = op === "effort.create" || op === "effort.init" || op === "project.lead.open";
-    const timeout = timeoutMs ?? (provisioning ? PROVISIONING_TIMEOUT_MS + 5000
-      : versioned && (op === "burst.create" || isCallerBurstCreate(op)) ? 125_000 : opts.timeoutMs ?? 30_000);
+    const timeout = timeoutMs ?? (provisioning ? PROVISIONING_REPLY_TIMEOUT_MS
+      : versioned && (op === "burst.create" || isCallerBurstCreate(op)) ? BURST_REPLY_TIMEOUT_MS : opts.timeoutMs ?? 30_000);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);

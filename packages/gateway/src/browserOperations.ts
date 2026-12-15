@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
-  canUseLegacyPath, EngineError, type BurstParams, type Client, type EngineParams,
-  type ProvisioningReceipt, type TranscriptQuery, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
+  canUseLegacyPath, EngineError, managedLaunches, type BurstParams, type Client, type EngineParams,
+  type TranscriptQuery, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
 } from "@effort/client-ts";
+import type { ProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, isBrowserMethod, type BlockReadTarget, type BrowserMethod } from "./browserRoutes.ts";
 
 interface EffortProposal {
@@ -14,29 +15,15 @@ interface EffortProposal {
   requestId?: string;
 }
 
-const provisioningTimeout = { timeoutMs: 660_000 };
 const upkeepTimeout = { timeoutMs: 152_000 };
 type BurstOptions = Omit<BurstParams, "effort" | "requestId" | "task"> & { requestId?: string; task?: string };
-
-function burstOptions(effort: string, options: BurstOptions = {}) {
-  const { profile, repo, dir, base, name, parent, after, skills, without } = options;
-  if (after && (repo || dir || base)) throw Error("A burst after another block uses that block's checkout.");
-  return { effort, profile, repo, dir, base, name, parent, after, skills, without };
-}
 
 const scope = (effort: string, global?: boolean): EngineParams<"settings.unset">["scope"] =>
   global ? { kind: "global" } : { kind: "effort", effort };
 
-function confirmed(receipt: ProvisioningReceipt) {
-  if (receipt.phase === "complete") return receipt.effort;
-  throw Error(receipt.message + " Check the Board before retrying. Request " + receipt.requestId + ".");
-}
-
-function isUnknown(error: unknown) {
-  return error instanceof EngineError && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code);
-}
-
-export function browserSdkHandlers(client: Client, changed: () => void) {
+export function browserSdkHandlers(client: Client, changed: () => void, setupAttempt?: ProvisioningJournal) {
+  const launches = managedLaunches((...args) => client.requestEngine(...args), randomUUID);
+  const reserveSetup: ProvisioningJournal = setupAttempt ?? (() => { throw Error("The gateway setup recovery journal is unavailable."); });
   type Inventory = { effort: string; archived: Set<string>; live: Set<string> };
   const scanning = new Map<boolean, Promise<Inventory[]>>();
   async function readInventory(includeLive: boolean) {
@@ -92,16 +79,6 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
   const read = (operation: "handoff" | "profiles" | "notes") => (effort: string) =>
     client.requestEngine(operation, { effort });
   const update = async (edit: Promise<unknown>) => { await edit; changed(); };
-  const provision = async (id: string, run: Promise<ProvisioningReceipt>) => {
-    try {
-      const effort = confirmed(await run);
-      changed();
-      return effort;
-    } catch (error) {
-      if (isUnknown(error)) throw Error("The engine did not confirm this operation. Check the Board before retrying. Request " + id + ".");
-      throw error;
-    }
-  };
   const liveScreen = async (block: string) => {
     const live = await client.requestEngine("screen", { block });
     return live.split("\n").slice(-400).join("\n");
@@ -175,25 +152,9 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
       return client.requestEngine("terminal.history", { effort: owner.effort, block: target, query });
     },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
-    operationLookup: (effort: string, requestId: string) => client.requestEngine("operation.lookup", { effort, requestId }),
-    burstCheck: (effort: string, options?: BurstOptions) => client.requestEngine("burst.check", burstOptions(effort, options)),
-    burst: async (effort: string, options: BurstOptions & { task: string }) => {
-      const requestId = options.requestId ?? randomUUID();
-      const params = { ...burstOptions(effort, options), task: options.task, requestId };
-      try {
-        return await client.requestEngine("burst.create", params);
-      } catch (error) {
-        if (error instanceof EngineError && error.code === "invalid_request") throw error;
-        if (canUseLegacyPath(error)) return {
-          phase: "failed" as const, effort, requestId,
-          message: error instanceof Error ? error.message : "The engine does not accept this operation.",
-        };
-        return {
-          phase: "uncertain" as const, effort, requestId,
-          message: "The connection ended before the host confirmed the burst. Check the Board for this request.",
-        };
-      }
-    },
+    operationLookup: (effort: string, requestId: string) => launches.lookup(effort, requestId),
+    burstCheck: (effort: string, options?: BurstOptions) => launches.check(effort, options),
+    burst: async (effort: string, options: BurstOptions & { task: string }) => (await launches.launch(effort, options)).receipt,
     send: async (effort: string, block: string, text: string, binding?: unknown) => {
       const result = await client.requestEngine("block.send", { effort, block, text, binding }, undefined, { timeoutMs: 120_000 }) as {
         status: string; message?: string;
@@ -214,27 +175,39 @@ export function browserSdkHandlers(client: Client, changed: () => void) {
     },
     inspectProject: (effort: string) => client.requestEngine("project.inspect", { host: "local", effort }),
     init: async (name: string) => {
-      const { sessions } = await client.requestEngine("call", { method: "session.list" });
-      const matches = sessions.filter(item => item.label === name || item.session_id === name);
-      const session = matches[0]?.session_id;
-      if (matches.length !== 1 || typeof session !== "string" || !/^session:[A-Za-z0-9_-]{1,128}$/.test(session))
-        throw Error("Choose an exact live Rex session to register.");
-      const requestId = randomUUID();
-      await provision(requestId, client.requestEngine("effort.init", { host: "local", session, requestId }, undefined, provisioningTimeout));
+      const attempt = reserveSetup("effort.init", { host: "local", name });
+      await launches.provision("effort.init", attempt, async () => {
+        const { sessions } = await client.requestEngine("call", { method: "session.list" });
+        const matches = sessions.filter(item => item.label === name || item.session_id === name);
+        const session = matches[0]?.session_id;
+        if (matches.length !== 1 || typeof session !== "string" || !/^session:[A-Za-z0-9_-]{1,128}$/.test(session))
+          throw Error("Choose an exact live Rex session to register.");
+        return { host: "local", session };
+      });
+      changed();
     },
     async newEffort(request: EffortProposal) {
-      const requestId = request.requestId ?? randomUUID();
-      const project = await client.requestEngine("project.inspect", { host: "local", checkout: request.dir });
-      return provision(requestId, client.requestEngine("effort.create", {
-        host: "local", requestId, name: request.name, checkout: request.dir, expectedProject: project.key,
+      const intent = {
+        host: "local" as const, name: request.name, checkout: request.dir,
         agent: request.agent, model: request.model, level: request.effort,
-      }, undefined, provisioningTimeout));
+      };
+      const attempt = reserveSetup("effort.create", intent, request.requestId);
+      const result = await launches.provision("effort.create", attempt, async () => {
+        const project = await client.requestEngine("project.inspect", { host: "local", checkout: intent.checkout });
+        return { ...intent, expectedProject: project.key };
+      });
+      changed();
+      return result;
     },
-    async openProjectLead(effort: string, _host: "local", agent?: string, expectedProject?: string, requestId = randomUUID()) {
-      const key = expectedProject ?? (await client.requestEngine("project.inspect", { host: "local", effort })).key;
-      return provision(requestId, client.requestEngine("project.lead.open", {
-        host: "local", effort, requestId, expectedProject: key, agent: agent ?? undefined,
-      }, undefined, provisioningTimeout));
+    async openProjectLead(effort: string, _host: "local", agent?: string, expectedProject?: string, requestId?: string) {
+      const selection = { host: "local" as const, effort };
+      const intent = { ...selection, expectedProject, agent: agent ?? undefined };
+      const attempt = reserveSetup("project.lead.open", intent, requestId);
+      const result = await launches.provision("project.lead.open", attempt, async () => ({
+        ...intent, expectedProject: expectedProject ?? (await client.requestEngine("project.inspect", selection)).key,
+      }));
+      changed();
+      return result;
     },
   } satisfies Partial<Record<BrowserMethod, (...args: any[]) => Promise<unknown>>>;
   const strict = Object.fromEntries(Object.entries(handlers).map(([method, handler]) => [method, async (...raw: unknown[]) => {

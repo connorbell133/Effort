@@ -32,6 +32,12 @@ The independent gateway advertises named browser operations for Board and effort
 
 The desktop bridge provides native controls, terminal approvals and keys, review actions, host administration, attachments, and dictation. Unknown gateway routes return HTTP 404. The gateway reads its configured host connections, routing credentials, and browser sign-in password. Engine-owned data goes through SDK operations.
 
+## Provisioning recovery
+
+The gateway keeps setup requests under `gateway-setup` in its configured Effort state directory, scoped to the engine socket. It records the request ID and hashes of the selection and prepared inputs before asking the owner to create an effort, register a Rex session, or open a project lead.
+
+When setup has an uncertain outcome, submitting the same selection checks the owner’s original receipt. A missing or pending receipt keeps the request unresolved. Browser API clients that supply a request ID keep that ID on the wire. After a lost reply, the gateway needs an owner receipt confirming those prepared inputs before it can resume a browser-supplied ID. Check the Board if the gateway cannot confirm recovery.
+
 ## Verify an isolated build
 
 To reproduce the isolated web build and gateway verification after installing and building the engine, run:
