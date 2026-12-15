@@ -84,6 +84,19 @@
   "check_commands": {},
   "texts": {
     "project_context": "Project context (folder prefixes are suggestions, never exclusive ticket ownership):\n{context}",
+    "project_fields": {
+      "project": "- project {name} on host {host}, root {root}",
+      "folder": "- folder {path}{details}",
+      "repo": "repo {repo}",
+      "prefixes": "prefixes {prefixes}",
+      "linear_projects": "- Linear projects {projects}",
+      "jj": "- jj diffs on",
+      "default": "- default profile {profile}",
+      "profile": "- profile {profile}: {fields}",
+      "checkout_policy": "- checkout policy: {fields}",
+      "bootstrap": "- new checkouts: {fields}",
+      "conflict": "- conflicting setting {key} between efforts {efforts}"
+    },
     "nudge": "You are not finished ({left}). Next: {next}.",
     "next": "make the `{check}` check pass",
     "pr_conventions": "Open your PR with `rex-effort pr` (not `git push` / `gh pr create`): it pushes the branch you were started on and puts `{name}` in the title, so the Board can find it. After an amend or rebase of commits you already pushed, `rex-effort pr --force`. `rex-effort checks` shows its checks and what is left; `rex-effort proof post FILE|URL` posts proof.",

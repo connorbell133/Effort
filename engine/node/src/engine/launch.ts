@@ -209,7 +209,7 @@ async function newEffortLocked(name: string, a: Bag) {
   }
 }
 async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: Bag | null, path: string, own: OwnCheckout | null) {
-  const context = project ? fill(c.texts.project_context, { context: projectContextText(projectConfig({ project })) }) : "",
+  const context = project ? fill(c.texts.project_context, { context: projectContextText(projectConfig({ project }), c.texts.project_fields) }) : "",
     first0 = fill(c.texts.new_orchestrator, { session: name, checkout: path, skills: join(root, "skills") }) +
       "\n\n" + (a.projectLead ? fill(c.texts.project_lead, { project: a.project.name, checkout: path }) : c.texts.orchestrator + "\n\n" + policyText(c)) +
       (own ? "\n\n" + [ownCheckoutText(c, own), ...bootstrapNotes(c.texts, own.bootstrap)].join("\n") : "") + (context ? "\n\n" + context : ""),
@@ -607,7 +607,7 @@ function footer(
       name, session: cfg.session, ask: cfg.ask_marker, finish,
     }),
   ];
-  if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: projectContextText(projectConfig(cfg)) }), "");
+  if (projectIdentity(cfg)) out.push(fill(texts.project_context, { context: projectContextText(projectConfig(cfg), texts.project_fields) }), "");
   if (follows) out.push(fill(texts.follows, follows));
   if (sharing.length)
     out.push(fill(role === "writer" ? texts.area : texts.shared, { blocks: sharing.join(", "), owns: describeArea(owns) }));

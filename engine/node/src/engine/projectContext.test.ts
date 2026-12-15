@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { readFileSync } from "node:fs";
+
 import { code, projectContextText } from "./projectContext.ts";
+
+const starter = JSON.parse(readFileSync(new URL("../../starter/burst.json", import.meta.url), "utf8"));
+const texts = starter.texts.project_fields;
 
 test("project context reads as fields, not escaped JSON, and leaves out the internal key", () => {
   const text = projectContextText({
@@ -22,7 +27,7 @@ test("project context reads as fields, not escaped JSON, and leaves out the inte
     linear_projects: [{ id: "abc-1", name: "Dogfood" }, { id: "def-2" }],
     conflicts: [{ key: "burst.profiles.backend.model", efforts: ["one", "two"] }],
     bootstrap: { copy: [".env"], setup: "pnpm install" },
-  });
+  }, texts);
   assert.equal(
     text,
     [
@@ -32,7 +37,7 @@ test("project context reads as fields, not escaped JSON, and leaves out the inte
       "- Linear projects Dogfood (`abc-1`), `def-2`",
       "- jj diffs on",
       "- default profile `backend`",
-      "- profile `backend`: agent `codex`, skills `linear`, shared no",
+      "- profile `backend`: agent `codex`, skills `linear`, shared `false`",
       "- checkout policy: mode `automatic`, max checkouts `3`",
       "- new checkouts: copy `.env`, setup `pnpm install`",
       "- conflicting setting `burst.profiles.backend.model` between efforts one, two",
@@ -41,8 +46,8 @@ test("project context reads as fields, not escaped JSON, and leaves out the inte
   assert.doesNotMatch(text, /[{}"\\]/);
 });
 
-test("a minimal project is one line per field", () => {
-  const text = projectContextText({
+test("a minimal project is one line per field, worded by texts.project_fields", () => {
+  const minimal = {
     key: "k",
     host: "local",
     root: "/r",
@@ -51,8 +56,10 @@ test("a minimal project is one line per field", () => {
     burst: {},
     linear_projects: [],
     conflicts: [],
-  });
-  assert.equal(text, "- project `r` on host `local`, root `/r`\n- folder `/r`");
+  };
+  assert.equal(projectContextText(minimal, texts), "- project `r` on host `local`, root `/r`\n- folder `/r`");
+  // The wording is config: a changed template changes the line, an empty one leaves it out.
+  assert.equal(projectContextText(minimal, { ...texts, project: "Project {name} ({host}:{root})", folder: "" }), "Project `r` (`local`:`/r`)");
 });
 
 test("code spans hold backticks and newlines without breaking", () => {
