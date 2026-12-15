@@ -25,6 +25,13 @@ test("a new effort's name: plain, and not an effort or session already", () => {
   for (const taken of ["Mac app", "Mac-app", "Scratch"]) assert.match(newEffortProblem(taken, efforts)!, /taken/);
 });
 
+test("a name an archived effort holds says so and what frees it", () => {
+  const efforts = [{ name: "qa-throwaway", session: "qa-throwaway", archived: "2026-12-15T12:00:00Z" }] as EffortSummary[];
+  const problem = newEffortProblem("qa-throwaway", efforts)!;
+  assert.match(problem, /archived effort qa-throwaway/);
+  assert.match(problem, /~\/\.rex-effort\/efforts\/qa-throwaway\.json/);
+});
+
 test("a missing folder stays under the field; other failures are not folder errors", () => {
   assert.match(dirFailure(new Error("/nope is not a directory"))!, /No folder at this path/);
   assert.match(dirFailure("ProjectLeadError: Choose an existing project directory.")!, /No folder/);

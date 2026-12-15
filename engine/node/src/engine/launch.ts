@@ -76,6 +76,7 @@ import { branch, jjOnly, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { folder, held, noRemote, PR_CHECKS, roles } from "./model.ts";
 import { freezeFinishContract, rememberWorkLaunch } from "./workOutcomeEvidence.ts";
 import { recorderConf } from "./recorder.ts";
+import { effortNameTaken } from "./archiveLeftovers.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
@@ -185,8 +186,8 @@ async function newEffortLocked(name: string, a: Bag) {
   const repo = resolve(expand(a.repo || process.cwd()));
   if (sessions().some((s) => s.label === name)) throw Error("a Rex session named " + name + " exists");
   const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-  if (configFiles().some((f) => basename(f, ".json") === slug || readJson(f).session === name))
-    throw Error("an effort named " + name + " exists");
+  const owner = configFiles().find((f) => basename(f, ".json") === slug || readJson(f).session === name);
+  if (owner) throw Error(effortNameTaken(name, owner));
   if (!directory(repo)) throw Error(repo + " is not a directory");
   const checkout = realpathSync(repo),
     project = a.project || projectIdentity({ checkout }),

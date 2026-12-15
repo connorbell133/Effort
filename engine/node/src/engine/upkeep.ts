@@ -32,6 +32,7 @@ import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
 import { ignoredNote, sweepPlannedForks } from "./forks.ts";
+import { archiveLeftovers, doneLine, leftoverLine } from "./archiveLeftovers.ts";
 import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
@@ -261,6 +262,7 @@ function closePreviewLines(cfg: Bag, d: Bag): string[] {
   if (guarded.length) out.push(did + "put back the Git hooks of " + guarded.join(", ") + " (its checkout guard)");
   if (d.sid) out.push(did + "write the final handoff", did + "kill the Rex session " + cfg.session);
   else out.push(did + "mark it archived (its Rex session is already gone)");
+  out.push(...archiveLeftovers(cfg, st).map(leftoverLine));
   return out;
 }
 export async function closePlanned(
@@ -332,7 +334,7 @@ export async function closePlanned(
         return state.closed as string;
       });
       record(cfg, "archive", { session: cfg.session, closed: archivedBlocks.map(b => ({ block: b.id, name: b.name })), ...plan.attribution });
-      return lines.filter(line => !line.startsWith("would put back the Git hooks")).map(line => line.replace(/^would /, ""));
+      return lines.filter(line => !line.startsWith("would put back the Git hooks")).map(doneLine);
     } finally { release(); }
   });
   if (!complete) return;
