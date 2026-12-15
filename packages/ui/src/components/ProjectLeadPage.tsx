@@ -7,8 +7,10 @@ import { loadEarlier, sendMessage, useChat, useLeadDelivery } from "../lib/chat"
 import { bindDraft, draftKey } from "../lib/projectOpening";
 import { useLeadChannel } from "../lib/useLeadChannel";
 import { isElectron } from "../env";
+import { EffortLoading } from "./EffortLoading";
 import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { SettingsLeadRecovery, useLeadRecovery, type Selection } from "./LeadRecovery";
+import { nextLeadStartCheck } from "./ProjectLeadPage.logic";
 import { pickerProjects } from "./ProjectPicker.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { openConversationTerminal } from "./chat/useConversationView";
@@ -44,20 +46,29 @@ function Opening({ selection }: { selection: Selection }) {
   const [cycle, setCycle] = useState(0);
   const [agent, setAgent] = useState(selection.agent);
   const [provider, setProvider] = useState("");
-  const [phase, setPhase] = useState<"provider" | "lead" | "binding" | "paused" | "failed">("provider");
+  const [phase, setPhase] = useState<"provider" | "lead" | "starting" | "binding" | "paused" | "failed">("provider");
   const [route, setRoute] = useState<LeadRoute | null>(null);
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState("");
+  // Set while Rex reports the Team Lead is still starting: the page checks the same block again until it is ready.
+  const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  const poll = useRef<ReturnType<typeof setTimeout>>(undefined);
   const active = useRef(0);
   const title = useRef<HTMLHeadingElement>(null);
   const displayed = route ?? selection.known;
   const history = useChat(displayed?.block ?? null);
   const delivery = useLeadDelivery(selection.key, displayed?.effort, history);
   const channel = useLeadChannel(phase === "binding" ? route : null, selection.key, history, selection.trace);
-  const heading = phase === "provider" ? "Checking the Team Lead agent…" :
+  const waiting = waitingSince !== null && (phase === "provider" || phase === "lead" || phase === "starting");
+  const recovering = phase === "failed" && controls.pending?.scope === selection.key;
+  const heading = waiting ? "Waiting for the Team Lead to start…" :
+    phase === "provider" ? "Checking the Team Lead agent…" :
     phase === "lead" ? `Connecting ${provider} to Rex…` :
     selection.terminalOnly && route ? "This Team Lead uses its Rex terminal." : phase === "binding" ? (channel.writable ? "Team Lead is ready." : channel.unreachable?.title ?? "Opening the native conversation…") :
-    phase === "paused" ? "Connection paused. Your draft is saved." : error;
+    phase === "paused" ? "Connection paused. Your draft is saved." :
+    recovering ? "Could not open Team Lead." : error; // The recovery bar below shows the reason once.
+  const loading = !selection.terminalOnly && (waiting || phase === "provider" || phase === "lead" ||
+    (phase === "binding" && !channel.writable && !channel.unreachable && !channel.detached));
 
   useEffect(() => {
     selection.trace.mark("shell");
@@ -70,8 +81,9 @@ function Opening({ selection }: { selection: Selection }) {
     const href = router.history.location.href;
     let mounted = true;
     const current = () => controls.canFinish(selection) && mounted && attempt === active.current && router.history.location.href === href;
+    clearTimeout(poll.current);
     setPhase("provider");
-    setSlow(false);
+    if (waitingSince === null) setSlow(false);
     setRoute(null);
     void (async () => {
       const plan = selection.ticket ? await window.desktopBridge!.folderProvider!(selection.ticket) :
@@ -85,11 +97,21 @@ function Opening({ selection }: { selection: Selection }) {
       if (selection.known && selection.known.block !== next.block) selection.previous = selection.known;
       else bindDraft(selection.key, next.block);
       selection.known = next;
+      setWaitingSince(null);
       setRoute(next);
       setPhase("binding");
     })().catch(err => {
       if (!current()) return;
       const failure = readLeadFailure(err);
+      const now = Date.now();
+      const next = nextLeadStartCheck(failure, waitingSince, now);
+      if (next !== null) {
+        setWaitingSince(since => since ?? now);
+        setPhase("starting");
+        poll.current = setTimeout(() => setCycle(n => n + 1), next);
+        return;
+      }
+      setWaitingSince(null);
       if (failure.savedLead) {
         selection.known = { host: selection.host, ...failure.savedLead };
         setRoute(selection.known);
@@ -98,15 +120,16 @@ function Opening({ selection }: { selection: Selection }) {
       setPhase("failed");
       controls.fail({ ...selection, agent }, failure);
     });
-    return () => { mounted = false; };
+    return () => { mounted = false; clearTimeout(poll.current); };
   }, [cycle, selection, agent, router, controls.choosing]);
 
   useEffect(() => {
     if (phase === "failed" || phase === "paused" || selection.terminalOnly || channel.writable || channel.detached) return;
     const delayed = setTimeout(() => setSlow(true), 4000);
+    if (waiting) return () => clearTimeout(delayed); // Checking a starting lead has its own limit.
     const deadline = setTimeout(() => { active.current++; setPhase("paused"); }, 20_000);
     return () => { clearTimeout(delayed); clearTimeout(deadline); };
-  }, [cycle, phase, selection.terminalOnly, !!channel.writable, !!channel.detached]);
+  }, [waiting ? -1 : cycle, waiting ? "waiting" : phase, selection.terminalOnly, !!channel.writable, !!channel.detached]);
 
   useEffect(() => {
     if (!controls.canFinish(selection) || !route || !channel.writable) return;
@@ -115,7 +138,8 @@ function Opening({ selection }: { selection: Selection }) {
     void navigate({ to: "/$host/$effort/$block", params: route, replace: true });
   }, [route, channel.writable, navigate, router, selection.key, controls.choosing]);
 
-  const retry = () => { controls.dismiss(); setCycle(n => n + 1); };
+  const stop = () => { active.current++; clearTimeout(poll.current); setWaitingSince(null); setPhase("paused"); };
+  const retry = () => { controls.dismiss(); setWaitingSince(null); setCycle(n => n + 1); };
   return <SidebarInset className="flex h-dvh min-h-0 flex-col overflow-hidden">
     <WorkspacePageHeader electron={isElectron} className="gap-3 border-b">
       <h1 ref={title} tabIndex={-1} className="text-sm font-medium outline-none">Team Lead</h1>
@@ -129,7 +153,7 @@ function Opening({ selection }: { selection: Selection }) {
         {phase === "paused" || (phase === "failed" && !controls.pending) ? <Button size="sm" onClick={retry}>Retry connection</Button> : null}
         {channel.detached && <Button size="sm" onClick={channel.retry}>Retry connection</Button>}
         {slow && !channel.detached && phase !== "paused" && phase !== "failed" && <Button size="sm" variant="outline"
-          onClick={() => { active.current++; setPhase("paused"); }}>Stop waiting</Button>}
+          onClick={stop}>Stop waiting</Button>}
         {route && phase !== "failed" && <Button size="sm" variant="outline" onClick={() => {
           if (!controls.canFinish(selection)) return;
           openConversationTerminal(route.block);
@@ -138,7 +162,7 @@ function Opening({ selection }: { selection: Selection }) {
         <Button size="sm" variant="ghost" render={<Link to="/projects/$projectKey" params={{ projectKey: selection.key }} search={{}} />}>Dashboard</Button>
       </div>
     </div>
-    {phase === "failed" && controls.pending?.scope === selection.key && <SettingsLeadRecovery inSettings={false} />}
+    {recovering && <SettingsLeadRecovery inSettings={false} />}
     {phase === "paused" && !selection.known && <label className="flex items-center gap-2 px-5 py-2 text-xs">Team Lead agent
       <select aria-label="Team Lead agent" value={agent ?? ""} onChange={e => setAgent(e.target.value as RecoveryAgent || undefined)}>
         <option value="">Configured agent</option><option value="codex">Codex</option><option value="claude">Claude</option>
@@ -147,11 +171,12 @@ function Opening({ selection }: { selection: Selection }) {
       {displayed ? <MessagesTimeline key={displayed.block} messages={history.messages} earlier={history.start}
         onEarlier={() => loadEarlier(displayed.block)} marker pending={delivery ? [delivery] : []} author="Team Lead"
         contentInsetEnd={0} emptyText={history.binding ? "No messages yet." : "Waiting for saved history…"} /> : null}
+      {loading && <EffortLoading className="pointer-events-none" />}
     </div>
     <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5">
       <ComposerSurface.Shell><ComposerSurface.Host>
         <ChatComposer key={displayed?.block ?? selection.key} draftKey={draftKey(selection.key, displayed?.block)} visible
-          blockId={displayed?.block ?? ""} blockName="Team Lead" disabled={delivery ? "Check the saved delivery before sending again." : channel.writable ? null : channel.unreachable?.composer ?? heading} placeholder="Draft a message to Team Lead…"
+          blockId={displayed?.block ?? ""} blockName="Team Lead" disabled={delivery ? "Check the saved delivery before sending again." : channel.writable ? null : channel.unreachable?.composer ?? (recovering ? "Team Lead is not connected." : heading)} placeholder="Draft a message to Team Lead…"
           upload={async () => { throw Error("Wait for the conversation before attaching a file."); }}
           onSend={async text => { if (route && channel.writable) await sendMessage(route.effort, route.block, text, undefined, channel.writable, selection.trace); }} />
       </ComposerSurface.Host></ComposerSurface.Shell>

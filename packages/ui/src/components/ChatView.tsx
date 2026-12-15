@@ -49,6 +49,7 @@ import { sameBinding } from "../shared/projectOpen";
 import { bindDraft, draftKey } from "../lib/projectOpening";
 import { useLeadChannel } from "../lib/useLeadChannel";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { EffortLoading } from "./EffortLoading";
 import { useLeadRecovery } from "./LeadRecovery";
 import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { NoActiveThreadState } from "./NoActiveThreadState";
@@ -405,6 +406,7 @@ export default function ChatView(props: ChatViewProps) {
                 ) : (
                   <BlockScreen paused={terminalOpen} key={block.id} block={block} contentInsetEnd={composerHeight} />
                 )}
+                {chat && !terminalChat && block.transcript !== null && chatState.messages === null && !chatState.error && <EffortLoading className="pointer-events-none" label="Loading the conversation…" />}
               </div>
               <div
                 ref={attachComposerOverlay}
