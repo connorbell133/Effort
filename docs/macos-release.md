@@ -23,7 +23,7 @@ The image is in `apps/desktop/dist/`. Its app has an ad hoc signature for local 
 
 ## Configure release credentials
 
-The stable signing step reads these five Actions secrets. Existing installations use repository scope. Use a Developer ID Application certificate with its private key and an App Store Connect team API key authorized for notarization. The signing step creates temporary files in a private directory and removes them on exit. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+Stable releases and release candidates both read these five Actions secrets. Existing installations use repository scope. A secret of the same name in the `macos-release` environment takes precedence over the repository copy. Use a Developer ID Application certificate with its private key and an App Store Connect team API key authorized for notarization. The signing step creates temporary files in a private directory and removes them on exit. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 | Secret | Expected value |
 | --- | --- |
@@ -33,15 +33,15 @@ The stable signing step reads these five Actions secrets. Existing installations
 | `APPLE_API_KEY_ID` | The App Store Connect key ID for that `.p8`, typically 10 alphanumeric characters. |
 | `APPLE_API_ISSUER` | The team's App Store Connect **Issuer ID** in UUID format. |
 
-Set each value straight from its file or a prompt, so it never passes through the clipboard or shell history. Run these on the Mac that holds the files, and drop `--env macos-release` and the `RC_` prefix for the stable names.
+Set each value straight from its file or a prompt, so it never passes through the clipboard or shell history. Run these on the Mac that holds the files. Add `--env macos-release` to keep a secret in the protected environment instead of at repository scope.
 
 ```sh
 repo=connorbell133/Effort
-base64 -i DeveloperID.p12 | gh secret set RC_CSC_LINK --env macos-release --repo "$repo"
-base64 -i AuthKey_KEYID.p8 | gh secret set RC_APPLE_API_KEY_P8 --env macos-release --repo "$repo"
-gh secret set RC_CSC_KEY_PASSWORD --env macos-release --repo "$repo"   # prompts without echoing
-gh secret set RC_APPLE_API_KEY_ID --env macos-release --repo "$repo"
-gh secret set RC_APPLE_API_ISSUER --env macos-release --repo "$repo"
+base64 -i DeveloperID.p12 | gh secret set CSC_LINK --repo "$repo"
+base64 -i AuthKey_KEYID.p8 | gh secret set APPLE_API_KEY_P8 --repo "$repo"
+gh secret set CSC_KEY_PASSWORD --repo "$repo"   # prompts without echoing
+gh secret set APPLE_API_KEY_ID --repo "$repo"
+gh secret set APPLE_API_ISSUER --repo "$repo"
 ```
 
 Only the sign step receives the values. It does not trace commands, clears electron-builder's `DEBUG` output, and registers each decoded line of the API key with `::add-mask::` before any tool runs. Uploaded artifacts hold only the signed DMG, ZIP and update manifest. [Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
@@ -58,7 +58,7 @@ The release workflow uses GitHub's Apple Silicon `macos-15` runner. electron-bui
 
 ## Publish a release candidate
 
-Before the first dispatch, the maintainer must provision the `macos-release` environment in **Settings → Environments**. Choose **Selected branches and tags** with exactly one branch rule named `main` and no tag rules. In that environment only, provision the five signing inputs above with the prefix `RC_` (for example, `RC_CSC_LINK`). The RC step selects those distinct names. Missing inputs stop signing. Verify the branch rule and environment secret **names** using these read-only commands.
+Before the first dispatch, the maintainer must provision the `macos-release` environment in **Settings → Environments**. Choose **Selected branches and tags** with exactly one branch rule named `main` and no tag rules. The candidate signs with the same five inputs as stable releases, from the environment or repository scope. Missing inputs stop signing. Verify the branch rule and environment secret **names** using these read-only commands.
 
 ```sh
 repo=connorbell133/Effort
@@ -68,7 +68,7 @@ gh secret list --env macos-release --repo "$repo"
 gh secret list --repo "$repo"
 ```
 
-Protecting main and checking its SHA constrain the reviewed workflow. While the five unprefixed inputs exist at repository scope, writers who can change workflow code remain trusted with the stable signing identity. For a main-only boundary across both paths, provision the unprefixed stable inputs in the same protected environment, verify their names and a separately authorized stable signing run, then retire their repository copies. Confirm the RC names exist only in the environment and check for organization secrets granting equivalent access. The existing stable workflow can continue using its repository inputs during that cutover. [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+Protecting main and checking its SHA constrain the reviewed workflow. While the five inputs exist at repository scope, writers who can change workflow code remain trusted with the signing identity. For a main-only boundary, provision the same five names in the protected environment, verify their names and a separately authorized signing run, then retire their repository copies. Check for organization secrets granting equivalent access. Both release paths keep working during that cutover, because the environment copy takes precedence. [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 Choose a future stable version and a positive candidate number. For example, while stable is `0.1.2`, this command starts a public candidate.
 
