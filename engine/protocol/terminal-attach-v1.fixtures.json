@@ -1,0 +1,127 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "terminal.attach",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18"
+        }
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+          "session": "session:00000001-e9a0-4268-ad80-8f48c11af223",
+          "rexHost": "fixture-rex",
+          "socketPath": "/tmp/Rex Server/rex.sock",
+          "apiRevision": 31
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 2,
+        "version": 1,
+        "op": "terminal.attach",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+          "session": "session:00000001-e9a0-4268-ad80-8f48c11af223"
+        }
+      },
+      "reply": {
+        "id": 2,
+        "version": 1,
+        "result": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+          "session": "session:00000001-e9a0-4268-ad80-8f48c11af223",
+          "rexHost": "fixture-rex",
+          "socketPath": "/tmp/Rex Server/rex.sock",
+          "apiRevision": 31
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 3,
+        "version": 1,
+        "op": "terminal.attach",
+        "params": {
+          "host": "other",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 4,
+        "version": 1,
+        "op": "terminal.attach",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+          "endpoint": "tcp://remote.example"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 5,
+        "version": 1,
+        "op": "terminal.attach",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+          "session": "other"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "host": "other",
+      "effort": "Fixture",
+      "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+      "session": "session:00000001-e9a0-4268-ad80-8f48c11af223",
+      "rexHost": "fixture-rex",
+      "socketPath": "/tmp/Rex Server/rex.sock",
+      "apiRevision": 31
+    },
+    {
+      "host": "local",
+      "effort": "Fixture",
+      "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+      "session": "session:00000001-e9a0-4268-ad80-8f48c11af223",
+      "rexHost": "fixture-rex",
+      "socketPath": "tcp://remote.example",
+      "apiRevision": 31
+    },
+    {
+      "host": "local",
+      "effort": "Fixture",
+      "block": "block:00000003-e94c-42ba-8c12-3bb8373edf18",
+      "session": "session:00000001-e9a0-4268-ad80-8f48c11af223",
+      "rexHost": "fixture-rex",
+      "socketPath": "/tmp/Rex Server/rex.sock",
+      "apiRevision": "31"
+    }
+  ]
+}

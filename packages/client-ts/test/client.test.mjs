@@ -102,6 +102,17 @@ test("an older capability list leaves the catalog request off the wire", async t
   assert.deepEqual(await models, [{ id: "opus", label: "Opus", description: "" }]);
 });
 
+test("an older owner cannot authorize a native terminal attachment", async t => {
+  const { client, sent, ping } = fixture(t);
+  const pending = assert.rejects(
+    client.requestEngine("terminal.attach", { host: "local", effort: "Fixture", block: "block:worker" }),
+    failure("unsupported_operation", false, true),
+  );
+  await ping({ ...current, protocol: { ...current.protocol, operations: ["board", "terminal.capture"] } });
+  await pending;
+  assert.deepEqual(sent.map(request => request.op), ["ping"]);
+});
+
 test("one discovery, reordered answers, invalid IDs, interleaved pushes and snapshots", async t => {
   const { client, sent, ping, events, patches, receive } = fixture(t);
   const payload = { ...params };

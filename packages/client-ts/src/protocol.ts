@@ -9,7 +9,7 @@ export * from "./blockDiff.js";
 export const ENGINE_PROTOCOL_VERSION = 1;
 export const operations = [
   "block.send", "block.sendLocal", "signal.ask", "signal.done", "signal.wait",
-  "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
+  "terminal.attach", "terminal.capture", "terminal.history", "terminal.resolve", "terminal.live", "terminal.key", "terminal.answer", "terminal.approve", "terminal.place",
   "terminal.detach", "terminal.reopen", "port.lease", "service.start", "window.run",
   "portfolio", "board", "board.details", "board.focus", "board.itemAction", "board.kickoff", "board.prDetails", "board.recordingHistory", "portfolio.programs", "archived.inventory", "archived", "handoff", "profiles",
   "settings", "settings.global", "project.config", "notes",
@@ -577,6 +577,8 @@ type BurstCliCreateParams = BurstCliCheckParams & {
   requestId: string; task: string; brief?: { source: "file" | "stdin"; text: string }; by?: string;
 };
 
+export type TerminalAttachment = WireResult<"terminal.attach">;
+export type TerminalAttachParams = WireParams<"terminal.attach">;
 export type CallerBurstResolve = WireParams<"burst.caller.resolve">;
 export type CallerBurstSelection = WireResult<"burst.caller.resolve">;
 export type CallerBurstCheck = WireParams<"burst.caller.check">;

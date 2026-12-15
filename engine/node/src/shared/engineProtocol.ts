@@ -27,6 +27,10 @@ export function engineOperationNeedsRex(operation: string): boolean {
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
+export type TerminalAttachParams = { host: "local"; effort: string; block: string; session?: string };
+export type TerminalAttachment = {
+  host: "local"; effort: string; block: string; session: string; rexHost: string; socketPath: string; apiRevision: number;
+};
 type BurstCheckParams = Effort & Omit<BurstRequest, "task" | "requestId">;
 export type BurstCliSelection = { effort: string; mode: "effort" | "session" | "global" | "standing"; block?: string };
 export type BurstCliOptions = {
@@ -58,6 +62,7 @@ type SettingTarget = { scope: SettingsScope; key: string };
 type PromptTarget = { effort: string; name: string };
 export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
 type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
+  "terminal.attach": [TerminalAttachParams, TerminalAttachment];
   "window.run": [RunWindowParams, RunWindowResult];
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
@@ -270,7 +275,7 @@ const burstSelection = {
   effort: validEffort, mode: (value: unknown) => value === "effort" || value === "session" || value === "global" || value === "standing",
 };
 const burstCallerFields = { cwd: exactPath, block: optional(validBlock) };
-const burstCallerSession = optional((value: unknown) => typeof value === "string" && /^session:[\w-]{1,64}$/.test(value));
+const optionalRexSession = optional((value: unknown) => typeof value === "string" && /^session:[\w-]{1,64}$/.test(value));
 const cliBurstOptions = {
   profile: optionalText, name: optionalText, repo: optionalText, dir: optionalText, in: optionalText, branch: optionalText,
   base: optionalText, replace: optionalText, move_to: optionalText, after: optionalText, parent: optionalText, agent: optionalText,
@@ -316,6 +321,7 @@ const editFields = (v: unknown, unset: boolean) => engineRecord(v) && Object.key
 
 const validators: Validators = {
   ...signalValidators,
+  "terminal.attach": { host: value => value === "local", effort: validEffort, block: validBlock, session: optionalRexSession },
   ...terminalValidators,
   "window.run": runWindowValidators,
   portfolio: {},
@@ -357,13 +363,13 @@ const validators: Validators = {
   "provisioning.resume": { requestId: validOperationId },
   "burst.check": burstFields,
   "burst.cli.resolve": {
-    effort: optional(validEffort), block: optional(validBlock), session: burstCallerSession, check: boolean,
+    effort: optional(validEffort), block: optional(validBlock), session: optionalRexSession, check: boolean,
   },
   "burst.cli.check": cliBurstFields,
   "burst.cli.create": { ...cliBurstFields, requestId: validOperationId, task: finishText, by: optionalText, brief: burstBrief },
   "burst.caller.resolve": {
     effort: optional(validEffort),
-    caller: value => engineRecord(value) && matchesFields(value, { ...burstCallerFields, session: burstCallerSession }),
+    caller: value => engineRecord(value) && matchesFields(value, { ...burstCallerFields, session: optionalRexSession }),
     intent: value => value === "check" || value === "create",
   },
   "burst.caller.check": callerBurstFields,

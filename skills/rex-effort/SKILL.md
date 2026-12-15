@@ -50,7 +50,7 @@ repeat of a terminal, service, lease or note request can perform the write if th
 Check pending or missing receipts before starting a new mutation. For uncertain external effects or long-running
 work, inspect the original target or status. Work can continue after a disconnect.
 The desktop and browser dashboard show each current host’s last Board observation. After a gap or reconnect, the dashboard retains the last Board it received and reloads it from that host. The observation age increases while the host is unavailable.
-In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
+In the Mac app, a live orchestrator or agent without recorded chat history shows its Rex terminal. Its composer still sends to the block. On the local desktop, Chat / Terminal switches to the existing block without placing it. The local engine verifies the session and block when opening or refreshing the native terminal. If the engine asks for an update, reconnect to an engine that supports native attachment. Selecting Terminal puts keyboard focus in the fitted block. Shift+Tab returns to the controls. Open in Rex selects it externally and may move a detached block into the Block window.
 
 Use `burst --dir` for an existing Jujutsu workspace. Each workspace has its own one-writer check.
 Secondary workspaces share their primary project. Changes uses live Git in colocated workspaces.

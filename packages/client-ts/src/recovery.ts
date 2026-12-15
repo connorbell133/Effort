@@ -87,6 +87,7 @@ const recoveryClasses = {
   "project.git": "idempotent-write",
   "project.lead.binding": "read",
   "terminal.resolve": "read",
+  "terminal.attach": "read",
   "checkout.tryHold": "idempotent-write",
   "caller.resolve": "read",
   "terminal.answer": "receipted-write",
