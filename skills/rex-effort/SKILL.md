@@ -36,7 +36,8 @@ Home never auto-selects the last project or starts a lead. New effort + and the 
 on desktop and mobile. Activity never redirects either page. Direct effort and chat links still open the selected work.
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
-dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
+dashboard detects before dispatch that an older Node engine lacks an operation, it can use the bundled engine. If the
+engine is unavailable or is another implementation, the dashboard shows an error: start or update that engine.
 A trusted local SDK caller can use `burst.caller.resolve` with its working directory and Rex context, then pass
 the resolved selection to `burst.caller.check` or `burst.caller.create`. Supply brief text and a durable request
 ID for creation. Check the original receipt if the reply is lost.
