@@ -1,7 +1,7 @@
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { LeadRoute } from "../shared/projectOpen";
-import { readLeadFailure, type RecoveryAgent } from "../shared/leadRecovery";
+import type { RecoveryAgent } from "../shared/leadRecovery";
 import { api, useEffortsState } from "../lib/api";
 import { loadEarlier, sendMessage, useChat, useLeadDelivery } from "../lib/chat";
 import { bindDraft, draftKey } from "../lib/projectOpening";
@@ -10,7 +10,7 @@ import { isElectron } from "../env";
 import { EffortLoading } from "./EffortLoading";
 import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { SettingsLeadRecovery, useLeadRecovery, type Selection } from "./LeadRecovery";
-import { nextLeadStartCheck } from "./ProjectLeadPage.logic";
+import { leadPageFailure, nextLeadStartCheck } from "./ProjectLeadPage.logic";
 import { pickerProjects } from "./ProjectPicker.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { openConversationTerminal } from "./chat/useConversationView";
@@ -102,7 +102,7 @@ function Opening({ selection }: { selection: Selection }) {
       setPhase("binding");
     })().catch(err => {
       if (!current()) return;
-      const failure = readLeadFailure(err);
+      const failure = leadPageFailure(err);
       const now = Date.now();
       const next = nextLeadStartCheck(failure, waitingSince, now);
       if (next !== null) {

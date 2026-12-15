@@ -20,6 +20,20 @@ export function effortKpis(home: EffortHome) {
   };
 }
 
+/**
+ * The dashboard's Engine metric, from who acts for the effort (`home.engine`: the engine serving it, a Board, or no
+ * one). No one acting means the engine is stopped only for an effort: a plain Rex session (`adopted` false) is shown by
+ * the running engine, which watches it but acts for no session until it is made an effort, so it is not a warning.
+ * `adopted` is undefined while the portfolio row is unknown.
+ */
+export function engineMetric(engine: EffortHome["engine"], adopted?: boolean): { value: string; warn: boolean; title?: string } {
+  if (engine === "serve") return { value: "Running", warn: false };
+  if (engine === "board") return { value: "Board", warn: false };
+  if (adopted === false)
+    return { value: "Watching", warn: false, title: "The engine shows this session but doesn't act for it until it is made an effort." };
+  return { value: "Stopped", warn: true };
+}
+
 /** Whether a link to a block's chat points at a block the Blocks table lists (a live one), not a closed burst's. */
 export const listed = (home: EffortHome, id: string | null): id is string => !!id && home.blocks.some((b) => b.id === id);
 
