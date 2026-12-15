@@ -344,6 +344,9 @@ edits shared harness and profile defaults in `~/.rex-effort/burst.json`; This ef
 For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles.
 Project profiles choose from the available harnesses; project-local harness definitions are unsupported.
 Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
+The URL keeps the scope: `/settings/agents?effort=NAME` edits that effort, and `&scope=global` edits `burst.json`
+while showing that effort's values. Harness commands and flags run on the host, so a browser on `serve --http` can't change
+them in either scope; change them in the Mac app or with `rex-effort config set`.
 
 Precedence for project profiles/default: built-in, global, compatible legacy member overrides, explicit project
 overrides. Legacy files remain untouched. Differing legacy values appear in `conflicts` as dotted keys and

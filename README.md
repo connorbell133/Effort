@@ -229,7 +229,7 @@ For a configured effort, the local engine serves `holds`, `hold`, `release`, `wr
 
 The dashboard’s checkout actions and the CLI use the same host engine when it is available. The CLI can still run fork, checkpoint, merge-back, catch-up and abandon on its own. If a merge-back reports conflicts, choose where to resolve them, commit there, and run merge-back again. A harness switch preserves the original Rex block or records its successor. If the replacement fails before it is confirmed, return to the original block and check its session before retrying.
 
-Sweep and Archive effort show a preview before applying changes. Sweep reports each resource it changed or kept. A checkout whose branch, claims, uncommitted paths or ignored files changed is kept for another preview. `rex-effort sweep`, `retire` and `archive` show the same preview in a terminal. Their `--yes` commands make and check a fresh plan.
+Sweep and Archive effort show a preview before applying changes. Sweep reports each resource it changed or kept. A checkout whose branch, claims, uncommitted paths or ignored files changed is kept for another preview. Sweep updates a main checkout only when its own effort works in it, never one another effort owns or works in, and never one with uncommitted changes (the preview says it is kept and why). Every change in the preview can be unticked. `rex-effort sweep`, `retire` and `archive` show the same preview in a terminal. Their `--yes` commands make and check a fresh plan.
 
 The checkout commands also work in native Jujutsu workspaces. A native fork runs the project’s checkout bootstrap, and a checkpoint in a shared workspace respects the writer’s area. Sweep archives native merged-back forks, and you can keep or abandon orphan checkouts by path. [Jujutsu checkout commands](docs/reference/checkouts.md#native-jujutsu-workspaces)
 
@@ -248,7 +248,7 @@ If a burst reply is interrupted, open the effort dashboard on the same app or br
 | Setting | What it does |
 | --- | --- |
 | `checkout_policy.mode` | `automatic` (starter), `ask` (a burst that names no checkout waits for your approval of its proposed layout; the orchestrator shows it to you), or `manual` (every burst names its checkout) |
-| `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once. Starter: `0`, no cap |
+| `checkout_policy.max_checkouts` | The most worktrees this effort's bursts have in use at once: a whole number, `0` for no cap; anything else is refused. Starter: `0`, no cap |
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
 | `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference/checkouts.md#checkout-policy) |
 
