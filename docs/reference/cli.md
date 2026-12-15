@@ -45,13 +45,13 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
     rex-effort board           # plain text; also inbox (JSON), portfolio, retire [--yes], config
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator, stale state,
                                # efforts whose session is gone
-    rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches (and merged-back forks), update checkouts
+    rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches (and merged-back forks), update the main checkouts this effort works in (not another effort's, not one with uncommitted changes)
     rex-effort accept BLOCK [NOTE]            # the orchestrator's verdict, recorded: its DONE leaves the inbox, queued bursts start
     rex-effort reject BLOCK "what is missing" # recorded, and texts.rejected is typed into the block
     rex-effort burst "task" --after BLOCK     # queue it: it starts in BLOCK's checkout, on its branch, once BLOCK is accepted
     rex-effort queue [--json]                 # the queued bursts, in order; queue move NAME N | cancel NAME | start NAME
     rex-effort queue defer BLOCK --after OTHER  # a burst that has not started (no commits, no changes): close it, queue it again
-    rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree path or burst alone (repeatable; the app's Sweep checklist)
+    rex-effort sweep --skip NAME --yes   # ...but leave that block, worktree or main checkout path, burst, or "holds of gone blocks" alone (repeatable; the app's Sweep checklist)
     rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
     rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
     rex-effort archive [--yes] # archive the effort (alias: close): final handoff, archive every block, kill its Rex session;

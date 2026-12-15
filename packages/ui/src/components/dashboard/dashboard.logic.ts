@@ -77,6 +77,8 @@ const PLAN_LABELS: Record<PlanSection["key"], string> = {
   kept: "Kept",
   other: "Other",
 };
+/** What `sweep --skip` takes to leave the holds of gone blocks alone (the engine's GONE_HOLDS). */
+export const GONE_HOLDS = "holds of gone blocks";
 const base = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
 
 /**
@@ -100,7 +102,12 @@ export function upkeepPlan(lines: readonly string[]): PlanSection[] {
       add("remove", { name: m[1]!, detail: `${m[3]} · merged into ${m[4]}${m[5] ?? ""}`, title: m[2]!, id: m[1]! });
     else if ((m = line.match(/^would archive fork (.+?) \((\/.+?)\) with its files and a recovery bookmark$/)))
       add("other", { name: m[1]!, detail: "Archive files and create a recovery bookmark", title: m[2]!, id: m[1]! });
+    else if ((m = line.match(/^would update (\/.+) \(([^()]+)\)$/)))
+      add("update", { name: base(m[1]!), detail: `Fast-forward ${m[2]}`, title: m[1]!, id: m[1]! });
+    else if ((m = line.match(/^(?:would )?free the holds of (\d+) blocks? that (?:is|are) gone$/)))
+      add("other", { name: `Holds of ${m[1]} gone block${m[1] === "1" ? "" : "s"}`, id: GONE_HOLDS });
     else if ((m = line.match(/^kept (\/.+?): (.+)$/))) add("kept", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
+    else if ((m = line.match(/^kept (.+?): (.+)$/))) add("kept", { name: m[1]!, detail: m[2]! });
     else if ((m = line.match(/^(?:would )?forget \d+ finished bursts?: (.+)$/))) for (const n of m[1]!.split(", ")) add("forget", { name: n, id: n });
     else if ((m = line.match(/^(\/\S+): (.+)$/))) add("update", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
     else add("other", { name: line });

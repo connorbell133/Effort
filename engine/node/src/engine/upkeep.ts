@@ -372,6 +372,29 @@ export function inside(path: string, cwd: string) {
   const rel = relative(path, cwd);
   return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("/");
 }
+/** What `sweep --skip` takes to leave the holds of gone blocks alone: Sweep shows them as one row. */
+export const GONE_HOLDS = "holds of gone blocks";
+
+function checkoutTop(cwd?: string): string | null {
+  try {
+    const top = checkoutOf(cwd)[0];
+    return top ? canonicalCheckoutPath(top) : null;
+  } catch { return null; }
+}
+
+/**
+ * Why Sweep must leave a main checkout alone although this effort works in it: another effort owns it, or a block
+ * outside this effort works in that checkout itself (not in a worktree under its folder).
+ */
+export function mainUpdateRefusal(cfg: Bag, main: string, others: Bag[]): string | null {
+  const top = canonicalCheckoutPath(main);
+  const owner = configFiles().map(path => loadConfig(path)).find(config => config.state !== cfg.state
+    && config.own_checkout?.path && canonicalCheckoutPath(config.own_checkout.path) === top);
+  if (owner) return "it is the effort " + (owner.name || owner.session) + "'s own checkout";
+  const users = others.filter(b => checkoutTop(b.cwd) === top).map(b => b.name);
+  return users.length ? [...new Set(users)].join(", ") + " of another effort works in it" : null;
+}
+
 export function sweepable(inPr: boolean, dirty: string, users: string[]): string | null {
   if (users.length) return [...new Set(users)].join(", ") + " still works in it";
   if (dirty) return "it has uncommitted changes";
@@ -404,6 +427,9 @@ export async function sweep(
     st = loadState(cfg);
   const dirs = [...d.blocks.map((b: Bag) => b.cwd), ...(Object.values(st.spawned) as Bag[]).map((s) => s.dir)];
   const mains = new Set(dirs.filter((cwd) => !jjOnly(cwd)).map((cwd) => repoOf(cwd)[0]).filter((main): main is string => !!main));
+  // Sweep updates a main checkout only when this effort works in it, not when it only works in one of its worktrees.
+  const tops = new Set(dirs.map(checkoutTop).filter((top): top is string => !!top));
+  const ownBlocks = new Set(d.blocks.map((b: Bag) => b.id));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
@@ -505,6 +531,7 @@ export async function sweep(
       if (!dry && fetched) out.push(main + ": on " + (branch(main) || "no branch") + ", fetched only");
       continue;
     }
+    if (skip.has(main) || !tops.has(canonicalCheckoutPath(main))) continue;
     const update = () => {
       // `git pull` does not accept --no-overwrite-ignore. The fetch above and this guarded merge perform its FF-only update.
       run("env", "-u", "REX_BLOCK", "git", "-C", main, "merge", "-q", "--ff-only", "--no-overwrite-ignore", "@{upstream}");
@@ -515,9 +542,13 @@ export async function sweep(
       const snapshot = () => {
         const { blocks, queued } = readCheckoutUse(cfg, d.sid, main, gone);
         if (queued) throw new StaleUpkeep("an active queue launch uses this checkout");
+        const why = mainUpdateRefusal(cfg, main, blocks.filter(b => !ownBlocks.has(b.id)));
+        if (why) throw new StaleUpkeep(why);
+        const files = gitCleanupState(realpathSync(main));
+        if (files.dirty) throw new StaleUpkeep("it has uncommitted changes");
         return upkeepFingerprint([
           repoIdentity(), head, run("git", "-C", main, "rev-parse", "--symbolic-full-name", "@{upstream}").trim(),
-          gitCleanupState(realpathSync(main)).fingerprint, blocks.map(cleanupBlockIdentity),
+          files.fingerprint, blocks.map(cleanupBlockIdentity),
         ]);
       };
       const confirmed = snapshot();
@@ -528,7 +559,7 @@ export async function sweep(
           if (snapshot() !== confirmed) throw new StaleUpkeep("its checkout identity, files, or active blocks changed");
           return update();
         } finally { release(); }
-      });
+      }, main);
     } catch (error) { plan.keep(key, main, upkeepMessage(error)); }
   }
   // Forks merged back whose worktree stayed (a block still worked there): removed once nothing would be lost.
@@ -546,7 +577,7 @@ export async function sweep(
   const ids = new Set(live.map((b) => b.id)),
     stale = Object.keys(st.spawned).filter((k) => !ids.has(k) && !skip.has(st.spawned[k].name)),
     // Holds of a block that is neither live nor a burst: an ad hoc holder that closed, or a killed service start.
-    orphans = Object.keys(st.holds).filter((k) => !ids.has(k) && !st.spawned[k]);
+    orphans = skip.has(GONE_HOLDS) ? [] : Object.keys(st.holds).filter((k) => !ids.has(k) && !st.spawned[k]);
   function forget(cur: Bag, id: string) {
     if (!cur.spawned[id]) return;
     cur.archived[id] ??= archiveEntry({ id }, cur);
@@ -570,7 +601,7 @@ export async function sweep(
         });
       } finally { release?.(); }
       return null;
-    }, spawned ? label : undefined);
+    }, spawned ? label : GONE_HOLDS);
   };
   const forgotten: string[] = [], freed: string[] = [];
   for (const id of stale)

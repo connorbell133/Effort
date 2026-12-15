@@ -32,6 +32,13 @@ test("every named bridge method is either a browser route or deliberately unsupp
   for (const name of browserUnsupported) assert.ok(isBridgeMethod(name), name);
 });
 
+test("the browser is not offered terminal keys, uploads, Open in Rex or Doctor (the UI hides or explains them)", () => {
+  for (const name of ["key", "upload", "openInRex", "reopen", "doctor"]) {
+    assert.ok(browserUnsupported.has(name), name);
+    assert.equal(isBrowserMethod(name), false, name);
+  }
+});
+
 test("the Team Lead page and Setup guide have browser routes", () => {
   for (const name of ["projectProvider", "openProjectLead", "leadBinding", "transcriptSlice", "send", "setupStatus"])
     assert.ok(isBrowserMethod(name), name);

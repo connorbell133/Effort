@@ -69,8 +69,8 @@ export function ChatComposer({
   channel?: Channel;
   /** Why sending is impossible, or null. */
   disabled: string | null;
-  /** Uploads one file, answering its path. */
-  upload: (file: File) => Promise<string>;
+  /** Uploads one file, answering its path. Absent where the client cannot upload: files are refused as they are added. */
+  upload?: (file: File) => Promise<string>;
   /** Sends the text with the uploaded files' paths. */
   onSend: (text: string, paths: string[]) => Promise<void>;
   /** Beside the send button: the model picker. */
@@ -103,6 +103,10 @@ export function ChatComposer({
   };
 
   const attach = (picked: File[]) => {
+    if (!upload) {
+      if (picked.length) toastManager.add({ type: "error", title: gt`Attach files from the Effort desktop app`, description: gt`This browser cannot send files to the block.` });
+      return;
+    }
     const tooLarge = picked.filter((f) => f.size > MAX_UPLOAD_BYTES);
     if (tooLarge.length)
       toastManager.add({
@@ -194,7 +198,7 @@ export function ChatComposer({
     }
     setIsSendBusy(true);
     try {
-      const paths = await uploadOnce(attachments, (a) => upload(a.file));
+      const paths = upload ? await uploadOnce(attachments, (a) => upload(a.file)) : [];
       if (!mounted.current) return;
       await onSend(text, paths);
       if (!draftKey || projectDraft(draftKey) === prompt) setPrompt("");
@@ -220,7 +224,7 @@ export function ChatComposer({
       onDragOver={(event) => {
         if (!hasFiles(event) || disabled !== null) return;
         event.preventDefault();
-        setDragging(true);
+        setDragging(!!upload);
       }}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
@@ -349,23 +353,25 @@ export function ChatComposer({
                   attach(picked);
                 }}
               />
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={disabled !== null}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => fileInput.current?.click()}
-                    aria-label={gt`Attach files`}
-                  />
-                }
-                label={gt`Attach files`}
-              >
-                {/* The clip's weight sits in its upper loop; 1px down reads as centered on the row. */}
-                <PaperclipIcon className="translate-y-px" />
-              </SharedTooltipTrigger>
+              {upload ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={disabled !== null}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() => fileInput.current?.click()}
+                      aria-label={gt`Attach files`}
+                    />
+                  }
+                  label={gt`Attach files`}
+                >
+                  {/* The clip's weight sits in its upper loop; 1px down reads as centered on the row. */}
+                  <PaperclipIcon className="translate-y-px" />
+                </SharedTooltipTrigger>
+              ) : null}
               <div
                 data-chat-composer-actions="right"
                 className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
