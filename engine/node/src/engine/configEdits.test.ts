@@ -162,3 +162,34 @@ test("the local editor operations change keys the scoped settings operations ref
   const unset = await request("settings.editor.unset", { scope: global, key });
   assert.notEqual(unset.find((r: { key: string }) => r.key === key)?.value, "claude --patched");
 });
+
+test("max parallel checkouts: a malformed cap is refused on every write route, not saved as no cap (EFT-257)", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  const key = "burst.checkout_policy.max_checkouts";
+  const file = () => JSON.parse(readFileSync(join(home, "efforts", effort + ".json"), "utf8"));
+  for (const value of ["-1", "1.5", "1e20"]) {
+    await assert.rejects(request("settings.set", { scope, key, value }), /expected a whole number/, value);
+    await assert.rejects(request("settings.set", { scope: global, key, value }), /expected a whole number/, value);
+    await assert.rejects(request("settings.editor.set", { scope, key, value }), /expected a whole number/, value);
+    await assert.rejects(request("settings.patch", { scope, key: "burst.checkout_policy", fields: { max_checkouts: value } }), /expected a whole number/, value);
+  }
+  await assert.rejects(request("settings.set", { scope, key, value: "abc" }), /Invalid setting value/);
+  assert.equal(file().burst, undefined);
+  for (const value of ["0", "1", "12"]) {
+    const rows = await request("settings.set", { scope, key, value });
+    assert.equal(rows.find((r: { key: string }) => r.key === key).value, Number(value));
+  }
+  // An unrelated edit beside a hand-written bad cap still saves; the cap is reported, not rewritten.
+  writeFileSync(join(home, "efforts", effort + ".json"), JSON.stringify({ session: effort, burst: { checkout_policy: { max_checkouts: -1 } } }));
+  await request("settings.set", { scope, key: "burst.checkout_policy.mode", value: "ask" });
+  assert.deepEqual(file().burst.checkout_policy, { max_checkouts: -1, mode: "ask" });
+});
+
+test("a harness override refused in the scoped API says where it can be changed (EFT-258)", async t => {
+  const { request } = isolated(t);
+  for (const target of [scope, { kind: "global" }])
+    await assert.rejects(request("settings.set", { scope: target, key: "burst.agents.claude.cmd", value: "claude --x" }),
+      /outside the selected scope: harness commands and flags change only in the Effort desktop app or with rex-effort config set/);
+  await assert.rejects(request("settings.set", { scope, key: "state", value: "x" }), /^Error: This setting is outside the selected scope\.$/m);
+});

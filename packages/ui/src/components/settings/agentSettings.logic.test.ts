@@ -11,6 +11,7 @@ import {
   finishModes,
   nameProblem,
   parseDraft,
+  checkoutCapProblem,
   profileFields,
   removable,
   flagKeys,
@@ -131,4 +132,10 @@ test("kind is not a flag", () => {
   const agent = agentsFrom([row("burst.agents.x.cmd", "x"), row("burst.agents.x.kind", "codex")])[0]!;
   assert.deepEqual(flagKeys(agent), ["model", "effort", "plugin", "skills", "tools"]);
   assert.equal(flagNameProblem("kind", agent), "kind is taken.");
+});
+
+test("max parallel checkouts takes only a whole number, 0 for no cap, or empty to reset (EFT-257)", () => {
+  for (const ok of ["", "  ", "0", "1", " 12 ", "100"]) assert.equal(checkoutCapProblem(ok), null, ok);
+  for (const bad of ["-1", "1.5", "1e20", "abc", "+3", "0x10", "99999999999999999999"])
+    assert.match(checkoutCapProblem(bad) ?? "", /is not a whole number\. Enter 1 or more, or 0 for no cap\. Not saved\./, bad);
 });
