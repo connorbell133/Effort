@@ -266,7 +266,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Codex's app-server daemon and runs `codex resume <thread>`, so its chat's rollout file is recorded exactly and the
   app sends to it over the daemon, not by typing; with the daemon down it starts as before and its rollout is found by
   the brief its first message names, so keep `{brief}` in `texts.read`). It starts the agent on the brief plus a conventions footer, detaches the
-  block into its folder and records it. Name = ticket id when there is one (PRs map to it); without `--name` it is `BURST-n`.
+  block into its folder and records it. Name = ticket id when there is one (PRs map to it); without `--name` it is `BURST-n`. A name is 64 characters at most, has no slash and needs an ASCII letter or
+  digit: its branch is the name lower-cased with accents dropped (`Ünï 🚀` → `uni`).
   A ticket id alone (`rex-effort burst DEMO-123 --repo <repo>`) takes the brief from the ticket itself: its markdown brief in `tickets_dir`, else Linear (images saved beside the brief).
   Profiles inherit global defaults (`~/.rex-effort/burst.json`; prompts in `~/.rex-effort/prompts`, or `$REX_EFFORT_HOME/prompts` when set, skills by name or path). Known projects own burst profiles/defaults in `~/.rex-effort/projects/`; all member efforts and the lead share them. Other burst settings stay per effort.
   Use the profile's harness, model and skills unless the human says otherwise; `--skill` / `--without-skill` change one run, never

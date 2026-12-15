@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import type { EffortHome, SwitchTarget } from "../../shared/effort";
+import { NEW_EFFORT_RULE, type EffortHome, type SwitchTarget } from "../../shared/effort";
 import { api, refreshEfforts, useEfforts, useLive } from "../../lib/api";
 import { ModelList } from "../chat/ModelList";
 import { effortLabel } from "../chat/ModelPicker.logic";
@@ -16,7 +16,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { newEffortProblem, recentCheckouts } from "./newEffort.logic";
+import { dirFailure, newEffortProblem, recentCheckouts, startBlocker } from "./newEffort.logic";
 
 const DEFAULT = "__default__"; // the effort Select's value for "the harness's own"
 
@@ -41,9 +41,14 @@ export function NewEffortPane() {
   const target = choice && targets.find((t) => t.agent === choice.agent);
   const chosen = target?.models.find((m) => m.id === choice?.model);
   const [busy, setBusy] = useState(false);
+  // A folder the last start found missing: its error stays under the field until the path changes.
+  const [missing, setMissing] = useState<{ dir: string; message: string } | null>(null);
   const problem = newEffortProblem(name, efforts);
-  const dirProblem = dir && !dir.startsWith("/") ? "An absolute path, starting with /." : null;
-  const ready = Boolean(name && dir && !problem && !dirProblem && api.newEffort);
+  const dirProblem = dir && !dir.startsWith("/") ? "An absolute path, starting with /." : missing?.dir === dir ? missing.message : null;
+  // With no claude harness ready, the CLI's default can't run: the form asks for a pick instead of naming it.
+  const needsModel = targets.length > 0 && !targets.some((t) => t.agent === "claude");
+  const blocker = startBlocker({ name, dir, fieldProblem: Boolean(problem || dirProblem), canStart: Boolean(api.newEffort), needsModel, picked: Boolean(target && chosen) });
+  const ready = !blocker;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -60,7 +65,9 @@ export function NewEffortPane() {
       setBusy(false);
       void navigate({ to: "/$host/$effort", params: { host: "local", effort: made.name } });
     } catch (e) {
-      toastManager.add({ type: "error", title: "Could not start the effort", description: String(e) });
+      const folder = dirFailure(e);
+      if (folder) setMissing({ dir, message: folder });
+      else toastManager.add({ type: "error", title: "Could not start the effort", description: String(e) });
       setBusy(false);
     }
   };
@@ -94,11 +101,12 @@ export function NewEffortPane() {
                 maxLength={64}
                 spellCheck={false}
                 aria-invalid={problem ? true : undefined}
+                aria-describedby="new-effort-name-hint"
                 onChange={(e) => setName(e.currentTarget.value)}
                 placeholder="Payments v2"
               />
-              <p className={problem ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
-                {problem ?? "The Rex session's label."}
+              <p id="new-effort-name-hint" className={problem ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
+                {problem ?? `The Rex session's label. ${NEW_EFFORT_RULE}`}
               </p>
             </div>
             <div className="grid gap-1.5">
@@ -109,7 +117,8 @@ export function NewEffortPane() {
                   size="sm"
                   spellCheck={false}
                   aria-invalid={dirProblem ? true : undefined}
-                  placeholder={checkouts[0] ?? "/Users/you/Development/repos/project"}
+                  aria-describedby="new-effort-dir-hint"
+                  placeholder={checkouts.length ? "Type a path, or pick a recent folder" : "Type an absolute path"}
                 />
                 {checkouts.length ? (
                   <AutocompletePopup>
@@ -123,7 +132,7 @@ export function NewEffortPane() {
                   </AutocompletePopup>
                 ) : null}
               </Autocomplete>
-              <p className={dirProblem ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
+              <p id="new-effort-dir-hint" className={dirProblem ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
                 {dirProblem ?? "Where the orchestrator starts."}
               </p>
             </div>
@@ -144,11 +153,15 @@ export function NewEffortPane() {
                 </div>
               ) : null}
               <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <HarnessIcon harness={target?.kind ?? "claude"} className="size-3" />
-                <span className="truncate">
+                {target && chosen || !needsModel ? <HarnessIcon harness={target?.kind ?? "claude"} className="size-3" /> : null}
+                <span className={api.newTargets ? "truncate" : undefined}>
                   {target && chosen
                     ? `${harnessName(target.kind)} · ${chosen.label}${level !== DEFAULT ? ` · ${effortLabel(level)}` : ""}, in the working directory.`
-                    : "Claude Code on its default model, in the working directory."}
+                    : needsModel
+                      ? "Choose the model the orchestrator runs."
+                      : api.newTargets
+                        ? "Claude Code on its default model, in the working directory."
+                        : "Claude Code on its default model, in the working directory. Choose another model in the desktop app."}
                 </span>
               </p>
             </div>
@@ -171,8 +184,9 @@ export function NewEffortPane() {
               </div>
             ) : null}
           </fieldset>
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!ready || busy}>
+          <div className="flex items-center justify-end gap-3">
+            {blocker && !busy ? <p id="new-effort-blocker" className="text-xs text-muted-foreground">{blocker}</p> : null}
+            <Button type="submit" disabled={!ready || busy} aria-describedby={blocker ? "new-effort-blocker" : undefined}>
               <PlusIcon />
               {busy ? "Starting…" : "Start effort"}
             </Button>

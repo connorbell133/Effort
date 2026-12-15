@@ -1,5 +1,5 @@
 import { checkDependentPlacement, validSkillList } from "../shared/engineProtocol.ts";
-import { NEW_EFFORT_NAME, type BurstRequest, type SwitchTarget } from "../shared/effort.ts";
+import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, type BurstRequest, type SwitchTarget } from "../shared/effort.ts";
 
 /** `rex-effort burst` flags for a request; the task last, after `--`, so a task starting with "-" stays a task. */
 /** Run-only skill names or paths, each as --flag=VALUE so none can read as another flag. */
@@ -87,7 +87,7 @@ export function listedModel(target: SwitchTarget, model: unknown): string {
 export function newEffortArgs(req: unknown, targets: readonly SwitchTarget[]): string[] {
   const { name, dir, agent, model, effort } = (req ?? {}) as Record<string, unknown>;
   if (typeof name !== "string" || !NEW_EFFORT_NAME.test(name) || name !== name.trim())
-    throw new Error("name: letters, digits, spaces, _ . - (no slash), 64 at most");
+    throw new Error("name: " + NEW_EFFORT_RULE);
   if (typeof dir !== "string" || !dir.startsWith("/") || dir.includes("\0")) throw new Error("dir: an absolute path");
   const flags: string[] = [];
   if (agent !== undefined) {

@@ -850,7 +850,7 @@ export interface Note {
 
 /** What `rex-effort new` takes: a new Rex session with an Orchestrator window and a Board, and its effort config. */
 export interface NewEffortRequest {
-  name: string; // the session label: letters, digits, spaces, _ . - (NEW_EFFORT_NAME); not an existing effort or session
+  name: string; // the session label: a letter or digit, then letters, digits, spaces, _ . - (NEW_EFFORT_NAME); not an existing effort or session
   dir: string; // absolute path of an existing directory: where the orchestrator starts
   agent?: string; // a ready harness (newTargets) that runs the orchestrator; default claude
   model?: string; // one of its listed models; default the harness's own
@@ -870,6 +870,27 @@ export interface NewEffort {
 
 /** A plain session label `rex-effort new` takes. */
 export const NEW_EFFORT_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
+/** NEW_EFFORT_NAME in words, for the form, the CLI and the desktop app. */
+export const NEW_EFFORT_RULE = "Starts with a letter or digit, then letters, digits, spaces, _ . - (no slash), 64 at most.";
+
+/** The longest burst name: it is the block's label, and its branch and worktree are named from it. */
+export const BURST_NAME_MAX = 64;
+
+/**
+ * The branch (and worktree suffix) a burst name gets: lower-case ASCII letters and digits, accents dropped (ü → u),
+ * every other run one "-". "" when nothing is left, as for "🚀".
+ */
+export function burstSlug(name: string): string {
+  return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+/** Why `name` can't name a burst, before the engine is asked (it checks again); null when it can. */
+export function burstNameProblem(name: string): string | null {
+  if (name.length > BURST_NAME_MAX) return `${BURST_NAME_MAX} characters at most.`;
+  if (name.includes("/")) return "No slash: it separates folders.";
+  if (!burstSlug(name)) return "Needs a letter or digit (A-Z, 0-9): its branch is named from them.";
+  return null;
+}
 
 /** Session-level actions and setup. Optional until the main process has them; the renderer then uses fixtures. */
 export interface EffortActions {

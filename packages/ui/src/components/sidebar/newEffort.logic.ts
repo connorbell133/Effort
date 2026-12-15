@@ -1,4 +1,4 @@
-import { NEW_EFFORT_NAME, type EffortHome, type EffortSummary } from "../../shared/effort.ts";
+import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, type EffortHome, type EffortSummary } from "../../shared/effort.ts";
 
 /**
  * Where existing efforts work, most recent first: each orchestrator's folder, then its shells' and services'. Burst
@@ -17,8 +17,33 @@ export function recentCheckouts(homes: EffortHome[], max = 8): string[] {
 /** Why `name` can't be a new effort, before asking the CLI (which checks again); null when it can. */
 export function newEffortProblem(name: string, efforts: EffortSummary[]): string | null {
   if (!name) return null; // nothing typed yet
-  if (name !== name.trim() || !NEW_EFFORT_NAME.test(name)) return "Letters, digits, spaces, _ . - (no slash), 64 at most.";
+  if (name !== name.trim() || !NEW_EFFORT_NAME.test(name)) return NEW_EFFORT_RULE;
   const config = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
   if (efforts.some((e) => e.session === name || e.name === config || e.name === name)) return `${name} is taken.`;
+  return null;
+}
+
+/**
+ * The folder error a failed start means, shown under the Working directory until the path changes; null for any other
+ * failure. The desktop app says "<dir> is not a directory"; the engine, for the browser, "Choose an existing project directory."
+ */
+export function dirFailure(error: unknown): string | null {
+  return /is not a directory|existing project directory|folder_unavailable|ENOENT/i.test(String(error))
+    ? "No folder at this path. Choose an existing directory."
+    : null;
+}
+
+/**
+ * Why Start effort is off, in the order the form is filled; null when it can start. A problem the form already shows
+ * under its field (a bad name or path) is not repeated.
+ */
+export function startBlocker(f: {
+  name: string; dir: string; fieldProblem: boolean; canStart: boolean; needsModel: boolean; picked: boolean;
+}): string | null {
+  if (!f.canStart) return "Starting an effort is not available here.";
+  if (f.fieldProblem) return "Fix the field marked above.";
+  if (!f.name) return "Name the effort to start it.";
+  if (!f.dir) return "Choose a working directory to start it.";
+  if (f.needsModel && !f.picked) return "Choose the orchestrator's model to start it.";
   return null;
 }

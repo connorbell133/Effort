@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { Bag } from "./core.ts";
+import { burstSlug } from "../shared/effort.ts";
 import { fill } from "./burst.ts";
 import { bootstrapNewWorktree, withGitWorktreeAdd, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
@@ -200,7 +201,7 @@ export function planCheckout(o: {
   const there = (top: string | null) => (top ? live.filter((b) => tops.get(b) === top).map((b) => b.name) : []);
   const writes = burstWrites(p, a);
   const inUse = checkoutsInUse(blocks, spawned);
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const slug = burstSlug(name);
   let checkout: string, branch: string | null, base: string | null = null, commit: string | null = null;
   let pinned = false;
   if (useDir) {
