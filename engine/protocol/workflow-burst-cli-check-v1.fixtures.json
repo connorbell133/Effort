@@ -1,0 +1,68 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.cli.check",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "block": "block:caller",
+          "cwd": "/work/project",
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ],
+            "approved": false
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "agent": "codex",
+          "kind": "codex",
+          "model": null,
+          "model_source": "default",
+          "skills": [],
+          "unavailable": [],
+          "discoverable": [],
+          "layout": {
+            "refused": null
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.cli.check",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "block": "block:caller",
+          "cwd": "relative",
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ],
+            "approved": false
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

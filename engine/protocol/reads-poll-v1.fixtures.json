@@ -1,0 +1,40 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "poll",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "ok": true
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "poll",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "ok": false
+    }
+  ]
+}

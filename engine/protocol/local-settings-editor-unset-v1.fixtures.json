@@ -1,0 +1,44 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.unset",
+        "params": {
+          "scope": {
+            "kind": "effort",
+            "effort": "Fixture"
+          },
+          "key": "burst.agents.claude.cmd"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": []
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.unset",
+        "params": {
+          "scope": {
+            "kind": "effort",
+            "effort": "Fixture"
+          },
+          "key": "theme",
+          "value": "x"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

@@ -1,0 +1,72 @@
+appId: com.connorbell133.effort
+productName: Effort
+artifactName: 'Effort-${version}-${arch}.${ext}'
+directories:
+  output: dist
+# Koffi loads libtranscribe and its sibling libraries by real filesystem path.
+asar: false
+npmRebuild: false
+files:
+  - out/**/*
+  # The renderer dependencies are already bundled by Vite.
+  - '!node_modules/!(@transcribe-cpp|transcribe-cpp|@koromix|koffi|undici|@opentelemetry)/**/*'
+extraResources:
+  # Keep the CLI, supervisor, plugin and Lua paths relative to one real root.
+  - from: ../..
+    to: .
+    filter:
+      - LICENSE
+      - bin/rex-effort*
+      - bin/rex-effort-guard/git
+      - rex/*.lua
+      - skills/**/*
+      - .claude-plugin/*.json
+      - hooks/hooks.json
+      - hooks/codex.json
+      - apps/desktop/package.json
+      - apps/cli/src/**/*.ts
+      - apps/cli/src/commands.json
+      - apps/cli/package.json
+      - '!**/*.test.ts'
+  # The CLI and the gateway use the same public SDK as Electron.
+  - from: ../../packages/client-ts
+    to: node_modules/@effort/client-ts
+    filter:
+      - package.json
+      - dist/**/*
+  - from: ../../packages/gateway
+    to: node_modules/@effort/gateway
+    filter:
+      - package.json
+      - bin/**/*
+      - dist/**/*
+  - from: ../../engine/node/dist
+    to: engine/node
+    filter:
+      - '**/*'
+      - '!node_modules/**/*'
+  - from: ../../engine/node/dist/node_modules
+    to: engine/node/node_modules
+    filter:
+      - '**/*'
+afterPack: scripts/retain-engine-paths.cjs
+publish:
+  provider: github
+  owner: connorbell133
+  repo: Effort
+  private: false
+dmg:
+  writeUpdateInfo: false
+mac:
+  icon: ../../packages/ui/public/icon-512.png
+  target:
+    - target: zip
+      arch: [arm64]
+    - target: dmg
+      arch: [arm64]
+  type: distribution
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Effort uses the microphone when you dictate a message.

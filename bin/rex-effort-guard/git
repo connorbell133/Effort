@@ -1,0 +1,24 @@
+#!/bin/sh
+# The supervisor prepends this directory for managed harnesses and keeps the original Git search path.
+if [ -z "$REX_EFFORT_GIT_PATH" ]; then
+  printf '%s\n' 'Effort Git guard needs its supervisor PATH.' >&2
+  exit 125
+fi
+real_git=$(PATH="$REX_EFFORT_GIT_PATH" command -v git) || exit 127
+if [ -n "$REX_BLOCK" ]; then
+  case "$1" in
+    status|rev-parse|diff|log|show|ls-files|config|symbolic-ref) ;;
+    *)
+      root="$(dirname -- "$0")/../.."
+      engine="$root/engine/node/src/engine/guard.ts"
+      if [ ! -f "$engine" ]; then engine="$root/src/engine/guard.ts"; fi
+      ELECTRON_RUN_AS_NODE=1 PATH="$REX_EFFORT_GIT_PATH" "${REX_EFFORT_NODE:-node}" "$engine" git-command "$@"
+      case $? in
+        0) ;;
+        11) export PATH="$REX_EFFORT_GIT_PATH";;
+        *) exit 1;;
+      esac
+      ;;
+  esac
+fi
+exec "$real_git" "$@"

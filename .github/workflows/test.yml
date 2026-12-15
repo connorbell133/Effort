@@ -1,0 +1,364 @@
+name: test
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  installed-recovery-paths:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.paths.outputs.required }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - run: node --test .github/scripts/installed-recovery-paths.test.mjs .github/scripts/installed-recovery-inputs.test.mjs
+      - id: paths
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: node .github/scripts/installed-recovery-paths.mjs >> "$GITHUB_OUTPUT"
+  installed-recovery:
+    needs: [installed-recovery-paths, standalone-client, standalone-ui, standalone-engine, standalone-gateway, standalone-desktop]
+    if: needs.installed-recovery-paths.outputs.required == 'true'
+    uses: ./.github/workflows/installed-client-acceptance.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      revision: ${{ github.sha }}
+      recovery_artifact_ids: ${{ format('{0},{1},{2},{3},{4},{5},{6}', needs.standalone-engine.outputs.engine-artifact-id, needs.standalone-client.outputs.cli-artifact-id, needs.standalone-gateway.outputs.gateway-artifact-id, needs.standalone-client.outputs.sdk-artifact-id, needs.standalone-ui.outputs.ui-artifact-id, needs.standalone-gateway.outputs.web-artifact-id, needs.standalone-desktop.outputs.desktop-artifact-id) }}
+  standalone-client:
+    uses: ./.github/workflows/client-ts.yml
+  standalone-ui:
+    uses: ./.github/workflows/ui-package.yml
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - run: node --test engine/protocol/node-conformance.test.mjs
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir packages/ui install --frozen-lockfile
+      - run: pnpm --dir apps/web install --frozen-lockfile
+      - run: pnpm --dir apps/desktop install --frozen-lockfile
+      - run: node --test apps/desktop/scripts/check-package-boundaries.test.mjs .github/scripts/verify-package-resources.test.mjs
+      - run: pnpm --dir apps/desktop build:client
+      - run: node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
+      - run: node apps/desktop/scripts/check-package-boundaries.mjs
+      - run: pnpm --dir packages/ui typecheck
+      - run: pnpm --dir packages/ui test
+      - run: pnpm --dir apps/web build
+      - run: pnpm --dir apps/desktop typecheck
+      - run: pnpm --dir apps/desktop build
+      - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
+      - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs
+      - name: Verify pending burst recovery across browser reload
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
+      - name: Verify send and receive navigation in the built renderer
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
+          RECIPIENT_PROOF_DIR: ${{ runner.temp }}/recipient-proof
+        run: |
+          mkdir -p "$RECIPIENT_PROOF_DIR"
+          node apps/desktop/scripts/sent-recipient.test.mjs
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: recipient-navigation
+          path: ${{ runner.temp }}/recipient-proof/
+          if-no-files-found: error
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - run: pnpm --dir packages/client-ts build
+      - run: pnpm --dir apps/cli install --frozen-lockfile
+      - run: pnpm --dir apps/desktop test
+      - run: pnpm --dir apps/cli test
+      - run: pnpm --dir apps/web typecheck
+      - run: pnpm --dir apps/web test
+  standalone-engine:
+    outputs:
+      engine-artifact-id: ${{ steps.engine-artifact.outputs.artifact-id }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir engine/node typecheck
+      - run: pnpm --dir engine/node test
+      - run: pnpm --dir engine/node build
+      - run: pnpm --dir engine/node smoke
+      - name: Package and exercise only the engine and its declared integrations
+        run: |
+          isolated="$(mktemp -d)"
+          trap 'rm -rf "$isolated"' EXIT
+          installed="$isolated/installed"
+          artifact="$RUNNER_TEMP/effort-engine-artifact"
+          archive="$artifact/effort-engine.tar.gz"
+          mkdir -p "$isolated/engine/node" "$isolated/bin" "$installed" "$artifact"
+          cp -a engine/node/{bin,src,starter,rex_effort,scripts,package.json,pnpm-lock.yaml,tsconfig.json} "$isolated/engine/node/"
+          cp -a LICENSE rex skills .claude-plugin hooks "$isolated/"
+          cp -a bin/rex-effort-guard "$isolated/bin/"
+          test ! -e "$isolated/apps"
+          pnpm --dir "$isolated/engine/node" install --frozen-lockfile --offline
+          pnpm --dir "$isolated/engine/node" typecheck
+          node --test "$isolated/engine/node/src/engine/"{harnessReads,workflowWorker}.test.ts
+          pnpm --dir "$isolated/engine/node" build --engine-only
+          tar -czf "$archive" -C "$isolated/engine/node/dist" .
+          tar -xzf "$archive" -C "$installed"
+          entry="$(node -p 'require(process.argv[1]).executable' "$installed/engine-artifact.json")"
+          test "$entry" = bin/rex-effort-engine
+          test -x "$installed/$entry"
+          pnpm --dir "$isolated/engine/node" smoke --engine-only-artifact="$installed"
+          revision="$(git rev-parse HEAD)"
+          node .github/scripts/package-artifact-metadata.mjs engine "$revision" "$archive" "$entry" > "$artifact/artifact.json"
+          node .github/scripts/verify-package-resources.mjs engine "$revision" "$installed" > "$artifact/resources.json"
+      - name: Stage the built engine for desktop packaging without engine source
+        env:
+          DESKTOP_STAGE: ${{ runner.temp }}/effort-desktop-engine
+        run: |
+          artifact="$RUNNER_TEMP/effort-engine-artifact"
+          unpacked="$(mktemp -d)"
+          trap 'rm -rf "$unpacked"' EXIT
+          tar -xzf "$artifact/effort-engine.tar.gz" -C "$unpacked"
+          artifact="$unpacked"
+          desktop="$DESKTOP_STAGE/apps/desktop"
+          mkdir -p "$desktop/scripts"
+          cp apps/desktop/package.json "$desktop/"
+          cp apps/desktop/scripts/{build-engine,desktop-release,stage-artifact}.mjs "$desktop/scripts/"
+          EFFORT_DESKTOP_ENGINE_ARTIFACT="$artifact" node "$desktop/scripts/build-engine.mjs"
+          test ! -e "$DESKTOP_STAGE/engine/node/src"
+          cmp "$artifact/engine-artifact.json" "$DESKTOP_STAGE/engine/node/dist/engine-artifact.json"
+          "$DESKTOP_STAGE/engine/node/dist/bin/rex-effort-engine" --help | grep -F 'Usage: rex-effort-engine'
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: engine-artifact
+        with:
+          name: effort-engine-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/effort-engine-artifact/effort-engine.tar.gz
+            ${{ runner.temp }}/effort-engine-artifact/artifact.json
+            ${{ runner.temp }}/effort-engine-artifact/resources.json
+          if-no-files-found: error
+  standalone-gateway:
+    needs: [standalone-client, standalone-engine]
+    outputs:
+      gateway-artifact-id: ${{ steps.gateway-artifact.outputs.artifact-id }}
+      web-artifact-id: ${{ steps.web-artifact.outputs.artifact-id }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - name: Verify gateway packs from isolated source
+        run: node --test packages/gateway/test/source-build.test.mjs
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-engine.outputs.engine-artifact-id }}
+          path: ${{ runner.temp }}/effort-gateway-inputs/engine
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-client.outputs.sdk-artifact-id }}
+          path: ${{ runner.temp }}/effort-gateway-inputs/sdk
+      - name: Stage only gateway sources and verify the engine and SDK archives
+        run: |
+          revision="$(git rev-parse HEAD)"
+          downloads="$RUNNER_TEMP/effort-gateway-inputs"
+          source="$RUNNER_TEMP/effort-gateway-source"
+          installed="$RUNNER_TEMP/effort-gateway-engine"
+          mkdir "$source" "$installed"
+          git archive "$revision" packages/gateway | tar -xf - -C "$source"
+          node --input-type=module - "$revision" "$downloads" "$GITHUB_ENV" <<'VERIFY'
+          import assert from "node:assert/strict";
+          import { appendFile, readFile } from "node:fs/promises";
+          import { basename, join } from "node:path";
+          import { packageArtifactMetadata } from "./.github/scripts/package-artifact-metadata.mjs";
+          const [revision, downloads, output] = process.argv.slice(2);
+          for (const [name, entry, variable] of [
+            ["engine", "bin/rex-effort-engine", null],
+            ["sdk", "dist/index.js", "EFFORT_TEST_SDK_ARCHIVE"],
+          ]) {
+            const meta = JSON.parse(await readFile(join(downloads, name, "artifact.json"), "utf8"));
+            assert.equal(basename(meta.archive), meta.archive);
+            const archive = join(downloads, name, meta.archive);
+            assert.deepEqual(meta, await packageArtifactMetadata(name, revision, archive, entry));
+            if (variable) await appendFile(output, variable + "=" + archive + "\n");
+          }
+          VERIFY
+          tar -xzf "$downloads/engine/effort-engine.tar.gz" -C "$installed"
+          printf 'EFFORT_TEST_ENGINE_ARTIFACT=%s\nEFFORT_TEST_GATEWAY_SOURCE=%s\n' "$installed" "$source/packages/gateway" >> "$GITHUB_ENV"
+          test ! -e "$source/engine"
+          test ! -e "$source/apps"
+      - run: node --test apps/web/scripts/build-isolated.test.mjs
+      - name: Build web assets from only the web, UI and SDK sources
+        run: |
+          staged_web="$(mktemp -d "$RUNNER_TEMP/effort-web.XXXXXX")"
+          node apps/web/scripts/build-isolated.mjs "$staged_web"
+          printf 'EFFORT_TEST_WEB_STAGE_ROOT=%s\n' "$staged_web" >> "$GITHUB_ENV"
+      - run: node --test packages/gateway/test/browser-routes.test.mjs packages/gateway/test/setup-probes.test.mjs
+      - name: Verify separate gateway, engine, and browser installations
+        env:
+          EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test packages/gateway/test/installed.test.mjs
+      - run: node --test packages/gateway/test/launchAgent.test.ts
+      - name: Record verified gateway and web artifact provenance
+        env:
+          EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts
+        run: |
+          artifact="$EFFORT_STANDALONE_ARTIFACT_DIR"
+          revision="$(git rev-parse HEAD)"
+          gateway_archives=("$artifact/gateway/"*.tgz)
+          test "${#gateway_archives[@]}" -eq 1
+          node .github/scripts/package-artifact-metadata.mjs gateway "$revision" "${gateway_archives[0]}" bin/rex-effort-gateway.mjs > "$artifact/gateway/artifact.json"
+          node .github/scripts/package-artifact-metadata.mjs web "$revision" "$artifact/web/effort-web.tar.gz" index.html > "$artifact/web/artifact.json"
+          installed="$(mktemp -d "$RUNNER_TEMP/effort-gateway-web.XXXXXX")"
+          mkdir "$installed/gateway" "$installed/web"
+          tar -xzf "${gateway_archives[0]}" --strip-components=1 -C "$installed/gateway"
+          tar -xzf "$artifact/web/effort-web.tar.gz" -C "$installed/web"
+          node .github/scripts/verify-package-resources.mjs gateway "$revision" "$installed/gateway" > "$artifact/gateway/resources.json"
+          node .github/scripts/verify-package-resources.mjs web "$revision" "$installed/web" > "$artifact/web/resources.json"
+          node --input-type=module - "$RUNNER_TEMP/effort-gateway-inputs" "$artifact/gateway/inputs.json" <<'MANIFEST'
+          import { readFile, writeFile } from "node:fs/promises";
+          import { join } from "node:path";
+          const [downloads, output] = process.argv.slice(2);
+          const inputs = {};
+          for (const name of ["engine", "sdk"])
+            inputs[name] = JSON.parse(await readFile(join(downloads, name, "artifact.json"), "utf8"));
+          await writeFile(output, JSON.stringify({ version: 1, ...inputs }, null, 2) + "\n");
+          MANIFEST
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: gateway-artifact
+        with:
+          name: effort-gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-browser-gateway-artifacts/gateway/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: web-artifact
+        with:
+          name: effort-web-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-browser-gateway-artifacts/web/
+          if-no-files-found: error
+  standalone-desktop:
+    needs: [standalone-client, standalone-ui, standalone-engine, standalone-gateway]
+    outputs:
+      desktop-artifact-id: ${{ steps.desktop-artifact.outputs.artifact-id }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-client.outputs.sdk-artifact-id }}
+          path: ${{ runner.temp }}/effort-desktop-inputs/sdk
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-client.outputs.cli-artifact-id }}
+          path: ${{ runner.temp }}/effort-desktop-inputs/cli
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-ui.outputs.ui-artifact-id }}
+          path: ${{ runner.temp }}/effort-desktop-inputs/ui
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-engine.outputs.engine-artifact-id }}
+          path: ${{ runner.temp }}/effort-desktop-inputs/engine
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.standalone-gateway.outputs.gateway-artifact-id }}
+          path: ${{ runner.temp }}/effort-desktop-inputs/gateway
+      - name: Prepare the virtual display for packaged Electron
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+      - name: Build the desktop with only verified public packages and prebuilt binaries
+        run: |
+          revision="$(git rev-parse HEAD)"
+          downloads="$RUNNER_TEMP/effort-desktop-inputs"
+          inputs="$RUNNER_TEMP/effort-desktop-extracted"
+          stage="$RUNNER_TEMP/effort-desktop-source"
+          artifact="$RUNNER_TEMP/effort-desktop-artifact"
+          node --test .github/scripts/installed-client-inputs.test.mjs apps/desktop/scripts/build-isolated.test.mjs
+          node .github/scripts/installed-client-inputs.mjs desktop-inputs "$revision" "$downloads" "$inputs"
+          node apps/desktop/scripts/build-isolated.mjs "$stage" --ui "$inputs/ui" --sdk "$inputs/sdk" \
+            --gateway "$inputs/gateway" --engine "$inputs/engine" --cli "$inputs/cli"
+          mkdir -p "$artifact/inputs"
+          for component in engine cli sdk gateway ui; do
+            mkdir "$artifact/inputs/$component"
+            cp "$downloads/$component/"{artifact,resources}.json "$artifact/inputs/$component/"
+          done
+          mkdir "$RUNNER_TEMP/effort-desktop-installed"
+          archive="$artifact/effort-desktop-linux.tar.gz"
+          tar -czf "$archive" -C "$stage/apps/desktop/dist/linux-unpacked" .
+          installed="$RUNNER_TEMP/effort-desktop-installed"
+          tar -xzf "$archive" -C "$installed"
+          node .github/scripts/package-artifact-metadata.mjs desktop "$revision" "$archive" rex-effort-mac > "$artifact/artifact.json"
+          node .github/scripts/verify-package-resources.mjs desktop "$revision" "$installed" > "$artifact/resources.json"
+          node "$installed/resources/bin/rex-effort" --help | grep -F 'rex-effort'
+          node "$installed/resources/engine/node/bin/rex-effort-engine" --help | grep -F 'Usage: rex-effort-engine'
+          timeout 60s node apps/desktop/scripts/verify-packaged-headless.mjs "$installed/rex-effort-mac" "$installed/resources"
+          timeout 90s xvfb-run -a node apps/desktop/scripts/verify-isolated-launch.mjs             "$installed" "$inputs/engine/bin/rex-effort-engine" "$stage/apps/desktop/package.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        id: desktop-artifact
+        with:
+          name: effort-desktop-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/effort-desktop-artifact/
+          if-no-files-found: error
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+      - run: uv run --with lupa python -m unittest discover tests
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Gitleaks
+        env:
+          GITLEAKS_VERSION: '8.27.2'
+          GITLEAKS_SHA256: 141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Scan commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          range=HEAD
+          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            range="$BASE_SHA..HEAD"
+          fi
+          gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent $range"
+      - name: Test the staged-only hook
+        run: sh tests/gitleaks-hook.sh

@@ -1,0 +1,45 @@
+name: Independent protocol peer
+on:
+  pull_request:
+    paths:
+      - 'engine/protocol/**'
+      - 'engine/node/**'
+      - 'packages/client-ts/**'
+      - 'apps/desktop/src/main/engineContracts.ts'
+      - '.github/workflows/independent-protocol.yml'
+  # Two green PRs can merge cleanly and still leave a generated file stale. Recheck main after each merge.
+  push:
+    branches: [main]
+    paths:
+      - 'engine/protocol/**'
+      - 'engine/node/**'
+      - 'packages/client-ts/**'
+      - 'apps/desktop/src/main/engineContracts.ts'
+      - '.github/workflows/independent-protocol.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  peer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - run: pnpm --dir engine/node install --frozen-lockfile
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - name: Check the generated wire contract
+        run: node packages/client-ts/scripts/contract-generate.mjs --check
+      - name: Compare Node and SDK contracts with the portable schemas
+        run: |
+          node --test engine/protocol/contract-check.test.mjs engine/protocol/node-conformance.test.mjs
+          pnpm --dir packages/client-ts build
+          node --test packages/client-ts/test/contract-types.test.mjs
+      - run: pnpm --dir engine/node build
+      - name: Exercise the standalone engine from a fresh Python peer
+        run: node engine/node/scripts/smoke.mjs --external-peer=engine/protocol/peers/node-driver.mjs
+      - name: Exercise the packed SDK with a substitute Python host
+        run: node engine/protocol/peers/sdk-driver.mjs

@@ -1,0 +1,1323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 launch, delivery, signals and review operation contracts",
+  "$defs": {
+    "flagValue": {
+      "type": "string",
+      "pattern": "^(?!-{1,2}[^0-9\\s]\\S*$)[^\\u0000]*$"
+    },
+    "skillName": {
+      "type": "string",
+      "pattern": "^[^\\u0000]*\\S[^\\u0000]*$",
+      "x-effort-maxUtf16CodeUnits": 1024
+    },
+    "launchCheck": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "profile": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "repo": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "dir": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "base": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "name": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "parent": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "without": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "launchCreate": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "profile": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "repo": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "dir": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "base": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "name": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "parent": {
+          "$ref": "#/$defs/flagValue"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "without": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "task": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        }
+      },
+      "required": [
+        "effort",
+        "task",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "skillOffer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "rex-effort",
+            "repo",
+            "user",
+            "config",
+            "path",
+            "system"
+          ]
+        },
+        "delivery": {
+          "enum": [
+            "plugin",
+            "native"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "source",
+        "scope",
+        "delivery"
+      ],
+      "additionalProperties": false
+    },
+    "skillStatus": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "rex-effort",
+            "repo",
+            "user",
+            "config",
+            "path",
+            "system"
+          ]
+        },
+        "delivery": {
+          "enum": [
+            "plugin",
+            "native",
+            null
+          ]
+        },
+        "seen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "others": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "spec",
+        "path",
+        "source",
+        "scope",
+        "delivery",
+        "seen",
+        "available",
+        "reason",
+        "others"
+      ],
+      "additionalProperties": false
+    },
+    "layout": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "enum": [
+            "automatic",
+            "ask",
+            "manual"
+          ]
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "new": {
+          "type": "boolean"
+        },
+        "role": {
+          "enum": [
+            "writer",
+            "helper"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "others": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "refused": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "refused"
+      ],
+      "additionalProperties": false
+    },
+    "skillCheck": {
+      "type": "object",
+      "properties": {
+        "checkout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "type": "string"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_source": {
+          "enum": [
+            "override",
+            "profile",
+            "default"
+          ]
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillStatus"
+          }
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "discoverable": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillOffer"
+          }
+        },
+        "from": {
+          "enum": [
+            "launch",
+            "profile",
+            "none"
+          ]
+        },
+        "layout": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/layout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pr_without_remote": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent",
+        "kind",
+        "model",
+        "model_source",
+        "skills",
+        "unavailable",
+        "discoverable"
+      ],
+      "additionalProperties": false
+    },
+    "receipt": {
+      "$ref": "operations-v1.schema.json#/$defs/outcome"
+    },
+    "binding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "effort": {
+              "$ref": "operations-v1.schema.json#/$defs/effort"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            },
+            "project": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "kind": {
+              "const": "opencode"
+            }
+          },
+          "required": [
+            "effort",
+            "block",
+            "project",
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effort": {
+              "$ref": "operations-v1.schema.json#/$defs/effort"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            },
+            "project": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "kind": {
+              "const": "claude"
+            },
+            "session": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            }
+          },
+          "required": [
+            "effort",
+            "block",
+            "project",
+            "kind",
+            "session"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effort": {
+              "$ref": "operations-v1.schema.json#/$defs/effort"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            },
+            "project": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "kind": {
+              "const": "codex"
+            },
+            "session": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "terminal": {
+              "const": true
+            }
+          },
+          "required": [
+            "effort",
+            "block",
+            "project",
+            "kind",
+            "session"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "send": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "sendLocal": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "queue": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "caller": {
+          "type": "object",
+          "properties": {
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            },
+            "codexThread": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "actor": {
+              "enum": [
+                "app",
+                "engine"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "effort",
+        "target",
+        "timeout",
+        "text",
+        "queue",
+        "force"
+      ],
+      "additionalProperties": false
+    },
+    "signalAsk": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "signalDone": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "signalWait": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "until": {
+          "enum": [
+            "idle",
+            "done",
+            "ask"
+          ]
+        }
+      },
+      "required": [
+        "effort",
+        "target",
+        "timeout",
+        "until"
+      ],
+      "additionalProperties": false
+    },
+    "signalResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "exitCode": {
+          "const": 124
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "deliveryResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "delivered",
+            "unknown",
+            "timeout"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "verdict": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedDone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedRound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedAvailability": {
+          "enum": [
+            "live",
+            "recorded"
+          ]
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "queueDefer": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "preserve": {
+          "type": "boolean"
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedRound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedPredecessor": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedPredecessorQueueId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "block",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "queueTarget": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedQueueId": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedAfter": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "queueMove": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedQueueId": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedAfter": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "json": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "effort",
+        "name",
+        "position"
+      ],
+      "additionalProperties": false
+    },
+    "text": {
+      "type": "string"
+    },
+    "verdict-select-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "kind": {
+          "enum": [
+            "accept",
+            "reject"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "kind",
+        "target",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "verdict-select-result": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "expectedRound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedAvailability": {
+          "enum": [
+            "live",
+            "recorded"
+          ]
+        },
+        "expectedDone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "block",
+        "expectedRound",
+        "expectedCheckout",
+        "expectedAvailability",
+        "expectedDone"
+      ],
+      "additionalProperties": false
+    },
+    "queue-defer-select-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "target",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "queue-defer-select-result": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "expectedRound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedCheckout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expectedPredecessor": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "expectedPredecessorQueueId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "block",
+        "expectedRound",
+        "expectedCheckout",
+        "expectedPredecessor",
+        "expectedPredecessorQueueId"
+      ],
+      "additionalProperties": false
+    },
+    "queue-list-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "json": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "kickoff-read-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "json": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "kickoff-ack-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "callerBlock": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "codexThread": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "cliBurstOptions": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "dir": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "in": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "replace": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "move_to": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "level": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "holds": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "from_orchestrator": {
+          "type": "boolean"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "from_last_commit": {
+          "type": "boolean"
+        },
+        "ask_writer": {
+          "type": "boolean"
+        },
+        "skill": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "without_skill": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillName"
+          }
+        },
+        "owns": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$",
+            "x-effort-maxUtf16CodeUnits": 8192
+          }
+        },
+        "fork": {
+          "oneOf": [
+            {
+              "const": true
+            },
+            {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            }
+          ]
+        },
+        "as": {
+          "enum": [
+            "writer",
+            "helper"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "burst-cli-resolve-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^session:[A-Za-z0-9_-]{1,64}$"
+        },
+        "check": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "check"
+      ],
+      "additionalProperties": false
+    },
+    "burst-cli-resolve-result": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "enum": [
+            "effort",
+            "session",
+            "global",
+            "standing"
+          ]
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "effort",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "burst-cli-check-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "enum": [
+            "effort",
+            "session",
+            "global",
+            "standing"
+          ]
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "options": {
+          "$ref": "#/$defs/cliBurstOptions"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "cwd",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "burst-cli-create-params": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "enum": [
+            "effort",
+            "session",
+            "global",
+            "standing"
+          ]
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "options": {
+          "$ref": "#/$defs/cliBurstOptions"
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "task": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "brief": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "enum": [
+                "file",
+                "stdin"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "by": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "cwd",
+        "options",
+        "requestId",
+        "task"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

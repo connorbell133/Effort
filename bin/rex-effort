@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const packagedGateway = new URL("../node_modules/@effort/gateway/bin/rex-effort-gateway.mjs", import.meta.url);
+const checkoutGateway = new URL("../packages/gateway/bin/rex-effort-gateway.mjs", import.meta.url);
+const gateway = existsSync(packagedGateway) ? packagedGateway : checkoutGateway;
+if (!process.env.REX_EFFORT_GATEWAY_ENTRY && existsSync(gateway)) {
+  process.env.REX_EFFORT_GATEWAY_ENTRY = fileURLToPath(gateway);
+  const renderer = ["../app/out/renderer/", "../apps/web/dist/", "../apps/desktop/out/renderer/"]
+    .map(path => new URL(path, import.meta.url)).find(path => existsSync(new URL("index.html", path)));
+  if (renderer) process.env.REX_EFFORT_WEB_ROOT ??= fileURLToPath(renderer);
+  if (!process.env.REX_EFFORT_ENGINE_SOCKET && !process.env.REX_EFFORT_ENGINE_EXECUTABLE) {
+    process.env.REX_EFFORT_GATEWAY_ENGINE_ENTRY = process.env.REX_EFFORT_ENGINE_ENTRY
+      ?? fileURLToPath(new URL("./rex-effort-engine", import.meta.url));
+  }
+}
+process.stdout.on("error", error => { if (error.code === "EPIPE") process.exit(0); throw error; });
+const error = failure => {
+  console.error(failure.projectLead && process.argv.includes("--json") ? JSON.stringify(failure.projectLead) : failure.message);
+  process.exitCode = Number.isInteger(failure.exitCode) ? failure.exitCode : 1;
+};
+const source = new URL("../apps/cli/src/main.ts", import.meta.url);
+const args = process.argv.slice(2);
+const checkout = existsSync(source);
+if (!checkout && process.env.REX_EFFORT_QUEUE_CLAIM && args.length === 5
+    && args[0] === "-e" && args[2] === "queue" && args[3] === "start") {
+  // Owners from the previous layout still invoke this CLI path with a recorded queue claim.
+  process.argv.splice(2, args.length, "queue-worker", args[1], args[4]);
+  import("../engine/node/bin/rex-effort-engine").catch(error);
+} else {
+  import(checkout ? source.href : new URL("../cli/src/main.ts", import.meta.url).href).then(({ main }) => main(args)).catch(error);
+}

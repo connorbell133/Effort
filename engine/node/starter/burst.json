@@ -1,0 +1,269 @@
+{
+  "agents": {
+    "claude": {
+      "kind": "claude",
+      "cmd": "claude --dangerously-skip-permissions",
+      "models": "^(claude|opus|sonnet|haiku|default|best)",
+      "model": "--model {model}",
+      "effort": "--effort {effort}",
+      "plugin": "--plugin-dir {plugin}",
+      "skills": "--plugin-dir {skills}",
+      "tools": "--tools {tools}",
+      "continue": "--resume {conversation}",
+      "prompt": "-- {prompt}",
+      "dialogs": {
+        "Yes, I trust this folder": "enter"
+      }
+    },
+    "claude-lean": {
+      "kind": "claude",
+      "models": "^(claude|opus|sonnet|haiku|default|best)",
+      "cmd": "claude --strict-mcp-config --no-chrome --setting-sources project --settings '{\"skipDangerousModePermissionPrompt\":true,\"permissions\":{\"defaultMode\":\"bypassPermissions\"}}'",
+      "model": "--model {model}",
+      "effort": "--effort {effort}",
+      "plugin": "--plugin-dir {plugin}",
+      "skills": "--plugin-dir {skills}",
+      "tools": "--tools {tools}",
+      "continue": "--resume {conversation}",
+      "prompt": "-- {prompt}",
+      "dialogs": {
+        "Allow external CLAUDE.md file imports?": "enter",
+        "Yes, I trust this folder": "enter"
+      }
+    },
+    "codex": {
+      "kind": "codex",
+      "cmd": "codex --dangerously-bypass-approvals-and-sandbox",
+      "models": "^(gpt-|o\\d|codex)",
+      "model": "--model {model}",
+      "effort": "-c model_reasoning_effort={effort}",
+      "prompt": "-- {prompt}",
+      "dialogs": {
+        "Trust this folder?": "enter"
+      },
+      "thread": {
+        "approvalPolicy": "never",
+        "sandbox": "danger-full-access"
+      },
+      "resume": "codex resume {thread}",
+      "hooks": "-c hooks={hooks}"
+    },
+    "opencode": {
+      "kind": "opencode",
+      "cmd": "opencode --auto",
+      "prompt": "--prompt {prompt}"
+    }
+  },
+  "finish": {
+    "report": "When finished, write your report to `{report}`, then run `rex-effort done` in your shell (that is how the effort learns you are done; it says what is still left).",
+    "pr": "Finish by committing, then run `rex-effort pr` in your shell: it pushes the branch you were started on and opens its pull request. Then write your report to `{report}`, then run `rex-effort done` in your shell (that is how the effort learns you are done; it says what is still left).",
+    "green": "Finish by committing, then run `rex-effort pr` in your shell: it pushes the branch you were started on and opens its pull request. Then run `rex-effort checks --wait`, fix what fails (it shows the failing jobs' logs), commit and run `rex-effort pr` again, until every check passes; you are not finished while a check is failing or pending. Then write your report to `{report}`, then run `rex-effort done` in your shell (that is how the effort learns you are done; it says what is still left).",
+    "standing": "You have no finish line: after each request, wait for the next one, and never run `rex-effort done`."
+  },
+  "checks": {
+    "report": [
+      "report"
+    ],
+    "pr": [
+      "pr",
+      "report"
+    ],
+    "green": [
+      "pr",
+      "green",
+      "report"
+    ],
+    "standing": []
+  },
+  "nudges": {
+    "report": "write your report to {report}, then run `rex-effort done`",
+    "pr": "commit, then run `rex-effort pr` to push your branch and open its pull request",
+    "green": "fix the failing checks on #{n} (`rex-effort checks` shows them), commit and run `rex-effort pr`, then `rex-effort checks --wait` until every one passes",
+    "proof": "#{n} needs proof of its head commit: follow your proof skill, then post it with `rex-effort proof post FILE|URL`"
+  },
+  "check_commands": {},
+  "texts": {
+    "project_context": "Project context (folder prefixes are suggestions, never exclusive ticket ownership):\n{context}",
+    "nudge": "You are not finished ({left}). Next: {next}.",
+    "next": "make the `{check}` check pass",
+    "pr_conventions": "Open your PR with `rex-effort pr` (not `git push` / `gh pr create`): it pushes the branch you were started on and puts `{name}` in the title, so the Board can find it. After an amend or rebase of commits you already pushed, `rex-effort pr --force`. `rex-effort checks` shows its checks and what is left; `rex-effort proof post FILE|URL` posts proof.",
+    "finish_no_remote": "This checkout has no GitHub origin, so there is no pull request to open and nothing to push: finish by committing your work on your branch, then write your report to `{report}`, then run `rex-effort done` in your shell (that is how the effort learns you are done; it says what is still left). Do not add a remote or ask for one.",
+    "left": {
+      "report": "write your report to {report}",
+      "pr": "open the pull request with `rex-effort pr`",
+      "green": "checks are {ci} on #{n}",
+      "proof": "#{n} has no proof for its head commit",
+      "custom": "the `{check}` check does not pass{output}",
+      "unknown": "no check named `{check}` (burst.json check_commands)"
+    },
+    "finish_commands": {
+      "not_burst": "run this in a burst's block: no burst was started in $REX_BLOCK",
+      "pr_helper": "{name} is a helper in a shared checkout: it does not commit or open a PR there; list the paths you changed in your report",
+      "pr_branch": "{name} is on {current}, not a branch of its own it was started on ({branch}): switch back to {branch}, or ask the orchestrator",
+      "pr_merged": "#{n} is already merged: {url}. Nothing to open; ask the orchestrator for the next step",
+      "pr_lookup_unavailable": "GitHub did not return pull request data for {repo}",
+      "pr_base_unavailable": "GitHub did not return base branch data for {repo}",
+      "pr_create_unconfirmed": "GitHub did not return the created pull request URL",
+      "push_timeout": "git push did not finish in {minutes} minutes (a pre-push hook?). The remote may have accepted it. Check the branch and PR before trying again, or ask the orchestrator",
+      "push_confirmed": "pushed {branch}. Could not confirm the pull request operation: {error}. Check the branch and PR before trying again",
+      "push_rejected": "not pushed: origin's {branch} has commits yours does not (non-fast-forward). If you amended or rebased commits you had already pushed, run `rex-effort pr --force` (git push --force-with-lease); if someone else pushed there (`--force` is refused then too), run `git fetch origin` and merge origin/{branch} first",
+      "pr_uncommitted": "{n} uncommitted paths are not in the PR: commit them and run `rex-effort pr` again",
+      "pr_body": "{task}\n\nFrom burst {name}, onto {base}.",
+      "no_pr": "no pull request yet: run `rex-effort pr`",
+      "left_summary": "left: {left}",
+      "nothing_left": "nothing left: run `rex-effort done`",
+      "done_left": "not recorded: {name} is not finished ({left}). Run `rex-effort done` again once these are done.",
+      "proof_unpushed": "this checkout is at {local} but #{n}'s head is {head}: proof is of the PR's head. Push your commits with `rex-effort pr` first, or check out {head} here, then record proof of what is pushed",
+      "proof_binary": "{file} is not text: upload it to GitHub (drop it into a PR comment) and post the URL it gets, which holds {marker}",
+      "proof_marker": "the proof check reads only a comment that holds `{marker}`: post the uploaded recording's URL, or a file that links it",
+      "proof_closed": "#{n} is {state}: proof goes on an open PR",
+      "proof_target": "{target} is not a file or a URL: give `rex-effort proof post` the proof's text file or its uploaded URL",
+      "proof_posted": "proof of {head} posted on #{n}: {url}",
+      "pr_opened": "pushed {branch}; opened {url}",
+      "pr_updated": "pushed {branch}; #{n} updated: {url}",
+      "checks_waiting": "#{n}: checks {ci}, waiting…",
+      "no_branch": "{name} has no branch of its own: the engine finds its PR by ticket and judges its pr, green and proof checks",
+      "no_block": "run this in the agent's block ($REX_BLOCK is not set)",
+      "not_configured": "{session} is not a configured effort",
+      "no_github": "{dir} has no GitHub origin: `rex-effort pr`, `checks` and `proof post` work on a GitHub repository",
+      "no_remote": "{dir} has no GitHub origin, so {name} has no pull request to open: it finishes on its commits and its report",
+      "pr_no_remote": "{dir} has no GitHub origin, so there is no pull request to open and nothing to push. Commit your work, write your report to {report}, then run `rex-effort done`. Do not add a remote or ask for one",
+      "recorded": "{kind} recorded for {name}: the engine tells the orchestrator"
+    },
+    "skills_loaded": "Skills loaded for this burst: {skills}.",
+    "skills_listed": "Skills for this burst. Read a skill's SKILL.md before doing what it covers:\n{skills}",
+    "where": "You are block {name} in the Rex session {session}, working in {checkout}. Your report goes to {report}.",
+    "read": "Read {brief} and carry it out.",
+    "shared": "- This checkout is shared with {blocks}: do not commit, switch branch, stash or reset in it. Leave your changes uncommitted and put the output of `rex-effort changed` (the paths you changed) in your report.",
+    "area": "- You write this checkout together with {blocks}. Your area is {owns}: edit and commit only there. A commit touching other paths is refused, and so are a stash and moving the branch. Do not switch branch. `rex-effort changed` lists the paths you changed.",
+    "guard_helper_commit": "rex-effort: {name} is a helper in {checkout} and helpers do not commit there. Leave your changes uncommitted; `rex-effort changed` lists them for your report. The writer commits.",
+    "guard_outside": "rex-effort: {name} owns {owns} in {checkout}, and this commit touches {paths}, outside that area. Unstage them (git restore --staged PATH) and leave them to their owner, or ask the orchestrator to change the areas (rex-effort writer).",
+    "guard_stash": "rex-effort: {checkout} is shared with {others}: a stash would take their uncommitted changes too. Refused.",
+    "guard_git_command": "rex-effort: {name} may not run git {command} in the shared checkout {checkout}. The command did not run.",
+    "guard_reset": "rex-effort: {name} is a helper in {checkout} and may not move {ref} (a reset). Refused. If Git had already reset the files, `git status` shows what changed.",
+    "guard_moved": "rex-effort: {name} moved {ref} in {checkout} other than by a commit of its own (a merge, reset or rebase), and the checkout is shared with {others}. Git cannot refuse this safely; the orchestrator is told.",
+    "guard_switch": "rex-effort: {name} switched {checkout} from {was} to {now}, and the checkout is shared with {others}. Git cannot refuse a switch; the orchestrator is told. Switch back: git switch {was}",
+    "edit_collision": "{name} cannot edit {path} in {checkout} while {owner} has work in that file. Coordinate with them before editing.",
+    "edit_outside": "{path} is outside your area in {checkout} ({owns}); its owner is {owner}. Leave it to them, or ask the orchestrator to change the areas (rex-effort writer).",
+    "edit_unconfirmed": "Effort could not confirm this checkout's edit guard. Wait for the host to reconnect, then retry the edit.",
+    "collision": "CHANGED TWICE in {checkout}: {path} was changed by {blocks}. Agree who keeps which change before either of you commits it; the orchestrator decides.",
+    "outside": "OUTSIDE ITS AREA in {checkout}: {block} changed {path}, and its area is {owns}. Leave the file to its owner, or ask the orchestrator to change the areas (rex-effort writer).",
+    "notice_guard": "CHECKOUT {name}: {text}",
+    "held": "- Do not touch (held by other blocks):",
+    "bootstrap_copied": "- Copied into this new checkout from {source} (the project's bootstrap): {files}. They are ignored files: never commit them.",
+    "bootstrap_passed": "- The project's checkout setup `{setup}` ran here and passed.",
+    "bootstrap_failed": "- The project's checkout setup `{setup}` ran here and failed (exit {code}). Run it again and fix what it needs before you rely on this checkout. Its output ended:\n{tail}",
+    "runtime": "- A server or port of your own: `rex-effort port` leases a free port; `rex-effort service start NAME -- 'CMD'` runs CMD (one shell line, in single quotes) in a block of its own with that port in $PORT, and `rex-effort retire NAME` stops it. `rex-effort hold ITEM` claims a shared thing (db:x, a file) for you alone; it is refused while another block holds it (`--wait` to wait).",
+    "switch_agent": "Continue as {role} block {name} in Rex session {session}, working in {checkout}. Read the brief at {brief} and any report already written at {report} before continuing. Branch: {branch}. PRs: {prs}.",
+    "switch_orchestrator": "You are the orchestrator of Rex session {session} in {checkout}. Read the handoff at {handoff} before continuing. Your effort skills are in {skills}.",
+    "rejected": "{name}: your work is not accepted yet. What is missing: {missing}. Do that, then run rex-effort done again.",
+    "follows": "- You continue after {after}, which the orchestrator accepted, in its checkout {checkout} on branch {branch}. Its report: {report}. Build on its commits; do not rewrite them.",
+    "notice_done": "DONE {name}: {what}",
+    "notice_ask": "ASK {name}: {what}",
+    "move_checkout_brief": "You are continuing in {to}. Work already on disk or committed stays in {from}. Inspect the original checkout and bring over only the changes this task still needs. Do not reset or remove that checkout.",
+    "move_checkout_notice": "{name} moved from {from} to {to}. Its previous work stays in {from}.",
+    "defer_checkout_brief": "This burst was paused after work began. Its original files and commits remain in {checkout} (branch {branch}). The previous report is at {report}. Inspect that checkout and bring over any work you still need. Do not remove the original checkout.",
+    "replace_brief": "# Carry on from {old}\n\nYou replace block {old}, which stopped and was retired. Work in {checkout} on branch {branch}; do not start over. Its PRs: {prs}. What was left: {left}. Read its report so far at {report} and keep writing there.\n\n## Its brief\n\n{brief}",
+    "readonly_changed": "{name} is read-only (profile {profile}) and {paths} changed in {checkout} since it started. Revert only edits you made yourself, file by file; never checkout, restore, reset, clean or stash, which would destroy the human's or another block's work. Put what you wanted to change in your report for a writer. Then run rex-effort done again. If a change is not yours, leave it and run rex-effort ask naming it instead.",
+    "fork_checkpoint_request": "{fork} is being forked from your checkout {checkout}, which has uncommitted changes. At your next safe point (it builds, nothing half-done), run rex-effort checkpoint \"<what this state is>\" and carry on. Without one within {seconds} seconds, {fork} starts from your last commit without them.",
+    "fork_helper_note": "FYI: {fork} was forked from this checkout at {commit} and works in {path}.",
+    "fork_brief": "Your checkout {path} is a fork of {parent} (branch {base}) from commit {commit}. Commit your work on its branch and do not open a PR for it: rex-effort merge-back {name} merges it into {base} locally once it is ready. Use rex-effort catch-up to take in what {base} gained since.",
+    "fork_left_out": "These files had uncommitted changes in {parent} and are not in your checkout (it starts from {commit}): {files}",
+    "merged_back": "{name} merged back into {into} ({commit}). Paths changed: {paths}",
+    "merge_back_resolve": "To merge back, {into} was merged into your branch and conflicts in: {files}. Resolve them, commit, then run rex-effort merge-back {name} again.",
+    "merge_back_resolve_here": "Merging {name} back into {into} conflicts in: {files}. The merge is started in your checkout: resolve them and commit, then run rex-effort merge-back {name} again.",
+    "merge_back_commit": "Merge back {name} ({branch}) into {into}",
+    "checkpoint_commit": "checkpoint: {what}",
+    "abandon_commit": "{name} abandoned: uncommitted work kept",
+    "new_orchestrator": "You are the orchestrator of Rex session {session} in {checkout}. Your effort skills are in {skills}. Read the rex-effort and effort-* SKILL.md files as needed. If an absolute kickoff path is supplied, read it first; rex-effort -e \"{session}\" kickoff prints this effort's kickoff and its source at any time. Otherwise, use any explicit kickoff text. With neither, run rex-effort -e \"{session}\" kickoff and rex-effort -e \"{session}\" config before asking for an objective. When you read a delegated kickoff, acknowledge the goal and your first action with rex-effort -e \"{session}\" kickoff --ack \"GOAL; FIRST ACTION\" (it reaches the source block the kickoff recorded; for a kickoff without one, use rex-effort -e SOURCE send SOURCE_BLOCK_ID with the explicitly identified source), then coordinate the work through bursts. Carry the distinction between the original human request and lead-added scope or constraints into acknowledgments, worker briefs and reports. Quote only verified human wording and label paraphrases or inferences. Attribute parent coordination to the parent even when it arrives with the user role. Preserve later human steering and work already under way if the kickoff arrives late. Ask only about a decision that blocks the first milestone. If a delegated kickoff is missing or unreadable, request it from the explicitly identified source if available and wait for the explicit handoff. Recover the assignment only from your own effort's kickoff or handoff and explicitly supplied source information. If this is a manual effort without an objective, wait for the human.",
+    "orchestrator": "Delegate substantive implementation, investigation, reviews and fixes to real agent blocks using rex-effort burst in this session. Do not do that work inline or substitute in-process subagents for bursts. Your work is to break down the objective, choose profiles, brief workers with scope and acceptance evidence, coordinate dependencies, monitor progress, inspect reports and verification evidence, integrate accepted results, and handle decisions. Keep routine coordination simple: read status, capture blocks, send focused instructions, and maintain notes as needed. When a worker is blocked or its evidence is incomplete, recover or reassign the work, or report the blocker; do not silently take over its task. Delegate substantive integration fixes too. A DONE notice is a report to assess, not proof that acceptance checks passed. Record your verdict with rex-effort accept BLOCK, or rex-effort reject BLOCK \"what is missing\" to send it back. Never merge a PR; the human owns that gate. These are role instructions, not runtime enforcement.",
+    "project_lead": "You are the dedicated project lead for {project} in {checkout}. Keep project context and priorities. When the human asks for a separate effort on a known project, use its checkout, host and applicable defaults. Ask one focused question only if an unknown blocks the start. Once you know the goal and first useful milestone, write a short kickoff file and create the effort immediately with rex-effort new CHILD --repo CHECKOUT --kickoff KICKOFF_FILE --json, run in your own block: the kickoff is in the child's state before its orchestrator starts, its first message names it, and this block is recorded as its source (--from BLOCK names another). Leave detailed planning to the child. Label the original human request separately from scope, milestones, acceptance evidence and constraints you add as Team Lead. Quote the human only when their wording is available and label paraphrases or inferences. Keep the handoff pending until the child replies with the goal and its first action (its rex-effort kickoff --ack arrives here as a message). For worker tasks within this effort, use rex-effort burst in this session. Brief workers with scope and acceptance evidence, inspect their reports and verification, and report decisions and outcomes to the human. Do not implement substantive work inline or repurpose other efforts. Never merge a PR; the human owns that gate.",
+    "new_orchestrator_kickoff": "Your kickoff is at {kickoff}, from {source}. Read it first, then acknowledge the goal and your first action with rex-effort -e \"{session}\" kickoff --ack \"GOAL; FIRST ACTION\".",
+    "kickoff_ack": "Kickoff acknowledged by effort {effort} (Rex session {session}): {text}",
+    "record_request": "RECORD #{n} {worktree} {tickets}",
+    "record_via_orchestrator": "Please get proof for {pr}: point {recorder}'s dev server at {worktree} (head {head}), then run `rex-effort record {pr} --recorder {recorder}`; it holds {recorder} and sends the request.",
+    "record_retake": " (retake: product files changed since {since}; head {head})",
+    "checkout_policy": "Checkout policy: {mode}. {rule} Protected checkouts, where no burst may write: {protected}.{cap} Before a burst, rex-effort burst --check (with the same flags) says where it would work: its checkout, whether it writes there or helps, what it starts from and who else is there. Describe a layout to the human in plain words: which checkout each block works in, who writes and who only reads, and what each starts from.",
+    "checkout_policy_rules": {
+      "automatic": "Each burst that changes code gets its own checkout: a new worktree and branch from the latest remote default branch. Read-only profiles join an existing checkout as helpers.",
+      "ask": "Before a burst that names no checkout, propose its layout to the human and wait for their approval, then run it with --approved. A burst that names its checkout (--repo, --dir) needs no approval.",
+      "manual": "Every burst must name its checkout: --repo REPO for a new worktree of its own, or --dir CHECKOUT (with --shared to join as a helper)."
+    },
+    "checkout_main": "each repository's main checkout",
+    "checkout_cap": " At most {max} checkouts made by bursts are in use at a time.",
+    "checkout_refused": "Checkout policy {mode} refuses this burst: {reason}",
+    "checkout_reasons": {
+      "protected": "{checkout} is protected: no burst may write there. Give it a worktree of its own (--repo {checkout}), or join as a helper with --shared.",
+      "manual": "it names no checkout. Name one: --repo REPO for a new worktree of its own, or --dir CHECKOUT --shared to join one as a helper.",
+      "ask": "it needs the human's approval. Proposed layout: {layout}. Show this to the human in plain words; once they approve, run the same burst again with --approved.",
+      "cap": "{n} checkouts made by bursts are in use, the most this policy allows ({max}). Wait for one to finish, join an existing checkout as a helper (--dir CHECKOUT --shared), or ask the human to raise checkout_policy.max_checkouts."
+    },
+    "checkout_layout": {
+      "new": "{name} writes in a new worktree {checkout} on a new branch {branch}, from {base} ({commit})",
+      "pinned": "{name} writes in the pinned checkout {checkout} on a new branch {branch}, from {base} ({commit})",
+      "join": "{name} works in {checkout} as a {role}{others}",
+      "others": ", alongside {blocks}"
+    },
+    "effort_checkout": "You work in {checkout}, a worktree of its own on branch {branch} from {base} ({commit}); the project's main checkout is {main}."
+  },
+  "checkout_policy": {
+    "mode": "automatic",
+    "max_checkouts": 0,
+    "protected": [
+      "main"
+    ],
+    "pinned": []
+  },
+  "worktrees": "~/worktrees",
+  "fork_checkpoint_seconds": 90,
+  "standing": {
+    "session": "Burst",
+    "dir": "~"
+  },
+  "collapse_in_rex": true,
+  "conventions": "conventions.md",
+  "skill_paths": [
+    "~/.claude/skills"
+  ],
+  "model_favorites": [],
+  "dictation_model": "whisper",
+  "hosts": {},
+  "bridgeNames": [],
+  "default": "backend",
+  "profiles": {
+    "ui": {
+      "agent": "claude",
+      "model": "opus",
+      "effort": "high",
+      "prompt": "ui.md",
+      "until": "green"
+    },
+    "backend": {
+      "agent": "claude",
+      "model": "sonnet",
+      "effort": "medium",
+      "prompt": "backend.md",
+      "until": "green"
+    },
+    "researcher": {
+      "agent": "claude",
+      "model": "opus",
+      "effort": "high",
+      "prompt": "researcher.md",
+      "until": "report",
+      "place": "dir",
+      "shared": true,
+      "readonly": true
+    },
+    "recorder": {
+      "agent": "claude-lean",
+      "model": "sonnet",
+      "effort": "medium",
+      "prompt": "recorder.md",
+      "until": "standing",
+      "place": "dir",
+      "dir": "~/.rex-effort/proofs",
+      "shared": true
+    }
+  }
+}

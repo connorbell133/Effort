@@ -1,0 +1,761 @@
+{
+  "snapshots": [
+    {
+      "name": "Shared", "session": "Shared", "host": "local", "orchestrator": null, "blocks": [],
+      "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+      "revision": {"host": "local", "epoch": "a", "sequence": 3, "observedAt": "2026-12-13T10:00:00Z"}
+    },
+    {
+      "name": "Shared", "session": "Shared", "host": "remote", "orchestrator": null, "blocks": [],
+      "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+      "revision": {"host": "remote", "epoch": "b", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+    },
+    {
+      "name": "Shared", "session": "Shared", "host": "legacy", "orchestrator": null, "blocks": [],
+      "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z"
+    },
+    {
+      "name": "Other", "session": "Other", "host": "local", "orchestrator": null, "blocks": [],
+      "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+      "revision": {"host": "local", "epoch": "a", "sequence": 3, "observedAt": "2026-12-13T10:00:00Z"}
+    }
+  ],
+  "events": [
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "fields": {"prs_at": null},
+          "revision": {"host": "local", "epoch": "a", "sequence": 4, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "fields": {"prs_at": null},
+          "revision": {"host": "local", "epoch": "a", "sequence": 4, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "ignore"
+    },
+    {
+      "host": "local",
+      "snapshot": {
+        "name": "Shared", "session": "Shared", "host": "local", "orchestrator": "block:worker",
+        "blocks": [
+          {
+            "id": "block:worker", "agent": "block:old", "previous": ["block:old"], "name": "Worker",
+            "role": "orchestrator", "state": "blocked", "folder": null, "placed": true, "host": "local",
+            "cwd": "/fixture", "ports": [], "holds": [], "now": "Reading the contract", "task": "",
+            "ticket": "EFT-212", "prs": [], "parent": null, "profile": null, "until": null, "checks": [],
+            "unfinished": null, "transcript": null, "brief": null, "report": null, "branch": "main",
+            "checkout": "/fixture", "checkout_role": "writer", "harness": "codex", "since": null,
+            "verdict": {
+              "verdict": "accepted", "text": "", "at": "2026-12-12T00:00:00Z", "done": null, "by": null
+            },
+            "futureBlockField": {"observed": true}
+          }
+        ],
+        "inbox": [
+          {
+            "id": "ask:block:worker", "kind": "ask", "block": "block:worker", "title": "ASK Worker",
+            "text": "Confirm the stream rules",
+            "prompt": {
+              "kind": "codex-hooks", "text": "Hooks need review",
+              "choices": [{"label": "Skip", "keys": ["1"], "futureChoiceField": true}]
+            },
+            "futureInboxField": false
+          }
+        ],
+        "prs": [
+          {
+            "repo": "owner/repo", "n": 1, "url": "https://example.test/owner/repo/pull/1",
+            "title": "Document the Board stream", "state": "open", "ci": null, "review": null,
+            "merge_ready": false, "tickets": ["EFT-212"], "block": null, "via": "ticket",
+            "futurePrField": null
+          },
+          {
+            "repo": "owner/tools", "n": 1, "url": "https://example.test/owner/tools/pull/1",
+            "title": "Tooling follow-up", "state": "open", "ci": null, "review": null,
+            "merge_ready": false, "tickets": ["EFT-212"], "block": null, "via": "ticket",
+            "futurePrField": null
+          }
+        ],
+        "tickets": [
+          {
+            "id": "EFT-212", "title": "Specify Board patches", "state": "Ready", "parent": null,
+            "prs": ["https://example.test/owner/repo/pull/1"], "futureTicketField": []
+          }
+        ],
+        "at": "2026-12-13T10:00:00Z",
+        "revision": {"host": "local", "epoch": "a", "sequence": 5, "observedAt": "2026-12-13T10:00:00Z"},
+        "prs_at": null, "notices": {"done": "done", "ask": "ask"}
+      },
+      "outcome": "apply",
+      "render": [
+        "Shared @ local",
+        "Worker [blocked] Reading the contract",
+        "ASK Worker: Confirm the stream rules",
+        "owner/repo#1 [open; CI unknown] Document the Board stream",
+        "owner/tools#1 [open; CI unknown] Tooling follow-up",
+        "EFT-212 [Ready] Specify Board patches"
+      ]
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "block": "block:worker", "fields": {"id": "block:replacement"},
+          "revision": {"host": "local", "epoch": "a", "sequence": 6, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh", "label": "a block delta cannot change identity"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "block": "block:worker",
+          "fields": {
+            "state": "working", "now": "Checking fixtures", "verdict": null,
+            "futureBlockField": {"observed": false}
+          },
+          "revision": {"host": "local", "epoch": "a", "sequence": 6, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "prs": [
+            {
+              "repo": "owner/repo", "n": 1, "url": "https://example.test/owner/repo/pull/1",
+              "title": "Document the Board stream", "state": "open", "ci": "pass", "review": null,
+              "merge_ready": false, "tickets": ["EFT-212"], "block": null, "via": "ticket",
+              "futurePrField": null, "draft": null
+            }
+          ],
+          "revision": {"host": "local", "epoch": "a", "sequence": 7, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {
+            "inbox": [
+              {
+                "id": "done:block:worker", "kind": "done", "block": "block:worker", "title": "DONE Worker",
+                "text": "Patch fixtures ready", "generation": "done-1", "confirmed_at": null
+              }
+            ],
+            "tickets": [
+              {
+                "id": "EFT-212", "title": "Specify Board patches", "state": "Building", "parent": null,
+                "prs": ["https://example.test/owner/repo/pull/1"], "futureTicketField": []
+              }
+            ],
+            "checkouts": [
+              {
+                "path": "/fixture", "main": "/fixture", "kind": "main", "branch": "main", "head": null,
+                "base": null, "base_commit": null, "parent": null, "made_by": null, "writer": "Worker",
+                "helpers": [], "writers": 1, "blocks": ["block:worker"], "changes": null, "pr": null,
+                "orphan": false, "missing": false, "areas": {"Worker": ["engine/"]},
+                "futureCheckoutField": "test"
+              }
+            ],
+            "queue": [
+              {
+                "position": 1, "name": "Next", "after": "block:worker", "after_name": "Worker",
+                "status": "queued", "error": null, "task": "Run after Worker", "profile": null,
+                "checkout": "/fixture", "at": "2026-12-13T00:00:00Z", "futureQueueField": 1
+              },
+              {
+                "identity": "queue-next", "position": 2, "name": "Last", "after": "Next",
+                "after_name": "Next", "status": "queued", "error": null, "task": "Run after Next",
+                "profile": "Backend", "checkout": null, "at": "2026-12-13T00:00:00Z"
+              }
+            ],
+            "actions": [
+              {
+                "action": "merge-back", "at": "2026-12-13T00:00:00Z", "effort": "Fixture", "removed": true
+              }
+            ],
+            "workSources": {"github": "ready", "linear": "ready"}, "at": "2026-12-13T10:01:00Z"
+          },
+          "revision": {"host": "local", "epoch": "a", "sequence": 8, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "local", "request": {"version": 1, "id": 4, "op": "board", "params": {"effort": "Shared"}},
+      "reply": {
+        "version": 1, "id": 4,
+        "result": {
+          "name": "Shared", "session": "Shared", "host": "local", "orchestrator": "block:worker",
+          "blocks": [
+            {
+              "id": "block:worker", "agent": "block:old", "previous": ["block:old"], "name": "Worker",
+              "role": "orchestrator", "state": "working", "folder": null, "placed": true, "host": "local",
+              "cwd": "/fixture", "ports": [], "holds": [], "now": "Checking fixtures", "task": "",
+              "ticket": "EFT-212", "prs": [], "parent": null, "profile": null, "until": null, "checks": [],
+              "unfinished": null, "transcript": null, "brief": null, "report": null, "branch": "main",
+              "checkout": "/fixture", "checkout_role": "writer", "harness": "codex", "since": null,
+              "verdict": null, "futureBlockField": {"observed": false}
+            }
+          ],
+          "inbox": [
+            {
+              "id": "done:block:worker", "kind": "done", "block": "block:worker", "title": "DONE Worker",
+              "text": "Patch fixtures ready", "generation": "done-1", "confirmed_at": null
+            }
+          ],
+          "prs": [
+            {
+              "repo": "owner/repo", "n": 1, "url": "https://example.test/owner/repo/pull/1",
+              "title": "Document the Board stream", "state": "open", "ci": "pass", "review": null,
+              "merge_ready": false, "tickets": ["EFT-212"], "block": null, "via": "ticket",
+              "futurePrField": null, "draft": null
+            }
+          ],
+          "tickets": [
+            {
+              "id": "EFT-212", "title": "Specify Board patches", "state": "Building", "parent": null,
+              "prs": ["https://example.test/owner/repo/pull/1"], "futureTicketField": []
+            }
+          ],
+          "at": "2026-12-13T10:01:00Z",
+          "revision": {"host": "local", "epoch": "a", "sequence": 8, "observedAt": "2026-12-13T10:00:00Z"},
+          "prs_at": null, "notices": {"done": "done", "ask": "ask"},
+          "checkouts": [
+            {
+              "path": "/fixture", "main": "/fixture", "kind": "main", "branch": "main", "head": null,
+              "base": null, "base_commit": null, "parent": null, "made_by": null, "writer": "Worker",
+              "helpers": [], "writers": 1, "blocks": ["block:worker"], "changes": null, "pr": null,
+              "orphan": false, "missing": false, "areas": {"Worker": ["engine/"]},
+              "futureCheckoutField": "test"
+            }
+          ],
+          "queue": [
+            {
+              "position": 1, "name": "Next", "after": "block:worker", "after_name": "Worker",
+              "status": "queued", "error": null, "task": "Run after Worker", "profile": null,
+              "checkout": "/fixture", "at": "2026-12-13T00:00:00Z", "futureQueueField": 1
+            },
+            {
+              "identity": "queue-next", "position": 2, "name": "Last", "after": "Next",
+              "after_name": "Next", "status": "queued", "error": null, "task": "Run after Next",
+              "profile": "Backend", "checkout": null, "at": "2026-12-13T00:00:00Z"
+            }
+          ],
+          "actions": [
+            {
+              "action": "merge-back", "at": "2026-12-13T00:00:00Z", "effort": "Fixture", "removed": true
+            }
+          ],
+          "workSources": {"github": "ready", "linear": "ready"}
+        }
+      },
+      "render": [
+        "Shared @ local",
+        "Worker [working] Checking fixtures",
+        "DONE Worker: Patch fixtures ready",
+        "owner/repo#1 [open; CI pass] Document the Board stream",
+        "EFT-212 [Building] Specify Board patches",
+        "/fixture (writer Worker)",
+        "1. Next [queued] after Worker",
+        "2. Last [queued] after Next",
+        "2026-12-13T00:00:00Z merge-back"
+      ]
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "home": {
+            "name": "Shared", "session": "Shared reopened", "host": "local", "orchestrator": null,
+            "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+            "revision": {"host": "local", "epoch": "a", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+          },
+          "revision": {"host": "local", "epoch": "a", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "local", "request": {"version": 1, "id": 5, "op": "board", "params": {"effort": "Shared"}},
+      "reply": {
+        "version": 1, "id": 5,
+        "result": {
+          "name": "Shared", "session": "Shared reopened", "host": "local", "orchestrator": null,
+          "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+          "revision": {"host": "local", "epoch": "a", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "render": ["Shared reopened @ local"]
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "block": "block:missing", "fields": {"state": "working"},
+          "revision": {"host": "local", "epoch": "a", "sequence": 10, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh", "label": "next sequence with unknown block"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "summary": {
+            "name": "Shared", "session": "Shared reopened", "effort": true, "host": "local", "live": true,
+            "problems": [], "needs_you": 0, "live_bursts": 0, "merge_ready": 0, "last_activity": null,
+            "orchestrator": null, "archived": null
+          }
+        }
+      },
+      "outcome": "ignore", "label": "summary without Board watermark"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "summary": {
+            "name": "Shared", "session": "Shared reopened", "effort": true, "host": "local", "live": true,
+            "problems": [], "needs_you": 0, "live_bursts": 0, "merge_ready": 0, "last_activity": null,
+            "orchestrator": null, "archived": null,
+            "inbox": [
+              {
+                "id": "done:block:worker", "kind": "done", "block": "block:worker", "title": "DONE Worker",
+                "text": "Patch fixtures ready", "generation": "done-1", "confirmed_at": null
+              }
+            ],
+            "activity": [
+              {
+                "id": "block:worker", "name": "Worker", "role": "orchestrator", "profile": null,
+                "state": "blocked", "since": null
+              }
+            ]
+          },
+          "boardRevision": {"host": "local", "epoch": "a", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "ignore", "label": "stale summary watermark"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "summary": {
+            "name": "Shared", "session": "Shared reopened", "effort": true, "host": "local", "live": false,
+            "problems": [], "needs_you": 0, "live_bursts": 0, "merge_ready": 0, "last_activity": null,
+            "orchestrator": null, "archived": null, "inbox": null, "activity": null
+          },
+          "boardRevision": {"host": "local", "epoch": "a", "sequence": 10, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh", "label": "ahead summary watermark"
+    },
+    {
+      "host": "remote",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "fields": {"session": "Misdirected"},
+          "revision": {"host": "local", "epoch": "a", "sequence": 10, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "ignore", "label": "mismatched revision host"
+    },
+    {
+      "host": "local",
+      "message": {"version": 1, "patch": {"effort": "Other", "fields": {"session": "Misdirected"}}},
+      "outcome": "ignore", "label": "mismatched effort"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Unopened", "fields": {"session": "Unopened"},
+          "revision": {"host": "local", "epoch": "a", "sequence": 1, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh", "label": "missing base", "effort": "Unopened"
+    },
+    {
+      "host": "remote",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "block": "block:agent", "fields": {"state": "working"},
+          "revision": {"host": "remote", "epoch": "b", "sequence": 11, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh"
+    },
+    {
+      "host": "remote",
+      "snapshot": {
+        "name": "Shared", "session": "Remote recovered", "host": "remote", "orchestrator": null,
+        "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+        "revision": {"host": "remote", "epoch": "b", "sequence": 11, "observedAt": "2026-12-13T10:00:00Z"}
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "remote",
+      "snapshot": {
+        "name": "Shared", "session": "Shared", "host": "remote", "orchestrator": null, "blocks": [],
+        "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+        "revision": {"host": "remote", "epoch": "b", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+      },
+      "outcome": "ignore", "label": "stale full reply in same epoch"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "prs": [],
+          "revision": {"host": "local", "epoch": "d", "sequence": 1, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "home": {
+            "name": "Shared", "session": "Shared", "host": "local", "orchestrator": null, "blocks": [],
+            "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+            "revision": {"host": "local", "epoch": "d", "sequence": 2, "observedAt": "2026-12-13T10:00:00Z"}
+          },
+          "revision": {"host": "local", "epoch": "d", "sequence": 2, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "refresh"
+    },
+    {
+      "host": "local",
+      "snapshot": {
+        "name": "Shared", "session": "Shared", "host": "local", "orchestrator": null, "blocks": [],
+        "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+        "revision": {"host": "local", "epoch": "d", "sequence": 2, "observedAt": "2026-12-13T10:00:00Z"}
+      },
+      "outcome": "apply"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "fields": {"prs_at": null},
+          "revision": {"host": "local", "epoch": "a", "sequence": 4, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "ignore"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "home": {
+            "name": "Shared", "session": "Shared", "host": "local", "orchestrator": null, "blocks": [],
+            "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+            "revision": {"host": "local", "epoch": "d", "sequence": 2, "observedAt": "2026-12-13T10:00:00Z"}
+          },
+          "revision": {"host": "local", "epoch": "d", "sequence": 2, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "ignore"
+    },
+    {
+      "host": "local",
+      "snapshot": {
+        "name": "Shared", "session": "Shared", "host": "local", "orchestrator": null, "blocks": [],
+        "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+        "revision": {"host": "local", "epoch": "a", "sequence": 3, "observedAt": "2026-12-13T10:00:00Z"}
+      },
+      "outcome": "ignore", "label": "full reply from a retired epoch"
+    },
+    {
+      "host": "remote",
+      "message": {"version": 1, "patch": {"effort": "Shared", "fields": {"prs_at": null}}},
+      "outcome": "refresh"
+    },
+    {
+      "host": "legacy",
+      "message": {"version": 1, "patch": {"effort": "Shared", "fields": {"prs_at": null}}},
+      "outcome": "legacy"
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1, "patch": {"effort": "Shared", "fields": {"session": "Legacy reconnect required"}}
+      },
+      "outcome": "refresh"
+    },
+    {
+      "host": "local",
+      "snapshot": {
+        "name": "Shared", "session": "Legacy reconnect", "host": "local", "orchestrator": null,
+        "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z"
+      },
+      "outcome": "ignore"
+    },
+    {
+      "host": "local",
+      "snapshot": {
+        "name": "Shared", "session": "Legacy reconnect", "host": "local", "orchestrator": null,
+        "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z"
+      },
+      "outcome": "apply", "fromLegacyReconnect": true
+    },
+    {
+      "host": "local",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "fields": {"session": "Delayed versioned patch"},
+          "revision": {"host": "local", "epoch": "d", "sequence": 3, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      },
+      "outcome": "ignore", "label": "retired after downgrade"
+    },
+    {
+      "host": "local",
+      "message": {"version": 1, "patch": {"effort": "Shared", "fields": {"session": "Legacy owner"}}},
+      "outcome": "legacy"
+    }
+  ],
+  "linkAndRex": [
+    {"version": 1, "engine": "typescript", "link": "down"},
+    {"version": 1, "engine": "typescript", "link": "up"},
+    {
+      "version": 1,
+      "event": {"event": "block.status", "session": "session:sample", "block": "block:agent"}
+    }
+  ],
+  "invalidPatches": [
+    {"label": "missing effort", "message": {"version": 1, "patch": {"fields": {}}}},
+    {
+      "label": "missing variant body",
+      "message": {"version": 1, "patch": {"effort": "Shared", "block": "block:worker"}}
+    },
+    {
+      "label": "empty block identity",
+      "message": {"version": 1, "patch": {"effort": "Shared", "block": "", "fields": {}}}
+    },
+    {
+      "label": "null block role",
+      "message": {"version": 1, "patch": {"effort": "Shared", "block": "block:worker", "fields": {"role": null}}}
+    },
+    {
+      "label": "incomplete nested verdict",
+      "message": {
+        "version": 1,
+        "patch": {"effort": "Shared", "block": "block:worker", "fields": {"verdict": {"verdict": "accepted"}}}
+      }
+    },
+    {
+      "label": "incomplete PR row",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "prs": [
+            {
+              "n": 1, "url": "https://example.test/owner/repo/pull/1",
+              "title": "Document the Board stream", "state": "open", "ci": null, "review": null,
+              "merge_ready": false, "tickets": ["EFT-212"], "block": null, "via": "ticket",
+              "futurePrField": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "invalid PR state",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "prs": [
+            {
+              "repo": "owner/repo", "n": 1, "url": "https://example.test/owner/repo/pull/1",
+              "title": "Document the Board stream", "state": "draft", "ci": null, "review": null,
+              "merge_ready": false, "tickets": ["EFT-212"], "block": null, "via": "ticket",
+              "futurePrField": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "missing inbox identity in a Board field",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {"inbox": [{"kind": "done", "block": null, "title": "Done", "text": ""}]}
+        }
+      }
+    },
+    {
+      "label": "missing ticket identity in a Board field",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {"tickets": [{"title": "Ticket", "state": "Ready", "parent": null, "prs": []}]}
+        }
+      }
+    },
+    {
+      "label": "null checkout list in a Board field",
+      "message": {"version": 1, "patch": {"effort": "Shared", "fields": {"checkouts": null}}}
+    },
+    {
+      "label": "null queue identity in a Board field",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {
+            "queue": [
+              {
+                "position": 1, "name": "Next", "after": "block:worker", "after_name": "Worker",
+                "status": "queued", "error": null, "task": "Run after Worker", "profile": null,
+                "checkout": "/fixture", "at": "2026-12-13T00:00:00Z", "futureQueueField": 1,
+                "identity": null
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "label": "missing action time in a Board field",
+      "message": {"version": 1, "patch": {"effort": "Shared", "fields": {"actions": [{"action": "ask"}]}}}
+    },
+    {
+      "label": "incomplete full Board",
+      "message": {"version": 1, "patch": {"effort": "Shared", "home": {"name": "Shared", "host": "local"}}}
+    },
+    {
+      "label": "incomplete summary",
+      "message": {"version": 1, "patch": {"summary": {"name": "Shared", "host": "local"}}}
+    },
+    {
+      "label": "summary inbox row without identity",
+      "message": {
+        "version": 1,
+        "patch": {
+          "summary": {
+            "name": "Shared", "session": "Shared reopened", "effort": true, "host": "local", "live": true,
+            "problems": [], "needs_you": 0, "live_bursts": 0, "merge_ready": 0, "last_activity": null,
+            "orchestrator": null, "archived": null,
+            "inbox": [{"kind": "done", "block": null, "title": "Done", "text": ""}]
+          }
+        }
+      }
+    },
+    {
+      "label": "summary activity without block identity",
+      "message": {
+        "version": 1,
+        "patch": {
+          "summary": {
+            "name": "Shared", "session": "Shared reopened", "effort": true, "host": "local", "live": true,
+            "problems": [], "needs_you": 0, "live_bursts": 0, "merge_ready": 0, "last_activity": null,
+            "orchestrator": null, "archived": null,
+            "activity": [{"name": "Worker", "role": "agent", "profile": null, "state": "working", "since": null}]
+          }
+        }
+      }
+    },
+    {
+      "label": "revision inside fields without an envelope revision",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "fields": {
+            "revision": {"host": "local", "epoch": "a", "sequence": 10, "observedAt": "2026-12-13T10:00:00Z"}
+          }
+        }
+      }
+    },
+    {
+      "label": "revision inside home without an envelope revision",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared",
+          "home": {
+            "name": "Shared", "session": "Shared reopened", "host": "local", "orchestrator": null,
+            "blocks": [], "inbox": [], "prs": [], "tickets": [], "at": "2026-12-13T10:00:00Z",
+            "revision": {"host": "local", "epoch": "a", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+          }
+        }
+      }
+    },
+    {
+      "label": "missing revision epoch",
+      "message": {
+        "version": 1,
+        "patch": {
+          "effort": "Shared", "fields": {},
+          "revision": {"host": "local", "sequence": 9, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      }
+    },
+    {
+      "label": "negative watermark",
+      "message": {
+        "version": 1,
+        "patch": {
+          "summary": {
+            "name": "Shared", "session": "Shared reopened", "effort": true, "host": "local", "live": true,
+            "problems": [], "needs_you": 0, "live_bursts": 0, "merge_ready": 0, "last_activity": null,
+            "orchestrator": null, "archived": null
+          },
+          "boardRevision": {"host": "local", "epoch": "a", "sequence": -1, "observedAt": "2026-12-13T10:00:00Z"}
+        }
+      }
+    },
+    {
+      "label": "ambiguous patch variants",
+      "message": {"version": 1, "patch": {"effort": "Shared", "fields": {}, "prs": []}}
+    }
+  ]
+}

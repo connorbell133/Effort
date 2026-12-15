@@ -1,0 +1,44 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "prompt.read",
+        "params": {"effort":"Fixture","name":"ui.md"}
+      },
+      "reply": {
+        "id": 1,
+        "version": 1,
+        "result": {
+          "name": "ui.md",
+          "path": "/example/prompts/ui.md",
+          "source": "global",
+          "text": "Line one\nLine two",
+          "builtin": true
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "prompt.read",
+        "params": {"effort":"Fixture","name":"../ui.md"}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "prompt.read",
+        "params": {"effort":"Fixture","name":"ui.md","remote":true}
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [{}]
+}

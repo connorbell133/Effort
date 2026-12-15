@@ -1,0 +1,202 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.details",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "revision": {
+            "host": "local",
+            "epoch": "fixture",
+            "sequence": 1,
+            "observedAt": "2026-12-13T10:00:00Z"
+          },
+          "session": "Example",
+          "sessionId": "session:example",
+          "engine": "serve",
+          "blocks": [
+            {
+              "id": "block:helper",
+              "name": "helper",
+              "folder": "Engine",
+              "role": "agent",
+              "state": "working",
+              "since": "2026-12-13T10:00:00Z",
+              "tickets": [
+                "EFT-193"
+              ],
+              "task": "Read Board",
+              "prs": [
+                {
+                  "repo": "example/effort",
+                  "n": 1
+                }
+              ],
+              "holds": [],
+              "ports": [
+                4000
+              ],
+              "shared": [],
+              "question": "Continue?",
+              "done": "",
+              "unfinished": "",
+              "now": "Reading",
+              "verdict": null,
+              "decision": "",
+              "placed": true,
+              "app": "codex",
+              "cwd": "/fixture",
+              "signalAt": null,
+              "questionKey": "6666666666666666666666666666666666666666666666666666666666666666"
+            }
+          ],
+          "agents": [
+            "block:helper"
+          ],
+          "asks": [
+            "block:helper"
+          ],
+          "done": [],
+          "merge": [],
+          "progress": [
+            {
+              "id": "EFT-165",
+              "title": "Engine",
+              "children": [
+                {
+                  "id": "EFT-193",
+                  "stage": "started",
+                  "title": "Read Board",
+                  "pr": null
+                }
+              ]
+            }
+          ],
+          "tickets": [
+            {
+              "id": "EFT-193",
+              "title": "Read Board",
+              "state": "Building",
+              "parent": "EFT-165",
+              "prs": [
+                "https://example.test/pr/1"
+              ],
+              "burst": "helper"
+            }
+          ],
+          "checkouts": [],
+          "prsStale": null,
+          "checkoutTree": [],
+          "prs": [],
+          "theme": "tokyo-night",
+          "recorder": null,
+          "checkoutActions": {}
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.details",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "revision": null,
+      "session": "Example",
+      "sessionId": "session:example",
+      "engine": "serve",
+      "blocks": [
+        {
+          "id": "block:helper",
+          "name": "helper",
+          "folder": "Engine",
+          "role": "agent",
+          "state": "working",
+          "since": "2026-12-13T10:00:00Z",
+          "tickets": [
+            "EFT-193"
+          ],
+          "task": "Read Board",
+          "prs": [
+            {
+              "repo": "example/effort",
+              "n": 1
+            }
+          ],
+          "holds": [],
+          "ports": [
+            4000
+          ],
+          "shared": [],
+          "question": "",
+          "done": "",
+          "unfinished": "",
+          "now": "Reading",
+          "verdict": null,
+          "decision": "",
+          "placed": true,
+          "app": "codex",
+          "cwd": "/fixture",
+          "signalAt": null
+        }
+      ],
+      "agents": [
+        "block:helper"
+      ],
+      "asks": [],
+      "done": [],
+      "merge": [],
+      "progress": [
+        {
+          "id": "EFT-165",
+          "title": "Engine",
+          "children": [
+            {
+              "id": "EFT-193",
+              "stage": "started",
+              "title": "Read Board",
+              "pr": null
+            }
+          ]
+        }
+      ],
+      "tickets": [
+        {
+          "id": "EFT-193",
+          "title": "Read Board",
+          "state": "Building",
+          "parent": "EFT-165",
+          "prs": [
+            "https://example.test/pr/1"
+          ],
+          "burst": "helper"
+        }
+      ],
+      "checkouts": [],
+      "prsStale": null,
+      "checkoutTree": [],
+      "prs": [],
+      "theme": "tokyo-night",
+      "recorder": null,
+      "checkoutActions": {}
+    }
+  ]
+}

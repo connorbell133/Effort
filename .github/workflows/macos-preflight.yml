@@ -1,0 +1,100 @@
+name: macOS preflight
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.paths.outputs.package }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          selector=.github/scripts/macos-preflight-paths.sh
+          entry=$(git ls-tree "$BASE_SHA" -- "$selector")
+          if [[ -z "$entry" ]]; then
+            # On the PR introducing the selector, build unconditionally.
+            echo 'package=true' >> "$GITHUB_OUTPUT"
+          else
+            git show "$BASE_SHA:$selector" > "$RUNNER_TEMP/select-paths.sh"
+            bash "$RUNNER_TEMP/select-paths.sh" >> "$GITHUB_OUTPUT"
+          fi
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        # Exercise the Node patch that exposed the desktop Run fixture's environment bug.
+        with: { node-version: '24.23.0' }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - name: Confirm candidate and runner
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(uname -m)" = arm64
+          node -p 'process.version + " " + process.arch'
+      - run: pnpm --dir engine/node install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir packages/ui install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir apps/web install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir packages/client-ts install --frozen-lockfile
+        working-directory: .
+      - run: pnpm --dir packages/client-ts build
+        working-directory: .
+      - run: pnpm --dir apps/cli install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm package:mac
+        env:
+          # package:mac selects the ad hoc identity (-). Builder otherwise skips it on PRs.
+          CSC_FOR_PULL_REQUEST: 'true'
+      - name: Check ad hoc app signature before mounting the DMG
+        run: |
+          codesign --verify --deep --strict dist/mac-arm64/Effort.app
+          codesign --display --verbose=2 dist/mac-arm64/Effort.app 2>&1 | grep -Fx 'Signature=adhoc'
+      - run: bash scripts/verify-macos-dmg.sh --local
+
+  gate:
+    name: macOS preflight gate
+    needs: [changes, package]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify required outcome
+        env:
+          DETECTION: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.package }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+        run: |
+          echo "Detection=$DETECTION package_required=$REQUIRED package_result=$PACKAGE_RESULT"
+          case "$DETECTION/$REQUIRED/$PACKAGE_RESULT" in
+            success/true/success|success/false/skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac

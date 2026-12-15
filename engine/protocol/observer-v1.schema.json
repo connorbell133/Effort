@@ -1,0 +1,287 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort read-only Rex observer messages",
+  "description": "Unversioned JSON-lines frames on the independent observer socket. Result shape follows the request operation.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/reply"
+    },
+    {
+      "$ref": "#/$defs/error"
+    },
+    {
+      "$ref": "#/$defs/link"
+    },
+    {
+      "$ref": "#/$defs/event"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "op": {
+              "const": "ping"
+            }
+          },
+          "required": [
+            "id",
+            "op"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "op": {
+              "const": "sessions"
+            }
+          },
+          "required": [
+            "id",
+            "op"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "op": {
+              "const": "blocks"
+            },
+            "session": {
+              "type": "string",
+              "pattern": "^session:[A-Za-z0-9_-]{1,64}$"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "session"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "op": {
+              "const": "screen"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "block"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "reply": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ping"
+            },
+            {
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/screen"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "const": "typescript-read"
+        },
+        "link": {
+          "enum": [
+            "up",
+            "down"
+          ]
+        }
+      },
+      "required": [
+        "engine",
+        "link"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "block": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    "ping": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "const": "typescript-read"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "engine",
+        "pid"
+      ],
+      "additionalProperties": false
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "pattern": "^session:[A-Za-z0-9_-]{1,64}$"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "placed": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "folder",
+          "placed",
+          "state",
+          "cwd",
+          "ports"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "screen": {
+      "type": "string"
+    }
+  }
+}

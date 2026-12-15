@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort Engine private socket protocol v1",
+  "description": "Canonical envelopes for the local engine socket and serve --connect relay. Legacy discovery is outside the versioned request family.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/result"
+    },
+    {
+      "$ref": "#/$defs/rejection"
+    },
+    {
+      "$ref": "#/$defs/link"
+    },
+    {
+      "$ref": "#/$defs/event"
+    },
+    {
+      "$ref": "#/$defs/patch"
+    },
+    {
+      "$ref": "#/$defs/progress"
+    }
+  ],
+  "$defs": {
+    "requestId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "version": {
+      "const": 1
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "op": {
+          "enum": [
+            "block.send",
+            "block.sendLocal",
+            "signal.ask",
+            "signal.done",
+            "signal.wait",
+            "terminal.attach",
+            "terminal.capture",
+            "terminal.history",
+            "terminal.resolve",
+            "terminal.live",
+            "terminal.key",
+            "terminal.answer",
+            "terminal.approve",
+            "terminal.place",
+            "terminal.detach",
+            "terminal.reopen",
+            "port.lease",
+            "service.start",
+            "window.run",
+            "portfolio",
+            "board",
+            "board.details",
+            "board.focus",
+            "board.itemAction",
+            "board.kickoff",
+            "board.prDetails",
+            "board.recordingHistory",
+            "portfolio.programs",
+            "archived.inventory",
+            "archived",
+            "handoff",
+            "profiles",
+            "settings",
+            "settings.global",
+            "project.config",
+            "notes",
+            "effort.create",
+            "effort.init",
+            "project.inspect",
+            "project.lead.open",
+            "project.provider",
+            "project.git",
+            "project.lead.binding",
+            "provisioning.lookup",
+            "provisioning.resume",
+            "burst.check",
+            "burst.cli.resolve",
+            "burst.cli.check",
+            "burst.cli.create",
+            "burst.caller.resolve",
+            "burst.caller.check",
+            "burst.caller.create",
+            "upkeep.preview",
+            "upkeep.apply",
+            "operation.lookup",
+            "caller.resolve",
+            "checkout.hold",
+            "checkout.tryHold",
+            "checkout.release",
+            "checkout.holds",
+            "checkout.writer",
+            "checkout.changed",
+            "checkout.list",
+            "checkout.touched",
+            "burst.create",
+            "pr.open",
+            "pr.checks",
+            "pr.status",
+            "proof.post",
+            "proof.scope",
+            "recorder.request",
+            "recorder.answer",
+            "recorder.lookup",
+            "checkout.action",
+            "checkout.run",
+            "switch.check",
+            "switch.harness",
+            "harness.commands",
+            "harness.models",
+            "harness.profileModels",
+            "harness.catalog",
+            "block.diff",
+            "archived.screen",
+            "screen",
+            "call",
+            "block",
+            "poll",
+            "linear-credential-changed",
+            "verdict.select",
+            "queue.defer.select",
+            "queue.list",
+            "kickoff.read",
+            "kickoff.ack",
+            "verdict.accept",
+            "verdict.reject",
+            "queue.defer",
+            "queue.start",
+            "queue.cancel",
+            "queue.move",
+            "settings.set",
+            "settings.patch",
+            "settings.unset",
+            "project.config.update",
+            "prompt.read",
+            "prompt.write",
+            "notes.append",
+            "transcript.slice",
+            "transcript.image",
+            "transcript.session",
+            "diagnostics.incidents.read",
+            "diagnostics.incidents.record",
+            "diagnostics.burst.confirmation",
+            "diagnostics.trace.begin",
+            "diagnostics.trace.end",
+            "transcript.resolve",
+            "setup.skills",
+            "effort.diagnosis",
+            "settings.editor.set",
+            "settings.editor.patch",
+            "settings.editor.unset",
+            "hosts.routes.set"
+          ]
+        },
+        "params": {
+          "type": "object"
+        },
+        "traceparent": {}
+      },
+      "required": [
+        "version",
+        "id",
+        "op",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "result": {}
+      },
+      "required": [
+        "version",
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "rejection": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/requestId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unsupported_version",
+            "unsupported_operation",
+            "operation_failed"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "code",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "link": {
+          "enum": [
+            "up",
+            "down"
+          ]
+        },
+        "engine": {
+          "const": "typescript"
+        }
+      },
+      "required": [
+        "version",
+        "link",
+        "engine"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "event": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "block": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "additionalProperties": true,
+          "if": {
+            "properties": {
+              "event": {
+                "const": "transcript.changed"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "$ref": "transcript-v1.schema.json#/$defs/changed"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    "patch": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "patch": {
+          "$ref": "board-patch-v1.schema.json#/$defs/patch"
+        }
+      },
+      "required": [
+        "version",
+        "patch"
+      ],
+      "additionalProperties": false
+    },
+    "discoveryRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "op": {
+          "const": "ping"
+        }
+      },
+      "required": [
+        "id",
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "traceContext": {
+          "const": "w3c"
+        }
+      },
+      "required": [
+        "version",
+        "operations"
+      ],
+      "additionalProperties": true
+    },
+    "discoveryResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "runtime": {
+              "const": "typescript"
+            },
+            "implementation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Names the engine implementation, separately from the v1 dialect tag. The supplied Node engine reports effort-node. Other implementations report their own name. Owners released before this field report none."
+            },
+            "protocol": {
+              "$ref": "#/$defs/capabilities"
+            }
+          },
+          "required": [
+            "runtime"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "progress": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "progress",
+                "diagnostic"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "progress"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

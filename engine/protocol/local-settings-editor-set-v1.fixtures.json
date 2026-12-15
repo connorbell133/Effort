@@ -1,0 +1,81 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.set",
+        "params": {
+          "scope": {
+            "kind": "global"
+          },
+          "key": "burst.agents.claude.cmd",
+          "value": "claude --verbose"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          {
+            "area": "Agents",
+            "key": "burst.agents.claude.cmd",
+            "source": "global",
+            "problem": "",
+            "value": "claude --verbose"
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.set",
+        "params": {
+          "scope": {
+            "kind": "global"
+          },
+          "key": "burst.agents.claude.cmd"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.set",
+        "params": {
+          "scope": {
+            "kind": "global"
+          },
+          "key": "bad key",
+          "value": "x"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "settings.editor.set",
+        "params": {
+          "scope": {
+            "kind": "global"
+          },
+          "key": "theme",
+          "value": "light",
+          "remote": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

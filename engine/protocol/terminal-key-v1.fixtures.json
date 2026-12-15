@@ -1,0 +1,55 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.key",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent",
+          "keys": [
+            "enter"
+          ]
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 7,
+        "result": {
+          "status": "done",
+          "value": {
+            "block": "block:agent",
+            "name": "agent",
+            "keys": [
+              "enter"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "terminal.key",
+        "params": {
+          "effort": "Fixture",
+          "requestId": "operation-1",
+          "block": "block:agent",
+          "keys": [
+            "enter"
+          ],
+          "rawPath": "/etc/example"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

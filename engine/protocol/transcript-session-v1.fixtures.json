@@ -1,0 +1,66 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "transcript.session",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 3,
+        "result": {
+          "harness": "claude",
+          "session": "session-key",
+          "model": null,
+          "updatedAt": null,
+          "tokens": [],
+          "context": null,
+          "compactions": [],
+          "limits": null,
+          "limitNote": null,
+          "subagents": []
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "transcript.session",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 4,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "transcript.session",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent@peer"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "harness": "claude"
+    }
+  ]
+}

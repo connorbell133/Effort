@@ -1,0 +1,724 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 reads and Board publication",
+  "$defs": {
+    "empty": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "effort": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "effortOptional": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ok": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "qualifiedBlock": {
+      "type": "string",
+      "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+    },
+    "screenParams": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "$ref": "#/$defs/qualifiedBlock"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "blockParams": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "$ref": "#/$defs/qualifiedBlock"
+        },
+        "method": {
+          "const": "process"
+        }
+      },
+      "required": [
+        "block",
+        "method"
+      ],
+      "additionalProperties": false
+    },
+    "callParams": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "const": "session.list"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "additionalProperties": false
+    },
+    "screen": {
+      "type": "string"
+    },
+    "rexProcess": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "argv0": {
+          "type": "string"
+        },
+        "invoked_path": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "blockProcess": {
+      "type": "object",
+      "properties": {
+        "foreground": {
+          "$ref": "#/$defs/rexProcess"
+        },
+        "child": {
+          "$ref": "#/$defs/rexProcess"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "sessionList": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "session_id",
+              "label"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "additionalProperties": true
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string"
+        },
+        "projectKey": {
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "projectLeadGeneration": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "isProjectLead": {
+          "type": "boolean"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "needs_you": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "live_bursts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "merge_ready": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_activity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orchestrator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inbox": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        },
+        "activity": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "session",
+        "effort",
+        "host",
+        "live",
+        "problems",
+        "needs_you",
+        "live_bursts",
+        "merge_ready",
+        "last_activity",
+        "orchestrator",
+        "archived"
+      ],
+      "additionalProperties": true
+    },
+    "portfolio": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/summary"
+      }
+    },
+    "handoff": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "final": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "at",
+        "final"
+      ],
+      "additionalProperties": false
+    },
+    "archived": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "predecessor": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "orchestrator",
+              "agent",
+              "service",
+              "shell",
+              "recorder",
+              "cockpit"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "screen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string"
+                },
+                "n": {
+                  "type": "integer"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "repo",
+                "n",
+                "url",
+                "state"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "profile",
+          "task",
+          "cwd",
+          "transcript",
+          "screen",
+          "report",
+          "prs",
+          "branch",
+          "closed_at"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "at",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "source": {
+      "enum": [
+        "project",
+        "effort",
+        "global",
+        "built-in"
+      ]
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": "string"
+          },
+          "model_warning": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "type": "string"
+          },
+          "place": {
+            "enum": [
+              "worktree",
+              "dir"
+            ]
+          },
+          "dir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "readonly": {
+            "type": "boolean"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/source"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "default",
+          "agent",
+          "kind",
+          "command",
+          "model",
+          "effort",
+          "until",
+          "place",
+          "dir",
+          "shared",
+          "skills",
+          "prompt",
+          "source"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "settings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {},
+          "source": {
+            "enum": [
+              "project",
+              "effort",
+              "global",
+              "built-in",
+              ""
+            ]
+          },
+          "problem": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "area",
+          "key",
+          "source",
+          "problem"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "projectConfig": {
+      "type": "object",
+      "properties": {
+        "jj_enabled": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "prefixes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "burst": {
+          "type": "object",
+          "properties": {
+            "default": {
+              "type": "string"
+            },
+            "profiles": {
+              "type": "object"
+            }
+          },
+          "required": [],
+          "additionalProperties": true
+        },
+        "linear_projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "efforts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "key",
+              "efforts"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "bootstrap": {
+          "type": "object",
+          "properties": {
+            "copy": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "setup": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "key",
+        "host",
+        "root",
+        "name",
+        "folders",
+        "burst",
+        "linear_projects",
+        "conflicts"
+      ],
+      "additionalProperties": true
+    },
+    "revision": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "observedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "epoch",
+        "sequence",
+        "observedAt"
+      ],
+      "additionalProperties": false
+    },
+    "patch": {
+      "$ref": "board-patch-v1.schema.json#/$defs/patch"
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.cli.create",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "block": "block:caller",
+          "cwd": "/work/project",
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ],
+            "approved": false
+          },
+          "requestId": "cli-request",
+          "task": "Run checks",
+          "brief": {
+            "source": "stdin",
+            "text": "A\nB\n"
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "phase": "started",
+          "effort": "Fixture",
+          "requestId": "cli-request",
+          "name": "Check",
+          "block": "block:check",
+          "label": "Check block",
+          "harness": "waiting"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.cli.create",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "block": "block:caller",
+          "cwd": "/work/project",
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ],
+            "approved": false
+          },
+          "requestId": "cli-request",
+          "task": "Run checks",
+          "brief": {
+            "source": "file",
+            "path": "private.md"
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

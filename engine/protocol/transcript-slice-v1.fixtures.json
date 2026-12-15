@@ -1,0 +1,63 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "transcript.slice",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "query": {
+            "limit": 20
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "log": "owner-generation/log",
+          "rev": 1,
+          "total": 0,
+          "start": 0,
+          "messages": [],
+          "changed": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "transcript.slice",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "path": "/untrusted"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 8,
+        "op": "transcript.slice",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "query": {
+            "limit": 101
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "server": {
+    "userAgent": "example/1.0.0",
+    "codexHome": "/fixture/home"
+  },
+  "thread/read loaded": {
+    "thread": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "model": "gpt-test-large",
+      "reasoningEffort": "low",
+      "status": {
+        "type": "idle"
+      }
+    }
+  },
+  "thread/read notLoaded": {
+    "thread": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "model": "gpt-test-large",
+      "reasoningEffort": "low",
+      "status": {
+        "type": "notLoaded"
+      }
+    }
+  },
+  "model/list": {
+    "data": [
+      {
+        "id": "gpt-test-small",
+        "model": "gpt-test-small",
+        "displayName": "Example Small",
+        "description": "Example model",
+        "hidden": false,
+        "supportedReasoningEfforts": [
+          {
+            "reasoningEffort": "low"
+          },
+          {
+            "reasoningEffort": "medium"
+          },
+          {
+            "reasoningEffort": "high"
+          }
+        ]
+      },
+      {
+        "id": "gpt-test-large",
+        "model": "gpt-test-large",
+        "displayName": "Example Large",
+        "description": "Example model",
+        "hidden": false,
+        "supportedReasoningEfforts": [
+          {
+            "reasoningEffort": "low"
+          },
+          {
+            "reasoningEffort": "medium"
+          },
+          {
+            "reasoningEffort": "high"
+          }
+        ]
+      }
+    ]
+  },
+  "turn/start": {
+    "turn": {
+      "id": "demo-turn",
+      "status": "inProgress"
+    }
+  }
+}

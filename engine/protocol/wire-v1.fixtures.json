@@ -1,0 +1,204 @@
+{
+  "discovery": [
+    {
+      "id": 1,
+      "op": "ping"
+    },
+    {
+      "id": 1,
+      "result": {
+        "runtime": "typescript",
+        "implementation": "effort-node",
+        "protocol": {
+          "version": 1,
+          "operations": [
+            "board",
+            "board.details",
+            "board.focus",
+            "board.itemAction",
+            "board.kickoff",
+            "board.prDetails",
+            "board.recordingHistory",
+            "portfolio.programs",
+            "archived.inventory",
+            "burst.create",
+            "operation.lookup",
+            "effort.create",
+            "effort.init",
+            "project.inspect",
+            "project.lead.open",
+            "provisioning.lookup",
+            "provisioning.resume"
+          ],
+          "traceContext": "w3c"
+        }
+      }
+    },
+    {
+      "id": 1,
+      "result": {
+        "runtime": "typescript"
+      }
+    }
+  ],
+  "legacyOperations": [
+    "portfolio",
+    "board",
+    "archived",
+    "handoff",
+    "screen",
+    "call",
+    "block",
+    "poll",
+    "linear-credential-changed"
+  ],
+  "acceptedRequests": [
+    {
+      "version": 1,
+      "id": 2,
+      "op": "board",
+      "params": {
+        "effort": "Fixture"
+      }
+    },
+    {
+      "version": 1,
+      "id": 3,
+      "op": "burst.create",
+      "params": {
+        "effort": "Fixture",
+        "task": "Run the fixture",
+        "requestId": "launch-1"
+      }
+    },
+    {
+      "version": 1,
+      "id": 4,
+      "op": "operation.lookup",
+      "params": {
+        "effort": "Fixture",
+        "requestId": "launch-1"
+      }
+    },
+    {
+      "version": 1,
+      "id": 5,
+      "op": "notes",
+      "params": {
+        "effort": "Fixture"
+      },
+      "traceparent": "00-11111111111111111111111111111111-2222222222222222-01"
+    }
+  ],
+  "rejectedRequests": [
+    {
+      "code": "unsupported_version",
+      "request": {
+        "version": 2,
+        "id": 2,
+        "op": "board",
+        "params": {
+          "effort": "Fixture"
+        }
+      }
+    },
+    {
+      "code": "invalid_request",
+      "request": {
+        "version": 1,
+        "id": 0,
+        "op": "board",
+        "params": {
+          "effort": "Fixture"
+        }
+      }
+    },
+    {
+      "code": "unsupported_operation",
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "future.operation",
+        "params": {}
+      }
+    },
+    {
+      "code": "invalid_request",
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "burst.create",
+        "params": {
+          "effort": "Fixture",
+          "task": "Missing request ID"
+        }
+      }
+    },
+    {
+      "code": "invalid_request",
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "board",
+        "params": {
+          "effort": "Fixture",
+          "extra": true
+        }
+      }
+    }
+  ],
+  "replies": [
+    {
+      "version": 1,
+      "id": 3,
+      "result": {
+        "phase": "uncertain",
+        "requestId": "launch-1",
+        "effort": "Fixture",
+        "message": "Confirmation lost."
+      }
+    },
+    {
+      "version": 1,
+      "id": 4,
+      "result": null
+    },
+    {
+      "version": 1,
+      "id": 4,
+      "code": "invalid_request",
+      "error": "Invalid engine operation parameters"
+    },
+    {
+      "version": 1,
+      "id": null,
+      "code": "invalid_request",
+      "error": "Expected an engine request ID, operation and parameter object"
+    }
+  ],
+  "pushes": [
+    {
+      "version": 1,
+      "link": "down",
+      "engine": "typescript"
+    },
+    {
+      "version": 1,
+      "event": {
+        "event": "block_created",
+        "session": "session:fixture",
+        "block": "block:fixture"
+      }
+    },
+    {
+      "version": 1,
+      "patch": {
+        "effort": "Fixture",
+        "fields": {
+          "at": "2026-12-13T00:00:00Z"
+        }
+      }
+    },
+    {"version":1,"event":{"event":"transcript.changed","effort":"Fixture","block":"block:agent"}}
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.recordingHistory",
+        "params": {
+          "effort": "Example"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": [
+          [
+            "1",
+            "EFT-193",
+            "recorded",
+            "Recorder",
+            "https://example.test/video"
+          ]
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.recordingHistory",
+        "params": {
+          "effort": "Example",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    [
+      true
+    ]
+  ]
+}

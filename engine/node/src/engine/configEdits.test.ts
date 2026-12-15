@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const execute = promisify(execFile);
+const program = `
+  import { validateEngineRequest } from ${JSON.stringify(new URL("../shared/engineProtocol.ts", import.meta.url).href)};
+  import { runWorkflowOperation } from ${JSON.stringify(new URL("./configEdits.ts", import.meta.url).href)};
+  import { runWorkflowOperation as read } from ${JSON.stringify(new URL("./configReads.ts", import.meta.url).href)};
+  const request = validateEngineRequest(JSON.parse(process.argv[1]));
+  const run = ["settings", "settings.global", "notes", "project.config"].includes(request.op) ? read : runWorkflowOperation;
+  console.log(JSON.stringify(await run(request.op, request.params)));
+`;
+
+function isolated(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), "effort-edits-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, "efforts"));
+  mkdirSync(join(home, "repo"));
+  for (const session of ["Fixture", "Project"]) {
+    const project = session === "Project" ? { host: "local", root: join(home, "repo") } : undefined;
+    writeFileSync(join(home, "efforts", session + ".json"), JSON.stringify({ session, project }));
+  }
+  const env = { ...process.env, HOME: home, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") };
+  // Each request has its own process, locks and resolution caches.
+  const request = async (op: string, params: object) => {
+    const input = JSON.stringify({ version: 1, id: 1, op, params });
+    const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", program, input], { env });
+    return JSON.parse(stdout);
+  };
+  return { env, home, request };
+}
+
+const effort = "Fixture", scope = { kind: "effort", effort };
+
+test("scoped settings compose under concurrent writers and unset reveals inherited values", async t => {
+  const { request } = isolated(t);
+  const global = { kind: "global" };
+  const key = "burst.profiles.ui.model";
+  await request("settings.set", { scope: global, key, value: "global-model" });
+  await Promise.all([
+    request("settings.patch", { scope, key: "burst.profiles.ui", fields: { model: "local-model" } }),
+    request("settings.set", { scope, key: "theme", value: "light" }),
+  ]);
+  const rows = await request("settings", { effort });
+  assert.equal(rows.find((r: { key: string }) => r.key === key).value, "local-model");
+  assert.equal(rows.find((r: { key: string }) => r.key === "theme").value, "light");
+  const inherited = await request("settings.unset", { scope, key });
+  assert.equal(inherited[0].value, "global-model");
+  assert.equal(inherited[0].source, "global");
+  const project = { effort: "Project" };
+  await assert.rejects(request("settings.set", { scope: { kind: "effort", ...project }, key, value: "bad" }), /project-owned/);
+  const saved = await request("project.config.update", { ...project, changes: { name: "Demo" } });
+  assert.equal(saved.name, "Demo");
+  assert.equal((await request("project.config.update", { ...project, changes: { name: null } })).name, "repo");
+});
+
+test("settings patches decode booleans, numbers and lists while preserving literal string fields", async t => {
+  const { request } = isolated(t);
+  const profile = "burst.profiles.ui";
+  const rows = await request("settings.patch", { scope, key: profile,
+    fields: { model: "007", shared: "true", skills: '["fixture-one", "fixture-two"]' } });
+  const select = (key: string) => rows.find((row: { key: string }) => row.key === profile + "." + key)?.value;
+  assert.equal(select("model"), "007");
+  assert.equal(select("shared"), true);
+  assert.deepEqual(select("skills"), ["fixture-one", "fixture-two"]);
+  const policy = await request("settings.patch", { scope, key: "burst.checkout_policy", fields: { max_checkouts: "2" } });
+  assert.equal(policy.find((row: { key: string }) => row.key === "burst.checkout_policy.max_checkouts")?.value, 2);
+  await assert.rejects(request("settings.patch", { scope, key: profile, fields: { model: "unwritten", shared: "123" } }),
+    /Invalid setting value/);
+  const after = await request("settings", { effort });
+  assert.equal(after.find((row: { key: string }) => row.key === profile + ".model")?.value, "007");
+});
+
+test("a whole profile is created atomically and extensions stay outside the typed settings path", async t => {
+  const { request, home } = isolated(t);
+  const global = { kind: "global" }, key = "burst.profiles.created";
+  const profile = { agent: "claude", model: "007", shared: true, skills: ["fixture"] };
+  await request("settings.set", { scope: global, key, value: JSON.stringify(profile) });
+  const saved = () => JSON.parse(readFileSync(join(home, "burst.json"), "utf8")).profiles.created;
+  assert.deepEqual(saved(), profile);
+  await assert.rejects(request("settings.set", { scope: global, key,
+    value: JSON.stringify({ ...profile, customHarnessFlag: "unapproved" }) }), /Invalid profile value/);
+  await assert.rejects(request("settings.set", { scope: global, key,
+    value: JSON.stringify({ ...profile, shared: "true" }) }), /Invalid profile value/);
+  assert.deepEqual(saved(), profile);
+  await request("settings.set", { scope: global, key, value: JSON.stringify({ agent: "codex" }) });
+  assert.deepEqual(saved(), { agent: "codex" });
+});
+
+test("literal prompt text and restore use the existing global override and default", async t => {
+  const { request } = isolated(t);
+  const params = { effort, name: "ui.md" };
+  const before = await request("prompt.read", params);
+  assert.equal(before.source, "built-in");
+  const written = await request("prompt.write", { ...params, text: "-\nline two\n" });
+  assert.equal(written.text, "-\nline two");
+  assert.equal(written.source, "global");
+  assert.deepEqual(await request("prompt.write", { ...params, text: null }), before);
+});
+
+test("concurrent duplicate notes and a lost reply across restart commit exactly once", async t => {
+  const { request } = isolated(t);
+  const params = { effort, requestId: "__proto__", text: "-\nsecond line" };
+  await Promise.all([request("notes.append", params), request("notes.append", params)]);
+  const recovered = await request("notes.append", params);
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].text, params.text);
+  await assert.rejects(request("notes.append", { ...params, text: "different" }), /different text/);
+  assert.deepEqual(await request("notes", { effort }), recovered);
+  assert.equal((await request("notes.append", { ...params, requestId: "second" })).length, 2);
+});
+
+test("forbidden paths, scope changes and trusted settings leave files untouched", async t => {
+  const { request, home } = isolated(t);
+  const snapshot = () => readdirSync(home, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).map(entry => [entry.name, readFileSync(join(entry.parentPath, entry.name), "utf8")]);
+  const before = snapshot();
+  for (const key of ["state", "burst.agents.codex.cmd", "burst.hosts", "linear.token", "burst.profiles.__proto__.model"]) {
+    await assert.rejects(request("settings.set", { scope, key, value: "blocked" }), /outside the selected scope/);
+  }
+  await assert.rejects(request("settings.set", { scope: { kind: "global", effort }, key: "theme", value: "bad" }), /Invalid engine/);
+  await assert.rejects(request("prompt.write", { effort, name: "../ui.md", text: "bad" }), /Invalid engine/);
+  await assert.rejects(request("notes.append", { effort: "Missing", text: "bad", requestId: "abc" }), /configured effort/);
+  assert.deepEqual(snapshot(), before);
+});
+
+
+test("the desktop connection writer updates only scoped routing settings", async t => {
+  const { env, home, request } = isolated(t);
+  const global = { kind: "global" };
+  const hostFile = join(home, "burst.json");
+  const entry = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
+  const set = (hosts: Record<string, string>) => execute(process.execPath, [entry, "desktop-hosts", JSON.stringify(hosts)], { env });
+  await request("settings.set", { scope: global, key: "burst.profiles.ui.model", value: "kept" });
+  const hosts = { studio: "https://studio.example.test", dev: "http://127.0.0.1:5199" };
+  const { stdout } = await set(hosts);
+  assert.deepEqual(JSON.parse(stdout), { ok: true });
+  const saved = () => JSON.parse(readFileSync(hostFile, "utf8"));
+  assert.deepEqual(saved(), { hosts, profiles: { ui: { model: "kept" } } });
+  await assert.rejects(set({ studio: "http://studio.example.test" }), /Invalid desktop connection URL/);
+  await assert.rejects(set({ local: "https://studio.example.test" }), /Invalid desktop connection/);
+  assert.deepEqual(saved().hosts, hosts);
+  await assert.rejects(request("settings.set", { scope: global, key: "burst.hosts", value: "{}" }), /outside the selected scope/);
+});
+
+test("the local editor operations change keys the scoped settings operations refuse", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  const key = "burst.agents.claude.cmd";
+  await assert.rejects(request("settings.set", { scope: global, key, value: "claude --custom" }), /outside the selected scope/);
+  const rows = await request("settings.editor.set", { scope: global, key, value: "claude --custom" });
+  assert.equal(rows.find((r: { key: string }) => r.key === key).value, "claude --custom");
+  assert.equal(JSON.parse(readFileSync(join(home, "burst.json"), "utf8")).agents.claude.cmd, "claude --custom");
+  await request("settings.editor.patch", { scope: global, key: "burst.agents.claude", fields: { cmd: "claude --patched" } });
+  assert.equal(JSON.parse(readFileSync(join(home, "burst.json"), "utf8")).agents.claude.cmd, "claude --patched");
+  const unset = await request("settings.editor.unset", { scope: global, key });
+  assert.notEqual(unset.find((r: { key: string }) => r.key === key)?.value, "claude --patched");
+});

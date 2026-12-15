@@ -1,0 +1,44 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.kickoff",
+        "params": {
+          "effort": "Example",
+          "block": "block:lead",
+          "ticket": "EFT-193"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "ok": true
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "board.kickoff",
+        "params": {
+          "effort": "Example",
+          "block": "block:lead",
+          "ticket": "EFT-193",
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "ok": false
+    }
+  ]
+}

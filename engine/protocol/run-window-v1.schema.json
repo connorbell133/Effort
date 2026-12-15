@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 Run window",
+  "$defs": {
+    "params": {
+      "type": "object",
+      "required": [
+        "effort",
+        "block",
+        "command",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^(?!block:)[^/\\\\\\-\\u0000][^/\\\\\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 8192
+        },
+        "block": {
+          "type": "string",
+          "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*[^\\s\\u0000][^\\u0000]*$",
+          "x-effort-maxUtf16CodeUnits": 32768
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "requireCwd": {
+          "description": "Require the owner to confirm a current working directory for the selected source block.",
+          "type": "boolean"
+        }
+      }
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "status",
+            "value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "done"
+            },
+            "value": {
+              "type": "object",
+              "required": [
+                "session",
+                "block"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "session": {
+                  "type": "string",
+                  "pattern": "^session:[A-Za-z0-9_-]{1,128}$"
+                },
+                "block": {
+                  "type": "string",
+                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+                },
+                "window": {
+                  "type": "string",
+                  "pattern": "^window:[A-Za-z0-9_-]{1,64}$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "in_progress",
+                "uncertain"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    }
+  }
+}

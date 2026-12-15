@@ -1,0 +1,58 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "transcript.resolve",
+        "params": {
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "effort": "Fixture"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "transcript.resolve",
+        "params": {
+          "block": "block:agent"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "transcript.resolve",
+        "params": {
+          "block": "block:agent@studio"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "effort": "../other"
+    },
+    {
+      "effort": "Valid",
+      "path": "/private"
+    }
+  ]
+}

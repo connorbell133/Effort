@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+import { existsSync } from "node:fs";
+
+const source = new URL("../apps/cli/src/read.ts", import.meta.url);
+import(existsSync(source) ? source.href : new URL("../cli/src/read.ts", import.meta.url).href).then(({ readMain }) => readMain(process.argv.slice(2))).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

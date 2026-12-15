@@ -1,0 +1,115 @@
+{
+  "view": {
+    "windows": [
+      {
+        "window_id": "w1",
+        "label": "Work",
+        "layers": [
+          {
+            "blocks": [
+              {
+                "block_id": "block:a"
+              },
+              {
+                "block_id": "block:c"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "block": {
+        "block_id": "block:a",
+        "label": "Agents/a",
+        "creator_name": "com.superlogical.terminal",
+        "placement": "placed"
+      },
+      "status": {
+        "records": [
+          {
+            "state": "idle",
+            "app": "claude",
+            "msg": "ready?",
+            "updated_at": "2026-12-07T12:00:00Z"
+          }
+        ]
+      },
+      "process": {
+        "foreground": {
+          "cwd": "/w/a",
+          "name": "claude",
+          "pid": 7
+        }
+      },
+      "screen": {
+        "content": "\u23fa did it\nDONE: /r.md"
+      },
+      "ports": {
+        "ports": [
+          {
+            "port": 5175,
+            "protocol": "tcp"
+          },
+          {
+            "port": 5175,
+            "protocol": "tcp"
+          },
+          {
+            "port": 3000,
+            "protocol": "tcp"
+          },
+          {
+            "port": 51390,
+            "protocol": "tcp"
+          },
+          {
+            "port": 5353,
+            "protocol": "udp"
+          }
+        ]
+      }
+    },
+    {
+      "block": {
+        "block_id": "block:b",
+        "label": "",
+        "creator_name": "com.superlogical.terminal",
+        "placement": "detached"
+      }
+    },
+    {
+      "block": {
+        "block_id": "block:c",
+        "label": "shell",
+        "placement": "placed",
+        "creator_name": "com.superlogical.terminal"
+      },
+      "status": {
+        "records": [
+          {
+            "id": "background",
+            "state": "working"
+          },
+          {
+            "state": "blocked",
+            "app": "codex"
+          }
+        ]
+      },
+      "process": {
+        "child": {
+          "cwd": "/w/c"
+        }
+      }
+    },
+    {
+      "block": {
+        "block_id": "ignore",
+        "creator_name": "other"
+      }
+    }
+  ]
+}

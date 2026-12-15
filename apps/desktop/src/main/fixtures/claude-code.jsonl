@@ -1,0 +1,11 @@
+{"type":"user","uuid":"sample-0","timestamp":"2000-01-01T12:00:00.000Z","message":{"role":"user","content":"Read the sample file."}}
+{"type":"assistant","uuid":"sample-1","timestamp":"2000-01-01T12:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Reading the sample."}]}}
+{"type":"assistant","uuid":"sample-2","timestamp":"2000-01-01T12:00:02.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"shell-1","name":"Bash","input":{"command":"cat sample.txt"}}]}}
+{"type":"user","uuid":"sample-3","timestamp":"2000-01-01T12:00:03.000Z","message":{"role":"user","content":[{"tool_use_id":"shell-1","type":"tool_result","content":"Sample text"}]}}
+{"type":"assistant","uuid":"sample-4","timestamp":"2000-01-01T12:00:04.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"read-1","name":"Read","input":{"file_path":"/demo/a.ts"}}]}}
+{"type":"user","uuid":"sample-5","timestamp":"2000-01-01T12:00:05.000Z","message":{"role":"user","content":[{"tool_use_id":"read-1","type":"tool_result","content":[{"type":"text","text":"1\tconst a = 1;"}]}]}}
+{"type":"assistant","uuid":"sample-6","timestamp":"2000-01-01T12:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Example sidechain"}]},"isSidechain":true}
+{"type":"system","uuid":"sample-7","timestamp":"2000-01-01T12:00:07.000Z","subtype":"local_command","content":"<command-name>/model</command-name>"}
+{"type":"user","uuid":"sample-8","timestamp":"2000-01-01T12:00:08.000Z","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBO"}},{"type":"text","text":"Sample image?"}]}}
+{"type":"user","uuid":"sample-9","timestamp":"2000-01-01T12:00:09.000Z","message":{"role":"user","content":[{"tool_use_id":"toolu_missing","type":"tool_result","content":"unknown"}]}}
+{"type":"user","message":{"role":"user","content":

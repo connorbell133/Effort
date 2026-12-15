@@ -1,0 +1,59 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "effort.diagnosis",
+        "params": {
+          "effort": "Fixture"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "session": "Fixture",
+          "problems": [
+            "setting theme: Unknown theme."
+          ]
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "effort.diagnosis",
+        "params": {}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "effort.diagnosis",
+        "params": {
+          "effort": "Fixture",
+          "verbose": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "session": "Fixture"
+    },
+    {
+      "session": "Fixture",
+      "problems": [
+        1
+      ]
+    },
+    []
+  ]
+}

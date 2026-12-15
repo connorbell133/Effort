@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="670" viewBox="0 0 1440 670" role="img" aria-labelledby="title desc">
+<title id="title">One effort, real terminal blocks</title>
+<desc id="desc">Desktop and browser clients connect to the Mac app bridge. A shared engine coordinates a Rex session with an orchestrator, delegated agent blocks, and services. Coding harnesses connect to model providers. Tailscale carries remote browser access.</desc>
+<defs>
+<marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="m0 0 8 4-8 4" fill="#908d85"/></marker>
+</defs>
+<rect width="1440" height="670" rx="24" fill="#faf9f6"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#24251f">
+<text x="52" y="64" font-size="14" font-weight="700" letter-spacing="2" fill="#74766b">EFFORT / HOW IT FITS TOGETHER</text>
+<text x="52" y="117" font-family="Georgia, serif" font-size="42">One effort. Real terminal blocks.</text>
+<text x="52" y="153" font-size="19" fill="#686b60">Delegate tasks, inspect the processes, and bring decisions back to one Inbox.</text>
+<rect x="52" y="210" width="250" height="116" rx="12" fill="#fff" stroke="#ddded7"/>
+<text x="76" y="243" font-size="13" fill="#74766b" letter-spacing="1">CLIENT</text><text x="76" y="275" font-size="23" font-weight="600">Mac app</text><text x="76" y="303" font-size="16" fill="#686b60">Chat · changes · Inbox</text>
+<rect x="52" y="365" width="250" height="136" rx="12" fill="#fff" stroke="#ddded7"/>
+<text x="76" y="398" font-size="13" fill="#74766b" letter-spacing="1">REMOTE CLIENT</text><text x="76" y="430" font-size="23" font-weight="600">Browser or phone</text><text x="76" y="458" font-size="16" fill="#686b60">Private HTTPS via Tailscale</text><text x="76" y="482" font-size="14" fill="#686b60">Connects to the host Mac</text>
+<rect x="385" y="210" width="304" height="291" rx="12" fill="#edf0e5" stroke="#d6ddc7"/>
+<text x="411" y="244" font-size="13" letter-spacing="1" fill="#596645">ON YOUR MAC</text>
+<text x="411" y="280" font-size="23" font-weight="600">App bridge</text><text x="411" y="309" font-size="16" fill="#58644d">Serves UI + commands</text>
+<line x1="411" y1="333" x2="663" y2="333" stroke="#ccd4bf"/>
+<text x="411" y="374" font-size="23" font-weight="600">Shared engine</text><text x="411" y="405" font-size="16" fill="#58644d">State · signals · PR checks</text><text x="411" y="433" font-size="16" fill="#58644d">Nudges · profiles · handoffs</text>
+<text x="411" y="476" font-size="14" fill="#58644d">CLI + terminal Board also connect</text>
+<rect x="770" y="210" width="331" height="291" rx="12" fill="#fff" stroke="#ddded7"/>
+<text x="794" y="244" font-size="13" letter-spacing="1" fill="#74766b">REX SESSION</text>
+<rect x="794" y="265" width="283" height="55" rx="7" fill="#f5f5f1"/><text x="812" y="299" font-size="19" font-weight="600">Orchestrator block</text>
+<path d="M813 323V356H833M813 356V414H833" fill="none" stroke="#b9beb0" stroke-width="2"/>
+<rect x="835" y="333" width="242" height="47" rx="7" fill="#f5f5f1"/><text x="850" y="363" font-size="17">Burst → worktree + brief</text>
+<rect x="835" y="391" width="242" height="47" rx="7" fill="#f5f5f1"/><text x="850" y="421" font-size="17">Shells + services</text>
+<text x="794" y="477" font-size="14" fill="#686b60">Screen · keys · full terminal in Rex</text>
+<rect x="1180" y="273" width="208" height="166" rx="12" fill="#fff" stroke="#ddded7"/>
+<text x="1202" y="307" font-size="13" fill="#74766b" letter-spacing="1">PROVIDERS</text><text x="1202" y="346" font-size="22" font-weight="600">Claude / GPT</text><text x="1202" y="378" font-size="15" fill="#686b60">Through your harness</text><text x="1202" y="402" font-size="15" fill="#686b60">and provider account</text>
+<path d="M305 268H381M305 432H343V294H381M692 355H766M1104 355H1176" fill="none" stroke="#908d85" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="52" y="548" width="1336" height="74" rx="10" fill="#f0efe9"/>
+<text x="77" y="579" font-size="17" font-weight="600">Your host runs the work. Your devices follow it.</text>
+<text x="77" y="605" font-size="15" fill="#686b60">Private access controls the connection to Effort. Model requests still go to the provider selected by your coding harness.</text>
+</g></svg>

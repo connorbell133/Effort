@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="currentColor" role="img" aria-label="Effort mark">
+  <style>:root { color: #171717 } @media (prefers-color-scheme: dark) { :root { color: #f5f5f5 } }</style>
+  <path d="M14 26H114L102 44H14Z" />
+  <path d="M14 55H98L86 73H14Z" />
+  <path d="M14 84H114L102 102H14Z" />
+</svg>
