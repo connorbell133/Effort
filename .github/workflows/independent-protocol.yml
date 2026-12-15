@@ -5,6 +5,7 @@ on:
       - 'engine/protocol/**'
       - 'engine/node/**'
       - 'packages/client-ts/**'
+      - 'apps/desktop/src/main/engineContracts.ts'
       - '.github/workflows/independent-protocol.yml'
 permissions:
   contents: read
@@ -20,6 +21,13 @@ jobs:
         with: { version: '10.26.2' }
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir packages/client-ts install --frozen-lockfile
+      - name: Check the generated wire contract
+        run: node packages/client-ts/scripts/contract-generate.mjs --check
+      - name: Compare Node and SDK contracts with the portable schemas
+        run: |
+          node --test engine/protocol/contract-check.test.mjs engine/protocol/node-conformance.test.mjs
+          pnpm --dir packages/client-ts build
+          node --test packages/client-ts/test/contract-types.test.mjs
       - run: pnpm --dir engine/node build
       - name: Exercise the standalone engine from a fresh Python peer
         run: node engine/node/scripts/smoke.mjs --external-peer=engine/protocol/peers/node-driver.mjs

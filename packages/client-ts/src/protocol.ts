@@ -1,6 +1,7 @@
 import type { ProvisioningOperations } from "./provisioning.js";
+import type { WireContracts, WireParams, WireResult } from "./contract.generated.js";
 export * from "./provisioning.js";
-import type { ArchivedInventory, BoardDetails, BoardPrDetails, PortfolioPrograms } from "./projections.js";
+import type { ArchivedInventory, BoardPrDetails, PortfolioPrograms } from "./projections.js";
 export * from "./projections.js";
 import type { BlockDiffParams, BlockDiffResult } from "./blockDiff.js";
 export * from "./blockDiff.js";
@@ -354,7 +355,7 @@ export interface TranscriptSlice {
   total: number;
   start: number;
   messages: WireObject[];
-  changed: Array<[number, WireObject]>;
+  changed: Array<[number, WireObject]>; // Legacy chat consumers use indexed replacement pairs.
   binding?: { block: string; session: string; kind: string };
   continuity?: TranscriptQuery["continuity"];
   restored?: true;
@@ -407,18 +408,7 @@ export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: strin
 export type SettingRow = { key: string; area: string; value?: unknown; problem: string; source: "project" | "effort" | "global" | "built-in" | "" };
 export type Note = { n: number; at: string | null; text: string };
 export type PromptFile = { name: string; path: string; text: string; source: "global" | "built-in"; builtin: boolean };
-export type ProjectConfig = {
-  host: string;
-  key: string;
-  root: string;
-  name: string;
-  folders: { path: string; repo?: string; prefixes?: string[] }[];
-  linear_projects: { id: string; name?: string }[];
-  conflicts: { key: string; efforts: string[] }[];
-  burst: WireObject;
-  jj_enabled?: boolean;
-  bootstrap?: { copy?: string[]; setup?: string };
-};
+export type ProjectConfig = WireResult<"project.config">;
 
 export type UpkeepAction = "retire" | "sweep" | "close";
 
@@ -497,14 +487,12 @@ export interface SwitchResult {
   previousBlock: string;
   session: string;
   checkout: string | null;
-  warnings: string[];
+  warnings: string[]; // The current host supplies an array for the renderer.
 }
 type CheckoutChange = { path: string; how: string[]; committed: boolean };
 type CheckoutHold = { block: string; items: string[] };
 type CheckoutHoldParams = Effort & { items: string[]; forBlock?: string; caller?: string };
-export type ArchivedRow = WireObject & {
-  id: string; closed_at: string; name: string; role: string; transcript: string | null; screen: string | null;
-};
+export type ArchivedRow = WireResult<"archived">[number];
 
 type BurstCaller = Effort & { block?: string };
 type FinishFormat = { format?: "text" | "json" };
@@ -514,7 +502,7 @@ export const PR_OPEN_TIMEOUT_MS = 25 * 60_000 + 10_000;
 export const FINISH_OPERATION_TIMEOUT_MS = 10 * 60_000;
 
 export type PrOpenParams = BurstCaller & FinishFormat & { draft?: boolean; force?: boolean; title?: string; body?: string };
-export type PrChecksParams = BurstCaller & FinishFormat & { wait?: boolean };
+export type PrChecksParams = WireParams<"pr.checks">;
 export type ProofPostParams = BurstCaller & FinishFormat & { cwd: string; target: string; pr?: number };
 export type RecordingRequestParams = BurstCaller & { pr: string; recorder?: string; requestId?: string; viaOrchestrator?: boolean };
 export type RecordingAnswerParams = BurstCaller & { kind: "recorded" | "record_blocked"; pr: string; text: string; requestId?: string };
@@ -588,13 +576,14 @@ type BurstCliCreateParams = BurstCliCheckParams & {
   requestId: string; task: string; brief?: { source: "file" | "stdin"; text: string }; by?: string;
 };
 
-type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations & {
+type Contracts = TerminalOperations & Omit<ProvisioningOperations, "project.inspect"> & FinishOperations & {
   archived: [BoardParams, ArchivedRow[]];
   "upkeep.preview": [UpkeepRequest, UpkeepPreview];
   "upkeep.apply": [UpkeepRequest & { expected?: UpkeepSelection[]; actor?: string | null }, UpkeepResult];
   settings: [BoardParams, SettingRow[]];
   "settings.global": [Record<string, never>, SettingRow[]];
   "project.config": [BoardParams, ProjectConfig];
+  "project.inspect": [ProvisioningOperations["project.inspect"][0], WireResult<"project.inspect">];
   notes: [BoardParams, Note[]];
   "settings.set": [SettingTarget & { value: string }, SettingRow[]];
   "settings.patch": [SettingTarget & { fields: Record<string, string> }, SettingRow[]];
@@ -622,11 +611,11 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
     expected?: { main: string; branch: string | null; head: string | null; parent: string | null; baseCommit: string | null; fork: string | null };
   }, CheckoutResult];
   "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
-  "switch.check": [SwitchRequest, WireObject];
+  "switch.check": [SwitchRequest, WireResult<"switch.check">];
   "switch.harness": [SwitchRequest, SwitchResult];
   "checkout.holds": [Effort, CheckoutHold[]];
   board: [BoardParams, Board];
-  "board.details": [BoardParams & { expanded?: string[] }, BoardDetails];
+  "board.details": [BoardParams & { expanded?: string[] }, WireResult<"board.details">];
   "board.focus": [BoardParams & { block: string }, { ok: true }];
   "board.itemAction": [BoardParams & { block: string; kind: "ask" | "done"; expected: string; reply?: string }, { ok: true }];
   "board.kickoff": [BoardParams & { block: string; ticket: string }, { ok: true }];
@@ -635,10 +624,10 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "portfolio.programs": [Record<string, never>, PortfolioPrograms[]];
   "archived.inventory": [BoardParams, ArchivedInventory];
   "operation.lookup": [LookupParams, OperationReceipt | null];
-  "burst.check": [Omit<BurstParams, "task" | "requestId">, WireObject];
+  "burst.check": [Omit<BurstParams, "task" | "requestId">, WireResult<"burst.check">];
   "burst.create": [BurstParams, BurstCreateReceipt];
   "burst.cli.resolve": [{ effort?: string; block?: string; session?: string; check: boolean }, BurstCliSelection];
-  "burst.cli.check": [BurstCliCheckParams, WireObject];
+  "burst.cli.check": [BurstCliCheckParams, WireResult<"burst.cli.check">];
   "burst.cli.create": [BurstCliCreateParams, BurstCreateReceipt];
   "verdict.select": [Effort & { kind: "accept" | "reject"; target: string; text: string }, ReviewSelection];
   "verdict.accept": [VerdictParams, string];
@@ -651,7 +640,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   "queue.start": [QueueSelection, string];
   "queue.cancel": [QueueSelection, string];
   "queue.move": [QueueSelection & { position: number; json?: boolean }, string];
-  portfolio: [Record<string, never>, WireObject[]];
+  portfolio: WireContracts["portfolio"];
   "harness.commands": [HarnessBlock, SlashCommand[]];
   "harness.models": [HarnessBlock, BlockModels | null];
   "harness.profileModels": [{ kind: HarnessKind }, HarnessModel[]];
@@ -663,7 +652,7 @@ type Contracts = TerminalOperations & ProvisioningOperations & FinishOperations 
   call: [{ method: "session.list" }, { sessions: { session_id: string; label: string }[] }];
 };
 type OperationContracts = {
-  [K in EngineOperation]: K extends keyof Contracts ? Contracts[K] : [WireObject, unknown];
+  [K in EngineOperation]: K extends keyof Contracts ? Contracts[K] : WireContracts[K];
 };
 export type EngineParams<K extends EngineOperation> = OperationContracts[K][0];
 export type EngineResult<K extends EngineOperation> = OperationContracts[K][1];
