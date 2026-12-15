@@ -59,6 +59,38 @@ test("every signing credential is required before running the packager", () => {
   }
 });
 
+test("signing masks every decoded key line and never prints a credential", t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-sign-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  // Stand in for the packager: record what it receives, then stop before any Apple tool runs.
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh
+printf '%s|%s|%s\\n' "$CSC_LINK" "\${APPLE_API_KEY_P8-unset}" "\${DEBUG-unset}" > "$RUNNER_TEMP/packager-env"
+cat "$APPLE_API_KEY" > "$RUNNER_TEMP/packager-key"
+exit 9
+`, { mode: 0o755 });
+  const body = ["MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgFixtureLineOne",
+    "oAoGCCqGSM49AwEHoUQDQgAEFixtureLineTwoFixtureLineTwoFixtureLine", "FixtureLineThree"];
+  const pem = ["-----BEGIN PRIVATE KEY-----", ...body, "-----END PRIVATE KEY-----"].join("\n");
+  const values = { CSC_LINK: Buffer.from("p12 fixture").toString("base64"), CSC_KEY_PASSWORD: "fixture-password",
+    APPLE_API_KEY_ID: "FIXTUREKEY", APPLE_API_ISSUER: "00000000-0000-0000-0000-000000000000" };
+  for (const p8 of [Buffer.from(pem + "\n").toString("base64"), pem, pem.replaceAll("\n", "\r\n")]) {
+    const result = run("sign", { ...values, APPLE_API_KEY_P8: p8, DEBUG: "electron-builder",
+      RUNNER_TEMP: dir, PATH: bin + ":" + process.env.PATH });
+    assert.equal(result.status, 9, result.stderr);
+    const masks = result.stdout.split("\n").filter(line => line.startsWith("::add-mask::"));
+    assert.deepEqual(masks, body.map(line => "::add-mask::" + line));
+    const printed = result.stdout.replace(/^::add-mask::.*$/gm, "") + result.stderr;
+    for (const secret of [...Object.values(values), p8, ...body]) assert.ok(!printed.includes(secret));
+    const [link, inherited, debug] = readFileSync(join(dir, "packager-env"), "utf8").trim().split("|");
+    assert.match(link, /\/effort-sign\.[^/]+\/developer-id\.p12$/);
+    assert.equal(inherited, "unset");
+    assert.equal(debug, "unset");
+    assert.equal(readFileSync(join(dir, "packager-key"), "utf8").replaceAll("\r", ""), pem + "\n");
+  }
+});
+
 test("draft uploads preserve completed assets across retries and publication", async t => {
   const dir = mkdtempSync(join(tmpdir(), "effort-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
