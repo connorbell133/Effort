@@ -10,7 +10,7 @@ const packages = {
   "bin": ["rex-effort", "rex-effort-read", "rex-effort-engine"],
   "engine/node": ["src", "bin", "scripts/build.mjs"],
   "apps/desktop": ["src", "electron.vite.config.ts", "scripts/build-engine.mjs", "scripts/build-gateway.mjs", "scripts/build-isolated.mjs", "scripts/build-watch.mjs",
-    "scripts/stage-artifact.mjs", "scripts/retain-engine-paths.cjs", "scripts/headlessEntry.mjs"],
+    "scripts/stage-artifact.mjs", "scripts/desktop-release.mjs", "scripts/retain-engine-paths.cjs", "scripts/headlessEntry.mjs"],
   // The independently installed web artifact is the Vite output. Its host is the gateway package.
   "apps/web": ["src", "server", "vite.config.ts", "scripts/build-isolated.mjs"],
   "apps/cli": ["src", "bin", "scripts/build.mjs"],

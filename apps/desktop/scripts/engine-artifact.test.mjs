@@ -18,6 +18,7 @@ test("stage a prebuilt engine without its source checkout and reject escaping li
   mkdirSync(join(supplied, "bin"), { recursive: true });
   copyFileSync(fileURLToPath(new URL("./build-engine.mjs", import.meta.url)), script);
   copyFileSync(fileURLToPath(new URL("./stage-artifact.mjs", import.meta.url)), join(dirname(script), "stage-artifact.mjs"));
+  copyFileSync(fileURLToPath(new URL("./desktop-release.mjs", import.meta.url)), join(dirname(script), "desktop-release.mjs"));
   writeFileSync(join(desktop, "package.json"), JSON.stringify({ version: "0.0.2" }));
   const manifest = JSON.stringify({ format: 1, executable, desktopRelease: "0.0.1", resources: ["bin"] });
   writeFileSync(join(supplied, "engine-artifact.json"), manifest);
