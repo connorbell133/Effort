@@ -23,3 +23,10 @@ test("a new effort's name: plain, and not an effort or session already", () => {
   for (const bad of ["a/b", " x", "-x", ".x"]) assert.match(newEffortProblem(bad, efforts)!, /Letters/);
   for (const taken of ["Mac app", "Mac-app", "Scratch"]) assert.match(newEffortProblem(taken, efforts)!, /taken/);
 });
+
+test("a name an archived effort holds says so and what frees it", () => {
+  const efforts = [{ name: "qa-throwaway", session: "qa-throwaway", archived: "2026-12-15T12:00:00Z" }] as EffortSummary[];
+  const problem = newEffortProblem("qa-throwaway", efforts)!;
+  assert.match(problem, /archived effort qa-throwaway/);
+  assert.match(problem, /~\/\.rex-effort\/efforts\/qa-throwaway\.json/);
+});

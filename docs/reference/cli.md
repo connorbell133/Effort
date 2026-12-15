@@ -55,7 +55,8 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
     rex-effort retire BLOCK    # close exactly that block now (agent, burst, service, shell; never the orchestrator)
     rex-effort archived        # the closed blocks, newest first: transcript, saved screen, report, PRs
     rex-effort archive [--yes] # archive the effort (alias: close): final handoff, archive every block, kill its Rex session;
-                               # the app files it under Archived
+                               # the app files it under Archived. It keeps, and lists, the effort's worktrees, their local
+                               # and pushed branches and its config file; the name stays taken until those are removed
 
 JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/effort.ts`, every one with `host`: `"local"` as an engine prints it, a connection's name once the app has read it from another host, see [Remote hosts](config.md#remote-hosts)):
 

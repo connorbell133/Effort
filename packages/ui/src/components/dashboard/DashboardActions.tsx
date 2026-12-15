@@ -11,6 +11,7 @@ import { watchBurstSubmission } from "../../lib/burstConfirmation";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepPlan, type PlanSection } from "./dashboard.logic";
+import { archiveLines, archiveSummary } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
 import { cn } from "../../lib/utils";
@@ -300,7 +301,7 @@ const UPKEEP: Record<Upkeep, { title: string; description: string; run?: string;
   close: {
     title: "Archive effort",
     description:
-      "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable.",
+      "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.",
     run: "Archive effort",
     empty: "Nothing to archive.",
     destructive: true,
@@ -359,6 +360,52 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
   );
 }
 
+/** Toast text with each line on its own line (a toast description is a paragraph, so no list markup). */
+function ToastLines({ lines }: { lines: string[] }) {
+  return (
+    <>
+      {lines.map((l, i) => (
+        <span key={i} className="block">
+          {l}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Doctor's problems, or archive's preview: what it does, then what it leaves on disk (worktrees, branches, the effort config). */
+function LinesView({ lines }: { lines: string[] }) {
+  const { steps, kept } = archiveLines(lines);
+  return (
+    <div className="space-y-4">
+      <ul className="space-y-1 rounded-lg bg-muted px-3 py-2 font-mono text-xs">
+        {steps.map((l, i) => (
+          // close names uncommitted work file by file: what closing would strand.
+          <li key={i} className={cn(l.startsWith("uncommitted in ") && "text-warning-foreground")}>
+            {l}
+          </li>
+        ))}
+      </ul>
+      {kept.length ? (
+        <section aria-label="Kept on disk">
+          <h3 className="mb-1 flex items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
+            Kept on disk
+            <span className="tabular-nums">{kept.length}</span>
+          </h3>
+          <p className="mb-1.5 text-xs text-muted-foreground">Archive leaves these in place. Sweep first to remove merged worktrees and branches.</p>
+          <ul className="space-y-1 rounded-lg border border-border/70 px-3 py-2 font-mono text-xs text-muted-foreground">
+            {kept.map((l, i) => (
+              <li key={i} className="break-all">
+                {l}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 /** A dry run's lines, then the real one on confirm (doctor: the problems only). */
 export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: string; onClose: () => void }) {
   const u = UPKEEP[kind];
@@ -391,7 +438,9 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
         return;
       }
       const summary = planned(kind) ? upkeepPlan(done.lines).filter((s) => s.key !== "kept").map((s) => `${s.label}: ${s.items.length}`).join(" · ") : done.lines.join("\n");
-      toastManager.add({ type: "success", title: `${u.title} done`, description: summary || u.empty });
+      // Archive's result is a list: each step and each thing it kept on a line of its own.
+      const description = kind === "close" && done.lines.length ? <ToastLines lines={archiveSummary(done.lines)} /> : summary || u.empty;
+      toastManager.add({ type: "success", title: `${u.title} done`, description });
       onClose();
     } catch (e) {
       toastManager.add({ type: "error", title: `${u.title} failed`, description: String(e) });
@@ -426,14 +475,7 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
           ) : planned(kind) ? (
             <PlanView sections={upkeepPlan(lines)} {...(pick ? { skip, onSkip } : {})} />
           ) : (
-            <ul className="space-y-1 rounded-lg bg-muted px-3 py-2 font-mono text-xs">
-              {lines.map((l, i) => (
-                // close names uncommitted work file by file: what closing would strand.
-                <li key={i} className={cn(l.startsWith("uncommitted in ") && "text-warning-foreground")}>
-                  {l}
-                </li>
-              ))}
-            </ul>
+            <LinesView lines={lines} />
           )}
         </DialogPanel>
         <DialogFooter>

@@ -147,6 +147,9 @@ export const fixtureBridge: Bridge = {
     ...fixtures.board(effort).blocks.filter((b) => b.role !== "cockpit").map((b) => `${dry ? "would close" : "close"} ${b.name} (${b.role})`),
     `${dry ? "would write" : "write"} the final handoff`,
     `${dry ? "would kill" : "kill"} the Rex session ${effort}`,
+    // What archive leaves on disk, as the engine lists it.
+    ...[`worktree Orchestrator (/Users/you/worktrees/${effort})`, `local branch ${effort}`, `the effort config /Users/you/.rex-effort/efforts/${effort}.json`]
+      .map((k) => `${dry ? "would keep" : "kept"} ${k}`),
   ],
   handoff: async (effort) => fixtures.handoff(effort),
   notes: async (effort) => [...(fixtures.notes[effort] ?? [])],
