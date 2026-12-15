@@ -208,6 +208,15 @@ async function main() {
   try {
     const before = await ping();
     report.ownerBefore = before ? { pid: before.pid, implementation: before.implementation } : null;
+    if (!before) {
+      // An owner that lost its socket still holds serve.lock, and then nothing can start: say so instead of timing out.
+      const probe = spawnSync("/usr/bin/perl", ["-e", 'open(my $f,">>",$ARGV[0]) or exit 1; flock($f,6) or exit 42; exit 0', join(stateDir, "serve.lock")]);
+      if (probe.status === 42) {
+        const holders = spawnSync("lsof", ["-t", join(stateDir, "serve.lock")], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+        throw new Inconclusive("An engine holds serve.lock but serves no socket, so no engine can start: "
+          + (holders.map(pid => `${pid} ${commandOf(pid)}`).join("; ") || "holder unknown") + ". Stop it (kill PID) and run again.");
+      }
+    }
     log(before ? `Engine running (pid ${before.pid})` : "No engine running; the desktop will start one");
 
     const desktopPort = await freePort();
