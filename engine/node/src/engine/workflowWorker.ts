@@ -97,8 +97,11 @@ export async function stopWorkflowWorkers(drainMs = 10_000): Promise<boolean> {
       Promise.all(workers.map(work => work.stopped)).then(() => true),
       new Promise<false>(resolve => { deadline = setTimeout(() => resolve(false), drainMs); }),
     ]);
-    if (!drained) await Promise.all([...running].map(work => work.end().catch(() => 0)));
-    return drained;
+    if (drained) return true;
+    // A worker blocked in a synchronous call ends only once that call returns, so the host waits for the ends only briefly.
+    const ended = Promise.all([...running].map(work => work.end().catch(() => 0)));
+    await Promise.race([ended, new Promise(resolve => { deadline = setTimeout(resolve, 1000); })]);
+    return false;
   } finally {
     clearTimeout(deadline);
   }
