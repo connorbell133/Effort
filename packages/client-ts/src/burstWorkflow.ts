@@ -121,6 +121,9 @@ export function managedLaunches(request: OwnerRequest, makeId: () => string, com
       if (!sealed && result.phase === "uncertain") {
         try { attempt.confirm?.(); } catch { /* Leave recovery sealed if the attestation cannot be saved. */ }
       }
+      // A structured problem (for example a project lead whose harness exited) still guides recovery. The request stays
+      // sealed so a retry reconciles the same ID.
+      if (result.problem) throw Error(formatProblem(result.problem), { cause: uncertain() });
       throw uncertain();
     },
   };

@@ -94,3 +94,16 @@ test('provisioning seals the prepared payload, then reconciles only the original
   }
   assert.equal(retired, true);
 });
+
+test('an uncertain provisioning receipt with a structured problem reports it and keeps the request sealed', async () => {
+  const problem = { kind: 'harness_exited', message: 'The lead exited.', session: 'Fixture' };
+  let forgotten = false;
+  let confirmed = false;
+  const attempt = { id, sealed: false, seal() {}, confirm() { confirmed = true; }, forget() { forgotten = true; } };
+  const client = managedLaunches(async () => ({ phase: 'uncertain', operation: 'project.lead.open', requestId: id,
+    message: 'Rex creation was dispatched.', problem }), noCall);
+  await assert.rejects(client.provision('project.lead.open', attempt, async () => ({ host: 'local' }), p => 'lead:' + p.kind),
+    error => error.message === 'lead:harness_exited' && /provisioning-1/.test(error.cause.message));
+  assert.equal(forgotten, false);
+  assert.equal(confirmed, true);
+});
