@@ -21,7 +21,7 @@ import { CHECKOUT_ACTIONS } from "@effort/ui/checkout-actions";
 import { listFolders } from "./folders.ts";
 import { effortArg, newEffortRequest, noteText } from "./desktopArguments.ts";
 import type { LeadBinding, LeadBindingResult, ProjectSelection, TerminalLead } from "@effort/ui/project-open";
-import { EngineError, PROVISIONING_TIMEOUT_MS, type EngineParams, type LocalProjectSelection, type SettingsScope } from "@effort/client-ts";
+import { EngineError, PROVISIONING_REPLY_TIMEOUT_MS, type EngineParams, type LocalProjectSelection, type SettingsScope } from "@effort/client-ts";
 import { setupRequests } from "./setupRequests.ts";
 import {
   TERMINAL_KEYS,
@@ -61,8 +61,9 @@ import { boardTerms, dispose as disposeModel, dictationState, glossary, transcri
 let openPath: ((file: string) => Promise<string>) | null = null;
 export const setOpenPath = (open: (file: string) => Promise<string>) => { openPath = open; };
 
-const setupWrites = setupRequests(rex.viaEngineMutation, undefined,
-  problem => leadFailureMessage(JSON.stringify(problem)));
+const setupWrites = setupRequests(rex.viaEngineMutation, rex.requestOwner, (op, params, options) =>
+  legacyWorkflow(op, params, op === "provisioning.resume" ? PROVISIONING_REPLY_TIMEOUT_MS : options?.timeoutMs),
+undefined, problem => leadFailureMessage(JSON.stringify(problem)));
 export const setSetupJournal = (directory: string) => setupWrites.useJournal(directory);
 const folderSelection = (checkout: string): LocalProjectSelection => ({ host: "local", checkout });
 const effortSelection = (effort: string): LocalProjectSelection => ({ host: "local", effort: effortArg(effort) });
@@ -82,7 +83,7 @@ export async function launchProjectLead(selection: LocalProjectSelection, agent?
   const intent = { ...selection, expectedProject, agent: recovery[1] };
   const result = await setupWrites.provision("project.lead.open", intent, async () => ({
     ...intent, expectedProject: expectedProject ?? (await inspectSetupProject(selection)).key,
-  }), (op, params) => legacyWorkflow(op, params, PROVISIONING_TIMEOUT_MS + 5_000));
+  }));
   rex.changed({ portfolio: true });
   return result;
 }
@@ -257,8 +258,7 @@ export const runOnEngine = (params: EngineParams<"window.run">) =>
   rex.viaEngineMutation("window.run", params, engineRequired);
 const ownRun = createRunAction(params => () => runOnEngine(params));
 const { burstCheck, operationLookup, burst } = createBurstActions({
-  viaServe: rex.viaServe,
-  launchViaServe: rex.launchViaServe,
+  requestOwner: rex.requestOwner,
   changed: rex.changed,
   burstChanged: rex.burstChanged,
   legacyWorkflow,
@@ -481,14 +481,14 @@ export const handlers = {
   },
   newTargets: async (): Promise<SwitchTarget[]> => harnessTargets(await globalSettings(), handlers.which, profileCatalog(rex.viaServe), null),
   newEffort: async (req: unknown): Promise<NewEffort> => {
-    const targets = (req as { agent?: unknown } | null)?.agent === undefined ? [] : await handlers.newTargets();
-    const { name, dir, agent, model, effort: level } = newEffortRequest(req, targets);
-    if (!(await stat(dir).then((s) => s.isDirectory(), () => false))) throw new Error(`${dir} is not a directory`);
+    const { name, dir, agent, model, effort: level } = newEffortRequest(req);
     const selection = folderSelection(dir);
     const intent = { host: "local" as const, name, checkout: dir, agent, model, level };
-    const out = await setupWrites.provision("effort.create", intent, async () => ({
-      ...intent, expectedProject: (await inspectSetupProject(selection)).key,
-    }), (op, params) => legacyWorkflow(op, params, PROVISIONING_TIMEOUT_MS + 5_000));
+    const out = await setupWrites.provision("effort.create", intent, async () => {
+      if (agent !== undefined) newEffortRequest(req, await handlers.newTargets());
+      if (!(await stat(dir).then(s => s.isDirectory(), () => false))) throw Error(`${dir} is not a directory`);
+      return { ...intent, expectedProject: (await inspectSetupProject(selection)).key };
+    });
     rex.changed({ portfolio: true });
     return out;
   },
@@ -533,7 +533,7 @@ export const handlers = {
       const matches = sessions.sessions.filter(item => item.session_id === name || item.label === name);
       if (matches.length !== 1) throw Error("Choose an exact Rex session to register.");
       return { host: "local", session: matches[0]!.session_id };
-    }, (op, params) => legacyWorkflow(op, params, PROVISIONING_TIMEOUT_MS + 5_000));
+    });
     rex.changed({});
   },
 } satisfies Required<Omit<Bridge, "onChange" | "onPatch" | HostMethod>>;

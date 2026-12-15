@@ -1,13 +1,9 @@
 import type { AdvancedWorkflowOperation, CheckoutCommand } from "@effort/ui/advanced-workflow";
-import type { BurstRequest } from "@effort/ui/bridge";
 import type { UpkeepAction, UpkeepSelection } from "@effort/ui/upkeep";
 
 // The owner validates versioned requests. Desktop also checks the supported legacy parameters locally.
 export const validSkillList = (value: unknown): value is string[] | undefined => value === undefined ||
   (Array.isArray(value) && value.every(s => typeof s === "string" && s.trim() && !s.includes("\0") && s.length <= 1024));
-export function checkDependentPlacement(req: Omit<BurstRequest, "task">) {
-  if (req.after && (req.repo || req.dir || req.base)) throw Error("A dependent burst uses the preceding burst's checkout.");
-}
 
 export const validOperationId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value);
 const ADVANCED_WORKFLOW_TIMEOUT_MS = 120_000;

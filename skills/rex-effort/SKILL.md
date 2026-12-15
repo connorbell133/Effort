@@ -199,6 +199,10 @@ Ask `GET /bridge/info` which named routes are available after sign-in. The deskt
 file and attachment access, dictation and native setup. Desktop reads saved live and archived transcripts from the owning
 engine and reloads observed blocks after reconnect. Local diagnostics follow the engine’s telemetry consent.
 
+If local setup loses its reply, repeat the same selection to check the original receipt. The standalone
+gateway retains the request for the configured engine socket across gateway restarts. If the gateway
+cannot confirm the request, inspect the Board before starting another setup.
+
 ## Switching harnesses
 
 Use the model picker beside Send or `rex-effort switch BLOCK --agent codex --model MODEL`.

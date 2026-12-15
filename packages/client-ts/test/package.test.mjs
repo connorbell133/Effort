@@ -10,7 +10,7 @@ test("install only the tarball and use the public API over a real Unix socket", 
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const archiveDirectory = process.env.EFFORT_SDK_ARTIFACT_DIR ? resolve(process.env.EFFORT_SDK_ARTIFACT_DIR) : cwd;
   const [archive] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", archiveDirectory], { encoding: "utf8" }));
-  const browserModules = ["index", "protocol", "board", "blockDiff", "provisioning", "projections", "recovery", "callerBurst",
+  const browserModules = ["index", "protocol", "board", "blockDiff", "provisioning", "projections", "recovery", "callerBurst", "burstWorkflow",
     "contract.generated", "validation.generated", "schemaValidation", "eventValidation", "resultValidation"];
   const entries = new Set(["node", "launcher", ...browserModules].flatMap(name => ["js", "d.ts"].map(ext => "dist/" + name + "." + ext)));
   for (const resource of ["package.json", "README.md", "LICENSE"]) entries.add(resource);

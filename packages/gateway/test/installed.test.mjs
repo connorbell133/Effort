@@ -166,6 +166,7 @@ test("installed gateways preserve browser permissions and remote recovery across
 
     const operationsUrl = pathToFileURL(join(gateway, "node_modules/@effort/gateway/dist/browserOperations.js")).href;
     const { browserSdkHandlers } = await import(operationsUrl);
+    const { gatewayProvisioningJournal } = await import(new URL("provisioningJournal.js", operationsUrl).href);
     const sdkUrl = pathToFileURL(join(gateway, "node_modules/@effort/client-ts/dist/index.js")).href;
     const { EngineError } = await import(sdkUrl);
     const calls = [];
@@ -294,10 +295,10 @@ test("installed gateways preserve browser permissions and remote recovery across
         }
         writes.push({ operation, params });
         if (operation === "block.send") return { status: "delivered" };
-        if (loseReply) throw Error("reply lost");
-        return { phase: "complete", effort: {} };
+        if (loseReply) throw new EngineError("disconnected_after_dispatch", "reply lost");
+        return { phase: "complete", operation, requestId: params.requestId, effort: {} };
       },
-    }, () => {}).handlers;
+    }, () => {}, gatewayProvisioningJournal(state, socket)).handlers;
     const binding = { effort, block: lead, project: '["local","/project"]', session: "thread", kind: "codex", terminal: true };
     await registration.send(effort, lead, "hello", binding);
     assert.deepEqual(writes.shift(), { operation: "block.send", params: { effort, block: lead, text: "hello", binding } });
@@ -313,7 +314,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     await assert.rejects(registration.init(plain.label), /exact live Rex session/);
     assert.deepEqual(writes, []);
     loseReply = true;
-    await assert.rejects(registration.init(plain.session_id), /reply lost/);
+    await assert.rejects(registration.init(plain.session_id), /has not confirmed this setup request/);
     assert.equal(writes.length, 1, "do not replay registration after dispatch");
 
     writeFileSync(env.GIT_CONFIG_GLOBAL, "[user]\nname=Fixture\nemail=fixture@example.invalid\n");

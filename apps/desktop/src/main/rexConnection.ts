@@ -1,4 +1,4 @@
-import { canUseLegacyPath, canUseNodeHelper, EngineError, operations, type Client, type EngineOperation, type EngineParams } from "@effort/client-ts";
+import { canUseLegacyPath, canUseNodeHelper, EngineError, operations, type Client, type EngineOperation, type EngineParams, type EngineResult as SdkResult } from "@effort/client-ts";
 import type { EngineRead, EngineResult } from "./engineContracts.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -120,37 +120,12 @@ export async function viaServe<K extends EngineRead>(
   return fallback();
 }
 
-export async function launchViaServe(
-  params: EngineParams<"burst.create">, fallback: () => Promise<EngineResult<"burst.create">>,
-): Promise<EngineResult<"burst.create">> {
-  const useLegacy = async () => {
-    try { return await fallback(); }
-    catch (error) {
-      if (error instanceof EngineError && error.code === "invalid_request") throw error;
-      return {
-        phase: "uncertain" as const, effort: params.effort, requestId: params.requestId,
-        message: "The installed engine did not confirm the burst. Check the Board and Rex for this request.",
-      };
-    }
-  };
+/** Wait for the local owner and let the SDK select the managed launch route. */
+export async function requestOwner<K extends EngineOperation>(
+  op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
+) {
   await serveStarted;
-  try {
-    return await serve.requestEngine("burst.create", params);
-  } catch (error) {
-    if (canUseNodeHelper(error)) return useLegacy();
-    if (error instanceof EngineError && error.code === "invalid_request") throw error;
-    // Nothing was sent, so the burst definitely did not start. No other executor may launch it.
-    if (canUseLegacyPath(error)) return {
-      phase: "failed", effort: params.effort, requestId: params.requestId,
-      message: error instanceof EngineError && error.code === "unsupported_operation"
-        ? "The running engine does not launch bursts, so this burst was not sent."
-        : "The engine is not available, so this burst was not sent. Retry once the Board reconnects.",
-    };
-    return {
-      phase: "uncertain", effort: params.effort, requestId: params.requestId,
-      message: "The connection ended before the host confirmed the burst. Check the Board and Rex for this request.",
-    };
-  }
+  return serve.requestEngine(op, params, signal, options) as Promise<SdkResult<K>>;
 }
 
 /** The private Node helper may serve a mutation only for a connected Node owner that refused it before dispatch. */

@@ -313,6 +313,8 @@ On macOS, keep the configured gateway running at login with `rex-effort serve --
 
 The standalone gateway supports the Board, burst submission and recovery, sending messages, recorded chats, and saved scrollback. Open a block link directly after a gateway restart. The gateway resolves the block on the host named in its ID. If Rex is unavailable and the gateway needs the archive inventory to resolve a block, the read needs an explicit effort. The desktop-hosted bridge also provides review actions, attachments, dictation and desktop setup. [Browser and API reads](docs/reference/app.md#http-bridge-phone-and-attachments)
 
+When the desktop or standalone gateway loses the reply to local setup, submit the same selection to check its original request. If the owner still has no matching receipt, check the Board before starting another setup. [Gateway recovery](packages/gateway/README.md#provisioning-recovery)
+
 ## Remote hosts
 
 One Effort can show projects from several machines. Each host runs Rex, its own engine, and its own bridge, as in [Use it from your phone](#use-it-from-your-phone). Your app is one more client of each: agents, checkouts, transcripts, and settings stay on the host they belong to.

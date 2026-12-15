@@ -41,3 +41,4 @@ export type ProvisioningOperations = {
 };
 
 export const PROVISIONING_TIMEOUT_MS = 660_000;
+export const PROVISIONING_REPLY_TIMEOUT_MS = PROVISIONING_TIMEOUT_MS + 5_000;
