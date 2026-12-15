@@ -50,7 +50,16 @@ export interface SdkRelay {
 
 function sdkLink(sdk: SdkRelay) {
   const client = sdk.connect(relayOptions);
+  // An identified owner ends the stuck-lock error even while Rex is down: host-only reads work again.
+  client.subscribe?.({
+    onConnectionState(state) {
+      if (state === "disconnected" || stuckOwner === null) return;
+      stuckOwner = null;
+      emit({ host: "local", setup: true });
+    },
+  });
   return {
+    connectionState: () => client.connectionState?.() ?? (client.up() ? "ready" : "disconnected"),
     start: client.start,
     stop: client.stop,
     up: client.up,
@@ -83,6 +92,11 @@ export function stop() {
 let started = () => {};
 const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
+/** While no owner is identified and the last relay could not start one, say why instead of waiting. */
+function throwIfStuck() {
+  if (stuckOwner && serve.connectionState() === "disconnected") throw new EngineError("unavailable_before_dispatch", stuckOwner);
+}
+
 const foreignOwner = () =>
   new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
 
@@ -103,7 +117,7 @@ export async function viaServe<K extends EngineRead>(
 ): Promise<EngineResult<K>> {
   await serveStarted;
   if (legacyOwner) throw foreignOwner();
-  if (stuckOwner && !serve.up()) throw new EngineError("unavailable_before_dispatch", stuckOwner);
+  throwIfStuck();
   try {
     return await serve.requestEngine(op, params);
   } catch (error) {
@@ -123,7 +137,7 @@ export async function requestOwner<K extends EngineOperation>(
   op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ) {
   await serveStarted;
-  if (stuckOwner && !serve.up()) throw new EngineError("unavailable_before_dispatch", stuckOwner);
+  throwIfStuck();
   return serve.requestEngine(op, params, signal, options) as Promise<SdkResult<K>>;
 }
 
@@ -132,7 +146,7 @@ export async function viaEngineMutation<K extends EngineOperation, F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ): Promise<EngineResult<K> | F> {
   await serveStarted;
-  if (stuckOwner && !serve.up()) throw new EngineError("unavailable_before_dispatch", stuckOwner);
+  throwIfStuck();
   try {
     return await serve.requestEngine(op, params, signal, options);
   } catch (error) {

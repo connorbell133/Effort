@@ -47,16 +47,19 @@ test("while no engine can start because of a held lock, reads fail with the reas
 
   let relay: RelayOptions | undefined;
   let up = false;
+  let state: "disconnected" | "rex-down" | "ready" = "disconnected";
+  let subscriber: { onConnectionState?(s: typeof state): void } | undefined;
   const requests: string[] = [];
   const sdk: SdkRelay = {
     trace: (_operation, run) => run({}),
     connect(options) {
       relay = options;
       return {
-        start() {}, stop() {}, up: () => up, ready: () => up,
+        start() {}, stop() {}, up: () => up, ready: () => up, connectionState: () => state,
+        subscribe(listener: typeof subscriber) { subscriber = listener; return () => {}; },
         async requestEngine(op: string) {
           requests.push(op);
-          if (!up) throw new EngineError("unavailable_before_dispatch", "Fixture owner is down");
+          if (state === "disconnected") throw new EngineError("unavailable_before_dispatch", "Fixture owner is down");
           return [];
         },
       } as unknown as Client;
@@ -76,7 +79,9 @@ test("while no engine can start because of a held lock, reads fail with the reas
   assert.deepEqual(requests, [], "nothing waits on an engine that cannot start");
   assert.deepEqual(setups, [{ host: "local", setup: true }], "open screens refetch once and show the reason");
 
-  up = true;
-  relay!.onState?.(true);
+  // A new owner is identified while Rex is still down: host-only reads work again and screens refetch.
+  state = "rex-down";
+  subscriber?.onConnectionState?.(state);
+  assert.deepEqual(setups, [{ host: "local", setup: true }, { host: "local", setup: true }]);
   assert.deepEqual(await rex.portfolio(), []);
 });
