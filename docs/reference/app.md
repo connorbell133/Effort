@@ -281,7 +281,10 @@ model picker expose full names. Unknown harnesses use the existing named generic
 Named efforts sit in the Efforts section, even when their title matches the project name. Click an effort title
 to open its orchestrator and fold the previously selected named effort; its separate chevron expands or folds its
 blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
-Selecting a project opens its team lead. Ordering stays stable as activity changes, and following an effort link,
+Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
+part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
+"orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows
+"No matches" when nothing does. Ordering stays stable as activity changes, and following an effort link,
 reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
 drawer work the same way. While the team lead opens, its page shows the Effort mark with a progress line over the
 conversation. A lead Rex reports as still starting is checked again every 1.5 seconds, for up to two minutes, with
