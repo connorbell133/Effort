@@ -54,6 +54,8 @@ import { EffortLoading } from "./EffortLoading";
 import { useLeadRecovery } from "./LeadRecovery";
 import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { NoActiveThreadState } from "./NoActiveThreadState";
+import { SessionNotFound } from "./LinkNotFound";
+import { effortMissing } from "../lib/linkNotFound.logic";
 import { SampleDataBadge } from "./SampleDataBadge";
 import { SidebarInset, useSidebar } from "./ui/sidebar";
 
@@ -83,7 +85,8 @@ export default function ChatView(props: ChatViewProps) {
   const { value: home, error: homeError } = useEffortHomeState(effort);
   const recovery = useLeadRecovery();
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
-  const listed = useEfforts()?.find((e) => e.name === effort && e.host === host);
+  const portfolio = useEfforts();
+  const listed = portfolio?.find((e) => e.name === effort && e.host === host);
   const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
   const live = (requested && recipientBlock(home?.blocks, requested)) || null;
   const archived = useArchived(home && !live && requested ? home : null);
@@ -221,6 +224,8 @@ export default function ChatView(props: ChatViewProps) {
       </ComposerSurface.Host></ComposerSurface.Shell></div>
     </SidebarInset>;
   }
+  // A link to a session that is not on this host (an old handoff or notification): say so, not a skeleton forever.
+  if (!home && effortMissing(host, effort, homeError, portfolio)) return <SessionNotFound host={host} effort={effort} />;
   if (!home || (!block && props.blockId && archived === null)) {
     // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
     return (
@@ -238,7 +243,10 @@ export default function ChatView(props: ChatViewProps) {
   if (!block) {
     return (
       <NoActiveThreadState
-        action={reopen}
+        action={reopen ?? (props.blockId && <div className="mt-4 flex justify-center gap-2">
+          <Button size="sm" variant="outline" render={<Link to="/$host/$effort" params={{ host, effort }} />}>Open the effort</Button>
+          <Button size="sm" render={<Link to="/" />}>Go to Home</Button>
+        </div>)}
         title={localLead ? "Conversation unavailable" : props.blockId ? "Block not found" : "No orchestrator"}
         description={
           localLead ? "Open the current Team Lead to continue working on this project." : props.blockId

@@ -7,6 +7,7 @@ import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } fro
 import { authorized, passwordMatches, SESSION_COOKIE, sessionToken, signInPage } from "./bridgeAuth.ts";
 import { PENDING, type Handlers } from "./bridgePolicy.ts";
 import { allowedHost } from "./hostAddress.ts";
+import { isNotFound } from "./notFound.ts";
 
 export { allowedHost, PENDING, type Handlers };
 
@@ -208,6 +209,8 @@ export function serveBridge<Event extends object>(
         res.setHeader("connection", "close"); // the rest of the body is not read
         return send(413, { error: `request body over ${maxBody} bytes` });
       }
+      // A stale or mistyped link (a session or block that is not here) is not a server failure.
+      if (isNotFound(e)) return send(404, { error: e?.message ?? String(e), code: "not_found" });
       send(500, { error: e?.message ?? String(e) });
     }
   });
