@@ -30,7 +30,7 @@ export function engineMetric(engine: EffortHome["engine"], adopted?: boolean): {
   if (engine === "serve") return { value: "Running", warn: false };
   if (engine === "board") return { value: "Board", warn: false };
   if (adopted === false)
-    return { value: "Watching only", warn: false, title: "The engine shows this session but doesn't act for it until it is made an effort." };
+    return { value: "Watching", warn: false, title: "The engine shows this session but doesn't act for it until it is made an effort." };
   return { value: "Stopped", warn: true };
 }
 

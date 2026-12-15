@@ -166,8 +166,8 @@ socket and the holder. The desktop shows that line in place of its reads until a
   screen (`patchHome` / `patchSummaries` in `engine/node/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
   checked) and the engine (Running = serve, Board, or Stopped). A plain Rex session that is not an effort shows
-  **Watching only** instead of Stopped: the running engine shows it but acts for no plain session. An effort whose session is gone gets an empty board from
-  the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
+  **Watching** instead of Stopped: the running engine shows it but acts for no plain session. An effort whose session
+  is gone gets an empty board from the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
   "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
   archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session

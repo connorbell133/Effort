@@ -110,7 +110,7 @@ test("engineMetric warns that the engine is stopped only for an effort, not for 
   assert.deepEqual(engineMetric("board", true), { value: "Board", warn: false });
   assert.deepEqual(engineMetric(null, true), { value: "Stopped", warn: true }, "an adopted effort with no one acting");
   const plain = engineMetric(null, false);
-  assert.equal(plain.value, "Watching only", "an un-adopted session served by the running engine");
+  assert.equal(plain.value, "Watching", "an un-adopted session served by the running engine");
   assert.equal(plain.warn, false);
   assert.ok(plain.title);
   assert.deepEqual(engineMetric(null, undefined), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
