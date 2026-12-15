@@ -4,6 +4,7 @@ import type { ProjectSelection, LeadRoute } from "../shared/projectOpen";
 import { canChooseRecoveryAgent, readLeadFailure, type LeadFailure, type RecoveryAgent } from "../shared/leadRecovery";
 import { api, refreshEffortHome, refreshEfforts } from "../lib/api";
 import { OpenTrace, ProjectIntents } from "../lib/projectOpening";
+import { settingsShowsLeadRecovery } from "./LeadRecovery.logic";
 import { openPickerProject, projectPath } from "./ProjectPicker.logic";
 import { projectLeadRoute, type SidebarProject } from "./Sidebar.logic";
 import { Button } from "./ui/button";
@@ -223,10 +224,11 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   </>;
 }
 
-/** Settings is a route modal. Keep the failed selection while the person fixes setup here. */
+/** Settings is a route modal. Keep the failed selection while the person fixes setup here; the Team Lead page shows its own. */
 export function SettingsLeadRecovery({ inSettings = true }: { inSettings?: boolean } = {}) {
   const { pending } = useLeadRecovery();
-  if (!pending) return null;
+  const pathname = useLocation({ select: loc => loc.pathname });
+  if (!pending || (inSettings && !settingsShowsLeadRecovery(pending, pathname))) return null;
   return <div className="flex flex-wrap items-center gap-2 border-b px-5 py-3 text-sm">
     <p role="status" className="min-w-48 flex-1">{description(pending.failure)}</p>
     <RecoveryActions inSettings={inSettings} />
