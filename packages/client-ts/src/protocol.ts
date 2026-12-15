@@ -669,18 +669,37 @@ export const rejections = ["invalid_request", "unsupported_version", "unsupporte
 export type EngineErrorCode = typeof rejections[number] | "unavailable_before_dispatch" | "cancelled_before_dispatch"
   | "timeout_after_dispatch" | "disconnected_after_dispatch";
 
+/** The implementation name the supplied Node engine reports in its ping result. */
+export const NODE_ENGINE_IMPLEMENTATION = "effort-node";
+
 export class EngineError extends Error {
   readonly code: EngineErrorCode;
   readonly afterDispatch: boolean;
-  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions & { afterDispatch?: boolean }) {
+  /**
+   * For `unsupported_operation`: the owner's reported `implementation`, `null` when the owner reported none (owners
+   * released before the field existed), `undefined` when the refusal did not come from a negotiated owner.
+   */
+  readonly ownerImplementation: string | null | undefined;
+  constructor(code: EngineErrorCode, message: string, options?: ErrorOptions & { afterDispatch?: boolean; ownerImplementation?: string | null }) {
     super(message, options);
     this.name = "EngineError";
     this.code = code;
     this.afterDispatch = options?.afterDispatch ?? (code === "timeout_after_dispatch" || code === "disconnected_after_dispatch");
+    this.ownerImplementation = options?.ownerImplementation;
   }
 }
 
 export function canUseLegacyPath(error: unknown): boolean {
   return error instanceof EngineError && !error.afterDispatch
     && ["unsupported_operation", "unsupported_version", "unavailable_before_dispatch"].includes(error.code);
+}
+
+/**
+ * A supplied Node helper may stand in for an operation only when a connected owner refused it before dispatch and that
+ * owner is a Node engine: one that names itself `effort-node`, or an older owner released before implementations
+ * named themselves. An unreachable owner, an unsupported version or any other implementation never selects a helper.
+ */
+export function canUseNodeHelper(error: unknown): boolean {
+  return error instanceof EngineError && !error.afterDispatch && error.code === "unsupported_operation"
+    && (error.ownerImplementation === null || error.ownerImplementation === NODE_ENGINE_IMPLEMENTATION);
 }

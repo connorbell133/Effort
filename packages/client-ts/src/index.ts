@@ -110,16 +110,19 @@ function validate(op: EngineOperation, params: unknown) {
   }
 }
 
-type Negotiated = { version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean } | { version: 0 };
+type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean } | { version: 0 })
+  & { implementation: string | null };
 function negotiate(reply: unknown): Negotiated {
   if (!engineRecord(reply) || reply.runtime !== "typescript")
     throw new EngineError("unavailable_before_dispatch", "The TypeScript engine did not identify itself");
-  if (!Object.hasOwn(reply, "protocol")) return { version: 0 };
+  // Runtime identity is separate from the v1 dialect tag. Owners released before it existed report none.
+  const implementation = typeof reply.implementation === "string" && reply.implementation ? reply.implementation : null;
+  if (!Object.hasOwn(reply, "protocol")) return { version: 0, implementation };
   const capability = reply.protocol;
   if (!engineRecord(capability) || capability.version !== ENGINE_PROTOCOL_VERSION
     || !Array.isArray(capability.operations) || !capability.operations.every(op => typeof op === "string"))
     throw new EngineError("unsupported_version", "Unsupported engine capabilities");
-  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c" };
+  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c", implementation };
 }
 
 const cancelled = () => new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
@@ -341,7 +344,7 @@ export function createClient(opts: ClientOptions): Client {
     const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
     if (recovery && recovery.versioned !== versioned) throw new EngineError("unsupported_version", "The original recovery dialect is unavailable.");
     if (!(versioned ? capability.operations.includes(op) : legacyOperations.some(name => name === op)))
-      throw new EngineError("unsupported_operation", "Unsupported engine operation");
+      throw new EngineError("unsupported_operation", "Unsupported engine operation", { ownerImplementation: capability.implementation });
     if (recovery?.confirm) {
       await untilDispatch(Promise.resolve().then(recovery.confirm), signal);
       if (signal?.aborted) throw cancelled();

@@ -391,7 +391,8 @@ class FixtureHost:
         if valid_id and op == "ping" and request.keys() == {"id", "op"}:
             template = self.contract.wire["discovery"][1]["result"]
             wire.send({"id": request_id, "result": {
-                **template, "protocol": {"version": template["protocol"]["version"], "operations": list(OPS)},
+                **template, "implementation": "effort-python-peer",
+                "protocol": {"version": template["protocol"]["version"], "operations": list(OPS)},
             }})
             self.note(request, "discovery")
             return True

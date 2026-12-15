@@ -174,3 +174,58 @@ export async function ensureEngineSocket(options: ConnectionOptions): Promise<st
   connection.socket.destroy();
   return serveSocketPath;
 }
+
+export type LiveOwner = { implementation: string | null; operations: readonly string[] | null };
+
+/**
+ * Identify the owner on the local socket without starting one. `operations` is null for an owner that predates
+ * versioned capabilities. Resolves null when nothing owns the socket or the owner does not answer in time.
+ */
+export async function probeLiveOwner(timeoutMs = 7000): Promise<LiveOwner | null> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let socket: Socket | null = null;
+  try {
+    socket = await connect(signal);
+    if (!socket) return null;
+    const live = socket;
+    const id = "rex-effort-owner-probe-" + process.pid;
+    const result = await new Promise<Bag | null>(resolve => {
+      let carry = "";
+      const finish = (value: Bag | null) => {
+        signal.removeEventListener("abort", stop);
+        live.off("data", read);
+        resolve(value);
+      };
+      const stop = () => finish(null);
+      function read(chunk: string) {
+        carry += chunk;
+        for (let ix = carry.indexOf("\n"); ix >= 0; ix = carry.indexOf("\n")) {
+          const line = carry.slice(0, ix);
+          carry = carry.slice(ix + 1);
+          try {
+            const message = JSON.parse(line);
+            if (message?.id === id) return finish(message.result && typeof message.result === "object" ? message.result : null);
+          } catch {
+            return finish(null);
+          }
+        }
+      }
+      signal.addEventListener("abort", stop, { once: true });
+      live.setEncoding("utf8");
+      live.on("data", read);
+      live.once("error", stop);
+      live.once("end", stop);
+      live.write(JSON.stringify({ id, op: "ping" }) + "\n");
+    });
+    if (!result || result.runtime !== "typescript") return null;
+    const implementation = typeof result.implementation === "string" && result.implementation ? result.implementation : null;
+    const protocol = result.protocol;
+    const operations = protocol && typeof protocol === "object" && Array.isArray(protocol.operations)
+      ? protocol.operations.filter((op: unknown): op is string => typeof op === "string") : null;
+    return { implementation, operations };
+  } catch {
+    return null;
+  } finally {
+    socket?.destroy();
+  }
+}
