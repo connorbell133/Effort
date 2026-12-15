@@ -959,6 +959,9 @@ async function relay({ socket, buffered }: EngineConnection) {
   }
 }
 
+/** Time an undrained host gives its own shutdown, such as telemetry, before it ends the process. */
+const UNDRAINED_EXIT_MS = 5_000;
+
 export async function serveCommand(args: string[]) {
   if (args.includes("--install") || args.includes("--uninstall")) {
     return console.log(manageLaunchAgent(args.includes("--uninstall"), false));
@@ -1360,6 +1363,9 @@ export async function serveCommand(args: string[]) {
     const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped,
       Promise.all([...diagnosticChannels].map(channel => channel.close()))]);
     if (drained.every(Boolean)) lease();
+    // An undrained host keeps its lease until process exit, so the process must exit: it no longer has a socket, and
+    // anything left holding the event loop would otherwise keep every client from reaching or starting an engine.
+    else setTimeout(() => process.exit(), UNDRAINED_EXIT_MS).unref();
     if (!daemon) process.stdin.pause();
   }
 }
