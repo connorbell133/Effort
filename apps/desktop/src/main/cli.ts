@@ -22,7 +22,7 @@ export function installedEngineInvocation(args: string[]) {
 }
 
 export function engineRelay() {
-  return startEngineRelay(engineOptions());
+  return startEngineRelay({ ...engineOptions(), stderr: "pipe" });
 }
 
 const run = promisify(execFile);

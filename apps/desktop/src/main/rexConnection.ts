@@ -5,13 +5,24 @@ import { engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
 import { engineRequired } from "./engineRequired.ts";
+import { FOREIGN_OWNER_EXIT, STUCK_OWNER_EXIT, stuckOwnerMessage, watchRelayExit } from "./relayExit.ts";
 
 let legacyOwner = false;
+/** Why no engine can start, from the relay that last gave up: shown instead of an endless wait. */
+let stuckOwner: string | null = null;
 const versionedBoards = new Set<string>();
 const relayOptions: RelayOptions = {
   start: () => {
     const child = engineRelay();
-    child.once("exit", code => { if (code === 78) { legacyOwner = true; started(); changed({}); } });
+    watchRelayExit(child, (code, lastLine) => {
+      if (code === FOREIGN_OWNER_EXIT) { legacyOwner = true; started(); changed({}); }
+      else if (code === STUCK_OWNER_EXIT) {
+        const first = stuckOwner === null;
+        stuckOwner = stuckOwnerMessage(lastLine);
+        started();
+        if (first) emit({ host: "local", setup: true });
+      }
+    });
     return child;
   },
   onEvent: (e) => {
@@ -22,6 +33,7 @@ const relayOptions: RelayOptions = {
   onState: (up) => {
     if (up) {
       legacyOwner = false;
+      stuckOwner = null;
       started();
       emit({ host: "local", setup: true }); // reconnect: refill local snapshots without touching other Boards
     } else {
@@ -91,6 +103,7 @@ export async function viaServe<K extends EngineRead>(
 ): Promise<EngineResult<K>> {
   await serveStarted;
   if (legacyOwner) throw foreignOwner();
+  if (stuckOwner && !serve.up()) throw new EngineError("unavailable_before_dispatch", stuckOwner);
   try {
     return await serve.requestEngine(op, params);
   } catch (error) {
@@ -110,6 +123,7 @@ export async function requestOwner<K extends EngineOperation>(
   op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ) {
   await serveStarted;
+  if (stuckOwner && !serve.up()) throw new EngineError("unavailable_before_dispatch", stuckOwner);
   return serve.requestEngine(op, params, signal, options) as Promise<SdkResult<K>>;
 }
 
@@ -118,6 +132,7 @@ export async function viaEngineMutation<K extends EngineOperation, F>(
   op: K, params: EngineParams<K>, fallback: () => Promise<F>, signal?: AbortSignal, options?: { timeoutMs?: number },
 ): Promise<EngineResult<K> | F> {
   await serveStarted;
+  if (stuckOwner && !serve.up()) throw new EngineError("unavailable_before_dispatch", stuckOwner);
   try {
     return await serve.requestEngine(op, params, signal, options);
   } catch (error) {

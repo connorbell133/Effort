@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -118,4 +118,76 @@ test("local start refuses an incompatible listener without spawning a second ser
   await assert.rejects(run(process.execPath, [entry, "serve", "--connect"], { env, timeout: 5_000 }),
     { code: 78, stderr: /legacy rex-effort service owns the socket/ });
   assert.equal(existsSync(join(dir, "serve.log")), false);
+});
+
+/** A holder of serve.lock that never listens, as an owner from an older build left after SIGTERM. */
+async function holdLease(dir: string, script: string, args: string[], env: NodeJS.ProcessEnv) {
+  const holder = spawn(process.execPath, [script, ...args], { env, stdio: ["ignore", "pipe", "inherit"] });
+  await once(holder.stdout!, "data", { signal: AbortSignal.timeout(5000) });
+  return holder;
+}
+const leaseHolder = (lock: string) => `
+  const { openSync } = require("node:fs");
+  const { spawnSync } = require("node:child_process");
+  const fd = openSync(${JSON.stringify(lock)}, "a+");
+  const locked = spawnSync("/usr/bin/perl", ["-e", 'open(my $f,"<&=3") or die; flock($f,6) or exit 42'], { stdio: ["ignore", "ignore", "inherit", fd] });
+  if (locked.status !== 0) process.exit(1);
+  process.on("SIGTERM", () => {}); // stuck: SIGTERM does not end it
+  console.log("held");
+  setInterval(() => {}, 1000);
+`;
+
+test("a relay stops an engine owner that holds the lease without a socket, then starts one", { timeout: 25_000 }, async t => {
+  const dir = mkdtempSync("/tmp/effort-engine-stuck-");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: dir + ":/usr/sbin:/usr/bin:/bin" };
+  const socketPath = join(dir, "serve.sock");
+  mkdirSync(join(dir, "old", "bin"), { recursive: true });
+  const script = join(dir, "old", "bin", "rex-effort-engine");
+  writeFileSync(script, leaseHolder(join(dir, "serve.lock")));
+  writeFileSync(join(dir, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const holder = await holdLease(dir, script, ["serve", "--daemon"], env);
+  let owner: number | undefined;
+  t.after(async () => {
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill("SIGKILL");
+    if (owner) {
+      process.kill(owner, "SIGTERM");
+      await until(() => !existsSync(socketPath));
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const exited = once(holder, "exit");
+  const child = spawn(process.execPath, [entry, "serve", "--connect"], { env, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr!.on("data", chunk => (stderr += chunk));
+  const lines = createInterface({ input: child.stdout! });
+  child.stdin!.write(JSON.stringify({ id: 1, op: "ping" }) + "\n");
+  for await (const line of lines) {
+    const message = JSON.parse(line);
+    if (message.id !== 1) continue;
+    owner = message.result.pid;
+    break;
+  }
+  child.stdin!.end();
+  await once(child, "exit");
+  assert.ok(owner && owner !== holder.pid, "a new owner answered");
+  assert.deepEqual(await exited, [null, "SIGKILL"], "the stuck holder ignored SIGTERM and was killed");
+  assert.match(stderr, new RegExp(`stopping engine pid ${holder.pid}`));
+  const record = JSON.parse(readFileSync(join(dir, "serve.lock"), "utf8"));
+  assert.deepEqual([record.pid, record.phase], [owner, "listening"], "the new owner records itself in its lease");
+});
+
+test("a relay reports a lease held by a process that is not an engine owner and leaves it running", { timeout: 20_000 }, async t => {
+  const dir = mkdtempSync("/tmp/effort-engine-foreign-lock-");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/sbin:/usr/bin:/bin" };
+  const script = join(dir, "holder.cjs");
+  writeFileSync(script, leaseHolder(join(dir, "serve.lock")));
+  const holder = await holdLease(dir, script, [], env);
+  t.after(() => {
+    holder.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await assert.rejects(run(process.execPath, [entry, "serve", "--connect"], { env, timeout: 15_000 }),
+    (error: any) => error.code === 75 && new RegExp(`will not stop pid ${holder.pid}`).test(error.stderr));
+  assert.equal(holder.exitCode, null, "the holder is still running");
+  assert.equal(existsSync(join(dir, "serve.log")), false, "no second owner was started");
 });

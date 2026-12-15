@@ -31,7 +31,8 @@ import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { authorizeTerminalAttach } from "./terminalAttach.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
-import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
+import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
+import { recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
 import { manageLaunchAgent } from "./launchAgent.ts";
 export { plist } from "./launchAgent.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -976,6 +977,7 @@ export async function serveCommand(args: string[]) {
   mkdirSync(stateDir, { recursive: true });
   const daemon = args.includes("--daemon");
   let lease: (() => void) | null = null;
+  let heldSince = Date.now();
   while (!lease) {
     if (!daemon) {
       const connection = await openEngineConnection({ mode: "connect-only", target: "local" });
@@ -984,9 +986,13 @@ export async function serveCommand(args: string[]) {
     lease = await acquireLock(serveLockPath, true);
     if (!lease) {
       if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
-      await delay(100);
+      // A holder that never binds the socket would keep this owner waiting forever.
+      if (await socketAccepts()) heldSince = Date.now();
+      else if (await recoverStaleOwner({ heldSince }) === "recovered") heldSince = Date.now();
+      else await delay(100);
     }
   }
+  recordServeOwner("starting");
   const writers = new Set<Callback>(),
     sockets = new Set<Socket>();
   const push = (msg: EngineUpdate): EnginePush => ({ ...msg, version: ENGINE_PROTOCOL_VERSION });
@@ -1343,6 +1349,7 @@ export async function serveCommand(args: string[]) {
       process.umask(mask);
     }
     chmodSync(path, 0o600);
+    recordServeOwner("listening");
     srv.on("error", (e) => {
       log(e);
       finish();
@@ -1355,6 +1362,7 @@ export async function serveCommand(args: string[]) {
     if (!daemon) void client(process.stdin, process.stdout).finally(finish);
     await done;
   } finally {
+    recordServeOwner("stopping");
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
     const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop(), history.close().then(() => true)]);

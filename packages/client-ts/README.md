@@ -97,7 +97,10 @@ exit, timeout or abort via `signal`. It closes its own relay before
 returning in every case. An owner started during the probe can stay running.
 
 Use `startEngineRelay(options)` for a long-lived stdio connection. It
-returns the child with piped stdin and stdout and inherited stderr.
+returns the child with piped stdin and stdout and inherited stderr; pass
+`stderr: "pipe"` to read the relay's diagnostics yourself. A relay that
+exits with code 75 found the engine lease held by a process that never
+listens and could not stop it; its last stderr line says which.
 Handle the child's error and close events, wait for the greeting and
 end stdin when detaching. To interrupt a stalled relay, terminate only
 that child. Closing the relay or a direct socket client leaves the owner
