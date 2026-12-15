@@ -5,6 +5,7 @@ import {
 } from "@effort/client-ts";
 import type { ProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, isBrowserMethod, type BlockReadTarget, type BrowserMethod } from "./browserRoutes.ts";
+import { missingEffort, NotFoundError } from "./notFound.ts";
 import { gatewaySetup, runProbe, type RunProbe, type SetupSnapshot } from "./setupProbes.ts";
 
 interface EffortProposal {
@@ -77,6 +78,7 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     if (callerError) throw callerError;
   }
 
+  const portfolio = () => client.requestEngine("portfolio", {});
   const read = (operation: "handoff" | "profiles" | "notes") => (effort: string) =>
     client.requestEngine(operation, { effort });
   const update = async (edit: Promise<unknown>) => { await edit; changed(); };
@@ -161,9 +163,10 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       return liveScreen(block);
     },
     transcriptSlice: async (target: BlockReadTarget, query?: TranscriptQuery) => {
-      if (typeof target !== "string") return client.requestEngine("terminal.history", { ...target, query });
+      if (typeof target !== "string")
+        return client.requestEngine("terminal.history", { ...target, query }).catch(error => missingEffort(target.effort, error, portfolio));
       const owner = await ownerOf(target);
-      if (!owner) throw Error("No configured effort owns block " + target + " on this host.");
+      if (!owner) throw new NotFoundError("No configured effort owns block " + target + " on this host.");
       return client.requestEngine("terminal.history", { effort: owner.effort, block: target, query });
     },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
@@ -191,7 +194,8 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     projectProvider: (effort: string) => client.requestEngine("project.provider", { host: "local", effort }),
     leadBinding: (effort: string, block: string, project: string) =>
       client.requestEngine("project.lead.binding", { host: "local", effort, block, project }),
-    inspectProject: (effort: string) => client.requestEngine("project.inspect", { host: "local", effort }),
+    inspectProject: (effort: string) =>
+      client.requestEngine("project.inspect", { host: "local", effort }).catch(error => missingEffort(effort, error, portfolio)),
     init: async (name: string) => {
       const attempt = reserveSetup("effort.init", { host: "local", name });
       await launches.provision("effort.init", attempt, async () => {

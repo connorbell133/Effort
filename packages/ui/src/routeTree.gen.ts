@@ -15,6 +15,7 @@ import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatProjectsProjectKeyRouteImport } from './routes/_chat.projects.$projectKey'
 import { Route as ChatSettingsIndexRouteImport } from './routes/_chat.settings.index'
+import { Route as ChatSettingsSectionRouteImport } from './routes/_chat.settings.$section'
 import { Route as ChatSettingsAgentsRouteImport } from './routes/_chat.settings.agents'
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
 import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.settings.archived'
@@ -53,6 +54,11 @@ const ChatProjectsProjectKeyRoute = ChatProjectsProjectKeyRouteImport.update({
 const ChatSettingsIndexRoute = ChatSettingsIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
+const ChatSettingsSectionRoute = ChatSettingsSectionRouteImport.update({
+  id: '/$section',
+  path: '/$section',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
 const ChatSettingsAgentsRoute = ChatSettingsAgentsRouteImport.update({
@@ -112,6 +118,7 @@ export interface FileRoutesByFullPath {
   '/new': typeof ChatNewRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
+  '/settings/$section': typeof ChatSettingsSectionRoute
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
@@ -128,6 +135,7 @@ export interface FileRoutesByTo {
   '/new': typeof ChatNewRoute
   '/': typeof ChatIndexRoute
   '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
+  '/settings/$section': typeof ChatSettingsSectionRoute
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
@@ -147,6 +155,7 @@ export interface FileRoutesById {
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/': typeof ChatIndexRoute
   '/_chat/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
+  '/_chat/settings/$section': typeof ChatSettingsSectionRoute
   '/_chat/settings/agents': typeof ChatSettingsAgentsRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/_chat/settings/archived': typeof ChatSettingsArchivedRoute
@@ -166,6 +175,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/settings'
     | '/projects/$projectKey'
+    | '/settings/$section'
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/archived'
@@ -182,6 +192,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/'
     | '/projects/$projectKey'
+    | '/settings/$section'
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/archived'
@@ -200,6 +211,7 @@ export interface FileRouteTypes {
     | '/_chat/settings'
     | '/_chat/'
     | '/_chat/projects/$projectKey'
+    | '/_chat/settings/$section'
     | '/_chat/settings/agents'
     | '/_chat/settings/appearance'
     | '/_chat/settings/archived'
@@ -259,6 +271,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/settings/'
       preLoaderRoute: typeof ChatSettingsIndexRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
+    '/_chat/settings/$section': {
+      id: '/_chat/settings/$section'
+      path: '/$section'
+      fullPath: '/settings/$section'
+      preLoaderRoute: typeof ChatSettingsSectionRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
     '/_chat/settings/agents': {
@@ -335,6 +354,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface ChatSettingsRouteChildren {
+  ChatSettingsSectionRoute: typeof ChatSettingsSectionRoute
   ChatSettingsAgentsRoute: typeof ChatSettingsAgentsRoute
   ChatSettingsAppearanceRoute: typeof ChatSettingsAppearanceRoute
   ChatSettingsArchivedRoute: typeof ChatSettingsArchivedRoute
@@ -347,6 +367,7 @@ interface ChatSettingsRouteChildren {
 }
 
 const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
+  ChatSettingsSectionRoute: ChatSettingsSectionRoute,
   ChatSettingsAgentsRoute: ChatSettingsAgentsRoute,
   ChatSettingsAppearanceRoute: ChatSettingsAppearanceRoute,
   ChatSettingsArchivedRoute: ChatSettingsArchivedRoute,
