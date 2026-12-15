@@ -143,9 +143,9 @@ socket and the holder. The desktop shows that line in place of its reads until a
   every `interval` seconds recompute the effort (a `collect` from the model). A line appended to the action log (by
   anyone) pushes `{effort, fields: {actions}}` within a tick, with no Rex, git or GitHub call. Every read (`board`, `portfolio`,
   `archived`) uses the shared model. Plain sessions (no effort config) are not modelled:
-  their board takes the process path, and Rex answers the link one call at a time. Only a plain session's first `board`
-  waits for that collect: later ones answer from its last observation at once and start one shared collect, whose
-  changes reach clients as Board patches.
+  their board takes the process path, and Rex answers the link one call at a time. A plain session's `board` within the effort's
+  `interval` of its last collect answers from that observation at once and starts one shared collect, whose changes
+  reach clients as Board patches. The first read, and any read after a longer gap, waits for the collect.
 - **The engine.** What only the Board used to do, now from the model and on events: type each new signal (DONE /
   NEEDS YOU, see Signals) into the orchestrator once, nudge unfinished bursts, request proof recordings (recorder `auto`), and detach new
   agent / service / recorder blocks. Exactly one process acts per effort: whoever holds `<state>/engine.lock`
@@ -401,7 +401,7 @@ went away), taking the link child with it. Requests carry an `id` of the caller'
 | `{"id", "op": "block", "block", "method", "args"}` | a block's own method by block id alone (`process`, `format`, ...) |
 | `{"id", "op": "snap", "args"}` | what `rex do rex_effort/snap.lua --args ARGS` returns: a session's view and every terminal's status, process, screen, ports (`only`: one block); or `{sid, here}` for `{"name"}` |
 | `{"id", "op": "screen", "block", "bytes"}` | the last `bytes` (default 65536) of the block's screen and scrollback, trimmed and unwrapped |
-| `{"id", "op": "board", "effort"}` | `board --json` (EffortHome) from the model; a plain session's is collected (its last observation while the next is collected) |
+| `{"id", "op": "board", "effort"}` | `board --json` (EffortHome) from the model; a plain session's is collected (its last observation, if under `interval` old, while the next is collected) |
 | `{"id", "op": "portfolio"}` | `portfolio --json` from the model |
 | `{"id", "op": "handoff", "effort"}` / `{"id", "op": "archived", "effort"}` | `handoff --json`, `archived --json` |
 | `{"id", "op": "poll", "effort"?}` | ask GitHub now, for one effort or all |

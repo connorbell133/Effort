@@ -759,7 +759,8 @@ export class ServiceModel {
   }
   private plainBoard(cfg: Bag): Promise<{ home: EffortHome; details: BoardDetails | null }> {
     // Plain sessions have no Live to serialize captures. Two clients can share one observation and its revision, and
-    // a client after the first gets the last observation at once: the new one reaches it as Board patches.
+    // within the effort's `interval` (a Live effort's own recompute period) a later client gets the last observation at
+    // once: the new one reaches it as Board patches. An older observation is collected again before it is answered.
     return this.plainBoards(cfg.name, async () => {
       const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
       if (!sid) throw Error("no Rex session named " + cfg.session);
@@ -771,7 +772,7 @@ export class ServiceModel {
       if (configured) return configured;
       const published = this.publishBoard(snapshot as EffortHome);
       return { home: published, details: boardDetails(data, published) };
-    });
+    }, Number(cfg.interval) * 1000 || 45_000);
   }
   async boardAction(request: Extract<EngineRequest, { op: "board.focus" | "board.itemAction" | "board.kickoff" }>) {
     const live = this.find(request.params.effort);
