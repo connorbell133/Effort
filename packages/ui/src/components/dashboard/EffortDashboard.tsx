@@ -63,7 +63,7 @@ import { ClosedEffortPage } from "./ClosedEffortPage";
 import { BoardObservationAge } from "./BoardObservationAge";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
-import { agentRows, effortKpis, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { agentRows, effortKpis, engineMetric, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
 import { STATUS_LABEL, statusIn, statusLine } from "../../shared/blockStatus";
 import { needsYou as needsYouIn } from "../Sidebar.logic";
 import { rowPr } from "../../lib/blocks";
@@ -89,17 +89,18 @@ function ago(iso: string | null, now = Date.now()) {
 }
 
 /** t3code UsagePage's Metric. */
-function Metric({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
+function Metric({ label, value, tone, title }: { label: string; value: ReactNode; tone?: string; title?: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5" title={title}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn("text-base font-medium text-foreground tabular-nums", tone)}>{value}</dd>
     </div>
   );
 }
 
-function Kpis({ home, lastActivity }: { home: EffortHome; lastActivity: string | null }) {
+function Kpis({ home, lastActivity, adopted }: { home: EffortHome; lastActivity: string | null; adopted?: boolean }) {
   const k = effortKpis(home);
+  const engine = home.engine === undefined ? null : engineMetric(home.engine, adopted);
   return (
     <section aria-label="At a glance">
       <dl className="grid grid-cols-3 gap-x-6 gap-y-4 px-3 py-1 sm:px-4 md:grid-cols-4 xl:grid-cols-8">
@@ -110,13 +111,7 @@ function Kpis({ home, lastActivity }: { home: EffortHome; lastActivity: string |
         <Metric label="Live bursts" value={k.liveBursts} />
         <Metric label="Last activity" value={ago(lastActivity)} />
         {home.prs_at !== undefined && <Metric label="PRs checked" value={ago(home.prs_at)} />}
-        {home.engine !== undefined && (
-          <Metric
-            label="Engine"
-            value={home.engine === "serve" ? "Running" : home.engine === "board" ? "Board" : "Stopped"}
-            tone={home.engine ? undefined : "text-warning-foreground"}
-          />
-        )}
+        {engine && <Metric label="Engine" value={engine.value} title={engine.title} tone={engine.warn ? "text-warning-foreground" : undefined} />}
       </dl>
     </section>
   );
@@ -677,7 +672,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
               {summary?.projectKey && <SettingsRow title={summary.projectName ?? "Project"} description="Shared context folders and burst profiles" control={<Button size="xs" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />}
               {orchestrator?.task && <p className="whitespace-pre-wrap px-3 py-3 text-sm sm:px-4">{orchestrator.task}</p>}
             </SettingsSection>
-            <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} />
+            <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} adopted={summary?.effort} />
             <BoardObservationAge revision={home.revision} />
             <InboxSection home={home} />
             <InboxSection home={home} reports />

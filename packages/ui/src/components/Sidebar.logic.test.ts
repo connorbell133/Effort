@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortSummary, InboxItem } from "../shared/effort";
 import { archivedAsBlock, burstTree } from "../lib/blocks.ts";
-import { agentRows, burstRestFoldKey, closeVerb, finishedAgents, needsYou, sidebarTree, activeEfforts, effortActivity, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
+import { agentRows, burstRestFoldKey, closeVerb, effortSearch, finishedAgents, needsYou, searchMatches, sidebarTree, activeEfforts, effortActivity, projectGroups, projectLocation, projectLeadTree, projectLeadRoute, sidebarScopeForRoute, unreadAgentIds } from "./Sidebar.logic.ts";
 
 const b = (id: string, role: Block["role"], profile: string | null = null, parent: string | null = null) =>
   ({ id, name: id, role, profile, parent }) as Block;
@@ -352,4 +352,31 @@ test("project dashboard deep links select the project without a lead or an effor
   const member = effort("ordinary", { projectKey: JSON.stringify(["local", "/repo"]) });
   assert.equal(sidebarScopeForRoute([member], undefined, undefined, member.projectKey), JSON.stringify([member.host, member.projectKey]));
   assert.equal(sidebarScopeForRoute([member], undefined, undefined, JSON.stringify([member.host, member.projectKey])), null);
+});
+
+test("searchMatches finds part of a word, whatever its case", () => {
+  assert.equal(searchMatches("Orchestrator", "orch"), true);
+  assert.equal(searchMatches("Effort project onboarding study", "study"), true);
+  assert.equal(searchMatches("Effort project onboarding study", "xyzq"), false);
+  assert.equal(searchMatches("anything", ""), true);
+});
+
+test("effortSearch finds an effort by its name, its orchestrator or the rows under it", () => {
+  const effort = { name: "onboarding", session: "Effort project onboarding study" };
+  const home = { orchestrator: "orch", blocks: [{ ...b("orch", "orchestrator"), name: "Orchestrator" }, b("ui-polish", "agent", "ui"), b("dev", "service")] };
+  assert.deepEqual(effortSearch(effort, home, "study"), { self: true, blocks: false, loading: false });
+  assert.deepEqual(effortSearch(effort, home, "orch"), { self: true, blocks: false, loading: false });
+  assert.deepEqual(effortSearch(effort, home, "polish"), { self: false, blocks: true, loading: false });
+  assert.deepEqual(effortSearch(effort, home, "dev"), { self: false, blocks: true, loading: false });
+  assert.deepEqual(effortSearch(effort, home, "xyzq"), { self: false, blocks: false, loading: false });
+  // Not loaded yet: it stays until its board says otherwise.
+  assert.deepEqual(effortSearch(effort, null, "xyzq"), { self: false, blocks: false, loading: true });
+});
+
+test("effortSearch on a lead looks only at the bursts its Bursts section shows", () => {
+  const lead = { name: "Effort lead", session: "Effort lead" };
+  const home = { orchestrator: "orch", blocks: [b("orch", "orchestrator"), b("api", "agent", "backend", "orch"), b("zsh", "shell")] };
+  assert.equal(effortSearch(lead, home, "api", "quick").blocks, true);
+  assert.equal(effortSearch(lead, home, "zsh", "quick").blocks, false);
+  assert.equal(effortSearch(lead, home, "zsh").blocks, true);
 });

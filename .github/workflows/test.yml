@@ -210,7 +210,7 @@ jobs:
           staged_web="$(mktemp -d "$RUNNER_TEMP/effort-web.XXXXXX")"
           node apps/web/scripts/build-isolated.mjs "$staged_web"
           printf 'EFFORT_TEST_WEB_STAGE_ROOT=%s\n' "$staged_web" >> "$GITHUB_ENV"
-      - run: node --test packages/gateway/test/browser-routes.test.mjs
+      - run: node --test packages/gateway/test/browser-routes.test.mjs packages/gateway/test/setup-probes.test.mjs
       - name: Verify separate gateway, engine, and browser installations
         env:
           EFFORT_STANDALONE_ARTIFACT_DIR: ${{ runner.temp }}/effort-browser-gateway-artifacts

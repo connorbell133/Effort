@@ -7,11 +7,24 @@ declare global {
   }
 }
 
+/** The connected bridge does not offer this method, such as a browser on a gateway without the desktop app. */
+export class UnsupportedBridgeMethod extends Error {
+  readonly method: string;
+  constructor(method: string) {
+    super(`This client can't use ${method}: the host's bridge does not offer it.`);
+    this.method = method;
+    this.name = "UnsupportedBridgeMethod";
+  }
+}
+
+export const isUnsupportedBridgeMethod = (error: unknown): error is UnsupportedBridgeMethod =>
+  error instanceof UnsupportedBridgeMethod;
+
 /** Calls made while HTTP discovery is in flight wait for the selected backend. */
 function lateBridge(ready: Promise<Bridge>): Bridge {
   const methods = bridgeMethods(async (name, ...args) => {
     const fn = (await ready)[name] as ((...a: unknown[]) => Promise<unknown>) | undefined;
-    if (!fn) throw new Error(`${name}: not in this bridge`);
+    if (!fn) throw new UnsupportedBridgeMethod(name);
     return fn(...args);
   });
   const subscribe = <T>(attach: (b: Bridge, cb: (value: T) => void) => (() => void) | undefined, cb: (value: T) => void) => {
