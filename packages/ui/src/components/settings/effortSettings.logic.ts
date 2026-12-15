@@ -1,0 +1,112 @@
+// Plain names and one-line descriptions for Settings → Effort, keyed by the config key `rex-effort config set`
+// takes. The meanings follow docs/reference/config.md; change both together.
+
+export type EffortSettingCopy = { label: string; description: string };
+
+export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {
+  orchestrator: {
+    label: "Orchestrator block",
+    description: "The effort's one orchestrator. It stays placed and receives kickoffs and DONE / NEEDS YOU notices.",
+  },
+  kickoff: {
+    label: "Kickoff message",
+    description: "What the orchestrator is sent to start a ticket. {ticket} is replaced by the ticket id.",
+  },
+  agent_cmd: {
+    label: "Agent command",
+    description: "The command that starts an agent when a burst's profile names none, such as claude --model opus.",
+  },
+  ticket: {
+    label: "Ticket pattern",
+    description: "A regular expression that finds ticket ids in PR titles and branches.",
+  },
+  tickets: {
+    label: "Extra tickets",
+    description: "Tickets this effort owns besides its bursts' own. A PR naming one belongs to the effort.",
+  },
+  since_days: {
+    label: "PR lookback (days)",
+    description: "How far back to look for your PRs in the effort's repos.",
+  },
+  pr_poll_seconds: {
+    label: "PR refresh (seconds)",
+    description: "How often open PRs are fetched from GitHub. 0 always asks.",
+  },
+  merge_ready: {
+    label: "Merge-ready checks",
+    description: "What an open PR needs before it counts as ready to merge: not a draft, checks green, review approved, proof current, or a named check command.",
+  },
+  proof_marker: {
+    label: "Proof marker",
+    description: "A PR comment counts as proof when it contains this text and its first line names a commit.",
+  },
+  ask_marker: {
+    label: "Question marker",
+    description: "Text printed on an agent's screen that means it needs you, when it can't signal directly.",
+  },
+  done_marker: {
+    label: "Done marker",
+    description: "Text printed on an agent's screen that means it finished, when it can't signal directly.",
+  },
+  typing_marker: {
+    label: "Prompt pattern",
+    description: "How an agent's prompt line starts. Text typed after it is never overwritten by a nudge or send.",
+  },
+  notify_orchestrator: {
+    label: "Tell the orchestrator about signals",
+    description: "Types each new DONE or NEEDS YOU from an agent into the orchestrator once.",
+  },
+  nudge_after: {
+    label: "Nudge after (seconds)",
+    description: "How long a burst can sit idle and unfinished before it is reminded what is left.",
+  },
+  nudge_max: {
+    label: "Nudges per burst",
+    description: "How many reminders an idle burst gets at most.",
+  },
+  auto_detach: {
+    label: "Detach new blocks",
+    description: "Moves a block Effort started in its own window into its folder once its agent has started.",
+  },
+  folders: {
+    label: "Folder rules",
+    description: "Name patterns that put blocks in a folder other than the default.",
+  },
+  roles: {
+    label: "Role rules",
+    description: "Name patterns that set a block's role before it is guessed from its process.",
+  },
+  role_folders: {
+    label: "Folders by role",
+    description: "The folder for blocks that are not agents: recorders, services and shells.",
+  },
+  recorder: {
+    label: "Proof recorder",
+    description: "The plugin that records proof for PRs.",
+  },
+  interval: {
+    label: "Refresh (seconds)",
+    description: "How often the effort's state is recomputed.",
+  },
+  board_window: {
+    label: "Open a Board window",
+    description: "Also opens a terminal Board window when the effort is created.",
+  },
+  theme: {
+    label: "Board theme",
+    description: "The colour theme of the terminal Board.",
+  },
+  port_range: {
+    label: "Port range",
+    description: "The ports services and rex-effort port lease from.",
+  },
+  dictation_vocabulary: {
+    label: "Dictation words",
+    description: "Words dictation should spell exactly as written here, added to the effort's own glossary.",
+  },
+};
+
+/** A row's label and description: the plain copy when there is one, else the key's last part and no description. */
+export function effortSettingText(key: string): EffortSettingCopy {
+  return effortSettingCopy[key] ?? { label: key.split(".").at(-1) ?? key, description: "" };
+}
