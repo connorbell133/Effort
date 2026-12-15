@@ -1,6 +1,19 @@
 // Plain names and one-line descriptions for Settings → Effort, keyed by the config key `rex-effort config set`
 // takes. The meanings follow docs/reference/config.md; change both together.
 
+import type { EffortSummary } from "../../shared/effort";
+
+/**
+ * The efforts Settings offers to pick: only sessions Effort manages. A plain Rex session (such as the Effort App's
+ * own) has no config to write settings to (EFT-260).
+ */
+export const settingsEfforts = <T extends Pick<EffortSummary, "effort">>(efforts: readonly T[]): T[] =>
+  efforts.filter((e) => e.effort !== false);
+
+/** The effort Settings shows when the URL names none: the first live effort, else the first live session. */
+export const defaultSettingsEffort = (efforts: readonly Pick<EffortSummary, "name" | "effort" | "live">[]): string | null =>
+  (efforts.find((e) => e.live && e.effort !== false) ?? efforts.find((e) => e.live))?.name ?? null;
+
 export type EffortSettingCopy = { label: string; description: string };
 
 export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {

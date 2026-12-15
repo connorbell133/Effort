@@ -5,7 +5,7 @@
 // a harness's status is whether its command is on PATH and answers `--version`. Every value is `rex-effort settings --json` with where it
 // comes from, and every edit is `config set` / `config unset` at the scope picked here (burst.json or this effort),
 // so the built-in defaults are never copied into the user's config.
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CopyIcon,
   FileTextIcon,
@@ -50,6 +50,7 @@ import {
   flagRemoval,
   takesValue,
   parseDraft,
+  checkoutCapProblem,
   profileFields,
   removable,
   type Agent,
@@ -57,6 +58,7 @@ import {
   type Valued,
 } from "./agentSettings.logic";
 import { EffortPicker, settingValueText } from "./EffortSettingsPanel";
+import { defaultSettingsEffort } from "./effortSettings.logic";
 import { ProfileHarnessEditor } from "./ProfileHarnessEditor";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -111,6 +113,7 @@ function ValueRow({
   write,
   settingKey,
   control,
+  problem: refused,
 }: {
   id: string;
   title: string;
@@ -120,8 +123,11 @@ function ValueRow({
   write: Write;
   settingKey: string;
   control: ReactNode;
+  /** Why the value just typed was not saved; shown in place of the saved value's problem. */
+  problem?: string | null;
 }) {
   const source = valued?.source ?? "built-in";
+  const problem = refused ?? valued?.problem;
   return (
     <SettingsRow
       id={id}
@@ -139,10 +145,10 @@ function ValueRow({
         ) : null
       }
       status={
-        valued?.problem ? (
-          <span className="flex items-start gap-1.5 text-destructive-foreground">
+        problem ? (
+          <span role={refused ? "alert" : undefined} className="flex items-start gap-1.5 text-destructive-foreground">
             <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
-            {valued.problem}
+            {problem}
           </span>
         ) : null
       }
@@ -165,13 +171,18 @@ function TextValueRow(props: {
   wide?: boolean;
   /** Beside the input, e.g. a − button. */
   extra?: ReactNode;
+  /** Why a typed value cannot be saved, or null: a refused value is not written and the reason shows under it. */
+  validate?: (text: string) => string | null;
 }) {
   const text = settingValueText(props.valued?.value);
+  const [refused, setRefused] = useState<string | null>(null);
   return (
     <ValueRow
       {...props}
+      problem={refused}
       control={
-        <div className="flex w-full min-w-0 items-center justify-end gap-1">
+        // Typing again starts over: the last refusal no longer describes what is in the field.
+        <div className="flex w-full min-w-0 items-center justify-end gap-1" onInput={() => refused && setRefused(null)}>
         <DraftInput
           id={`${props.id}-input`}
           size="sm"
@@ -185,8 +196,11 @@ function TextValueRow(props: {
           value={text}
           placeholder={props.placeholder ?? "not set"}
           spellCheck={false}
+          aria-invalid={refused ? true : undefined}
           onCommit={(next) => {
-            if (next.trim() === text) return;
+            const problem = props.validate?.(next) ?? null;
+            setRefused(problem);
+            if (problem || next.trim() === text) return;
             void props.write(props.settingKey, parseDraft(props.field, next), props.title);
           }}
         />
@@ -214,10 +228,11 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
       <SettingsGroup>
         <SelectValueRow {...props("mode", "Mode")} fallback="automatic" options={["automatic", "ask", "manual"]} />
         <TextValueRow
+          key={scope}
           {...props("max_checkouts", "Max parallel checkouts")}
-          // Not a number: written as typed, so Settings shows the problem instead of saving null.
-          write={(k, v, what) => write(k, v === undefined || !Number.isFinite(Number(v)) ? v : Number(v), what)}
-          description="Checkouts made by bursts in use at once; 0 for no cap."
+          validate={checkoutCapProblem}
+          write={(k, v, what) => write(k, v === undefined ? v : Number(v), what)}
+          description="Checkouts made by bursts in use at once: a whole number, 0 for no cap."
           field="max_checkouts"
         />
         <TextValueRow
@@ -804,24 +819,30 @@ function ProfileEditor({
 type Adding = { kind: "agent" | "profile"; copy: string | null } | null;
 type Removing = { kind: "agent" | "profile"; name: string } | null;
 
-export function AgentsSettingsPanel({ effort: picked }: { effort: string | null }) {
+/**
+ * The edit scope lives in the URL so a reload keeps it (EFT-259): `?effort=X` edits effort X's own config, and
+ * `?effort=X&scope=global` (or no effort) edits burst.json while showing X's resolved values.
+ */
+export function AgentsSettingsPanel({ effort: picked, globalScope = false }: { effort: string | null; globalScope?: boolean }) {
   const efforts = useEfforts();
-  const effort = picked ?? efforts?.find((e) => e.live)?.name ?? null;
+  const effort = picked ?? (efforts ? defaultSettingsEffort(efforts) : null);
   if (!effort)
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles." : "Loading…"}</p>
       </SettingsPageContainer>
     );
-  return <AgentsSettings key={effort} effort={effort} />;
+  return <AgentsSettings key={effort} effort={effort} scopePicked={picked && !globalScope ? "effort" : "global"} />;
 }
 
-function AgentsSettings({ effort }: { effort: string }) {
+function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: Scope }) {
   const efforts = useEfforts();
+  const navigate = useNavigate();
   const summary = efforts?.find((e) => e.name === effort);
   const hasConfig = summary?.effort !== false;
-  const [scopePicked, setScope] = useState<Scope>("global");
   const scope: Scope = hasConfig ? scopePicked : "global";
+  const setScope = (next: Scope) =>
+    void navigate({ to: "/settings/agents", search: next === "effort" ? { effort } : { effort, scope: "global" }, replace: true });
   const [stamp, setStamp] = useState(0);
   const rows = useSettingRowsAfter(effort, stamp);
   const profiles = useProfiles(effort, stamp);
@@ -864,7 +885,7 @@ function AgentsSettings({ effort }: { effort: string }) {
       <SettingsSection
         id="agents-scope"
         title="Agents"
-        description="Global defaults are shared across projects. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles. Choose This effort for effort-only harness overrides."
+        description="Global defaults are shared across projects. Choose This effort to override them for this effort only. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles."
         headerAction={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Select value={scope} onValueChange={(v) => (v === "global" || v === "effort") && setScope(v)}>
@@ -878,7 +899,7 @@ function AgentsSettings({ effort }: { effort: string }) {
                 </SelectItem>
               </SelectPopup>
             </Select>
-            <EffortPicker effort={effort} to="/settings/agents" />
+            <EffortPicker effort={effort} to="/settings/agents" search={scope === "global" ? { scope: "global" } : {}} />
           </div>
         }
         variant="plain"
@@ -889,7 +910,7 @@ function AgentsSettings({ effort }: { effort: string }) {
       <SettingsSection
         id="agents"
         title={scope === "global" ? "Global harness defaults" : "Effort harness overrides"}
-        description="CLI commands and flag templates, including the built-in Claude Code, Codex and OpenCode harnesses. Reset removes the selected scope's value to restore inheritance."
+        description="CLI commands and flag templates, including the built-in Claude Code, Codex and OpenCode harnesses. Reset removes the selected scope's value to restore inheritance. They run on the host, so they change in either scope from the Effort desktop app or with rex-effort config set, not from a browser."
         titleAction={
           <IconAction label="Add a harness" onClick={() => setAdding({ kind: "agent", copy: null })} disabled={!canWrite}>
             <PlusIcon />

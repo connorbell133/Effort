@@ -8,6 +8,7 @@ import type { Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 import { bootstrapNewWorktree, withGitWorktreeAdd, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+import { validCheckoutCap } from "./projectConfig.ts";
 
 const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", ...commandTimeout() });
 
@@ -33,10 +34,11 @@ export function policyOf(c: Bag, home = process.env.HOME || ""): Policy {
     const l = (typeof v === "string" ? v.split(",").map((s) => s.trim()) : Array.isArray(v) ? v : []).filter((s): s is string => typeof s === "string" && !!s);
     return Array.isArray(v) || l.length ? l : null;
   };
+  // A malformed cap is refused on write and reported by `problems`; one written by hand still reads as the default.
   const max = Number(raw.max_checkouts);
   return {
     mode,
-    max_checkouts: Number.isInteger(max) && max > 0 ? max : 0,
+    max_checkouts: validCheckoutCap(max) ? max : 0,
     protected: list(raw.protected)?.map((p) => (p === "main" ? p : expandHome(p, home))) ?? ["main"],
     pinned: (list(raw.pinned) ?? []).map((p) => expandHome(p, home)),
   };

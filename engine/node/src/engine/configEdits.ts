@@ -89,7 +89,10 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
     case "settings.unset": {
       const { scope, key } = request.params;
       const glob = scope.kind === "global";
-      if (!scopedSettingEditable(key, glob)) throw Error("This setting is outside the selected scope.");
+      if (!scopedSettingEditable(key, glob)) throw Error(/^burst\.agents(?:\.|$)/.test(key)
+        // Harness command templates run on the host, so only a local client (the desktop app, the CLI) writes them.
+        ? "This setting is outside the selected scope: harness commands and flags change only in the Effort desktop app or with rex-effort config set on the host."
+        : "This setting is outside the selected scope.");
       const read = () => scope.kind === "global" ? { ...defaults, name: "", session: "" } : configured(scope.effort);
       const cfg = read();
       let value: string | undefined;
