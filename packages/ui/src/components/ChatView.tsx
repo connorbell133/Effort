@@ -19,6 +19,7 @@ import { RunCommandContext } from "./chat/runCommand";
 import { discardSend, loadEarlier, retrySend, sendMessage, useLeadDelivery, useChat } from "../lib/chat";
 import { FileLinkChip, FileLinksContext, useKnownFiles } from "../lib/fileLinks";
 import { toastManager } from "./ui/toast";
+import { errorText } from "../lib/errorText";
 import { Button } from "./ui/button";
 import { ArchiveIcon, TerminalIcon } from "lucide-react";
 import LiveTerminal from "./chat/LiveTerminal";
@@ -54,6 +55,9 @@ import { EffortLoading } from "./EffortLoading";
 import { useLeadRecovery } from "./LeadRecovery";
 import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { NoActiveThreadState } from "./NoActiveThreadState";
+import { blockPageHeader, UNMANAGED_SESSION_NOTE } from "../lib/effortState.logic";
+import { SessionNotFound } from "./LinkNotFound";
+import { effortMissing } from "../lib/linkNotFound.logic";
 import { SampleDataBadge } from "./SampleDataBadge";
 import { SidebarInset, useSidebar } from "./ui/sidebar";
 
@@ -83,7 +87,8 @@ export default function ChatView(props: ChatViewProps) {
   const { value: home, error: homeError } = useEffortHomeState(effort);
   const recovery = useLeadRecovery();
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
-  const listed = useEfforts()?.find((e) => e.name === effort && e.host === host);
+  const portfolio = useEfforts();
+  const listed = portfolio?.find((e) => e.name === effort && e.host === host);
   const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
   const live = (requested && recipientBlock(home?.blocks, requested)) || null;
   const archived = useArchived(home && !live && requested ? home : null);
@@ -221,6 +226,8 @@ export default function ChatView(props: ChatViewProps) {
       </ComposerSurface.Host></ComposerSurface.Shell></div>
     </SidebarInset>;
   }
+  // A link to a session that is not on this host (an old handoff or notification): say so, not a skeleton forever.
+  if (!home && effortMissing(host, effort, homeError, portfolio)) return <SessionNotFound host={host} effort={effort} />;
   if (!home || (!block && props.blockId && archived === null)) {
     // Not known yet whose chat this is: what is held of it (or its skeleton) while the board loads, never a blank pane.
     return (
@@ -236,13 +243,20 @@ export default function ChatView(props: ChatViewProps) {
     );
   }
   if (!block) {
+    const { title: header, note } = blockPageHeader(listed);
     return (
       <NoActiveThreadState
-        action={reopen}
+        header={header}
+        note={note}
+        action={reopen ?? (props.blockId && <div className="mt-4 flex justify-center gap-2">
+          <Button size="sm" variant="outline" render={<Link to="/$host/$effort" params={{ host, effort }} />}>{listed?.effort === false ? "Open the session" : "Open the effort"}</Button>
+          <Button size="sm" render={<Link to="/" />}>Go to Home</Button>
+        </div>)}
         title={localLead ? "Conversation unavailable" : props.blockId ? "Block not found" : "No orchestrator"}
         description={
           localLead ? "Open the current Team Lead to continue working on this project." : props.blockId
-            ? "This block is not in the effort's Rex session any more, and not in its archive."
+            ? listed?.effort === false ? "This block is not in this Rex session any more."
+              : "This block is not in the effort's Rex session any more, and not in its archive."
             : "This effort has no orchestrator block; set `orchestrator` in its config."
         }
       />
@@ -288,7 +302,7 @@ export default function ChatView(props: ChatViewProps) {
               description: command.split("\n")[0],
               actionProps: { children: "Open", onClick: () => openBlock(id) },
             }),
-          (e: unknown) => toastManager.add({ type: "error", title: "Could not run it", description: String(e) }),
+          (e: unknown) => toastManager.add({ type: "error", title: "Could not run it", description: errorText(e) }),
         )
     : null;
 
@@ -351,7 +365,11 @@ export default function ChatView(props: ChatViewProps) {
                   }}>Terminal</Button>
                 </div>
               )}
-              {live ? <CheckoutChip block={live} checkouts={home.checkouts} className="max-w-64 max-sm:hidden [-webkit-app-region:no-drag]" /> : null}
+              {listed?.effort === false ? (
+                <span title={UNMANAGED_SESSION_NOTE} aria-label={UNMANAGED_SESSION_NOTE}
+                  className="shrink-0 rounded-sm bg-muted/60 px-1 text-xs text-muted-foreground [-webkit-app-region:no-drag]">Not an effort</span>
+              ) : null}
+              {live ? <CheckoutChip block={live} checkouts={home.checkouts} className="min-w-6 max-w-64 shrink-[1000000] overflow-hidden max-sm:hidden [-webkit-app-region:no-drag]" /> : null}
               <SampleDataBadge />
             </ChatHeader>
           </header>

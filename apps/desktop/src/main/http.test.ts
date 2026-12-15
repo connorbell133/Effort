@@ -88,9 +88,10 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
   // Nothing loaded yet: answered at once, never held open for the slow CLI run (a change event follows).
   assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["cold"]' }), { status: 202, body: "null" });
   assert.deepEqual(await call(port, "POST", "/bridge/send", { body: '["e","block:1","hi"]', host: "m.example-tailnet.ts.net" }), { status: 200, body: "null" });
+  // A session that is not there is a stale link, not a server failure (EFT-263).
   const failed = await call(port, "POST", "/bridge/fail");
-  assert.equal(failed.status, 500);
-  assert.match(JSON.parse(failed.body).error, /no Rex session named x/);
+  assert.equal(failed.status, 404);
+  assert.deepEqual(JSON.parse(failed.body), { error: "rex-effort -e x: no Rex session named x", code: "not_found" });
   assert.equal((await call(port, "POST", "/bridge/toString")).status, 404); // own methods only, not the prototype's
   assert.equal((await call(port, "GET", "/bridge/board")).status, 404);
   assert.equal((await call(port, "POST", "/bridge/board", { body: '{"a":1}' })).status, 500);

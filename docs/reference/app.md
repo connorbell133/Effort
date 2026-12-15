@@ -25,6 +25,12 @@ Project setup edits the project name, context folders with optional repository a
 and shared burst profiles/default through `projectConfig` / `projectConfigUpdate`. The profile model picker and Reset
 operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
 not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
+Save stays disabled, with the reason under the field, while a value breaks the engine's rules: an empty name or one over
+128 characters, no context folder, a folder path that does not start with `/`, a repository not in `owner/repository`
+form, a prefix that is not a Linear key, or a Linear project ID with other than letters, digits, `-` and `_`. Leaving the
+page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
+tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
+cancelled unload. `apps/desktop/scripts/project-setup.test.mjs` checks both against the built renderer.
 
 The Project dashboard's Needs you lists every effort of the project, the Team Lead included, that has an open ask, a
 merge decision or a problem (a lost connection, a failed collect, a session that is gone), with its first problem; its
@@ -101,6 +107,9 @@ The desktop bridge uses its existing block ID calls for these reads.
 `GET /bridge` lists the signed-in methods, `GET /bridge/info` reports the Effort version, password requirement
 and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET /bridge/events` streams changes
 as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
+A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
+not 500, so a stale link reads differently from a failing engine. The app then shows "Session not found" with a
+way home, and unknown pages, Settings sections and project links get their own not-found pages.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
@@ -281,7 +290,14 @@ before status. It replaces secondary profile text when known; row tooltips/acces
 model picker expose full names. Unknown harnesses use the existing named generic mark; absent harnesses omit it.
 Named efforts sit in the Efforts section, even when their title matches the project name. Click an effort title
 to open its orchestrator and fold the previously selected named effort; its separate chevron expands or folds its
-blocks without navigating or folding siblings. A newly created lead opens its orchestrator conversation directly.
+blocks without navigating or folding siblings. Expanded, a named effort lists its Orchestrator first, as its dashboard
+does, so a new effort with only its Orchestrator never reads "No blocks"; on the Orchestrator's page that row, not the
+effort's, is the current one. A newly created lead opens its orchestrator conversation directly.
+A block page in a plain Rex session names the session in its header with a muted "Not an effort" note (Effort doesn't
+manage it); the same goes for a block that has left such a session. The block breadcrumb (effort / parent / block)
+keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
+harness name give way; each segment keeps its full name in its tooltip and accessible label
+(`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).
 Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
 part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
 "orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows

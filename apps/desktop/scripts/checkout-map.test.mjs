@@ -111,9 +111,10 @@ try {
     await page.getByRole("button", { name: "Burst", exact: true }).click();
     const plan = page.getByRole("dialog", { name: "Start a burst" });
     await plan.locator('[data-checkout-plan="proposed"]').getByText(/\/w\/new-burst/).waitFor();
-    assert.equal(await plan.getByLabel("Checkout").inputValue(), "automatic");
+    assert.equal((await plan.getByRole("combobox", { name: "Checkout", exact: true }).innerText()).trim(), "Automatic");
     await plan.getByLabel("Task").fill("Check payment edge cases");
-    await plan.getByLabel("Run", { exact: true }).selectOption("block:pay");
+    await plan.getByRole("combobox", { name: "Run", exact: true }).click();
+    await page.getByRole("option", { name: "After payment-form is accepted" }).click();
     await plan.locator('[data-checkout-plan="proposed"]').getByText(/after payment-form .*\/w\/payment-form/).waitFor();
     await map.locator('[data-lane="/w/payment-form"] [data-checkout-plan="proposed"]').waitFor();
     await plan.getByRole("button", { name: "Approve and queue", exact: true }).click();

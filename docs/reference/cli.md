@@ -77,7 +77,7 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort -e NAME handoff --json          # Handoff: written fresh while live; once its session is gone, the last one (final)
     rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
-                               # label (letters, digits, spaces, _ . -), an existing effort or session, or a missing directory
+                               # label (a letter or digit, then letters, digits, spaces, _ . -; 64 at most), an existing effort or session, or a missing directory
 
 ### Installed CLI setup
 
@@ -231,6 +231,8 @@ For agents (the orchestrator):
 
     rex-effort burst "the task" [-p PROFILE] [--repo PATH | --dir PATH]         # who x where x what; block BURST-n
     rex-effort burst --name DEMO-123 -p backend --repo PATH --brief FILE          # named after its ticket
+                               # --name: 64 characters at most, no slash, at least one ASCII letter or digit; the branch
+                               # is the name in lower case with accents dropped ("Ünï 🚀" → uni), other runs one -
     rex-effort burst DEMO-123 --repo PATH --base origin/main                      # a ticket id alone: its text is the brief
     rex-effort burst "the task" --parent BLOCK                                   # who started it; default the caller's $REX_BLOCK
     rex-effort settings        # every setting, where its value comes from, and what is broken

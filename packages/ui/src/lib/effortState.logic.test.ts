@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeEffort, EFFORT_STATE_LABEL, effortState, emptyEffortLine, goneReason } from "./effortState.logic.ts";
+import { activeEffort, blockPageHeader, EFFORT_STATE_LABEL, effortState, emptyEffortLine, goneReason, UNMANAGED_SESSION_NOTE } from "./effortState.logic.ts";
 
 test("an effort whose session is gone has one state, is not active, and says why", () => {
   const study = { session: "Effort project onboarding study", live: false, archived: null,
@@ -20,4 +20,11 @@ test("an archived effort's empty sidebar line says Archived, not Session gone", 
   assert.equal(emptyEffortLine({ live: false, archived: null }, []), "Session gone · no chats were recorded");
   assert.equal(emptyEffortLine({ live: false, archived: null }, null), "Session gone");
   assert.equal(emptyEffortLine({ live: true, archived: null }, []), "No blocks");
+});
+
+test("a block page in a plain Rex session names the session and says Effort doesn't manage it", () => {
+  assert.deepEqual(blockPageHeader({ session: "Effort App", effort: false }), { title: "Effort App", note: UNMANAGED_SESSION_NOTE });
+  assert.match(UNMANAGED_SESSION_NOTE, /doesn't manage/);
+  assert.deepEqual(blockPageHeader({ session: "payments", effort: true }), { title: "payments", note: null });
+  assert.deepEqual(blockPageHeader(undefined), { title: "No active effort", note: null });
 });

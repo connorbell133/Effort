@@ -4,6 +4,7 @@
 --   sid=ID                    ->  { view = session.view, blocks = { {block, status, process, screen, ports} per terminal } }
 --   sid=ID only=BLOCK         ->  { blocks = { that one block, if it is a terminal } } (no view: serve patches one block)
 --   a session that is gone    ->  { blocks = {}, gone = true }
+--   name= with an unknown block ->  { sid = nil } (the caller reports no Rex session)
 local function snap(a)
   if a.name then
     local me
@@ -11,9 +12,10 @@ local function snap(a)
       local ctx = {}
       if (a.block or "") ~= "" then ctx.block_id = a.block end
       if (a.session or "") ~= "" then ctx.session_id = a.session end
+      -- A block or session Rex does not know answers nil: no session, not a Lua error (EFT-263).
       local r = rex.call("target.resolve", { kinds = { "session" }, queries = { "" }, context = ctx })
-      local t = r.results and r.results[1] and r.results[1].target
-      me = t and t.session_id
+      local t = type(r) == "table" and r.results and r.results[1] and r.results[1].target
+      me = t and t.session_id or nil
     end
     local sid
     if a.name:sub(1, 8) == "session:" then

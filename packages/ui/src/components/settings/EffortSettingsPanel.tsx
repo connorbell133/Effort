@@ -10,7 +10,8 @@ import { useGT } from "../../lib/i18n";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { effortSetting } from "../dashboard/projectDashboard.logic";
-import { effortSettingText } from "./effortSettings.logic";
+import { defaultSettingsEffort, effortSettingText, settingsEfforts } from "./effortSettings.logic";
+import type { SettingsSearch } from "../../routes/_chat.settings";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -77,20 +78,26 @@ function groupByArea(rows: readonly SettingRow[]) {
   return [...areas];
 }
 
-export function EffortPicker({ effort, to = "/settings/effort" }: { effort: string; to?: "/settings/effort" | "/settings/agents" }) {
+export function EffortPicker({ effort, to = "/settings/effort", search }: {
+  effort: string;
+  to?: "/settings/effort" | "/settings/agents";
+  /** Kept in the URL beside the effort picked, e.g. the Agents page's edit scope. */
+  search?: Omit<SettingsSearch, "effort">;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
-  const efforts = useEfforts() ?? [];
+  const all = useEfforts() ?? [];
+  const efforts = settingsEfforts(all);
   return (
     <Select
       value={effort}
       onValueChange={(value) => {
         if (typeof value === "string")
-          void navigate({ to, search: { effort: value }, replace: true });
+          void navigate({ to, search: { ...search, effort: value }, replace: true });
       }}
     >
       <SelectTrigger size="sm" className="w-full min-w-40 sm:w-48" aria-label={gt`Effort`}>
-        <SelectValue>{efforts.find((e) => e.name === effort)?.session ?? effort}</SelectValue>
+        <SelectValue>{all.find((e) => e.name === effort)?.session ?? effort}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         {efforts.map((e) => (
@@ -107,7 +114,7 @@ export function EffortPicker({ effort, to = "/settings/effort" }: { effort: stri
 export function EffortSettingsPanel({ effort: picked }: { effort: string | null }) {
   const gt = useGT();
   const efforts = useEfforts();
-  const effort = picked ?? efforts?.find((e) => e.live)?.name ?? null;
+  const effort = picked ?? (efforts ? defaultSettingsEffort(efforts) : null);
   const resolved = useSettingRows(effort);
   const rows = resolved?.filter(row => effortSetting(row.key)) ?? null;
 

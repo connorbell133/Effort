@@ -23,6 +23,8 @@ import { useLeadRecovery } from "../LeadRecovery";
 import { ProjectSetup } from "./ProjectSetup";
 import { needLine, projectMembers, projectNeeds } from "./projectDashboard.logic";
 import { goneReason } from "../../lib/effortState.logic";
+import { parseProjectKey } from "../../lib/linkNotFound.logic";
+import { LinkNotFound } from "../LinkNotFound";
 import type { EffortSummary } from "../../shared/effort";
 import { useSeenVersion, visitedAt } from "../../lib/blockSeen";
 import {
@@ -279,6 +281,10 @@ export function ProjectDashboard({ projectKey }: { projectKey: string }) {
   const selection = recovery.selections.get(projectKey);
   const portfolio = useEffortsState();
   const members = projectMembers(portfolio.value ?? [], projectKey);
+  // Not a project key at all (a mistyped or cut-off link): say so, rather than "no efforts belong" (EFT-263).
+  if (!members.length && !selection && !parseProjectKey(projectKey))
+    return <LinkNotFound heading="Project dashboard" title="Not a project link"
+      description="This link does not name a project. It may be mistyped or cut off. Open a project from the project menu or Home." />;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">

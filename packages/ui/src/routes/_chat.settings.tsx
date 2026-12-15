@@ -13,6 +13,8 @@ import { useGT } from "../lib/i18n";
 export interface SettingsSearch {
   /** The effort whose settings the Effort section shows; the first live effort when absent. */
   effort?: string;
+  /** Settings → Agents edits burst.json although the URL names an effort. Absent: with an effort, that effort's own. */
+  scope?: "global";
 }
 
 function SettingsContentLayout() {
@@ -50,7 +52,9 @@ function SettingsRouteLayout() {
 }
 
 export const Route = createFileRoute("/_chat/settings")({
-  validateSearch: (search: Record<string, unknown>): SettingsSearch =>
-    typeof search.effort === "string" && search.effort ? { effort: search.effort } : {},
+  validateSearch: (search: Record<string, unknown>): SettingsSearch => ({
+    ...(typeof search.effort === "string" && search.effort ? { effort: search.effort } : {}),
+    ...(search.scope === "global" ? { scope: "global" as const } : {}),
+  }),
   component: SettingsRouteLayout,
 });

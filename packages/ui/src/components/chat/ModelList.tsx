@@ -11,6 +11,7 @@ import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxSearchInput } from "../ui/combobox";
 import { Kbd } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { favoriteSections, jumpIndex, pickerRows, type ModelGroup, type ModelRow } from "./ModelPicker.logic";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -78,7 +79,7 @@ export function ModelList({
           e.preventDefault();
           e.stopPropagation();
           toggleFavorite(m.kind, m.id, !on).catch((err: unknown) =>
-            toastManager.add({ type: "error", title: gt`Could not change favourites`, description: String(err) }),
+            toastManager.add({ type: "error", title: gt`Could not change favourites`, description: errorText(err) }),
           );
         }}
       >
@@ -119,6 +120,7 @@ export function ModelList({
       <div className={cn("flex min-h-0 flex-col overflow-hidden bg-muted/40", className)} data-model-picker-content>
         <ComboboxSearchInput
           ref={searchRef}
+          aria-label={gt`Search models`}
           placeholder={gt`Search models...`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}

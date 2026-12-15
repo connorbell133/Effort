@@ -16,14 +16,14 @@ const GROUPS: ReadonlyArray<{ key: GroupKey; label: string; roles: readonly Bloc
 ];
 
 /**
- * An effort's sidebar: one Agents section (bursts and agents started by hand, every block with a chat or a profile)
- * and the other blocks by role. The orchestrator is no row (the effort row stands for it), nor is the cockpit (the
- * dashboard is the Board).
+ * An effort's sidebar: its orchestrator first (the dashboard lists it too, so a new effort never reads "No blocks"),
+ * one Agents section (bursts and agents started by hand, every block with a chat or a profile) and the other blocks
+ * by role. The cockpit is no row (the dashboard is the Board).
  */
 export function sidebarTree(
   blocks: readonly Block[],
   orchestratorId: string | null,
-): { agents: Block[]; groups: SidebarGroupRows[] } {
+): { orchestrator: Block | null; agents: Block[]; groups: SidebarGroupRows[] } {
   const orch = blocks.find((b) => b.id === orchestratorId);
   const rest = blocks
     .filter((b) => b.id !== orchestratorId)
@@ -37,7 +37,7 @@ export function sidebarTree(
     label,
     blocks: rest.filter((b) => !agents.includes(b) && roles.includes(b.role)),
   })).filter((g) => g.blocks.length > 0);
-  return { agents, groups };
+  return { orchestrator: orch ?? null, agents, groups };
 }
 
 export function unreadAgentIds(

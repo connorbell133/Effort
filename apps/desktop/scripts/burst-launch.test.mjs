@@ -489,6 +489,11 @@ async function browserTests(browser) {
         await dialog.getByLabel("Task", { exact: true }).fill(task);
         await dialog.getByLabel("Name", { exact: true }).fill(name);
       };
+      // The dialog's pickers are Base UI selects: open one and click the option.
+      const pick = async (label, option) => {
+        await dialog.getByRole("combobox", { name: label, exact: true }).click();
+        await page.getByRole("option", { name: option, exact: true }).click();
+      };
       const waitForCall = method => page.waitForResponse(r =>
         r.url() === url + "/bridge/" + method && r.request().method() === "POST");
       if (confirmation) {
@@ -499,7 +504,7 @@ async function browserTests(browser) {
         const stale = () => incidents().then(rows => rows.find(item => item.code === "ui.stale-view"));
         const launch = async (name, after) => {
           await open(name);
-          if (after) await dialog.getByLabel("Run", { exact: true }).selectOption(after);
+          if (after) await pick("Run", `After ${Object.keys(f.ids).find(n => f.ids[n] === after)} is accepted`);
           const [response] = await Promise.all([
             waitForCall("burst"), dialog.getByRole("button", { name: after ? "Approve and queue" : "Start burst", exact: true }).click(),
           ]);
@@ -717,13 +722,13 @@ async function browserTests(browser) {
       }
 
       await open("Queued");
-      await dialog.getByLabel("Run", { exact: true }).selectOption(f.ids.Predecessor);
+      await pick("Run", "After Predecessor is accepted");
       measurements.queued = await submit({ name: "Queued", button: "Approve and queue", toast: "Burst submitted", description: queued, phase: "queued",
         row: '[data-checkout-plan="queued"] span.font-medium' });
       await dialog.waitFor({ state: "hidden" });
 
       await open("Denied");
-      await dialog.getByLabel("Checkout", { exact: true }).selectOption("directory");
+      await pick("Checkout", "Use another directory");
       await dialog.getByLabel("Directory path").fill(f.repo);
       await dialog.getByText(denied).waitFor();
       assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());

@@ -63,6 +63,7 @@ import { CloseBlocksDialog, type CloseRequest } from "./sidebar/CloseBlocksDialo
 import type { RowAction } from "./sidebar/SidebarRowMenu";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
+import { errorText } from "../lib/errorText";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarProjectFolderHeader, sidebarFolderRowId } from "./sidebar/SidebarProjectFolderHeader";
 import { SidebarSectionHeader, type SectionMenuGroup } from "./sidebar/SidebarSectionHeader";
@@ -182,7 +183,7 @@ function EffortFolderRows({
     );
   }
   const leadTree = mode !== "effort" ? projectLeadTree(home.blocks, home.orchestrator) : null;
-  const { agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
+  const { orchestrator, agents, groups } = sidebarTree(leadTree ? leadTree.quick : home.blocks, home.orchestrator);
   const unreadIds = unreadAgentIds(agents, home.inbox, visitedAt);
   const markBlocksRead = (ids: Iterable<string>) => markVisited(...Array.from(ids, (id) => ({
     id, generation: doneReport(home.inbox, id)?.generation,
@@ -199,6 +200,8 @@ function EffortFolderRows({
     activeId: activeBlockId,
     unread: (b) => unreadIds.has(b.id),
   });
+  // The effort's orchestrator, first under its folder as on the dashboard (a project's Team lead row stands for it).
+  const orchestratorShown = mode === "effort" && orchestrator && matches(orchestrator) ? orchestrator : null;
   const shownGroups = (mode === "quick" ? [] : groups).map((g) => ({ ...g, blocks: g.blocks.filter(matches) })).filter((g) => g.blocks.length > 0);
   const folderRow = parentRowId ?? sidebarFolderRowId(effortKey(effort));
   // A plain Rex session: its blocks, and the one action that makes it an effort.
@@ -233,6 +236,7 @@ function EffortFolderRows({
     !!query || !(groupsCollapsed[`${effortKey(effort)}:${g.key}`] ?? g.blocks.length > GROUP_OPEN_MAX);
   // The rows on screen, top to bottom: what a shift-click selects between.
   const ordered = [
+    ...(orchestratorShown ? [orchestratorShown.id] : []),
     ...(agentsOpen ? rows.map((r) => r.block.id) : []),
     ...shownGroups.flatMap((g) => (groupOpen(g) ? g.blocks.map((b) => b.id) : [])),
   ];
@@ -254,7 +258,7 @@ function EffortFolderRows({
   const copyId = (id: string) =>
     void navigator.clipboard.writeText(id).then(
       () => toastManager.add({ type: "success", title: "Copied the block id", description: id }),
-      (e: unknown) => toastManager.add({ type: "error", title: "Could not copy", description: String(e) }),
+      (e: unknown) => toastManager.add({ type: "error", title: "Could not copy", description: errorText(e) }),
     );
   const actionsOf = (block: Block): RowAction[] => {
     if (mine && selection.ids.has(block.id) && selection.ids.size > 1) {
@@ -302,7 +306,7 @@ function EffortFolderRows({
     />
   );
   const closeDialog = closing ? <CloseBlocksDialog key="close-dialog" request={closing} onClose={() => setClosing(null)} /> : null;
-  if (mode !== "quick" && agents.length === 0 && shownGroups.length === 0 && !query) {
+  if (mode !== "quick" && !orchestratorShown && agents.length === 0 && shownGroups.length === 0 && !query) {
     if (!effort.live && chats?.length)
       // Orchestrator first, then its blocks, newest first: each opens its chat read only.
       return [
@@ -418,6 +422,7 @@ function EffortFolderRows({
       : [];
   return [
     makeEffort,
+    orchestratorShown ? row(orchestratorShown, 0) : null,
     ...agentsSection,
     ...shownGroups.flatMap((g) => {
       const key = `${effortKey(effort)}:${g.key}`;
@@ -503,7 +508,7 @@ export default function Sidebar() {
                 setMaking(e.session);
                 api
                   .init!(e.name)
-                  .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: String(err) }))
+                  .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: errorText(err) }))
                   .finally(() => setMaking(null));
               },
             },
@@ -604,7 +609,8 @@ export default function Sidebar() {
     const open = !!f?.blocks || forceOpen || isOpen(effort);
     const key = effortKey(effort);
     const summary = effortAttentionSummary(effort, visitedAt);
-    const onEffortPage = key === routeEffortKey && (!params.block || params.block === effort.orchestrator);
+    // An open folder lists the orchestrator's own row, which is the current row on its page.
+    const onEffortPage = key === routeEffortKey && (!params.block || (params.block === effort.orchestrator && !open));
     return [
       <SidebarProjectFolderHeader
         key={`folder:${key}`}
