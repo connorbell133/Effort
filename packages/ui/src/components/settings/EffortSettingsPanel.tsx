@@ -10,6 +10,7 @@ import { useGT } from "../../lib/i18n";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { effortSetting } from "../dashboard/projectDashboard.logic";
+import { effortSettingText } from "./effortSettings.logic";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -23,15 +24,14 @@ export function settingValueText(value: unknown): string {
 
 function SettingValue({ row }: { row: SettingRow }) {
   const gt = useGT();
-  const label = row.key.split(".").at(-1) ?? row.key;
+  const { label } = effortSettingText(row.key);
   if (typeof row.value === "boolean")
     return <Switch checked={row.value} disabled aria-label={gt`${{ label }} (read-only)`} />;
   const text = settingValueText(row.value);
   if (!text) return <span className="text-sm text-muted-foreground/60">—</span>;
   return (
     <span
-      title={text}
-      className="block max-w-72 truncate rounded-md bg-muted px-2 py-1 font-mono text-xs text-foreground tabular-nums"
+      className="block max-w-72 rounded-md bg-muted px-2 py-1 font-mono text-xs break-words whitespace-pre-wrap text-foreground tabular-nums"
     >
       {text}
     </span>
@@ -39,11 +39,17 @@ function SettingValue({ row }: { row: SettingRow }) {
 }
 
 function EffortSettingRow({ row }: { row: SettingRow }) {
+  const { label, description } = effortSettingText(row.key);
   return (
     <SettingsRow
       id={`setting-${row.key}`}
-      title={row.key.split(".").at(-1) ?? row.key}
-      description={row.key.includes(".") ? <span className="font-mono">{row.key}</span> : null}
+      title={label}
+      description={
+        <>
+          {description ? <span className="block">{description}</span> : null}
+          <span className="font-mono text-muted-foreground/72">{row.key}</span>
+        </>
+      }
       inheritance={
         row.source ? <SettingInheritance source={row.source} value={settingValueText(row.value)} /> : null
       }
@@ -121,7 +127,14 @@ export function EffortSettingsPanel({ effort: picked }: { effort: string | null 
       <SettingsSection
         id="effort"
         title={gt`Effort execution settings`}
-        description={gt`Execution and lifecycle settings for the selected effort. Project profiles and context folders live on the project dashboard.`}
+        description={
+          <>
+            {gt`Execution and lifecycle settings for the selected effort. Project profiles and context folders live on the project dashboard.`}{" "}
+            {gt`These values are read-only here. To change one, run`}{" "}
+            <code className="font-mono">rex-effort -e {/\s/.test(effort) ? `"${effort}"` : effort} config set KEY VALUE</code>
+            {gt`, using the key shown under its name.`}
+          </>
+        }
         headerAction={<EffortPicker effort={effort} />}
         variant="plain"
       >
