@@ -16,7 +16,6 @@ test("a worker that misses its deadline frees its pool slot and is ended", async
     await assert.rejects(runWorkflowInWorker(entry, "poll", {}, { pool: "provisioning", timeoutMs: 10, workerEntry }),
       /did not confirm the command before its deadline/);
   }
-  // The host ends them shortly after their deadline, so a drain does not have to.
-  await new Promise(resolve => setTimeout(resolve, 1500));
-  assert.equal(await stopWorkflowWorkers(50), true);
+  // They no longer count against the pool while they get their cleanup grace before the host ends them.
+  assert.equal(await stopWorkflowWorkers(50), false);
 });

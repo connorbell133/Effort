@@ -36,6 +36,8 @@ type Running = { pool: Pool; replied: boolean; stopped: Promise<void>; stop: () 
 const running = new Set<Running>();
 /** How long a worker that has replied may take to exit on its own before the host ends it. */
 export const replyExitGraceMs = 1000;
+/** How long a worker told to stop at its deadline may clean up (a harness switch rolls back for up to 10 s). */
+export const deadlineExitGraceMs = 20_000;
 let stopping = false;
 
 /** The daemon chooses the entry module and owns the worker until its effects and cleanup finish. */
@@ -59,7 +61,7 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
     const timeout = setTimeout(() => {
       // An operation that ignores stop, such as one waiting on a lock, would otherwise hold its slot until shutdown.
       stop();
-      release();
+      release(deadlineExitGraceMs);
       reject(new EngineError("operation_failed", "The host did not confirm the command before its deadline. Check its result before retrying."));
     }, timeoutMs + 1000);
     timeout.unref();
@@ -67,11 +69,12 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
     const work: Running = { pool, replied: false, stop, end: () => worker.terminate(), stopped: new Promise(done => worker.once("exit", () => done())) };
     running.add(work);
     // Once the operation replies or misses its deadline it frees its pool slot. A handle it left open must not keep the
-    // worker alive: the host ends it if it has not exited after a short grace.
-    const release = () => {
+    // worker alive: the host ends it if it has not exited after a grace, longer at the deadline so a stopped operation
+    // can finish its cleanup.
+    const release = (graceMs = replyExitGraceMs) => {
       if (work.replied) return;
       work.replied = true;
-      setTimeout(() => void worker.terminate(), replyExitGraceMs).unref();
+      setTimeout(() => void worker.terminate(), graceMs).unref();
     };
     worker.once("message", (reply: Reply) => {
       release();
