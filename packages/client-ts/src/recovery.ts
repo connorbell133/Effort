@@ -112,6 +112,15 @@ const recoveryClasses = {
   "board.focus": "external-effect-uncertain",
   "board.itemAction": "external-effect-uncertain",
   "board.kickoff": "external-effect-uncertain",
+  "transcript.resolve": "read",
+  "transcript.slice": "read",
+  "transcript.image": "read",
+  "transcript.session": "read",
+  "diagnostics.incidents.read": "read",
+  "diagnostics.incidents.record": "external-effect-uncertain",
+  "diagnostics.burst.confirmation": "external-effect-uncertain",
+  "diagnostics.trace.begin": "external-effect-uncertain",
+  "diagnostics.trace.end": "external-effect-uncertain",
 } satisfies Record<EngineOperation, RecoveryClass>;
 
 export const recoveryClassFor = (op: EngineOperation): RecoveryClass => recoveryClasses[op];

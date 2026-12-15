@@ -26,6 +26,9 @@ export const operations = [
   "verdict.accept", "verdict.reject", "queue.defer", "queue.start", "queue.cancel",
   "queue.move",
   "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append",
+  "transcript.slice", "transcript.image", "transcript.session",
+  "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end",
+  "transcript.resolve",
 ] as const;
 export type EngineOperation = typeof operations[number];
 export const legacyOperations = [
@@ -37,6 +40,9 @@ const hostOperations: ReadonlySet<EngineOperation> = new Set<EngineOperation>([
   "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched",
   "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup", "verdict.select", "verdict.accept", "queue.list", "kickoff.read", "queue.cancel", "queue.move",
   "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume", "block.diff",
+  "transcript.slice", "transcript.image", "transcript.session",
+  "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end",
+  "transcript.resolve",
 ]);
 export const engineOperationNeedsRex = (op: EngineOperation) => !hostOperations.has(op);
 
@@ -251,6 +257,7 @@ export interface Board {
   prs_at?: string | null;
   engine?: "serve" | "board" | null;
 }
+export type TranscriptChanged = EngineParams<"transcript.session"> & { event: "transcript.changed" };
 export type RexEvent = { event: string; session?: string; block?: string };
 
 /** A portfolio row keyed by its host and name. */

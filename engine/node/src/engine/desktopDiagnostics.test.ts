@@ -72,3 +72,33 @@ test("desktop spans preserve their parent across the helper and drain to the opt
   assert.equal(nested.traceId, parent.traceId);
   assert.equal(nested.parentSpanId, parent.spanId);
 });
+
+test("typed diagnostics validates event fields, scopes trace lifetime and flushes accepted spans", async t => {
+  const state = mkdtempSync(join(tmpdir(), "effort-typed-diagnostics-"));
+  const trace = join(state, "trace.jsonl");
+  t.mock.property(process, "env", { HOME: state, REX_EFFORT_HOME: state, REX_EFFORT_STATE: state, REX_EFFORT_TRACE_FILE: trace });
+  t.after(() => rmSync(state, { force: true, recursive: true }));
+  const { createDesktopDiagnosticsReceiver } = await import("./desktopDiagnostics.ts");
+  const receiver = createDesktopDiagnosticsReceiver(state);
+  const first = receiver.connect();
+  const other = receiver.connect();
+  t.after(async () => { await first.close(); await other.close(); });
+
+  const build = "1.2.3";
+  const event = { code: "electron.renderer-crash", frame: "electron.window" } as const;
+  await first.request("diagnostics.incidents.record", { build, event });
+  await assert.rejects(first.request("diagnostics.incidents.record", { build, event: { ...event, text: "never store this" } } as { build: string; event: typeof event }), /Invalid/);
+  const preview = await other.request("diagnostics.incidents.read", { build });
+  assert.equal(preview.incidents[0]?.count, 1);
+  assert.doesNotMatch(readFileSync(join(state, "desktop-incidents.json"), "utf8"), /never store this/);
+  assert.equal(await first.request("diagnostics.trace.begin", { boundary: "client", name: "arbitrary secret" }), null);
+  const span = await first.request("diagnostics.trace.begin", { boundary: "client", name: "board" });
+  assert.ok(span && "span" in span);
+  await other.request("diagnostics.trace.end", { span: span.span, failed: false });
+  await other.close();
+  await first.close();
+  const spans = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(spans.length, 1);
+  assert.equal(spans[0].name, "effort.client.board");
+  assert.equal(spans[0].errorType, "operation_failed", "only a disconnect closed the span");
+});

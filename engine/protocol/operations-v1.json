@@ -1099,5 +1099,100 @@
     "result": "reads-v1.schema.json#/$defs/ok",
     "recovery": "external-effect-uncertain",
     "fixtures": "board-kickoff-v1.fixtures.json"
+  },
+  "transcript.slice": {
+    "version": 1,
+    "advertise": "transcript.slice",
+    "legacy": false,
+    "needsRex": false,
+    "params": "transcript-v1.schema.json#/$defs/sliceParams",
+    "result": "transcript-v1.schema.json#/$defs/sliceResult",
+    "recovery": "read",
+    "fixtures": "transcript-slice-v1.fixtures.json"
+  },
+  "transcript.image": {
+    "version": 1,
+    "advertise": "transcript.image",
+    "legacy": false,
+    "needsRex": false,
+    "params": "transcript-v1.schema.json#/$defs/imageParams",
+    "result": "transcript-v1.schema.json#/$defs/imageResult",
+    "recovery": "read",
+    "fixtures": "transcript-image-v1.fixtures.json"
+  },
+  "transcript.session": {
+    "version": 1,
+    "advertise": "transcript.session",
+    "legacy": false,
+    "needsRex": false,
+    "params": "transcript-v1.schema.json#/$defs/sessionParams",
+    "result": "transcript-v1.schema.json#/$defs/sessionResult",
+    "recovery": "read",
+    "fixtures": "transcript-session-v1.fixtures.json"
+  },
+  "diagnostics.incidents.read": {
+    "version": 1,
+    "advertise": "diagnostics.incidents.read",
+    "legacy": false,
+    "needsRex": false,
+    "params": "diagnostics-v1.schema.json#/$defs/readParams",
+    "result": "diagnostics-v1.schema.json#/$defs/readResult",
+    "recovery": "read",
+    "fixtures": "diagnostics-incidents-read-v1.fixtures.json",
+    "localOnly": true
+  },
+  "diagnostics.incidents.record": {
+    "version": 1,
+    "advertise": "diagnostics.incidents.record",
+    "legacy": false,
+    "needsRex": false,
+    "params": "diagnostics-v1.schema.json#/$defs/recordParams",
+    "result": "diagnostics-v1.schema.json#/$defs/emptyResult",
+    "recovery": "external-effect-uncertain",
+    "fixtures": "diagnostics-incidents-record-v1.fixtures.json",
+    "localOnly": true
+  },
+  "diagnostics.burst.confirmation": {
+    "version": 1,
+    "advertise": "diagnostics.burst.confirmation",
+    "legacy": false,
+    "needsRex": false,
+    "params": "diagnostics-v1.schema.json#/$defs/confirmationParams",
+    "result": "diagnostics-v1.schema.json#/$defs/emptyResult",
+    "recovery": "external-effect-uncertain",
+    "fixtures": "diagnostics-burst-confirmation-v1.fixtures.json",
+    "localOnly": true
+  },
+  "diagnostics.trace.begin": {
+    "version": 1,
+    "advertise": "diagnostics.trace.begin",
+    "legacy": false,
+    "needsRex": false,
+    "params": "diagnostics-v1.schema.json#/$defs/beginParams",
+    "result": "diagnostics-v1.schema.json#/$defs/beginResult",
+    "recovery": "external-effect-uncertain",
+    "fixtures": "diagnostics-trace-begin-v1.fixtures.json",
+    "localOnly": true
+  },
+  "diagnostics.trace.end": {
+    "version": 1,
+    "advertise": "diagnostics.trace.end",
+    "legacy": false,
+    "needsRex": false,
+    "params": "diagnostics-v1.schema.json#/$defs/endParams",
+    "result": "diagnostics-v1.schema.json#/$defs/emptyResult",
+    "recovery": "external-effect-uncertain",
+    "fixtures": "diagnostics-trace-end-v1.fixtures.json",
+    "localOnly": true
+  },
+  "transcript.resolve": {
+    "version": 1,
+    "advertise": "transcript.resolve",
+    "legacy": false,
+    "needsRex": false,
+    "params": "transcript-v1.schema.json#/$defs/resolveParams",
+    "result": "transcript-v1.schema.json#/$defs/resolveResult",
+    "recovery": "read",
+    "fixtures": "transcript-resolve-v1.fixtures.json"
   }
 }

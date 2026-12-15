@@ -46,6 +46,7 @@ function sdkLink(sdk: SdkRelay) {
     stop: client.stop,
     up: client.up,
     ready: client.ready,
+    ownerLink: client.ownerLink,
     requestEngine<K extends EngineOperation>(
       op: K, params: EngineParams<K>, signal?: AbortSignal, options?: { timeoutMs?: number },
     ): Promise<EngineResult<K>> {
@@ -79,6 +80,13 @@ const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
 const foreignOwner = () =>
   new Error("The previous rex-effort service is running. Restart it with the TypeScript CLI to connect this app.");
+
+/** The handshake describes the daemon; the selected executable determines whether private helpers are available. */
+export async function desktopOwner(host: string, signal?: AbortSignal) {
+  if (host !== "local") throw new EngineError("unsupported_operation", "Connect through the selected transcript host.");
+  const legacyHelperAvailable = !process.env.REX_EFFORT_ENGINE_EXECUTABLE;
+  return { ...await serve.ownerLink(signal), host, legacyHelperAvailable };
+}
 
 /**
  * A read answered by the owner. In "compatibility" mode the fallback runs the supplied Node engine's private helper, so

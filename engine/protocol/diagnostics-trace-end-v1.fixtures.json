@@ -1,0 +1,37 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "diagnostics.trace.end",
+        "params": {
+          "span": 1,
+          "failed": false
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 5,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 8,
+        "op": "diagnostics.trace.end",
+        "params": {
+          "span": 1,
+          "failed": "no"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

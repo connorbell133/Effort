@@ -253,6 +253,35 @@ These operations are for authorized local engine clients. A gateway must separat
 
 Use one durable requestId for a terminal mutation. A recorded result can be read again by repeating the exact parameters with the same ID. A pending intent after an interruption returns uncertain, without making another key press, service start, relocation or lease. On an older engine, use a supported compatibility path only when capability negotiation failed before dispatch.
 
+## Desktop transcripts and diagnostics
+
+The [transcript contract](transcript-v1.schema.json) works while Rex is unavailable. Use
+`transcript.resolve` to look up the configured effort for a recorded block when the client
+only has a block ID. A duplicate match is refused. Pass the exact effort and block to
+`transcript.slice`, `transcript.image` and `transcript.session`. This works for archived
+blocks as well as live blocks. Paths and host-qualified IDs are not accepted by the owner.
+
+A slice or session read observes the selected transcript on that connection. The owner sends
+`{"version":1,"event":{"event":"transcript.changed","effort":"Demo","block":"block:agent"}}`
+only on the observing connection. The owner retains up to 64 observed targets per connection
+and closes the observations at disconnect. After reconnect, read again to begin observing.
+Slice revisions and log IDs belong to one connection. A continuity token may restore the
+visible page when the saved content matches. `terminal.history` remains an independent
+snapshot operation.
+
+The [diagnostics contract](diagnostics-v1.schema.json) is local-only. It is available with Rex
+down and does not add browser methods. The owner handles bounded incident history, redaction
+and export consent. `diagnostics.trace.begin` may return a trace parent, a disabled result or
+null. Pass the returned span to `diagnostics.trace.end` on the same connection. Disconnect
+closes unfinished spans as failed and drains accepted diagnostic writes. After a lost incident
+write reply, read the history before taking further action. Clients must not replay a diagnostic
+write or move a trace end to another connection.
+
+Desktop chooses its v0.1.3 or partial-v1 compatibility helper only for a positively negotiated,
+local owner missing the corresponding capability. It chooses before dispatch and checks that
+the same link still owns the request at invocation. Unknown versions, forwarded requests and
+explicit substitute executables cannot authorize these helpers.
+
 ## Scoped edits
 
 The [edit contracts](config-v1.schema.json) are local-only. A peer must

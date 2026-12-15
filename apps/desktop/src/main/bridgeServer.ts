@@ -12,6 +12,7 @@ import { addLocalProject, dictateWith, handlers, noteEvent, runOnEngine, stopHan
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";
 import { createRunAction } from "./runActions.ts";
+import { fromForwardedDesktop } from "./desktopHelperCompatibility.ts";
 import * as rex from "./rexConnection.ts";
 
 const password = watchedPassword();
@@ -58,11 +59,18 @@ export function startBridge(sdk?: rex.SdkRelay) {
      * from another Effort is answered for this host alone.
      */
     listen(port: number, root?: string) {
+      const own = { ...router.own };
+      const forwarded = <Args extends unknown[], Result>(handler: (...args: Args) => Promise<Result>) =>
+        (...args: Args) => fromForwardedDesktop(() => handler(...args));
+      own.transcript = forwarded(own.transcript);
+      own.transcriptSlice = forwarded(own.transcriptSlice);
+      own.toolImage = forwarded(own.toolImage);
+      own.session = forwarded(own.session);
       return serveBridge(httpHandlers(routed, { ready: rex.up, offlineReads: router.offlineReads }), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
         info: { version: appVersion(), boardRevisions: true },
         own: {
           handlers: {
-            ...httpHandlers(router.own, { ready: rex.up }),
+            ...httpHandlers(own, { ready: rex.up }),
             runReceipt: (effort: string, block: string, requireCwd: boolean, command: string, requestId: string) =>
               runOnEngine({ effort, block, requireCwd, command, requestId }),
           },

@@ -1,6 +1,6 @@
 import {
   ENGINE_PROTOCOL_VERSION, EngineError, engineOperationNeedsRex, legacyOperations, operations, rejections,
-  type EngineOperation, type EngineParams, type EngineResult, type Patch, type RexEvent, type WireObject,
+  type EngineOperation, type EngineParams, type EngineResult, type Patch, type RexEvent, type TranscriptChanged, type WireObject,
 } from "./protocol.js";
 export * from "./protocol.js";
 export * from "./board.js";
@@ -45,11 +45,29 @@ export interface RequestOptions {
   timeoutMs?: number;
   traceparent?: string;
 }
+export type TranscriptObserver = {
+  changed(event: TranscriptChanged): void;
+  disconnected(): void;
+};
+export type OwnerLink = {
+  runtime: "typescript";
+  version: 0 | 1;
+  /** The owner's reported implementation, or null for an owner released before the field existed. */
+  implementation: string | null;
+  operations: readonly string[];
+  generation: symbol;
+  assertCurrent(): void;
+  onDisconnect(listener: () => void): () => void;
+  subscribeTranscript(observer: TranscriptObserver): () => void;
+  requestEngine: Client["requestEngine"];
+};
+
 export interface Client {
   start(): void;
   stop(): void;
   up(): boolean;
   connectionState(): ConnectionState;
+  ownerLink(signal?: AbortSignal): Promise<OwnerLink>;
   subscribe(listener: Subscription): () => void;
   ready(op: EngineOperation): boolean;
   createEffort(params: EngineParams<"effort.create">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.create">>;
@@ -146,6 +164,7 @@ export function createClient(opts: ClientOptions): Client {
   let peer: Transport | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  let generationToken = Symbol('engine-link');
   let up = false;
   let identified = false;
   let versionedPushes = false;
@@ -165,6 +184,16 @@ export function createClient(opts: ClientOptions): Client {
   const pending = new Map<number, Pending>();
   const ready = (op: EngineOperation) => engineOperationNeedsRex(op) ? up : identified;
   const subscribers = new Set<Subscription>();
+  const transcriptObservers = new Set<TranscriptObserver>();
+  const disconnectListeners = new Set<() => void>();
+  function invalidateOwnerLink() {
+    const observers = [...transcriptObservers];
+    transcriptObservers.clear();
+    for (const observer of observers) observer.disconnected();
+    const disconnected = [...disconnectListeners];
+    disconnectListeners.clear();
+    for (const listener of disconnected) listener();
+  }
   let state: ConnectionState = "disconnected";
   const setUp = (v: boolean) => {
     const changed = v !== up;
@@ -257,6 +286,8 @@ export function createClient(opts: ClientOptions): Client {
       identified = true;
       if (push.link === "down") failPending("Rex link down", true);
       setUp(push.link === "up");
+    } else if (identified && push.kind === "transcript") {
+      for (const observer of transcriptObservers) observer.changed(push.event);
     } else if (up && push.kind === "event") {
       opts.onEvent?.(push.event);
       for (const listener of subscribers) listener.onEvent?.(push.event);
@@ -269,6 +300,7 @@ export function createClient(opts: ClientOptions): Client {
   function launch() {
     if (stopped || peer || retry) return;
     const connected = ++generation;
+    generationToken = Symbol('engine-link');
     function closed() {
       if (generation !== connected) return;
       generation++;
@@ -278,6 +310,7 @@ export function createClient(opts: ClientOptions): Client {
       failPending("Engine disconnected");
       retry = setTimeout(() => { retry = undefined; launch(); }, opts.retryMs ?? 500);
       setUp(false);
+      invalidateOwnerLink();
     }
     try {
       const transport = connect({
@@ -326,18 +359,34 @@ export function createClient(opts: ClientOptions): Client {
     } finally { unsubscribe?.(); }
   }
 
-  async function send<K extends EngineOperation>(
-    op: K, payload: WireObject, signal?: AbortSignal, options: RequestOptions = {},
-    recovery?: { versioned: boolean; deadline: number; confirm?: () => boolean | Promise<boolean> },
-  ): Promise<EngineResult<K>> {
-    const { traceparent, timeoutMs, onProgress } = options;
-    if (!ready(op) || !peer) throw unavailable();
-    const needsRex = engineOperationNeedsRex(op);
-    const scope = needsRex ? "rex" : "host";
+  function probeFor(scope: "rex" | "host") {
+    const needsRex = scope === "rex";
     const probe = negotiation[scope] ??= dispatch<Negotiated>("ping", {}, { needsRex }).catch(error => {
       if (negotiation[scope] === probe) negotiation[scope] = undefined;
       throw error instanceof EngineError && error.code === "unsupported_version" ? error : unavailable(error);
     });
+    return probe;
+  }
+
+  function snapshot<K extends EngineOperation>(op: K, params: EngineParams<K>): WireObject {
+    let payload: WireObject;
+    try { payload = JSON.parse(JSON.stringify(params)); }
+    catch (cause) { throw new EngineError("invalid_request", "Expected JSON parameters", { cause }); }
+    validate(op, payload);
+    return payload;
+  }
+
+  async function send<K extends EngineOperation>(
+    op: K, payload: WireObject, signal?: AbortSignal, options: RequestOptions = {},
+    recovery?: { versioned: boolean; deadline: number; confirm?: () => boolean | Promise<boolean> },
+    assertCurrent?: () => void,
+  ): Promise<EngineResult<K>> {
+    const { traceparent, timeoutMs, onProgress } = options;
+    assertCurrent?.();
+    if (!ready(op) || !peer) throw unavailable();
+    const needsRex = engineOperationNeedsRex(op);
+    const scope = needsRex ? "rex" : "host";
+    const probe = probeFor(scope);
     const capability = await untilDispatch(probe, signal);
     if (signal?.aborted) throw cancelled();
     if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
@@ -353,6 +402,7 @@ export function createClient(opts: ClientOptions): Client {
 
     const remaining = recovery && recovery.deadline - performance.now();
     if (remaining !== undefined && remaining <= 0) throw cancelled();
+    assertCurrent?.();
     if (!recovery) rememberReceiptInput(op, payload);
     let progress: LaunchProgress | undefined;
     try {
@@ -373,7 +423,7 @@ export function createClient(opts: ClientOptions): Client {
         if (next.signal) limits.push(next.signal);
         const signal = AbortSignal.any(limits);
         await waitForReady(nextOp, signal);
-        return send(nextOp, nextParams, signal, { traceparent }, { versioned, deadline, confirm });
+        return send(nextOp, nextParams, signal, { traceparent }, { versioned, deadline, confirm }, assertCurrent);
       }, progress);
     }
   }
@@ -382,6 +432,38 @@ export function createClient(opts: ClientOptions): Client {
     start: launch,
     up: () => up,
     connectionState: () => state,
+    async ownerLink(signal?: AbortSignal) {
+      if (signal?.aborted) throw cancelled();
+      if (!peer || !identified) {
+        const deadline = AbortSignal.timeout(3_000);
+        await waitForReady("terminal.history", AbortSignal.any([deadline, lifetime.signal, ...(signal ? [signal] : [])]));
+      }
+      const at = generationToken;
+      const assertCurrent = () => {
+        if (generationToken !== at || !peer || !identified)
+          throw new EngineError("unavailable_before_dispatch", "The selected owner link changed.");
+      };
+      const capability = await untilDispatch(probeFor("host"), signal);
+      assertCurrent();
+      return {
+        runtime: "typescript", generation: at, version: capability.version, implementation: capability.implementation,
+        operations: Object.freeze(capability.version === 0 ? [...legacyOperations] : [...capability.operations] as string[]),
+        assertCurrent,
+        onDisconnect(listener) {
+          assertCurrent();
+          disconnectListeners.add(listener);
+          return () => disconnectListeners.delete(listener);
+        },
+        subscribeTranscript(observer) {
+          assertCurrent();
+          const entry = { ...observer };
+          transcriptObservers.add(entry);
+          return () => transcriptObservers.delete(entry);
+        },
+        requestEngine: (op, params, signal, options) =>
+          send(op, snapshot(op, params), signal, options, undefined, assertCurrent),
+      };
+    },
     subscribe(listener: Subscription) {
       const entry = { ...listener };
       if (!stopped) subscribers.add(entry);
@@ -399,15 +481,12 @@ export function createClient(opts: ClientOptions): Client {
     ): Promise<EngineResult<K>> {
       if (signal?.aborted) throw cancelled();
       // Snapshot before discovery. Validate the exact payload a peer will see.
-      let payload: WireObject;
-      try { payload = JSON.parse(JSON.stringify(params)); }
-      catch (cause) { throw new EngineError("invalid_request", "Expected JSON parameters", { cause }); }
-      validate(op, payload);
-      return send(op, payload, signal, options);
+      return send(op, snapshot(op, params), signal, options);
     },
     stop() {
       stopped = true;
       lifetime.abort();
+      invalidateOwnerLink();
       generation++;
       clearTimeout(retry);
       const previous = peer;

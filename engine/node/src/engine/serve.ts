@@ -13,6 +13,8 @@ import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 import { createBlockDiffOperation } from "./blockDiffOperation.ts";
 import type { PreparedBlockDiff } from "./blockDiff.ts";
+import { createDesktopDiagnosticsReceiver } from "./desktopDiagnostics.ts";
+import { createTranscriptConnection, resolveDesktopTranscript } from "./desktopTranscript.ts";
 import { createTerminalHistoryReader } from "./terminalHistoryWorker.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { createTerminalLive } from "./terminalLive.ts";
@@ -1007,6 +1009,9 @@ export async function serveCommand(args: string[]) {
   model = new ServiceModel(link, broadcast, bursts.schedule);
   const delivery = hostDelivery(link);
   const history = createTerminalHistoryReader();
+  const diagnostics = createDesktopDiagnosticsReceiver();
+  // A destroyed socket need not end its reader, so shutdown waits on open diagnostic channels, not on client sessions.
+  const diagnosticChannels = new Set<ReturnType<typeof diagnostics.connect>>();
   const diffWorker = new URL("./blockDiffOperation.ts", import.meta.url);
   const blockDiff = createBlockDiffOperation((params, signal) =>
     runWorkflowInWorker<"block.diff", PreparedBlockDiff>(diffWorker, "block.diff", params, { signal }));
@@ -1061,6 +1066,10 @@ export async function serveCommand(args: string[]) {
       }
       output.write(JSON.stringify(m) + "\n");
     };
+    let diagnosticConnection: ReturnType<typeof diagnostics.connect> | undefined;
+    let transcript: ReturnType<typeof createTranscriptConnection> | undefined;
+    const transcriptConnection = () => transcript ??= createTranscriptConnection(target =>
+      write(push({ event: { event: "transcript.changed", ...target } })));
     async function answer(q: Record<string, unknown>) {
       if (!Object.hasOwn(q, "version")) {
         try {
@@ -1073,6 +1082,15 @@ export async function serveCommand(args: string[]) {
       const id = engineRequestId(q.id) ? q.id : null;
       try {
         const request = validateEngineRequest(q);
+        // Diagnostics carry telemetry for the calling operation. Tracing the receiver would record itself.
+        if (request.op === "diagnostics.incidents.read" || request.op === "diagnostics.incidents.record"
+          || request.op === "diagnostics.burst.confirmation" || request.op === "diagnostics.trace.begin"
+          || request.op === "diagnostics.trace.end") {
+          if (!diagnosticConnection) diagnosticChannels.add(diagnosticConnection = diagnostics.connect());
+          const result = await diagnosticConnection.request(request.op, request.params);
+          write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result } satisfies EngineReply);
+          return;
+        }
         const result = await traceOperation("host", request.op, (): Promise<unknown> => {
           switch (request.op) {
             case "effort.create":
@@ -1120,6 +1138,10 @@ export async function serveCommand(args: string[]) {
             case "board.itemAction":
             case "board.kickoff": return model.boardAction(request);
             case "terminal.history": return history.query(request.params);
+            case "transcript.resolve": return resolveDesktopTranscript(request.params.block);
+            case "transcript.slice":
+            case "transcript.image":
+            case "transcript.session": return transcriptConnection().read(request.op, request.params);
             case "terminal.live": return terminalLive.live(request.params.block);
             case "terminal.approve": return approveTerminal(request.params, terminalLive.approve, disconnected.signal);
             case "terminal.attach": return authorizeTerminalAttach(request.params, true, disconnected.signal);
@@ -1271,7 +1293,12 @@ export async function serveCommand(args: string[]) {
       input.removeListener("end", cancel);
       input.removeListener("close", cancel);
       writers.delete(write);
+      transcript?.close();
       socket?.end();
+      if (diagnosticConnection) {
+        diagnosticChannels.delete(diagnosticConnection);
+        await diagnosticConnection.close();
+      }
     }
   }
   const srv = createServer({ allowHalfOpen: true }, (socket) => {
@@ -1319,7 +1346,8 @@ export async function serveCommand(args: string[]) {
     const workersStopped = Promise.all([bursts.stop(), stopWorkflowWorkers(), delivery.stop(), history.close().then(() => true)]);
     for (const socket of sockets) socket.destroy();
     if (bound) await new Promise<void>((resolve) => srv.close(() => resolve()));
-    const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped]);
+    const [, , drained] = await Promise.all([model.close(), link.close(), workersStopped,
+      Promise.all([...diagnosticChannels].map(channel => channel.close()))]);
     if (drained.every(Boolean)) lease();
     if (!daemon) process.stdin.pause();
   }
