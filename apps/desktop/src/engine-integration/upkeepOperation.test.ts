@@ -285,3 +285,85 @@ test("sweep fences ignored main-checkout files and the standalone CLI refuses a 
   assert.equal(git(repo, "rev-parse", "HEAD"), after);
   assert.equal(readFileSync(file, "utf8"), "upstream work");
 });
+
+test("sweep updates only a main checkout its own effort works in, never a dirty one, and each update can be unticked", { timeout: 60_000 }, async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-upkeep-owner-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const upstream = join(dir, "upstream");
+  // Away from the efforts' state folders, which take the efforts' names.
+  const repo = join(dir, "checkouts", "Effort");
+  const worktree = join(dir, "checkouts", "Effort-throwaway");
+  const blocks = join(dir, "blocks.json");
+  const env = {
+    PATH: dir + ":/usr/bin:/bin", HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh",
+  };
+  const git = (path: string, ...args: string[]) =>
+    execFileSync("git", ["-C", path, ...args], { env, encoding: "utf8" }).trim();
+  const commit = (text: string) => git(upstream, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", text);
+  mkdirSync(upstream);
+  git(upstream, "init", "-qb", "main");
+  commit("initial");
+  git(dir, "clone", "-q", upstream, repo);
+  git(repo, "worktree", "add", "-qb", "throwaway", worktree);
+  const before = git(repo, "rev-parse", "HEAD");
+  commit("upstream moved");
+  const after = git(upstream, "rev-parse", "HEAD");
+  mkdirSync(join(dir, "efforts"));
+  for (const [name, orchestrator] of [["Effort", "Team Lead"], ["Throwaway", "Scratch"]])
+    writeFileSync(join(dir, "efforts", name + ".json"), JSON.stringify({ session: name, orchestrator }));
+  const place = (layout: Record<string, Array<[string, string]>>) => writeFileSync(blocks, JSON.stringify(layout));
+  writeFileSync(join(dir, "rex"), `#!${process.execPath}
+    const args = process.argv.slice(2);
+    const layout = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(blocks)}, "utf8"));
+    const sid = args[args.indexOf("-s") + 1];
+    if (args[0] === "session") console.log(JSON.stringify({ sessions: Object.keys(layout).map(label => ({ session_id: "session:" + label, label })) }));
+    else if (args[0] === "do") console.log(JSON.stringify({ sid, view: { windows: [] }, blocks: (layout[String(sid).slice(8)] ?? []).map(([name, cwd]) => ({
+      block: { block_id: "block:" + name.replaceAll(" ", "-"), creator_name: "com.superlogical.terminal", label: name, placement: "detached" },
+      status: { records: [{ app: "opencode", state: "idle" }] },
+      process: { foreground: { cwd, name: "fixture" } },
+    })) }));
+    else console.log("{}");
+  `, { mode: 0o700 });
+  const operation = new URL("../../../../engine/node/src/engine/upkeepOperation.ts", import.meta.url).href;
+  const call = async <T,>(op: string, request: object): Promise<T> => JSON.parse((await execute(process.execPath, [
+    "--input-type=module", "-e", `import { runWorkflowOperation as run } from ${JSON.stringify(operation)};
+    console.log(JSON.stringify(await run(${JSON.stringify(op)}, ${JSON.stringify(request)})));`,
+  ], { env, cwd: dir })).stdout);
+  const preview = (effort: string) => call<UpkeepPreview>("upkeep.preview", { effort, action: "sweep" });
+  const update = `would update ${repo} (main)`;
+
+  // A throwaway effort in a worktree of the repository: the main checkout is the Team Lead's, not something it updates.
+  place({ Effort: [["Team Lead", repo]], Throwaway: [["Scratch", worktree]] });
+  const throwaway = await preview("Throwaway");
+  assert.ok(!throwaway.lines.some(line => line.includes(repo + " (")), throwaway.lines.join("\n"));
+  assert.ok(!throwaway.resources.some(item => item.skipKey === repo));
+
+  // Even a block of its own in the main checkout does not let it update a checkout another effort's block works in.
+  place({ Effort: [["Team Lead", repo]], Throwaway: [["Scratch", worktree], ["Helper", repo]] });
+  const shared = await preview("Throwaway");
+  assert.ok(shared.lines.includes(`kept ${repo}: Team Lead of another effort works in it`), shared.lines.join("\n"));
+  assert.ok(!shared.lines.includes(update));
+
+  // The effort that works in it keeps uncommitted work: the update is skipped, and the preview says why.
+  place({ Effort: [["Team Lead", repo]], Throwaway: [["Scratch", worktree]] });
+  writeFileSync(join(repo, "notes.txt"), "uncommitted");
+  const dirty = await preview("Effort");
+  assert.ok(dirty.lines.includes(`kept ${repo}: it has uncommitted changes`), dirty.lines.join("\n"));
+  assert.ok(!dirty.lines.includes(update));
+  rmSync(join(repo, "notes.txt"));
+
+  // A clean checkout of its own is offered with a skip key. Unticking it leaves the checkout where it was.
+  const clean = await preview("Effort");
+  assert.ok(clean.lines.includes(update), clean.lines.join("\n"));
+  const offered = clean.resources.find(item => item.skipKey === repo);
+  assert.ok(offered, "the update can be unticked");
+  const skipped = await call<UpkeepResult>("upkeep.apply", {
+    effort: "Effort", action: "sweep", skip: [repo],
+    expected: clean.resources.filter(item => item.skipKey !== repo).map(({ id, fingerprint }) => ({ id, fingerprint })),
+  });
+  assert.ok(!skipped.resources.some(item => item.id === offered.id), JSON.stringify(skipped));
+  assert.equal(git(repo, "rev-parse", "HEAD"), before);
+  const applied = await call<UpkeepResult>("upkeep.apply", { effort: "Effort", action: "sweep", expected: select(await preview("Effort")) });
+  assert.ok(applied.lines.includes(repo + ": main is up to date"), JSON.stringify(applied));
+  assert.equal(git(repo, "rev-parse", "HEAD"), after);
+});
