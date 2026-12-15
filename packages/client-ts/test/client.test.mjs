@@ -121,6 +121,7 @@ test("only a Node owner that refused before dispatch can select the Node helper"
   assert.equal(canUseNodeHelper(node), true);
   const peer = await refusal("effort-python-peer");
   assert.equal(peer.ownerImplementation, "effort-python-peer");
+  assert.equal(peer.operation, "burst.check");
   assert.equal(canUseLegacyPath(peer), true);
   assert.equal(canUseNodeHelper(peer), false);
 

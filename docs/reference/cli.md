@@ -219,6 +219,9 @@ collects the snapshot. These commands never start a daemon themselves.
 Inside a Rex session you can omit `-e NAME`. Explicit config paths and `REX_EFFORT_DIRECT_ENGINE=1`
 keep the snapshot local and let a plain text Board act under its standalone lease. The ordinary
 Board command simply reads a snapshot when the daemon is absent. An unsupported protocol version stops a connected workflow before dispatch.
+When the running engine does not advertise an operation and no local `rex-effort-engine` can stand in, the command
+names the operation and says the running engine does not support it. The install message appears only when no
+engine is running and none is on `PATH`.
 If the owner stops answering after a mutation, verify the result before repeating it.
 
 ## For agents and bursts

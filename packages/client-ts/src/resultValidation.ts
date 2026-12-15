@@ -3,13 +3,12 @@ import { matchesSchema } from "./schemaValidation.js";
 import { frames, results, schemas } from "./validation.generated.js";
 
 export class EngineContractError extends EngineError {
-  readonly operation: EngineOperation | "ping";
+  declare readonly operation: EngineOperation | "ping";
 
   constructor(operation: EngineOperation | "ping", frame: "response" | "result", uncertain: boolean) {
     super(uncertain ? "disconnected_after_dispatch" : "operation_failed",
-      "The engine returned an invalid " + frame + " for " + operation + ".", { afterDispatch: true });
+      "The engine returned an invalid " + frame + " for " + operation + ".", { afterDispatch: true, operation });
     this.name = "EngineContractError";
-    this.operation = operation;
   }
 }
 

@@ -16,7 +16,7 @@ import { projectEditOperation, runProjectEdits } from "./projectEdits.ts";
 import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
 import { localSetup, withSetup } from "./shell/setup.ts";
-import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./shell/privateEngine.ts";
+import { execPrivateEngine, fallBackFromRefusal, installEngineMessage, privateEffortArgs, runPrivateEngine } from "./shell/privateEngine.ts";
 import { runBurst, runRichBurst, supportsBurst, usesCallerBurst } from "./burst.ts";
 import { reviewCommand, runReview } from "./review.ts";
 
@@ -74,7 +74,8 @@ async function runOwnerCommand(invocation: ShellInvocation, options: Record<stri
     const { runDelivery } = await import("./delivery.ts");
     return runDelivery(invocation, options, client, selected, cwd, scoped, waitFor);
   }, { startIfNeeded }).catch(error => {
-    if (!enteredWorkflow && (canRunOffline(engine, error, true) || (error as NodeJS.ErrnoException).code === "ENOENT")) return scoped();
+    if (!enteredWorkflow && (canRunOffline(engine, error, true) || (error as NodeJS.ErrnoException).code === "ENOENT"))
+      return fallBackFromRefusal(error, scoped);
     throw error;
   });
 }
@@ -144,6 +145,7 @@ async function dispatch(invocation: ShellInvocation) {
       if (handled) return;
     } catch (error) {
       if (!canRunOffline(engine, error)) throw error;
+      return fallBackFromRefusal(error, () => localSetup(invocation));
     }
     return localSetup(invocation);
   }
@@ -162,7 +164,7 @@ async function dispatch(invocation: ShellInvocation) {
       ));
     } catch (error) {
       if (!canRunOffline(engine, error)) throw error;
-      return localSetup(invocation);
+      return fallBackFromRefusal(error, () => localSetup(invocation));
     }
   }
   if (handler === "cleanup" || handler === "delivery")
@@ -206,7 +208,7 @@ async function dispatch(invocation: ShellInvocation) {
         { operation: "burst.cli.resolve", signal, startIfNeeded },
       ));
     } catch (error) {
-      if (!enteredWorkflow && canRunOffline(engine, error, true)) return fallback();
+      if (!enteredWorkflow && canRunOffline(engine, error, true)) return fallBackFromRefusal(error, fallback);
       throw error;
     }
   }
@@ -287,8 +289,8 @@ async function dispatch(invocation: ShellInvocation) {
     } catch (error) {
       if (enteredSelection) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
-        throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-      if (canRunOffline(engine, error, requiresCaller)) return fallback();
+        throw Error(installEngineMessage, { cause: error });
+      if (canRunOffline(engine, error, requiresCaller)) return fallBackFromRefusal(error, fallback);
       throw error;
     }
     if (!handled) return fallback();
@@ -305,7 +307,8 @@ async function dispatch(invocation: ShellInvocation) {
         return !!effort && runSnapshot(invocation, options, client, effort);
       }, { startIfNeeded, operation: snapshot });
     } catch (error) {
-      if (canRunOffline(engine, error, snapshot !== "portfolio" && snapshot !== "portfolio.programs")) return fallback();
+      if (canRunOffline(engine, error, snapshot !== "portfolio" && snapshot !== "portfolio.programs"))
+        return fallBackFromRefusal(error, fallback);
       throw error;
     }
     if (!handled) return fallback();
@@ -338,10 +341,12 @@ async function dispatch(invocation: ShellInvocation) {
     // Only capability discovery and local startup can precede a compatible dispatch.
     const code = (error as NodeJS.ErrnoException).code;
     if (!enteredWorkflow && installed && code === "ENOENT")
-      throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
+      throw Error(installEngineMessage, { cause: error });
     const requiresCapability = burst || !readOnly;
-    if ((!enteredWorkflow || readOnly) && (checkout || burst) && canRunOffline(engine, error, requiresCapability)) return fallback();
-    if (!enteredWorkflow && !installed && (canRunOffline(engine, error, requiresCapability) || code === "ENOENT")) return fallback();
+    if ((!enteredWorkflow || readOnly) && (checkout || burst) && canRunOffline(engine, error, requiresCapability))
+      return fallBackFromRefusal(error, fallback);
+    if (!enteredWorkflow && !installed && (canRunOffline(engine, error, requiresCapability) || code === "ENOENT"))
+      return fallBackFromRefusal(error, fallback);
     throw error;
   }
 }
