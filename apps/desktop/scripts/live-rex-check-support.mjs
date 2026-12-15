@@ -96,6 +96,19 @@ export function downFindings({ engineCalls, rexCalls, processes, desktopPid }) {
   return [...counts].map(([text, count]) => count > 1 ? `${text} (x${count})` : text);
 }
 
+/**
+ * Effort app windows still open, from `ps` lines. The same executable also runs as Node for block supervisors and
+ * engine helpers (`Effort <entry> ...`); those stay running after the app quits and start no engine, so they do not count.
+ */
+export function openEffortApps(psText) {
+  return psText.split("\n").filter(line => {
+    const match = /\/Effort\.app\/Contents\/MacOS\/Effort(?:\s+(\S+))?\s*/.exec(line);
+    if (!match) return false;
+    const first = match[1];
+    return !first || !/(\.(ts|js|mjs|cjs)|\/rex-effort(-engine)?)$/.test(first);
+  }).map(line => line.trim());
+}
+
 export function parseArgs(argv) {
   const options = { downSeconds: 10, launch: false, gateway: undefined, app: undefined, effort: undefined, out: undefined, block: undefined };
   for (let i = 0; i < argv.length; i++) {

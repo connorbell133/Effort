@@ -384,7 +384,8 @@ The desktop keeps the original request ID when a setup or note reply is lost. Re
 
 `apps/desktop/scripts/live-rex-check.mjs` checks, against your real Rex session, that the desktop and the browser
 fail cleanly while the engine is stopped and recover when it starts. It needs macOS, Node 24, Rex open with an effort
-in it, and the Effort app quit. From a checkout:
+in it, and the Effort app quit (agents' block supervisors, which run the app's executable as Node, may keep running).
+From a checkout:
 
     for d in packages/client-ts packages/ui apps/desktop; do pnpm --dir $d install --frozen-lockfile; done
     pnpm --dir apps/desktop build && pnpm --dir apps/desktop build:gateway

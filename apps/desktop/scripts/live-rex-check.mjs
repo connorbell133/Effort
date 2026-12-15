@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import {
-  downFindings, engineWrapper, forbiddenProcesses, isHelper, judgeRefusal, parseArgs, parseInvocations, rexShim,
+  downFindings, engineWrapper, forbiddenProcesses, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
 } from "./live-rex-check-support.mjs";
 
 const HELP = `Usage: node apps/desktop/scripts/live-rex-check.mjs [options]
@@ -177,7 +177,7 @@ async function main() {
   const note = text => { report.notes.push(text); log("NOTE", text); };
 
   // Preflight: nothing else may start the engine while it is meant to be down.
-  const others = processList().split("\n").filter(line => /\/Effort\.app\/Contents\/MacOS\/Effort(\s|$)/.test(line));
+  const others = openEffortApps(processList());
   if (others.length) throw new Inconclusive("Quit the Effort app first (Cmd-Q), then run this again:\n" + others.join("\n"));
   const layout = appLayout(options.app);
   const realRex = findRex();

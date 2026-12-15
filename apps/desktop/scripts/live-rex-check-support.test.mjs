@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  downFindings, engineWrapper, forbiddenProcesses, isHelper, judgeRefusal, parseArgs, parseInvocations, rexShim,
+  downFindings, engineWrapper, forbiddenProcesses, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
 } from "./live-rex-check-support.mjs";
 
 function scratch(run) {
@@ -95,6 +95,17 @@ test("down findings count helpers, the desktop's forbidden rex calls and live pr
     "process running while the engine was down: rex events --all --json",
   ]);
   assert.deepEqual(downFindings({ desktopPid: 7, engineCalls: [{ args: "serve --connect" }], rexCalls: [{ ppid: 7, args: "version" }], processes: [] }), []);
+});
+
+test("only an open app window counts as Effort running; its supervisors and helpers do not", () => {
+  const ps = [
+    "  10     1 /Applications/Effort.app/Contents/MacOS/Effort",
+    "  11     1 /Applications/Effort.app/Contents/MacOS/Effort -psn_0_123",
+    "  12     1 /usr/bin/env ELECTRON_RUN_AS_NODE=1 /Applications/Effort.app/Contents/MacOS/Effort /Applications/Effort.app/Contents/Resources/engine/node/src/engine/supervisor.ts --argv-file /x/argv.json",
+    "  13     1 /Applications/Effort.app/Contents/MacOS/Effort /Applications/Effort.app/Contents/Resources/bin/rex-effort-engine serve --daemon",
+    "  14     1 /Applications/Effort.app/Contents/Frameworks/Effort Helper (Renderer).app/Contents/MacOS/Effort Helper (Renderer) --type=renderer",
+  ].join("\n");
+  assert.deepEqual(openEffortApps(ps).map(line => line.split(/\s+/)[0]), ["10", "11"]);
 });
 
 test("options", () => {
