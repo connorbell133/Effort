@@ -6,9 +6,6 @@ function localAdministration(invocation: ShellInvocation, command: string) {
   return runPrivateEngine(invocation, [command, ...privateEffortArgs(invocation)]);
 }
 
-export const localNote = (invocation: ShellInvocation) => localAdministration(invocation, "note");
-export const localProjectConfig = (invocation: ShellInvocation) => localAdministration(invocation, "project-config");
-
 export async function withSetup(invocation: ShellInvocation, next: CommandAdapter): Promise<number | void> {
   switch (invocation.command) {
     case "config": return localAdministration(invocation, "config");

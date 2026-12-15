@@ -1,26 +1,28 @@
 import { existsSync } from "node:fs";
 import { commandMetadata } from "./commandMetadata.ts";
+import { commandRoutes } from "./commandRoutes.ts";
 import { runShell, type ShellInvocation } from "./shell/run.ts";
 import { runTerminal, terminalOperation } from "./terminal.ts";
 import { provisioningRead, runProvisioningRead } from "./provisioningReads.ts";
-import { configurationRead, isConfigurationRead, runConfigurationRead } from "./configurationReads.ts";
+import { configurationRead, runConfigurationRead } from "./configurationReads.ts";
 import { initSelection, runEffortInit } from "./effortInit.ts";
 import { runSignal, signalOperation } from "./signals.ts";
 import { manualQueueEdit, runQueueEdit } from "./queueEdits.ts";
 import { manualQueueStartName, runManualQueueStart } from "./queueStart.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
-import { runCheckout, usesCheckout } from "./checkout.ts";
-import { runCleanup, usesCleanup } from "./cleanup.ts";
+import { runCheckout } from "./checkout.ts";
+import { runCleanup } from "./cleanup.ts";
 import { projectEditOperation, runProjectEdits } from "./projectEdits.ts";
 import { withOfflineDoctor } from "./shell/offlineDoctor.ts";
 import { withService } from "./shell/service.ts";
-import { localNote, localProjectConfig, localSetup, withSetup } from "./shell/setup.ts";
+import { localSetup, withSetup } from "./shell/setup.ts";
 import { execPrivateEngine, privateEffortArgs, runPrivateEngine } from "./shell/privateEngine.ts";
 import { runBurst, runRichBurst, supportsBurst, usesCallerBurst } from "./burst.ts";
 import { reviewCommand, runReview } from "./review.ts";
 
 const hostedFinishCommands = new Set(["pr", "checks", "proof"]);
-const finishCommands = new Set([...hostedFinishCommands, "record", "recorded", "record-blocked"]);
+const callerReads = new Set(["terminal.capture", "notes", "project.config", "kickoff.read", "queue.list", "signal.wait"]);
+const selectEffort = "Select a configured effort with -e before running this command.";
 const installed = existsSync(new URL("../cli-artifact.json", import.meta.url));
 
 async function loadCliEngine() {
@@ -43,12 +45,9 @@ function canRunOffline(engine: NonNullable<Awaited<ReturnType<typeof loadCliEngi
   return engine.canUseLegacyPath(error) && code !== "unsupported_version" && !(requireOwnerCapability && code === "unsupported_operation");
 }
 
-async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
-  const options = invocation.options();
-  if (!options) return;
+async function runOwnerCommand(invocation: ShellInvocation, options: Record<string, unknown>, cleanup: boolean,
+  explicit: boolean, startIfNeeded: boolean) {
   const cwd = process.cwd();
-  const explicit = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json") ||
-    process.env.REX_EFFORT_DIRECT_ENGINE === "1";
   const fileProof = invocation.command === "proof" && !/^https?:\/\//.test(String(options.target));
   const callerGitEnvironment = Object.keys(process.env).some(key => /^(?:GH_|GITHUB_|GIT_|SSH_|XDG_CONFIG_HOME$)/.test(key));
   const scoped = async () => (await import("./callerDelivery.ts")).runCallerDelivery(invocation, options, cleanup, cwd);
@@ -61,6 +60,7 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
     const needsLiveCaller = caller.block || (!caller.effort && caller.session);
     const hostedFinish = hostedFinishCommands.has(invocation.command);
     if (needsLiveCaller && !hostedFinish) await waitFor("checkout.run");
+    enteredWorkflow = true;
     // The owner can verify live membership through Rex even while its background link is down.
     const canAwaitCaller = needsLiveCaller && hostedFinish && client.connectionState() === "rex-down";
     const selected = await client.requestEngine("caller.resolve", caller).catch(async error => {
@@ -69,26 +69,56 @@ async function runOwnerCommand(invocation: ShellInvocation, cleanup: boolean) {
       try { await waitFor("checkout.run"); } catch { throw error; }
       return client.requestEngine("caller.resolve", caller);
     });
-    if (!selected) throw Error("Select a configured effort with -e before running this command.");
-    enteredWorkflow = true;
+    if (!selected) throw Error(selectEffort);
     if (cleanup) return runCleanup(invocation, options, client, selected.effort, waitFor, selected.block || process.env.REX_EFFORT_BY);
     const { runDelivery } = await import("./delivery.ts");
     return runDelivery(invocation, options, client, selected, cwd, scoped, waitFor);
-  }, { startIfNeeded: installed }).catch(error => {
-    if (!enteredWorkflow && (canRunOffline(engine, error) || (error as NodeJS.ErrnoException).code === "ENOENT")) return scoped();
+  }, { startIfNeeded }).catch(error => {
+    if (!enteredWorkflow && (canRunOffline(engine, error, true) || (error as NodeJS.ErrnoException).code === "ENOENT")) return scoped();
     throw error;
   });
 }
 
+async function runOffline(invocation: ShellInvocation) {
+  if (invocation.command === "live") {
+    const options = invocation.options();
+    if (options) await (await import("./read.ts")).readMain(options.args as string[]);
+    return;
+  }
+  return withOfflineDoctor(invocation, request => withService(request, command => withSetup(command, async () => {
+    throw Error("No CLI route for " + invocation.command);
+  })));
+}
+
 async function dispatch(invocation: ShellInvocation) {
-  if (invocation.command === "tui") {
-    if (!invocation.options()) return;
+  const route = commandRoutes[invocation.command as keyof typeof commandRoutes];
+  if (!route) throw Error("No CLI route for " + invocation.command);
+  if (route.owner === "local") return runOffline(invocation);
+
+  const options = invocation.options();
+  if (!options) return;
+  const env = process.env;
+  const explicitFile = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json");
+  const direct = env.REX_EFFORT_DIRECT_ENGINE === "1";
+  const explicit = explicitFile || direct;
+  const { handler } = route;
+  const startIfNeeded = route.owner === "bootstrap" && (installed || handler === "tui");
+
+  if (handler === "touch") {
+    const fallback = () => runPrivateEngine(invocation, ["touched", ...privateEffortArgs(invocation)]);
+    // An explicit selector belongs to the private helper. Preserve stdin for hooks with no owner.
+    if (invocation.effort || direct) return fallback();
+    const engine = await loadCliEngine();
+    if (!engine || !engine.hasCliOwnerSocket()) return fallback();
+    const { runTouched } = await import("./touched.ts");
+    return runTouched(invocation, !!options.check, engine.withCliEngine);
+  }
+  if (handler === "tui") {
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error("tui needs an interactive terminal");
     const fallback = () => execPrivateEngine(["tui", ...privateEffortArgs(invocation)], {
       ...process.env, REX_EFFORT_DIRECT_ENGINE: "1",
     });
-    if (/[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json") || process.env.REX_EFFORT_DIRECT_ENGINE === "1")
-      return fallback();
+    if (explicit) return fallback();
     const engine = await loadCliEngine();
     if (!engine) return fallback();
     const handled = await engine.withCliEngine(async client => {
@@ -97,17 +127,11 @@ async function dispatch(invocation: ShellInvocation) {
       const { runBoardTui } = await import("./boardTui.ts");
       await runBoardTui(client, selected.effort);
       return true;
-    }, { operation: "board.details", keepOwner: true });
+    }, { operation: "board.details", keepOwner: true, startIfNeeded });
     if (!handled) return fallback();
     return;
   }
-  if (invocation.command === "live") {
-    const options = invocation.options();
-    if (options) await (await import("./read.ts")).readMain(options.args as string[]);
-    return;
-  }
-  if (invocation.command === "init") {
-    if (!invocation.options()) return;
+  if (handler === "init") {
     const selection = initSelection(invocation.effort);
     if (!selection) return localSetup(invocation);
     const engine = await loadCliEngine();
@@ -115,7 +139,7 @@ async function dispatch(invocation: ShellInvocation) {
     try {
       const handled = await invocation.withInterruption(signal => engine.withCliEngine(
         (client, waitFor) => runEffortInit(selection, invocation, client, waitFor, signal),
-        { startIfNeeded: false, operation: "call", signal },
+        { startIfNeeded, operation: "call", signal },
       ));
       if (handled) return;
     } catch (error) {
@@ -123,9 +147,7 @@ async function dispatch(invocation: ShellInvocation) {
     }
     return localSetup(invocation);
   }
-  if (invocation.command === "project-lead" || isConfigurationRead(invocation.command)) {
-    const options = invocation.options();
-    if (!options) return;
+  if (handler === "configuration") {
     const project = provisioningRead(invocation, options);
     const config = configurationRead(invocation, options);
     if (!project && !config) return localSetup(invocation);
@@ -136,63 +158,55 @@ async function dispatch(invocation: ShellInvocation) {
       return await invocation.withInterruption(signal => engine.withCliEngine(
         client => project ? runProvisioningRead(project, invocation, client, signal)
           : runConfigurationRead(config!, invocation, client, signal),
-        { startIfNeeded: false, operation: project?.op ?? config!.op, signal },
+        { startIfNeeded, operation: project?.op ?? config!.op, signal },
       ));
     } catch (error) {
       if (!canRunOffline(engine, error)) throw error;
       return localSetup(invocation);
     }
   }
-  const cleanup = usesCleanup(invocation.command);
-  if (cleanup || finishCommands.has(invocation.command)) return runOwnerCommand(invocation, cleanup);
-  const terminal = invocation.command === "capture" || invocation.command === "key";
-  const queue = invocation.command === "queue";
-  const verdict = invocation.command === "accept" || invocation.command === "reject";
-  const kickoff = invocation.command === "kickoff";
-  const burst = invocation.command === "burst";
-  const signal = signalOperation(invocation.command);
-  const checkout = usesCheckout(invocation.command);
-  const project = invocation.command === "note" || invocation.command === "project-config";
-  const read = ["board", "inbox", "portfolio", "handoff", "blocks", "tickets", "archived", "checkouts"].includes(invocation.command);
-  const explicitFile = /[/\\]/.test(invocation.effort) || invocation.effort.endsWith(".json");
-  const burstOptions = burst ? invocation.options() : undefined;
+  if (handler === "cleanup" || handler === "delivery")
+    return runOwnerCommand(invocation, options, handler === "cleanup", explicit, startIfNeeded);
+
+  const terminal = handler === "terminal";
+  const queue = handler === "queue";
+  const kickoff = handler === "kickoff";
+  const burst = handler === "burst";
+  const signal = handler === "signal" ? signalOperation(invocation.command) : undefined;
+  const checkout = handler === "checkout";
+  const project = handler === "project";
+  const read = handler === "snapshot";
   // Caller-local tooling and skill discovery must use the inherited environment for both preview and launch.
-  const callerBurst = !!burstOptions && usesCallerBurst(burstOptions);
+  const callerBurst = burst && usesCallerBurst(options);
   const fallback = () => {
-    if (invocation.command === "note") return localNote(invocation);
-    if (invocation.command === "project-config") return localProjectConfig(invocation);
-    if (signal || terminal || checkout || read || burst || kickoff || queue || verdict) {
-      const options = burstOptions ?? invocation.options();
-      const useObservation = invocation.command === "board" && !explicitFile && process.env.REX_EFFORT_DIRECT_ENGINE !== "1";
-      const scoped = useObservation ? { ...invocation, raw: ["--dry-run", ...invocation.raw] } : invocation;
-      const args = [invocation.command, ...privateEffortArgs(scoped)];
-      if (invocation.command === "hold" && options?.wait) return execPrivateEngine(args);
-      return runPrivateEngine(invocation, args, callerBurst ? { ...process.env, REX_EFFORT_DIRECT_BURST: "1" } : undefined);
-    }
-    throw Error("No CLI route for " + invocation.command);
+    const useObservation = invocation.command === "board" && !explicit;
+    const scoped = useObservation ? { ...invocation, raw: ["--dry-run", ...invocation.raw] } : invocation;
+    const args = [invocation.command, ...privateEffortArgs(scoped)];
+    const localEnv = { ...env };
+    if (explicitFile) localEnv.REX_EFFORT_DIRECT_ENGINE = "1";
+    if (callerBurst) localEnv.REX_EFFORT_DIRECT_BURST = "1";
+    if (invocation.command === "hold" && options.wait) return execPrivateEngine(args, localEnv);
+    return runPrivateEngine(invocation, args, localEnv);
   };
-  if ((!read && !terminal && !queue && !verdict && !kickoff && !burst && !signal && !project && !checkout) || explicitFile || callerBurst) {
-    return fallback();
-  }
-  const options = burstOptions ?? invocation.options();
-  if (!options) return;
+  if (explicit || callerBurst) return fallback();
   if (burst && !supportsBurst(options)) {
     const engine = await loadCliEngine();
     if (!engine) return fallback();
-    let consumedInput = false;
+    let enteredWorkflow = false;
     try {
       return await invocation.withInterruption(signal => engine.withCliEngine(
-        (client, waitFor) => runRichBurst({
-          ...invocation,
-          stdin: () => { consumedInput = true; return invocation.stdin(); },
-        }, options, client, waitFor, signal).catch(error => {
-          if (!(error as { afterDispatch?: boolean })?.afterDispatch) signal.throwIfAborted();
-          throw error;
-        }),
-        { operation: "burst.cli.resolve", signal, startIfNeeded: installed },
+        async (client, waitFor) => {
+          enteredWorkflow = true;
+          try { return await runRichBurst(invocation, options, client, waitFor, signal); }
+          catch (error) {
+            if (!(error as { afterDispatch?: boolean })?.afterDispatch) signal.throwIfAborted();
+            throw error;
+          }
+        },
+        { operation: "burst.cli.resolve", signal, startIfNeeded },
       ));
     } catch (error) {
-      if (!consumedInput && canRunOffline(engine, error, true)) return fallback();
+      if (!enteredWorkflow && canRunOffline(engine, error, true)) return fallback();
       throw error;
     }
   }
@@ -204,21 +218,20 @@ async function dispatch(invocation: ShellInvocation) {
   const kickoffOp = kickoff ? options.ack === undefined ? "kickoff.read" : "kickoff.ack" : undefined;
   const operation = kickoffOp ?? review?.op ?? (queue ? queueEdit?.op ?? "queue.start" : terminalOp ?? signal ?? projectEditOperation(invocation.command, options));
   const snapshot = snapshotOperation(invocation.command, options);
-  const env = process.env;
   if ((read && !snapshot) || (project && !operation) ||
-      ((read || operation || checkout) && env.REX_EFFORT_DIRECT_ENGINE === "1") ||
       ((signal === "signal.ask" || signal === "signal.done") && !env.REX_BLOCK) ||
       (signal === "block.sendLocal" && env.REX_EFFORT_BY && !["app", "engine"].includes(env.REX_EFFORT_BY)))
     return fallback();
   const engine = await loadCliEngine();
   if (!engine) return fallback();
   if (operation) {
+    const requiresCaller = !callerReads.has(operation);
     let handled: boolean;
     let enteredSelection = false;
     try {
       handled = await invocation.withInterruption(abort =>
         engine.withCliEngine(async (client, waitFor) => {
-          if (queueEdit && !client.ready("board")) return false;
+          if (queueEdit) await waitFor("board");
           // Caller discovery is read-only. Stop this private socket on interruption.
           const cancel = () => client.stop();
           abort.addEventListener("abort", cancel, { once: true });
@@ -227,6 +240,7 @@ async function dispatch(invocation: ShellInvocation) {
             if (terminalOp) await waitFor("terminal.resolve");
             if (project && !invocation.effort) await waitFor("checkout.run");
             const caller = project && invocation.effort ? { effort: invocation.effort } : engine.terminalCaller(invocation.effort);
+            if (requiresCaller) enteredSelection = true;
             selected = await client.requestEngine("caller.resolve", caller, abort);
           } catch (error) {
             abort.throwIfAborted();
@@ -234,7 +248,11 @@ async function dispatch(invocation: ShellInvocation) {
           } finally {
             abort.removeEventListener("abort", cancel);
           }
-          if (!selected) return false;
+          if (!selected) {
+            if (requiresCaller) throw Error(selectEffort);
+            return false;
+          }
+          abort.throwIfAborted();
           if (kickoffOp) {
             enteredSelection = true;
             await (await import("./kickoff.ts")).runKickoff(invocation, options, client, selected.effort, abort);
@@ -262,12 +280,12 @@ async function dispatch(invocation: ShellInvocation) {
           } else if (signal) await runSignal(signal, invocation, options, client, selected.effort, env, abort);
           else await runProjectEdits(invocation, options, client, selected.effort, { signal: abort });
           return true;
-        }, { startIfNeeded: installed && !project && !queueEdit && terminalOp !== "terminal.capture", operation, signal: abort }));
+        }, { startIfNeeded: startIfNeeded && !queueEdit, operation, signal: abort }));
     } catch (error) {
       if (enteredSelection) throw error;
       if (installed && (error as NodeJS.ErrnoException).code === "ENOENT")
         throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-      if (canRunOffline(engine, error)) return fallback();
+      if (canRunOffline(engine, error, requiresCaller)) return fallback();
       throw error;
     }
     if (!handled) return fallback();
@@ -282,7 +300,7 @@ async function dispatch(invocation: ShellInvocation) {
         const selected = await client.requestEngine("caller.resolve", caller);
         const effort = selected?.effort ?? caller.effort ?? caller.block ?? caller.session;
         return !!effort && runSnapshot(invocation, options, client, effort);
-      }, { startIfNeeded: false, operation: snapshot });
+      }, { startIfNeeded, operation: snapshot });
     } catch (error) {
       if (canRunOffline(engine, error, snapshot !== "portfolio" && snapshot !== "portfolio.programs")) return fallback();
       throw error;
@@ -291,17 +309,20 @@ async function dispatch(invocation: ShellInvocation) {
     return;
   }
   let enteredWorkflow = false;
+  const readOnly = burst ? !!options.check : invocation.command === "holds" || invocation.command === "changed" ||
+    (invocation.command === "switch" && !!options.check);
   try {
     return await engine.withCliEngine(async (client, waitFor) => {
       const operation = burst ? (options.check ? "burst.check" : "burst.create") : "checkout.run";
       // An ambient Rex block makes caller resolution consult the live session and its blocks.
       await waitFor(operation);
-      const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
-      if (selected) await waitFor(operation);
       enteredWorkflow = true;
+      const selected = await client.requestEngine("caller.resolve", engine.terminalCaller(invocation.effort));
       if (!selected) {
+        if (!readOnly) throw Error(selectEffort);
         return fallback();
       }
+      await waitFor(operation);
       if (burst) {
         if (!await runBurst(invocation, options, client, selected.effort)) return fallback();
         return;
@@ -309,19 +330,19 @@ async function dispatch(invocation: ShellInvocation) {
       return runCheckout(invocation, options, client, selected.effort, {
         cwd: process.cwd(), block: selected.block, actor: process.env.REX_EFFORT_BY,
       });
-    }, { startIfNeeded: installed });
+    }, { startIfNeeded });
   } catch (error) {
     // Only capability discovery and local startup can precede a compatible dispatch.
     const code = (error as NodeJS.ErrnoException).code;
     if (!enteredWorkflow && installed && code === "ENOENT")
       throw Error("Install rex-effort-engine on PATH or start the Effort engine before running this command.", { cause: error });
-    if ((checkout || burst) && canRunOffline(engine, error, burst)) return fallback();
-    if (!enteredWorkflow && !installed && (canRunOffline(engine, error, burst) || code === "ENOENT")) return fallback();
+    const requiresCapability = burst || !readOnly;
+    if ((!enteredWorkflow || readOnly) && (checkout || burst) && canRunOffline(engine, error, requiresCapability)) return fallback();
+    if (!enteredWorkflow && !installed && (canRunOffline(engine, error, requiresCapability) || code === "ENOENT")) return fallback();
     throw error;
   }
 }
 
 export function runCli(args: string[]) {
-  return runShell(args, commandMetadata, request =>
-    withOfflineDoctor(request, invocation => withService(invocation, command => withSetup(command, dispatch))));
+  return runShell(args, commandMetadata, dispatch);
 }

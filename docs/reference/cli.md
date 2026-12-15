@@ -6,6 +6,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
 
 - For the human
   - [Installed CLI setup](#installed-cli-setup)
+  - [Command routing](#command-routing)
   - [Signals and offline diagnosis](#signals-and-offline-diagnosis)
   - [Notes and project configuration](#notes-and-project-configuration)
   - [Project inspection](#project-inspection)
@@ -106,6 +107,22 @@ listings, prompt edits, `new`, `open` and `recorder-add` use explicit helpers in
 A registered `tui` starts or reconnects to the owner. Use `REX_EFFORT_DIRECT_ENGINE=1` or an explicit
 configuration path for a standalone Board. Keep the private executable on PATH beside an independent CLI install.
 
+### Command routing
+
+The installed CLI selects a route from the command and its mode before sending the operation. It uses the local owner at `serve.sock` in `REX_EFFORT_STATE` (by default `~/.local/state/rex-effort`). The following groups describe the default routes.
+
+| Route | Commands and modes |
+| --- | --- |
+| Use a running owner | `portfolio`, `board`, `inbox`, `blocks`, `tickets`, `archived`, `handoff`, `checkouts`, `capture`, `settings`, JSON `profiles`, prompt reads, project inspection, named `note` and `project-config`, managed `init`, queue move and cancel, and a compatible `touched` hook. |
+| Start the owner when needed | `tui` for a registered effort, `burst`, `send`, `ask`, `done`, `wait`, `key`, `kickoff`, `accept`, `reject`, queue listing, start and deferral, `hold`, `release`, `holds`, `writer`, `changed`, `fork`, `checkpoint`, `merge-back`, `catch-up`, `abandon`, `switch`, `service`, `port`, `place`, `detach`, `archive`, `close`, `reopen`, `retire`, `sweep`, `pr`, `checks`, `proof`, `record`, `recorded`, and `record-blocked`. |
+| Run locally | `doctor`, `config`, `new`, `open`, `recorder-add`, `scorecard`, `serve` lifecycle controls, `supervise`, `transcript`, and the read-only `live` observer. |
+
+`init` can register a session through a running owner or bootstrap the local configuration with the daemon stopped. Explicit config files, standalone `tui`, caller-local tool environments, file-backed proof, prompt changes, and `note --clear` use their local interfaces. Configuration reads and snapshots that support offline use can use the installed helper without starting a daemon.
+
+Set `REX_EFFORT_ENGINE_EXECUTABLE` to an absolute executable path or a command on PATH to select the startup relay for commands that can start an owner. The CLI attaches to an existing listener directly. The separately installed executable implements `serve --connect` and exposes the socket selected by the CLI. [Engine launcher](engine.md#engine-launcher)
+
+Capability discovery can precede a compatible local route. A running owner must confirm the caller for a managed write. If caller selection fails, the command stops. Once an operation may have taken effect, retain the selected target and reconcile its original outcome. An incompatible protocol or a late wire rejection gives no permission to run the same operation in a helper.
+
 ### Signals and offline diagnosis
 
 For a configured effort, `send`, `ask`, `done` and `wait` use the local owner. The independent installation can
@@ -148,8 +165,10 @@ and `--brief -` submits stdin. The launch preserves skill order and the Rex call
 If the owner loses the launch reply, use its request ID to check the outcome before starting another burst.
 
 On macOS and Linux the installed `supervise` hands the terminal process to `rex-effort-engine`.
-The installed `transcript` and `touched` hooks use the same private executable with the invoking
-block and session, stdin and exit status. Both hooks also accept explicit `-e` selectors.
+The installed `transcript` hook uses the private executable with the invoking block and session, stdin and exit status.
+It accepts explicit `-e` selectors, as does `touched`.
+
+With a compatible running owner, `touched --check` submits the exact edit paths and invoking block or session to `checkout.touched`. Permission denials are emitted as hook JSON. A missing capability or an explicit `use-local` reply can delegate the unhandled edit to the installed guard. An ambiguous guard reply produces a denial for `--check` without replaying the edit request. With the daemon stopped or an explicit `-e` selector, the local guard retains the existing stdin contract.
 
 ### Terminal reads and keys
 

@@ -45,7 +45,7 @@ Open the researcher’s block to follow its conversation. Choose **Terminal** to
 - When a burst launch is unconfirmed, **Check request** reads its saved result while the Effort engine is reachable, even during a Rex outage.
 - The desktop sends messages, terminal controls, reviews, and cleanup confirmations to the local engine. If an engine lacks a required operation, Effort asks you to start or update it before making the change.
 
-The source CLI uses the local engine for configured checkout and terminal workflows when the client SDK is installed. It keeps the existing CLI output and uses a private engine launch helper only when an owner needs to start.
+The CLI decides whether to attach to the running owner, start it, or use a local interface before sending the command. Diagnosis, explicit configuration repair and the `live` observer work with the daemon stopped. An edit hook can reach a compatible owner directly. If the owner cannot confirm an edit check, the hook denies the edit. [Command routing](docs/reference/cli.md#command-routing)
 
 The installed CLI reads live terminal screens with `capture` through a running owner. It sends `key` to the specific block the owner resolved. If confirmation is lost, inspect the dialog before pressing keys again.
 

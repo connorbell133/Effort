@@ -10,8 +10,6 @@ type ConfigurationRead =
   | { op: "profiles"; params: { effort: string } }
   | { op: "prompt.read"; params: { effort: string; name: string }; json: boolean };
 
-export const isConfigurationRead = (command: string) => ["settings", "profiles", "prompt"].includes(command);
-
 export function configurationRead(
   { command, effort }: Selection, options: Options, env: NodeJS.ProcessEnv = process.env,
 ): ConfigurationRead | undefined {

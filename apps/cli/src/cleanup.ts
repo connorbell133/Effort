@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { Client, EngineOperation, UpkeepRequest } from "@effort/client-ts";
 import type { ShellInvocation } from "./shell/run.ts";
 
-export const usesCleanup = (command: string) => ["archive", "close", "reopen", "retire", "sweep"].includes(command);
-
 type Options = Record<string, unknown>;
 type ClientOperations = Pick<Client, "requestEngine">;
 const CLEANUP_TIMEOUT_MS = 152_000;

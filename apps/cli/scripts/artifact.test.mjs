@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -170,7 +170,8 @@ createServer(socket => {
     "",
   ].join("\n"), { mode: 0o755 });
   writeFileSync(gateway, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
-  const env = { ...process.env, PATH: privateBin + delimiter + process.env.PATH };
+  const env = { ...process.env, HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "offline"),
+    PATH: privateBin + delimiter + process.env.PATH };
   delete env.REX_EFFORT_GATEWAY_ENTRY;
   const call = (args, options = {}) => spawnSync(process.execPath, [entry, ...args], {
     cwd: workspace, env, encoding: "utf8", ...options,
@@ -221,6 +222,121 @@ createServer(socket => {
     assert.equal(guard.status, 1);
     assert.equal(guard.stdout, "");
     assert.equal(guard.stderr, "unknown command: guard\n");
+  });
+
+  await t.test("installed edit guard uses the advertised owner and never replays an ambiguous result", async t => {
+    const state = join(dir, "guard");
+    mkdirSync(state);
+    const connections = new Set();
+    const seen = [];
+    let advertised = true;
+    let answer;
+    const owner = createServer(socket => {
+      connections.add(socket);
+      socket.once("close", () => connections.delete(socket));
+      socket.write('{"link":"down","engine":"typescript","version":1}\n');
+      createInterface({ input: socket }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.op === "ping") {
+          const operations = advertised ? ["checkout.touched"] : [];
+          socket.write(JSON.stringify({ id: request.id, result: { runtime: "typescript", protocol: { version: 1, operations } } }) + "\n");
+          return;
+        }
+        seen.push(request);
+        if (answer === undefined) socket.destroy();
+        else socket.write(JSON.stringify({ version: 1, id: request.id, ...answer }) + "\n");
+      });
+    });
+    owner.listen(join(state, "serve.sock"));
+    await once(owner, "listening");
+    t.after(async () => {
+      for (const socket of connections) socket.destroy();
+      await new Promise(resolve => owner.close(resolve));
+    });
+    const input = JSON.stringify({ cwd: workspace, tool_use_id: "tool:1", session_id: "thread-1", tool_name: "apply_patch",
+      tool_input: { command: "*** Update File: src/a\n*** Move to: src/b\n*** Delete File: src/a" } }) + "\n";
+    const guard = async () => {
+      const child = spawn(process.execPath, [entry, "touched", "--check"], {
+        cwd: workspace, env: { ...env, HOME: state, REX_EFFORT_HOME: state, REX_EFFORT_STATE: state,
+          REX_EFFORT_DIRECT_ENGINE: "0", REX_BLOCK: "block:worker" }, timeout: 5000,
+      });
+      let stdout = "", stderr = "";
+      child.stdout.on("data", bytes => { stdout += bytes; });
+      child.stderr.on("data", bytes => { stderr += bytes; });
+      const closed = once(child, "close");
+      child.stdin.end(input);
+      const [code, signal] = await closed;
+      assert.equal(signal, null);
+      return { code, stdout, stderr };
+    };
+    answer = { result: { status: "done", output: "", warnings: [] } };
+    assert.deepEqual(await guard(), { code: 0, stdout: "", stderr: "" });
+    assert.deepEqual(seen[0], { id: 2, op: "checkout.touched", version: 1, params: {
+      files: [join(workspace, "src/a"), join(workspace, "src/b")], block: "block:worker", by: "block:worker",
+      session: "thread-1", tool: "tool:1", check: true, failed: false,
+    } });
+
+    const denial = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Owner denied edit" } };
+    answer = { result: { status: "done", output: JSON.stringify(denial), warnings: ["Owner warning"] } };
+    assert.deepEqual(await guard(), { code: 0, stdout: JSON.stringify(denial) + "\n", stderr: "Owner warning\n" });
+    for (const ambiguous of [undefined, { result: { status: "done", output: "", warnings: "invalid" } },
+      { code: "unsupported_operation", error: "late refusal" }]) {
+      answer = ambiguous;
+      const result = await guard();
+      assert.equal(result.code, 0);
+      assert.equal(result.stderr, "");
+      assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, "deny");
+    }
+    assert.equal(seen.length, 5);
+
+    answer = { result: { status: "use-local" } };
+    advertised = false;
+    const legacy = await guard();
+    assert.equal(seen.length, 5, "no hook dispatch to an older owner without the capability");
+    advertised = true;
+    const local = await guard();
+    assert.equal(seen.length, 6, "the owner gave an explicit no-effect refusal");
+    for (const result of [legacy, local]) {
+      assert.equal(result.code, 37);
+      assert.equal(result.stderr, "private touched");
+      const forwarded = JSON.parse(result.stdout);
+      assert.equal(Buffer.from(forwarded.input, "base64").toString(), input);
+      assert.equal(forwarded.direct, "1");
+    }
+  });
+
+  await t.test("managed writes stop when the running owner cannot authorize the caller", async t => {
+    const state = join(dir, "caller-refused");
+    mkdirSync(state);
+    const requests = [];
+    let resolvesCaller = true;
+    const owner = createServer(socket => {
+      socket.on("error", () => socket.destroy());
+      socket.write('{"link":"up","engine":"typescript","version":1}\n');
+      createInterface({ input: socket }).on("line", line => {
+        const { id, op } = JSON.parse(line);
+        requests.push(op);
+        const operations = ["queue.cancel", "checkout.hold", "burst.create"];
+        if (resolvesCaller) operations.push("caller.resolve");
+        const result = op === "ping" ? { runtime: "typescript", protocol: { version: 1, operations } } : null;
+        socket.write(JSON.stringify({ version: 1, id, result }) + "\n");
+      });
+    }).listen(join(state, "serve.sock"));
+    await once(owner, "listening");
+    t.after(() => new Promise(resolve => owner.close(resolve)));
+    const invoke = (...args) => promisify(execFile)(process.execPath, [entry, "-e", "Fixture", ...args], {
+      cwd: workspace, env: { ...env, REX_EFFORT_STATE: state }, timeout: 12_000,
+    });
+    for (const args of [["queue", "cancel", "Next"], ["hold", "db:fixture"],
+      ["burst", "--after=block:worker", "--approved", "--", "fixture"]]) {
+      await assert.rejects(invoke(...args), error => error.code === 1 && error.stdout === "" &&
+        error.stderr === "Select a configured effort with -e before running this command.\n");
+      assert.deepEqual(requests.splice(0), ["ping", "caller.resolve"]);
+    }
+    resolvesCaller = false;
+    await assert.rejects(invoke("queue", "cancel", "Next"), error => error.code === 1 && error.stdout === "" &&
+      error.stderr === "Unsupported engine operation\n");
+    assert.deepEqual(requests, ["ping"]);
   });
 
   await t.test("installed supervise transfers its process, caller effort and uninterpreted harness arguments", () => {

@@ -29,9 +29,6 @@ function forkRequest(command: string, args: Parsed): CheckoutCommand {
   }
 }
 
-export const usesCheckout = (command: string) => checkoutCommands.has(command)
-  || ["hold", "release", "holds", "writer", "changed", "switch", "service", "port", "place", "detach"].includes(command);
-
 export async function runCheckout(
   shell: ShellInvocation, args: Parsed, client: Client, effort: string, caller: CheckoutCaller,
 ): Promise<number | void> {
