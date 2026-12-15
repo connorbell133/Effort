@@ -201,7 +201,7 @@ async function main() {
   writeFileSync(wrapper, engineWrapper({ log: engineLog, down: downFlag, runtime: layout.executable, entry: layout.entry, electron: true, shimDir }), { mode: 0o755 });
   writeFileSync(join(shimDir, "rex"), rexShim({ log: rexLog, realRex }), { mode: 0o755 });
 
-  let app, appProcess, gateway;
+  let app, appProcess, gateway, lockHolder;
   let ownerPid;
   let overrideSet = false; // the check gave the effort its own nudge_after, which it must take away again
   let restoreSetting;
@@ -272,12 +272,21 @@ async function main() {
       }
     }
 
-    // Down: hold the engine down, stop the owner, and watch what the desktop does.
+    // Down: hold the engine down, stop the owner, and watch what the desktop does. Agents' `rex-effort` calls and hooks
+    // start an owner on demand, so the check takes serve.lock itself: a blocking flock queued behind the owner gets the
+    // lock when it exits, ahead of the 100 ms retries of any other starter, and no owner can start until it lets go.
     writeFileSync(downFlag, "");
+    lockHolder = spawn("/usr/bin/perl", ["-e", 'open(my $f,">>",$ARGV[0]) or die $!; flock($f,2) or die $!; $|=1; print "locked\\n"; <STDIN>;', join(stateDir, "serve.lock")], { stdio: ["pipe", "pipe", "inherit"] });
+    const locked = new Promise((done, fail) => {
+      lockHolder.stdout.once("data", () => done());
+      lockHolder.once("exit", code => fail(Error(`could not take serve.lock (exit ${code})`)));
+    });
     const engineMark = readLog(engineLog).length;
     const rexMark = readLog(rexLog).length;
     log(`Stopping the engine (pid ${ownerPid})`);
     process.kill(ownerPid, "SIGTERM");
+    const lockResult = await settle(locked, 15_000);
+    if (lockResult.error || lockResult.timedOut) throw new Inconclusive("The check could not take serve.lock after stopping the engine: " + (lockResult.error ?? "timed out"));
     await waitFor("the engine to stop", async () => !(await ping(500)), 15_000);
     const downAt = Date.now();
     const processes = [];
@@ -294,13 +303,20 @@ async function main() {
     await sleep(4000); // past the desktop's 2 s restart wait and its 3 s first-read grace
 
     const requestIds = {};
+    // Never send a down-window burst to a live engine: it would really start.
+    const stillDown = async () => {
+      const back = await ping(400);
+      if (back) throw new Inconclusive(`An engine (pid ${back.pid}, ${commandOf(back.pid)}) answered while the check held it down; nothing more was sent.`);
+    };
     for (const surface of surfaces) {
+      await stillDown();
       const key = surface.name.replace(/\W+/g, "-");
       requestIds[surface.name] = `live-check-${stamp}-${key}`.toLowerCase().slice(0, 120);
       const saved = await settle(surface.call("configSet", [effort, "nudge_after", settingValue]));
       if (!saved.error && setting?.source !== "effort") overrideSet = true;
       const savedJudged = judgeRefusal("setting", saved);
       check(`${surface.name}: saving a setting fails cleanly`, savedJudged.ok, savedJudged.why);
+      await stillDown();
       const burst = await settle(surface.call("burst", [effort, {
         requestId: requestIds[surface.name], name: `live-check-${key}`.slice(0, 40), task: "live-rex-check: the engine is down, so this burst must not start.",
       }]));
@@ -341,8 +357,9 @@ async function main() {
     if (restarts.length) throw new Inconclusive("Something else started the engine while it was meant to be down: "
       + restarts.map(r => `${r.pid} ${r.command}`).join("; ") + ". Quit other Effort clients and run again.");
 
-    // Up: let the desktop's reconnect start the engine, and check the Board reloads.
+    // Up: let the desktop's reconnect start the engine, and check the Board reloads. Another waiting starter may win.
     rmSync(downFlag);
+    lockHolder.stdin.end();
     const upMark = readLog(engineLog).length;
     const upAt = Date.now();
     const again = await waitFor("the engine to start again", ping, 30_000);
@@ -397,6 +414,10 @@ async function main() {
     report.rexCalls = readLog(rexLog);
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
     rmSync(downFlag, { force: true });
+    if (lockHolder && lockHolder.exitCode === null) {
+      lockHolder.stdin.end();
+      await waitFor("an engine to start again", ping, 20_000).catch(() => {});
+    }
     if (overrideSet) {
       // A run that stopped early still takes away the override it made, while the engine and desktop are up.
       const restored = await settle(Promise.resolve().then(restoreSetting), 15_000);
@@ -409,9 +430,9 @@ async function main() {
       const closed = await settle(app.close(), 10_000);
       if (closed.timedOut) appProcess?.kill("SIGKILL");
     }
-    // Stop the engine this check started: it runs under the check's wrapper. Effort starts a fresh one when you open it.
+    // Stop the engine this check's desktop started (it shares the desktop's output pipes). Leave any other owner alone.
     const last = await ping(500);
-    if (last?.pid) {
+    if (last?.pid && commandOf(last.pid).includes(layout.executable)) {
       try { process.kill(last.pid, "SIGTERM"); } catch {}
       await waitFor("the check's engine to stop", async () => !(await ping(500)), 15_000).catch(() => {});
     }
@@ -423,7 +444,7 @@ async function main() {
   }
   const failed = report.checks.filter(entry => !entry.ok);
   log(`${report.checks.length - failed.length}/${report.checks.length} checks passed. Report: ${join(out, "report.json")}`);
-  log("The check stopped the engine it used. Open Effort as usual and it starts the engine again.");
+  log("Open Effort as usual; it starts the engine if none is running.");
   return failed.length ? 1 : 0;
 }
 

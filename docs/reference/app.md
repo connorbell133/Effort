@@ -399,18 +399,22 @@ It opens this checkout's desktop under Playwright (`--app /Applications/Effort.a
 and gives it a wrapper as `REX_EFFORT_ENGINE_EXECUTABLE` and a logging `rex` first on its `PATH`. With the engine up it
 reads the Board and a block's screen from the desktop, the browser bridge the desktop serves and a standalone gateway
 attached to the same socket. A screen read that fails here is not judged later, so bad input cannot pass for a refusal. It then stops the owner with `SIGTERM`. While a down flag exists the wrapper turns the desktop's
-`serve --connect` into `serve --connect-only`, so its reconnect cannot start a new owner. From each surface it saves
+`serve --connect` into `serve --connect-only`, so its reconnect cannot start a new owner. Agents' `rex-effort` calls and
+hooks also start an owner on demand, so the check queues a blocking `flock` on `serve.lock` before the owner exits and
+holds it for the window. Those calls wait or fail for that time. Before each down-window action it pings the socket and
+stops, sending nothing more, if an engine answers. From each surface it saves
 `nudge_after` at its current value, sends a burst and reads a block's screen. Each must fail cleanly: an error, or a
 burst receipt with `phase: "failed"`. It also opens the block view and saves a screenshot. Every engine command other
-than `serve` is a private helper and fails the check, as does a desktop call to `rex capture`, `rex events` or
-`rex session list`, or any such process seen in `ps`. If anything else starts an engine during the window (another
+than `serve` is a private helper and fails the check, as does a desktop call to `rex capture` or `rex events`, or
+any such process seen in `ps`. The Setup probe's `rex session list` and opening a block in Rex stay native and are
+only listed in the report. If anything else starts an engine during the window (another
 Effort client, or an agent's `rex-effort` call that starts one), the result is inconclusive.
 
 It then removes the flag and checks that the desktop's reconnect starts the engine and every surface reloads the Board.
 It checks that no burst from the down window has a receipt and that the setting has not changed. Each surface must
 then save the setting and pass a burst check. It removes the override if the setting was not already set for the
 effort, including when the run stops early. `--launch` also starts one real burst from the desktop and one from the browser. A launchd agent
-(`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine it started,
-and the next app launch starts a fresh one. It writes `report.json` with every engine and `rex` invocation, and the
+(`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine its desktop started
+and leaves any other owner running. It writes `report.json` with every engine and `rex` invocation, and the
 screenshots, to `./live-rex-check-<time>` (`--out DIR`). It exits with 0 when every check passes, 1 when a check
 fails, and 2 when the result is inconclusive.

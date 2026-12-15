@@ -3,8 +3,11 @@
 
 const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
 
-/** Desktop actions the check expects to fail while the engine is down: Rex commands only the engine may run. */
-export const FORBIDDEN_REX = [/^capture\b/, /^events\b/, /^session list\b/];
+/**
+ * Rex commands only the engine may run. The Setup probe's `rex session list` and opening a block in Rex stay native
+ * (EFT-203), so they are reported, not failed.
+ */
+export const FORBIDDEN_REX = [/^capture\b/, /^events\b/];
 
 /**
  * The engine executable the desktop is given (REX_EFFORT_ENGINE_EXECUTABLE). It logs every invocation with its parent,
