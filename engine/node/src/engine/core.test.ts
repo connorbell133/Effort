@@ -17,7 +17,9 @@ import {
   record,
   recordTranscript,
   updateState,
+  withLock,
 } from "./core.ts";
+import { withCommandDeadline } from "./commandDeadline.ts";
 
 test("terminal snapshot uses the window label, blocked status and non-ephemeral TCP ports", () => {
   const snap = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/rex-snapshot.json", import.meta.url), "utf8"));
@@ -322,4 +324,19 @@ test("statusRecord: a blocked record wins only while it is the block's own or no
   assert.equal(statusRecord([own("working", "2026-12-12T11:00:00Z"), sub("blocked", "2026-12-12T11:01:00Z")]).state, "blocked");
   assert.equal(statusRecord([{ id: "background", state: "working" }, { state: "blocked", app: "codex" }]).state, "blocked");
   assert.deepEqual(statusRecord([]), {});
+});
+
+test("a blocking lock inside an engine command gives up at the command's deadline", async () => {
+  const dir = mkdtempSync("/tmp/rex-core-");
+  const path = join(dir, "config.lock");
+  const release = (await acquireLock(path, true))!;
+  try {
+    const started = Date.now();
+    assert.throws(() => withCommandDeadline(Date.now() + 300, () => withLock(path, () => "locked")), /still holding/);
+    assert.ok(Date.now() - started < 5000, "the lock waited past the command deadline");
+  } finally {
+    release();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(withLock(path, () => "locked"), "locked");
 });
