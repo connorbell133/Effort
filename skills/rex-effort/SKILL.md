@@ -97,6 +97,9 @@ starting, the Team Lead page checks the same block again every 1.5 seconds for u
 An effort whose Rex session is gone shows **Session gone** in the sidebar, the project dashboard and its own page.
 Its page and sidebar row list its recorded chats read only (the orchestrator's first), with its last handoff,
 **Archive effort** and **Back to project**. `rex-effort archived` lists the same chats.
+Rex has no hidden sessions, so a session Effort creates (a new lead, the standing `Burst` session, or a reopen after
+Rex lost it) is collapsed to its header line in each connected Rex app's sidebar; the Terminal tab and **Open in Rex**
+still reach it. `collapse_in_rex: false` in `burst.json` (or an effort's `burst`) leaves new sessions expanded.
 
 **Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
 `agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
