@@ -156,7 +156,8 @@ default when no socket or executable override is set.
   "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
   archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
   back to the project. An archived effort's page and sidebar row list the same chats. `snap.lua` answers a session
-  that is gone with no blocks (`gone`), not a Lua error. While serve is down the app takes the process path, slowly and uncached.
+  that is gone with no blocks (`gone`), not a Lua error. While serve is down the app reads nothing from Rex itself (no
+  `rex capture`, `rex session list` or `rex events`): it shows that the engine is required and reloads when serve returns.
 
 ### Terminal Board lifecycle
 
