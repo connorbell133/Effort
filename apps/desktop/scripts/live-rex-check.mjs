@@ -202,6 +202,8 @@ async function main() {
 
   let app, appProcess, gateway;
   let ownerPid;
+  let overrideSet = false; // the check gave the effort its own nudge_after, which it must take away again
+  let restoreSetting;
   try {
     const before = await ping();
     report.ownerBefore = before ? { pid: before.pid, implementation: before.implementation } : null;
@@ -220,6 +222,7 @@ async function main() {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.rexEffort, null, { timeout: 30_000 });
     const desktop = desktopSurface(page);
+    restoreSetting = () => desktop.call("configUnset", [report.effort, "nudge_after"]);
     const owner = await waitFor("the engine to answer", ping, 60_000);
     ownerPid = owner.pid;
     report.ownerUp = { pid: owner.pid, implementation: owner.implementation, link: owner.link };
@@ -256,9 +259,16 @@ async function main() {
     const setting = rows.find(row => row.key === "nudge_after") ?? null;
     const settingValue = setting && setting.value !== null && setting.value !== undefined ? String(setting.value) : "3";
     report.setting = { key: "nudge_after", value: setting?.value ?? null, source: setting?.source ?? null };
+    const screenWorks = {};
     for (const surface of surfaces) {
       const read = await settle(surface.call("board", [effort]));
       check(`${surface.name}: Board reads with the engine up`, !!read.value, read.error);
+      if (block) {
+        // The same screen read must work with the engine up, so a refusal later is the engine's and not bad input.
+        const screen = await settle(surface.call("capture", [block]));
+        screenWorks[surface.name] = !screen.error && !screen.timedOut;
+        check(`${surface.name}: reading a block's screen works with the engine up`, screenWorks[surface.name], screen.error ?? (screen.timedOut ? "timed out" : ""));
+      }
     }
 
     // Down: hold the engine down, stop the owner, and watch what the desktop does.
@@ -287,6 +297,7 @@ async function main() {
       const key = surface.name.replace(/\W+/g, "-");
       requestIds[surface.name] = `live-check-${stamp}-${key}`.toLowerCase().slice(0, 120);
       const saved = await settle(surface.call("configSet", [effort, "nudge_after", settingValue]));
+      if (!saved.error && setting?.source !== "effort") overrideSet = true;
       const savedJudged = judgeRefusal("setting", saved);
       check(`${surface.name}: saving a setting fails cleanly`, savedJudged.ok, savedJudged.why);
       const burst = await settle(surface.call("burst", [effort, {
@@ -297,7 +308,9 @@ async function main() {
       if (block) {
         const screen = await settle(surface.call("capture", [block]));
         const judged = judgeRefusal("capture", screen);
-        check(`${surface.name}: reading a block's screen fails cleanly`, judged.ok, judged.why);
+        const baseline = screenWorks[surface.name];
+        check(`${surface.name}: reading a block's screen fails cleanly`, baseline && judged.ok,
+          baseline ? judged.why : "not judged: the same read failed with the engine up");
       }
       const boardDown = await settle(surface.call("board", [effort]), 15_000);
       report.down[surface.name] = { board: boardDown.error ? { error: boardDown.error } : boardDown.timedOut ? "timed out" : boardDown.value ? "a Board" : "no Board" };
@@ -357,11 +370,15 @@ async function main() {
     // With the engine back, the same setting saves and a burst check passes from every surface.
     for (const surface of surfaces) {
       const saved = await settle(surface.call("configSet", [effort, "nudge_after", settingValue]));
+      if (!saved.error && setting?.source !== "effort") overrideSet = true;
       check(`${surface.name}: saving the same setting works with the engine up`, !saved.error && !saved.timedOut, saved.error);
       const checked = await settle(surface.call("burstCheck", [effort, {}]));
       check(`${surface.name}: burst check works with the engine up`, !!checked.value, checked.error ?? (checked.timedOut ? "timed out" : ""));
     }
-    if (setting?.source !== "effort") await desktop.call("configUnset", [effort, "nudge_after"]).catch(error => note(`Could not remove the nudge_after override: ${error.message}`));
+    if (overrideSet) {
+      await desktop.call("configUnset", [effort, "nudge_after"]);
+      overrideSet = false;
+    }
 
     if (options.launch) {
       for (const surface of [desktop, browsers[0]]) {
@@ -379,6 +396,12 @@ async function main() {
     report.rexCalls = readLog(rexLog);
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
     rmSync(downFlag, { force: true });
+    if (overrideSet) {
+      // A run that stopped early still takes away the override it made, while the engine and desktop are up.
+      const restored = await settle(Promise.resolve().then(restoreSetting), 15_000);
+      if (restored.error || restored.timedOut)
+        console.error(`Remove the check's setting by hand: rex-effort -e ${report.effort} config unset nudge_after`);
+    }
     gateway?.kill();
     if (app) {
       // The engine the desktop started holds the app's output pipes, so close can wait for it: do not let it.
