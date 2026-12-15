@@ -117,6 +117,28 @@ export function agentRows(
   return { rows, hidden: rest.length, rest };
 }
 
+/** A sidebar search term matches a name anywhere in it, part of a word included ("orch" finds "Orchestrator"). */
+export const searchMatches = (text: string, query: string) => !query || text.toLowerCase().includes(query);
+
+/**
+ * What a search finds in one effort, so a folder with nothing to show leaves the list. `self`: its own row matches
+ * (its name, session or orchestrator; the orchestrator is no row of its own). `blocks`: rows under it match, as the
+ * folder names them (a lead, `quick`, shows only its bursts). `loading`: its board is not here yet, so it stays.
+ */
+export function effortSearch(
+  effort: Pick<EffortSummary, "name" | "session">,
+  home: Pick<EffortHome, "blocks" | "orchestrator"> | null,
+  query: string,
+  mode: "effort" | "quick" = "effort",
+): { self: boolean; blocks: boolean; loading: boolean } {
+  const orch = home?.blocks.find((b) => b.id === home.orchestrator);
+  const self = searchMatches(`${effort.name}\n${effort.session}\n${orch ? `${orch.name}\norchestrator` : ""}`, query);
+  if (!home) return { self, blocks: false, loading: true };
+  const { agents, groups } = sidebarTree(mode === "quick" ? projectLeadTree(home.blocks, home.orchestrator).quick : home.blocks, home.orchestrator);
+  const rows = mode === "quick" ? agents : [...agents, ...groups.flatMap((g) => g.blocks)];
+  return { self, blocks: rows.some((b) => searchMatches(b.name, query)), loading: false };
+}
+
 /** What closing a block is called: an agent or recorder is retired, a service or shell stopped; null = not closable here. */
 export const closeVerb = (b: Pick<Block, "role">): "Retire" | "Stop" | null =>
   b.role === "agent" || b.role === "recorder" ? "Retire" : b.role === "service" || b.role === "shell" ? "Stop" : null;
