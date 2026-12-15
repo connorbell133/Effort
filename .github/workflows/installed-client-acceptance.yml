@@ -109,6 +109,13 @@ jobs:
           xvfb-run -a node apps/desktop/scripts/installed-executable.mjs \
             "$RUNNER_TEMP/installed-recovery-candidate/artifacts.json" \
             > "$RUNNER_TEMP/installed-recovery-proof/renamed-executable.json"
+      - name: Run the same installed clients against the independent peer
+        timeout-minutes: 6
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          xvfb-run -a node apps/desktop/scripts/installed-peer.mjs \
+            "$RUNNER_TEMP/installed-recovery-candidate/artifacts.json" \
+            "$RUNNER_TEMP/installed-recovery-proof/peer.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: always()
         with:

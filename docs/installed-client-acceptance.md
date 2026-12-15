@@ -43,6 +43,29 @@ The serial timing run measures the first desktop launch, a warm Chromium launch,
 
 `--installed-skew-only` runs the two cross-version combinations and a synthetic future-version refusal. `--installed-skew` also runs the same-version baseline and candidate. The cross-version result reports successful launches and refused commands according to the owner's advertised operations.
 
+## Independent peer (EFT-231)
+
+The recovery job also runs the same installed desktop, gateway with Chromium, CLI and Claude edit hook against the independent Python peer in `engine/protocol/peers/peer.py`. Run it locally with the candidate manifest:
+
+```sh
+export CHROMIUM_PATH=/path/to/chromium
+xvfb-run -a node apps/desktop/scripts/installed-peer.mjs /path/to/candidate.json peer.json
+```
+
+The clients select the peer the way they select any separate engine: `REX_EFFORT_ENGINE_EXECUTABLE` for the desktop and CLI, and `--engine-executable` for the gateway. The executable is `installed-peer-owner.py`, staged with a copy of the public contract. It handles `serve --connect` and `serve --connect-only`, starts the peer on demand and relays bytes without reading them. Any other command is a private engine helper the peer does not have, so the launcher records and refuses it. The proof requires zero such invocations.
+
+The run covers:
+
+- Discovery: concurrent relays and an attach-only relay share one owner, `--connect-only` starts nothing, and the peer advertises its ten operations with `implementation: "effort-python-peer"`. Unsupported operations, an unsupported version, invalid parameters and another effort are refused with their codes.
+- A fresh gateway: scoped live and archived screen reads resolve before the Board is visited, and the installed web Board renders. An operation the peer lacks fails with `Unsupported engine operation`.
+- The installed CLI reads the Board and fails on an operation the peer lacks. The installed hook allows one edit and denies another from the peer's answer, and denies when the peer's answer is malformed.
+- The packaged desktop lists the portfolio, renders the sidebar and refuses an operation the peer lacks with the engine-required message.
+- A browser burst whose reply the peer drops. A deliberate restart replaces the owner under the startup lock, so reconnecting clients wait for it instead of starting a competing owner. The new owner starts with Rex down and the committed receipt. The browser finds the original receipt, the Board has a new epoch with the launched block, the desktop shows it, and the peer records one `burst.create` dispatch.
+
+The recovery job uploads the report as `peer.json` with its other proof files. It records both engines' advertised operations (the Node engine's from its own ping), every refusal, owner PIDs and starts, the peer's per-operation dispositions, helper invocations and the receipt identity. The peer proves interchangeability only for the operations it advertises. Rex is not used: the peer serves the public corpus. Git is real. No agent harness runs.
+
+The published seed Board omits its optional `queue`. The installed CLI treats a Board without a queue as one it cannot read and takes its local path, so the staged copy of the corpus adds an empty queue.
+
 ## Same-revision Linux rehearsal
 
 On 14 December 2026 UTC, the candidate engine, CLI, gateway, web and Electron desktop all came from source `14c97d0b4452b921412feb0e47fd1c028ffd31e0`. The Linux x64 rehearsal used Node 24.22.3, Electron 45.6.1 with Linux archive SHA-256 `c0970f342bf3d1483195437015f1bb0d319478f6c3d210d538ed21e4222f6a3c` verified, Chromium 156.0.8078.79, real Git, scripted Rex and a synthetic harness. The desktop was built without sibling engine, CLI or web source using the verified UI, SDK, gateway, engine and CLI packages. Its bundled engine and CLI manifests matched the separately extracted packages byte for byte. An unavailable offline pnpm metadata entry required reusing dependencies from an earlier isolated desktop build with byte-identical package and lock files. The candidate's public package links resolved to the newly extracted inputs. Git confirmed that published revision `08ae102bc8234f39f403e0b0d8aa69fe95d5b50f` has the same tree, `cb1a6a73248dfc56defded4a1c27802068637517`, and the source trees compare byte for byte. [Reproducible source](https://github.com/connorbell133/Effort/commit/08ae102bc8234f39f403e0b0d8aa69fe95d5b50f)
