@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../components/ui/select";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { api } from "../lib/api";
+import { isUnsupportedBridgeMethod } from "../lib/bridge";
 import { useGT } from "../lib/i18n";
 
 function VoiceSettings() {
@@ -13,6 +14,7 @@ function VoiceSettings() {
   const [models, setModels] = useState<DictationModels>();
   const [pending, setPending] = useState(true);
   const [error, setError] = useState<string>();
+  const [unavailable, setUnavailable] = useState(false);
 
   const load = useCallback(async (select?: string) => {
     setPending(true);
@@ -20,7 +22,8 @@ function VoiceSettings() {
     try {
       setModels(await (select === undefined ? api.dictationModels!() : api.dictationModels!(select)));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (isUnsupportedBridgeMethod(e)) setUnavailable(true);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setPending(false);
     }
@@ -52,7 +55,7 @@ function VoiceSettings() {
         title={gt`Dictation`}
         description={gt`Dictation runs on the Mac hosting Effort. It uses the same model across all efforts.`}
         headerAction={
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => load()}>
+          <Button size="sm" variant="outline" disabled={pending || unavailable} onClick={() => load()}>
             {gt`Refresh models`}
           </Button>
         }
@@ -62,13 +65,15 @@ function VoiceSettings() {
           description={gt`Choose Effort’s Whisper model or an installed Ollama model that accepts audio.`}
           status={
             <div role="status">
-              {error ?? (pending ? gt`Checking local models…` : availability)}
-              {missing && !pending && <div>{gt`The selected model is unavailable. Choose Whisper or refresh the model list.`}</div>}
+              {unavailable
+                ? gt`Voice isn’t available in this client. Dictation runs in the Effort desktop app on the Mac hosting Effort.`
+                : error ?? (pending ? gt`Checking local models…` : availability)}
+              {missing && !pending && !unavailable && <div>{gt`The selected model is unavailable. Choose Whisper or refresh the model list.`}</div>}
             </div>
           }
           control={
             <div className="w-full min-w-0 sm:w-60">
-              <Select value={selected} disabled={pending || !models} onValueChange={(value) => value && load(value)}>
+              <Select value={selected} disabled={pending || !models || unavailable} onValueChange={(value) => value && load(value)}>
                 <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Transcription model`}>
                   <SelectValue>{selectedLabel}</SelectValue>
                 </SelectTrigger>

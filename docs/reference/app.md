@@ -60,6 +60,7 @@ Electron uses the TypeScript client SDK over the installed private relay to obse
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
 On a desktop installation `rex-effort serve --http` starts the packaged `@effort/gateway` executable. The gateway serves the packaged renderer and connects to the local engine, starting it if needed. The gateway owns the HTTP port while the desktop continues using IPC. The `--install` and `--uninstall` flags manage the gateway launchd agent (`com.rex-effort.bridge`, log in `bridge.log`).
+A browser on the gateway can open the Team Lead (`projectProvider`, `leadBinding`) and run the setup check (`setupStatus`: Rex, the engine link, GitHub and the default harness, on this host only). The Linear key, the setup terminal, dictation, file reads and live terminal control stay in the desktop app. `browserUnsupported` in `packages/gateway/src/browserRoutes.ts` lists every such method, and the shared UI says the operation is unavailable in this client instead of failing.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through

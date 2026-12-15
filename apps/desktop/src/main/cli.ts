@@ -3,7 +3,6 @@ import { engineInvocation, startEngineRelay, type EngineLauncherOptions } from "
 import type { EngineResult } from "./engineContracts.ts";
 import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { bundledEngineEntry } from "./appPath.ts";
@@ -86,21 +85,9 @@ export async function legacyDesktopConfig<K extends DesktopConfig, T>(op: K, par
   return reply.result;
 }
 
-let pathReady: Promise<void> | undefined;
-// A GUI app starts with launchd's bare PATH; add the user's login shell PATH so native Rex and harness commands resolve.
-// The inherited entries stay first, so a PATH set by whoever launched us (a terminal, a test) still wins.
-export function loginPath() {
-  const home = process.env.HOME || homedir();
-  return pathReady ??= run(process.env.SHELL || "/bin/zsh", ["-ilc", 'printf "\\000__PATH__%s\\000" "$PATH"'], { timeout: 10_000 })
-    .then(({ stdout }) => stdout.match(/\0__PATH__([^\0]*)\0/)?.[1]?.split(":") ?? [])
-    .catch(() => [join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
-    .then((login) => {
-      const dirs = [...(process.env.PATH ?? "").split(":"), ...login];
-      if (process.platform === "darwin")
-        dirs.push(join(home, "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"));
-      process.env.PATH = [...new Set(dirs.filter(d => isAbsolute(d) && !d.includes(":")))].join(":") || "/usr/bin:/bin";
-    });
-}
+// A GUI app starts with launchd's bare PATH: the gateway's setup probes and this app share one login-shell PATH lookup.
+export { loginPath } from "@effort/gateway/node";
+import { loginPath } from "@effort/gateway/node";
 
 export async function cli(cmd: string, ...args: string[]): Promise<string> {
   await loginPath();
