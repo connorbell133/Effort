@@ -1023,6 +1023,39 @@
     "recovery": "receipted-write",
     "fixtures": "workflow-burst-cli-create-v1.fixtures.json"
   },
+  "burst.caller.resolve": {
+    "version": 1,
+    "advertise": "burst.caller.resolve",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "workflow-burst-caller-v1.schema.json#/$defs/resolveParams",
+    "result": "workflow-burst-caller-v1.schema.json#/$defs/selection",
+    "recovery": "read",
+    "fixtures": "workflow-burst-caller-resolve-v1.fixtures.json"
+  },
+  "burst.caller.check": {
+    "version": 1,
+    "advertise": "burst.caller.check",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "workflow-burst-caller-v1.schema.json#/$defs/checkParams",
+    "result": "workflow-v1.schema.json#/$defs/skillCheck",
+    "recovery": "read",
+    "fixtures": "workflow-burst-caller-check-v1.fixtures.json"
+  },
+  "burst.caller.create": {
+    "version": 1,
+    "advertise": "burst.caller.create",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "workflow-burst-caller-v1.schema.json#/$defs/createParams",
+    "result": "workflow-v1.schema.json#/$defs/receipt",
+    "recovery": "receipted-write",
+    "fixtures": "workflow-burst-caller-create-v1.fixtures.json"
+  },
   "board.focus": {
     "version": 1,
     "advertise": "board.focus",

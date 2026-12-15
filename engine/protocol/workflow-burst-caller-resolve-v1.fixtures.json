@@ -1,0 +1,100 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.resolve",
+        "params": {
+          "effort": "Fixture",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller",
+            "session": "session:fixture"
+          },
+          "intent": "create"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.resolve",
+        "params": {
+          "caller": {
+            "cwd": "/work/project"
+          },
+          "intent": "check"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "effort": "global",
+          "mode": "global",
+          "caller": {
+            "cwd": "/work/project"
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.resolve",
+        "params": {
+          "effort": "Fixture",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller",
+            "session": "session:fixture",
+            "local": true
+          },
+          "intent": "create"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.resolve",
+        "params": {
+          "effort": "Fixture",
+          "caller": {
+            "cwd": "relative"
+          },
+          "intent": "create"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "effort": "Fixture",
+      "mode": "effort",
+      "caller": {
+        "block": "block:caller"
+      }
+    }
+  ]
+}

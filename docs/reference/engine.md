@@ -9,6 +9,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 - `rex-effort serve`: the engine, and one long-lived link to Rex
   - Terminal Board lifecycle
   - Engine client protocol
+  - Caller-aware bursts
   - Checkout and pull request diffs
   - Run windows
   - SDK request recovery
@@ -185,6 +186,24 @@ The versioned `burst.create` command records intent in this host's state directo
 The request ID identifies one submission and its input fingerprint. A repeat can return the recorded result or
 an uncertain outcome. Recovery checks the saved queue and block records for the exact request ID. An uncertain
 receipt keeps its identity across an engine restart.
+
+### Caller-aware bursts
+
+On a trusted local owner connection, `burst.caller.resolve` takes the caller's absolute `cwd`, optional Rex
+block and session IDs, an optional effort, and an intent of `check` or `create`. The result identifies the effort,
+scope mode and caller. With no applicable selection, check uses global defaults and create selects the configured
+standing session. Pass the returned selection and typed options to `burst.caller.check` to preview the profile,
+skills and checkout. Pass the same selection to `burst.caller.create` with the task and a durable request ID.
+
+The owner rechecks the scope and the exact live caller block before fresh work. Checkout approval and actor
+come from trusted host context. A brief carries its text and source (`file` or `stdin`). The local client supplies
+the text so the owner can preserve it through queued launches. Progress frames belong to the submitted request.
+Use the final receipt to confirm the outcome.
+
+A lost reply can be recovered by the SDK or by `operation.lookup` with the original effort and request ID.
+`burst.caller.create` uses the same receipt journal as `burst.cli.create`. The version 1 `burst.cli.*`
+operations keep their published shapes and behavior. Existing receipts can be recovered after the
+calling Rex block closes. [Caller burst wire contract](../../engine/protocol/workflow-burst-caller-v1.schema.json)
 
 ### Checkout and pull request diffs
 

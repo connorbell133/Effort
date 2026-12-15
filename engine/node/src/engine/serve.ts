@@ -26,6 +26,7 @@ import { UPKEEP_TIMEOUT_MS } from "./upkeepOperation.ts";
 import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
+import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
 import { manageLaunchAgent } from "./launchAgent.ts";
@@ -1093,11 +1094,26 @@ export async function serveCommand(args: string[]) {
             case "burst.cli.resolve":
               return runWorkflowInWorker(new URL("./burstCliScope.ts", import.meta.url), request.op, request.params,
                 { signal: disconnected.signal });
-            case "burst.cli.check": return checkBurstInWorker(request.params, undefined, captureBurstSession);
+            // This relay is the owner-only local transport. Browser and remote routes do not expose these operations.
+            case "burst.caller.resolve": {
+              const selection = callerBurstResolveInput(request.params, { local: true });
+              return runWorkflowInWorker(new URL("./burstCliScope.ts", import.meta.url), "burst.cli.resolve", selection,
+                { signal: disconnected.signal }).then(result => callerBurstSelection(result, request.params.caller.cwd));
+            }
+            case "burst.cli.check":
+            case "burst.caller.check": {
+              const callerAware = request.op === "burst.caller.check";
+              const params = callerAware ? callerBurstCheckInput(request.params, { local: true }) : request.params;
+              return checkBurstInWorker(params, undefined, captureBurstSession, callerAware);
+            }
             case "burst.cli.create":
-              return bursts.create(request.params, (kind, text) => write({
+            case "burst.caller.create": {
+              const callerAware = request.op === "burst.caller.create";
+              const params = callerAware ? callerBurstCreateInput(request.params, { local: true }) : request.params;
+              return bursts.create(params, (kind, text) => write({
                 version: ENGINE_PROTOCOL_VERSION, id: request.id, progress: { kind, text },
-              }));
+              }), callerAware);
+            }
             case "board.focus":
             case "board.itemAction":
             case "board.kickoff": return model.boardAction(request);

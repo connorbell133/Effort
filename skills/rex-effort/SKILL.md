@@ -37,6 +37,10 @@ on desktop and mobile. Activity never redirects either page. Direct effort and c
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older engine lacks an operation, it can use the bundled CLI.
+A trusted local SDK caller can use `burst.caller.resolve` with its working directory and Rex context, then pass
+the resolved selection to `burst.caller.check` or `burst.caller.create`. Supply brief text and a durable request
+ID for creation. Check the original receipt if the reply is lost.
+
 When using the private SDK, choose global or effort scope explicitly and use the project operation for project overrides.
 If an SDK request loses its reply, call `recover()` on the `EngineRecoveryError`. Keep the client on the original
 host and retain the durable request ID and exact inputs. For Board reads, pass

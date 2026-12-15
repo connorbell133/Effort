@@ -170,6 +170,13 @@ Observation times represent when the host saw the data. A stale GitHub result ca
 
 The [workflow schemas](workflow-v1.schema.json) cover burst preflight and creation, sends, signals, verdicts and queue operations. They describe the wire shape. The selected host separately checks checkout policy, caller authority, dependent placements and current work identity. The `x-effort-maxUtf16CodeUnits` assertion is required alongside ordinary schema validation. For each Unicode code point, count one unit in the Basic Multilingual Plane and two units above U+FFFF. Enforce the limit of 1,024 units on each skill name. Ordinary JSON Schema `maxLength` counts code points.
 
+Trusted local callers use `burst.caller.resolve` with `caller.cwd`, optional block and session IDs, an optional
+effort and an intent of `check` or `create`. Send the selected effort, mode and caller from its result to
+`burst.caller.check` or `burst.caller.create`. The owner rechecks the scope and any live caller block before
+fresh work. Approval and actor attribution come from trusted host context. Create accepts brief text with
+a `file` or `stdin` source and uses the existing `burst.create` receipt journal and progress frames.
+[Caller burst schemas](workflow-burst-caller-v1.schema.json)
+
 The caller-aware CLI uses `burst.cli.resolve` to choose an effort or standing session. It supplies
 its working directory, original in-effort block and typed options to `burst.cli.check` or
 `burst.cli.create`. Creation can include brief bytes from a file or stdin. The launch shares the

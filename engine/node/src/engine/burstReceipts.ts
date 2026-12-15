@@ -6,6 +6,7 @@ import { operationFingerprint, operationJournal, type OperationRecord } from "./
 import { createBurst, holdEffortName, standing, type BurstCreateContext } from "./launch.ts";
 
 import { loadBurstScope, standingName } from "./burstCliScope.ts";
+import { loadCallerBurstScope, requireFreshBurstCaller } from "./callerBurst.ts";
 
 export type BurstSubmission = EngineParams<"burst.create" | "burst.cli.create">;
 type Pending = { phase: "pending"; step?: "creating" | "created" | "removed"; block?: string };
@@ -86,7 +87,8 @@ export async function receiptBeforeAdmissionFailure(params: BurstSubmission, fin
 
 /** A receipt exists before any external work. The request lock works across engine restarts and workers. */
 export async function submitBurst(
-  params: BurstSubmission, signal?: AbortSignal, scheduleQueue?: BurstCreateContext["scheduleQueue"], report?: BurstCreateContext["report"],
+  params: BurstSubmission, signal?: AbortSignal, scheduleQueue?: BurstCreateContext["scheduleQueue"],
+  report?: BurstCreateContext["report"], callerAware = false,
 ): Promise<BurstCreateReceipt> {
   const cli = "options" in params ? params : undefined;
   const legacy = cli ? undefined : params as EngineParams<"burst.create">;
@@ -110,6 +112,17 @@ export async function submitBurst(
       return outcome;
     }
 
+    let cfg: Bag | undefined;
+    // Check a fresh caller under the request lock. A settled receipt remains valid after the caller closes.
+    if (callerAware && cli) {
+      signal?.throwIfAborted();
+      if (cli.mode === "global")
+        throw new EngineError("invalid_request", "Select an effort or a standing session before creating a burst.");
+      if (cli.mode === "standing") await requireFreshBurstCaller(cli, () => loadBurstScope(cli));
+      else cfg = await loadCallerBurstScope(cli);
+      signal?.throwIfAborted();
+    }
+
     const receipt = journal.create(requestId, effort, fingerprint, { phase: "pending" });
     journal.save(receipt);
     const pending: Pending = { phase: "pending" };
@@ -124,14 +137,17 @@ export async function submitBurst(
       journal.save({ ...receipt, outcome: pending });
     };
     let outcome: BurstCreateReceipt;
-    let cfg: Bag | undefined;
     try {
       if (cli?.mode === "global") throw Error("Select an effort or a standing session before creating a burst.");
       if (cli?.mode === "standing") {
         if (standingName() !== effort) throw Error("The standing session changed. Select it again before launching.");
         const unlock = await holdEffortName(effort, signal);
-        try { cfg = standing(); } finally { unlock?.(); }
-      } else cfg = cli ? loadBurstScope(cli) : loadConfig(effort, { allowPath: false });
+        try {
+          if (callerAware && standingName() !== effort)
+            throw Error("The standing session changed. Select it again before launching.");
+          cfg = standing();
+        } finally { unlock?.(); }
+      } else cfg ??= cli ? loadBurstScope(cli) : loadConfig(effort, { allowPath: false });
       receipt.state = { path: cfg.state, effort: cfg.name };
       journal.save(receipt);
       const options = cli ? { ...cli.options, prompt: task, brief: cli.brief?.source === "stdin" ? "-" : cli.brief?.source }
